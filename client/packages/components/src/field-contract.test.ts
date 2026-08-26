@@ -4,9 +4,12 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import type { CommandValue } from '@soliscode/connection';
+
 import {
   buildCommandParams,
   compileField,
+  fromCommandValue,
   type ParamDeclaration,
   type ParamType,
 } from './field-contract.js';
@@ -201,5 +204,62 @@ describe('buildCommandParams', () => {
     const built = buildCommandParams(params, { symbol: 'AAA', qty: 'abc' });
     expect(built.errors.map((e) => e.field)).toEqual(['qty']);
     expect(built.params['symbol']).toEqual({ t: 'string', v: 'AAA' });
+  });
+});
+
+describe('fromCommandValue — the inverse of toWire (ADR-0029 §9)', () => {
+  it('keeps an int64 EXACT rather than prettifying it into a rounded number', () => {
+    // 2^53 + 1: the first integer a double cannot hold. Narrowing it to prefill an order id more
+    // prettily is the one outcome worth ruling out — the form would submit a different id than the
+    // server sent, and every value in between looks fine.
+    expect(fromCommandValue({ t: 'int64', v: 9007199254740993n })).toBe('9007199254740993');
+    // ...and a value that IS exact comes back as a number, which is what a numeric control wants.
+    expect(fromCommandValue({ t: 'int64', v: 100n })).toBe(100);
+  });
+
+  it('round-trips through toWire for every carrier a control can show', () => {
+    // The pair is the point: a second converter written at the prefill site would be a second set of
+    // carrier arms to keep in step, which this repo has already paid for once.
+    const cases: { decl: ParamDeclaration; wire: CommandValue }[] = [
+      { decl: { id: 'a', type: 'string' }, wire: { t: 'string', v: 'x' } },
+      { decl: { id: 'b', type: 'int64' }, wire: { t: 'int64', v: 42n } },
+      { decl: { id: 'c', type: 'float64' }, wire: { t: 'float64', v: 1.5 } },
+      { decl: { id: 'd', type: 'decimal' }, wire: { t: 'decimal', v: '1.25' } },
+      { decl: { id: 'e', type: 'bool' }, wire: { t: 'bool', v: true } },
+      { decl: { id: 'f', type: 'enum', values: ['A'] }, wire: { t: 'enum', v: 'A' } },
+    ];
+    for (const { decl, wire } of cases) {
+      expect(compileField(decl).toWire(fromCommandValue(wire))).toEqual(wire);
+    }
+  });
+
+  it("converts a timestamp from wire MICROS to the form's MILLIS", () => {
+    // The asymmetric carrier: `toWire` multiplies by 1000, so this must divide. Treating it like the
+    // `int64` it shares a representation with prefills a date a thousand times too far in the future
+    // — and then submits it, because the form believes what it was given.
+    const micros = 1_700_000_000_000_000n; // 2023-11-14T22:13:20Z in micros
+    expect(fromCommandValue({ t: 'timestamp', v: micros })).toBe(1_700_000_000_000);
+    // ...and it round-trips through the pair.
+    expect(
+      compileField({ id: 't', type: 'timestamp' }).toWire(
+        fromCommandValue({ t: 'timestamp', v: micros })
+      )
+    ).toEqual({ t: 'timestamp', v: micros });
+  });
+
+  it('recurses a list instead of flattening it', () => {
+    expect(
+      fromCommandValue({
+        t: 'list',
+        v: [
+          { t: 'string', v: 'A' },
+          { t: 'string', v: 'B' },
+        ],
+      })
+    ).toEqual(['A', 'B']);
+  });
+
+  it('prefills nothing for bytes — no control could show it', () => {
+    expect(fromCommandValue({ t: 'bytes', v: new Uint8Array([1, 2]) })).toBeUndefined();
   });
 });

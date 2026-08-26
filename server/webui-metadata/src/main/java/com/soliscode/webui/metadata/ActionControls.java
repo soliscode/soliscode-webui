@@ -90,6 +90,10 @@ public final class ActionControls {
             }
             control = controlNode.asText();
         }
+        // EVERY control, not just a dropdown: a `defaultsFromServer` command's form is opened by a
+        // button as readily as by anything else, so this rule cannot live in the dropdown branch —
+        // where its `optionsFromServer` twin correctly does, that flag being dropdown-only.
+        checkDefaultsAddressable(action, base, err, commands);
         final boolean isDropdown = "dropdown".equals(control);
         if (isDropdown) {
             checkDropdown(action, base, err, commands);
@@ -564,6 +568,41 @@ public final class ActionControls {
      * rule is why a guard and a `bind` value are not checked by the same helper — a blank bind source
      * IS a parse error client-side (it gets no trim/blank path).
      */
+    /**
+     * An action aiming at a {@code defaultsFromServer} command must be NAMEABLE on the wire.
+     *
+     * <p>The same transitional rule `optionsFromServer` already carries, for the same reason and one
+     * interaction earlier: the §7 request names the SCOPE-QUALIFIED action id, and the grammar refuses
+     * a name carrying {@code :}, {@code /} or {@code #}. Without this the document publishes, the id
+     * cannot be formatted, the client refuses to open the form, and the author gets no diagnostic
+     * anywhere — a command that asked for server defaults and an action that can never request them.
+     *
+     * <p>Checked on the ACTION rather than the command because it is the action's name that has to be
+     * spellable; the command only says that someone will ask. The general rule — every action name is
+     * an identifier — is BREAKING and rides metadataVersion 1.9 with slices 2 and 3, which deletes
+     * this one and its `optionsFromServer` twin together.
+     */
+    private static void checkDefaultsAddressable(final JsonNode action, final String base,
+            final BiConsumer<String, String> err, final JsonNode commands) {
+        final JsonNode target = action.path("target");
+        final String commandId = target.path("command").asText("");
+        if (commandId.isEmpty() || commands == null || !commands.isArray()) {
+            return;
+        }
+        boolean defaultsFromServer = false;
+        for (final JsonNode command : commands) {
+            if (commandId.equals(command.path("id").asText(""))) {
+                defaultsFromServer = command.path("defaultsFromServer").asBoolean(false);
+                break;
+            }
+        }
+        if (defaultsFromServer && !ACTION_NAME_ID.matcher(action.path("name").asText("")).matches()) {
+            err.accept(base + "/name", "an action targeting a 'defaultsFromServer' command requires a "
+                    + "namespaced identifier name (it must be addressable on the wire): "
+                    + action.path("name").asText(""));
+        }
+    }
+
     public static void checkGuard(final JsonNode action, final String field, final String base,
         final BiConsumer<String, String> err) {
         final JsonNode guard = action.path(field);

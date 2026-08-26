@@ -103,7 +103,13 @@ public final class MetadataValidator {
     private static final Map<String, List<String>> KNOWN_DIALOGS = Map.of(
             "dialog.sc-panel-catalog", List.of("floating", "drawer-right", "drawer-left"),
             "dialog.sc-settings", DIALOG_PRESENTATIONS,
-            "dialog.sc-themes", DIALOG_PRESENTATIONS);
+            "dialog.sc-themes", DIALOG_PRESENTATIONS,
+            // ADR-0029 §9: one dialog for every command parameter form. The CEILING is all four even
+            // though the client does not host `window` for it yet — the ceiling is what a document may
+            // legally narrow to, and host-gating is a client delivery concern, not a publish rule.
+            // Validating against a client's hosting would reject a document that becomes correct the
+            // day the host lands, and would make this table mean two different things.
+            "dialog.sc-command-params", DIALOG_PRESENTATIONS);
     // Reserved setting-id namespaces (framework-emitted declarations); app settings[] may not declare
     // them — rejected at publish from metadataVersion 1.1 (client-side they are filtered regardless).
     private static final List<String> RESERVED_SETTING_PREFIXES =
@@ -1199,6 +1205,7 @@ public final class MetadataValidator {
                 if (node.path("unknownOutcomeGuidance").asText("").isBlank()) {
                     err(base + "/unknownOutcomeGuidance", "command requires 'unknownOutcomeGuidance'");
                 }
+                CommandDefaults.check(node, base, this::err);
                 final JsonNode params = node.path("params");
                 if (params.isArray()) {
                     for (int j = 0; j < params.size(); j++) {

@@ -113,6 +113,7 @@ export {
   compileField,
   compileFields,
   buildCommandParams,
+  fromCommandValue,
   type FieldContract,
   type ParamDeclaration,
   type ParamType,

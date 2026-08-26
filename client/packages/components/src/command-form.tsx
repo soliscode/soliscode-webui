@@ -28,6 +28,17 @@ export interface CommandDefinition {
   timeoutMs: number;
   /** Shown on COMMAND_TIMEOUT (R12 — explicit, no auto-retry). */
   unknownOutcomeGuidance?: string;
+  /**
+   * This command's parameter form asks the SERVER what its parameters should default to, when the
+   * form OPENS (ADR-0029 §7/§9, SWP 1.16). Declared on the COMMAND, not the action: the servicer is
+   * routed by the target command, so two actions aiming at one command cannot disagree about whether
+   * server defaults are part of correctness.
+   *
+   * The form itself never performs the round trip — its host resolves the defaults BEFORE opening and
+   * passes them in `initialValues`, because §7 is fail-closed: a form that opened and then changed
+   * its own values underneath the user is worse than one that did not open.
+   */
+  defaultsFromServer?: boolean;
 }
 
 export interface CommandFormProps {

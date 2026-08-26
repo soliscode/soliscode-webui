@@ -51,6 +51,52 @@ export interface FieldContract {
   toWire(value: unknown): CommandValue | undefined;
 }
 
+/**
+ * The inverse of {@link FieldContract.toWire}: a wire {@link CommandValue} as a value a form control
+ * can be PREFILLED with (ADR-0029 §9 — server-supplied defaults).
+ *
+ * It lives beside `toWire` on purpose. A second converter written wherever the prefill happened would
+ * be a second set of carrier arms to keep in step, and this repo has paid for that once already
+ * (ACTION_PARAMS defaults were briefly decoded by the row-cell decoder, which narrows int64 and
+ * flattens a list).
+ *
+ * `int64` arrives as `bigint`: narrowed to a number only when that is exact, else kept as a decimal
+ * STRING. Silently rounding an order id to prefill it more prettily is the one outcome worth ruling
+ * out. `bytes` prefills nothing — there is no control that could show it.
+ *
+ * `timestamp` is the asymmetric one. The WIRE carries micros and the form works in epoch MILLIS —
+ * {@link FieldContract.toWire} multiplies by 1000 on the way out — so this must divide on the way in.
+ * Treating it like `int64` (which it shares a carrier with) prefills a date a thousand times too far
+ * in the future and submits it, which is why the two cases are written apart rather than folded.
+ */
+export function fromCommandValue(value: CommandValue): unknown {
+  switch (value.t) {
+    case 'string':
+    case 'enum':
+    case 'decimal':
+      return value.v;
+    case 'bool':
+    case 'float64':
+      return value.v;
+    case 'int64':
+      return isSafeBigInt(value.v) ? Number(value.v) : value.v.toString();
+    case 'timestamp': {
+      const millis = value.v / 1000n; // micros → millis, the unit every form control speaks
+      return isSafeBigInt(millis) ? Number(millis) : millis.toString();
+    }
+    case 'list':
+      return value.v.map(fromCommandValue);
+    case 'bytes':
+      return undefined;
+    default:
+      return undefined;
+  }
+}
+
+function isSafeBigInt(value: bigint): boolean {
+  return value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER);
+}
+
 const INT64_MIN = -9223372036854775808n;
 const INT64_MAX = 9223372036854775807n;
 const INT_RE = /^-?\d+$/;

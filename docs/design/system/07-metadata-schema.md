@@ -321,6 +321,7 @@ framework-owned panel state in the Workspace (`panels[p].framework.linkChannel`)
   "timeoutMs": 5000,
   "unknownOutcomeGuidance": "Check the order blotter before resubmitting — the order may have been accepted.",
   "requiredRoles": ["trader"],
+  "defaultsFromServer": true,
   "params": [
     { "id": "symbol", "type": "string", "required": true },
     { "id": "side", "type": "enum", "values": ["BUY", "SELL"], "required": true },
@@ -336,6 +337,17 @@ an `items` naming the element scalar type — one of `string`, `enum`, `int64`, 
 `bool`, `timestamp` (never `list`) — and the element-level facets (`values`, `minimum`, `maximum`) apply
 to *each* element. The forms engine renders it as a repeatable add/remove control; on the wire it is a
 `FieldValue.list_value` (a `ListValue` of element `FieldValue`s). `required` means at least one element.
+
+`defaultsFromServer` (ADR-0029 §7/§9) opts this command's parameter form into asking the server what
+its parameters should default to, resolved **once, before the form opens** — never on render and never
+re-fired on edit. It is declared on the **command**, not on an action: it is the opt-in to ask about
+*this command's* parameters, and the servicer is routed by the target command, so two actions aiming at
+one command cannot disagree about whether server defaults are part of correctness. (Its sibling
+`optionsFromServer` stays on the *action*, because that one is about a dropdown control's value list —
+a property of the affordance.) A resolved `bind` outranks a server default; a command declaring no
+`params` is rejected at publish. A deployment that does not advertise the `action-params` capability
+makes the flag inert — the form opens on its declared static defaults — while a *serviced refusal*
+fails the surface closed and opens nothing.
 
 Server validates params (types, bounds, required) before routing; the forms engine generates the
 order-entry UI from the same declaration. `unknownOutcomeGuidance` is the user-facing string the
@@ -464,7 +476,8 @@ Panels gain two optional presentation fields for the catalog dialog: `icon` (ico
 token or `{asset}` ref) and `description` (hover text) — additive, validated in both languages.
 
 `dialogs` (optional) narrows framework dialogs per app. The framework owns a **fixed dialog
-table** (`dialog.sc-panel-catalog`, `dialog.sc-settings`, `dialog.sc-themes` — the `dialog.sc-*`
+table** (`dialog.sc-panel-catalog`, `dialog.sc-settings`, `dialog.sc-themes`,
+`dialog.sc-command-params` — the `dialog.sc-*`
 id space is framework-reserved), mirrored in the client interpreter and the server validator
 like the `chrome` container set and pinned by `metadata/vectors/dialogs/`. Per known id the app
 may narrow the **allowed presentations** (`floating` | `drawer-right` | `drawer-left` |
@@ -478,6 +491,16 @@ the effective allowed set, `[global, app]` scopes) so the user's choice rides th
 cascade. `dialog.*` setting ids are **reserved** alongside `chrome.*` and `theme.*`: the client
 interpreter filters app-declared ids today, and publish validation rejects them server-side
 from metadataVersion 1.1 ([dialogs](../components/frontend/dialogs.md)).
+
+`dialog.sc-command-params` (ADR-0029 §9) is the dialog **every command parameter form** is presented
+through — one dialog class with dynamic content, not one dialog per action. Narrowing is therefore
+app-wide like every other entry's: an action does not carry its own `presentations`, because the
+setting is addressed by dialog id and a per-action allowed set would leave the settings row resolving
+successfully and then being silently vetoed for some actions. Its ceiling carries all four
+presentations so a document may legally name `window` and a stored choice survives, but the client
+does not yet **host** a detached command window (the form's snapshot, its `CommandTracker` and the
+pre-open defaults round-trip have to cross into a shell root that has none of them), so `window` is
+not offered in the emitted enum until it does. Ceiling and hosting are different questions.
 
 Color themes use the **two-tier-editable token model** (ADR-0020, refining ADR-0017;
 [../features/themes.md](../features/themes.md)): the editable layer is `semantic` — ~15 top-level

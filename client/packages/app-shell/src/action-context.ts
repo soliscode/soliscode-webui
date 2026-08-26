@@ -83,6 +83,25 @@ export function selectionCount(ctx: ExprContext): number {
   return 0;
 }
 
+/**
+ * The selection KEYS the context reports (`selection.keys`), or `[]` when it carries none.
+ *
+ * Keys, not rows: an invocation snapshot names what it will act on, and a key is an identity while a
+ * row is a snapshot of values that were true when it was read (ADR-0029 §2's `selection.rows` lesson).
+ * Unlike {@link selectionRows} this is never short — a selected row scrolled out of the loaded window
+ * still has a key.
+ */
+export function selectionKeys(ctx: ExprContext): string[] {
+  const selection = ctx['selection'];
+  if (selection !== null && typeof selection === 'object' && 'keys' in selection) {
+    const keys = selection.keys;
+    if (Array.isArray(keys)) {
+      return keys.filter((k): k is string => typeof k === 'string');
+    }
+  }
+  return [];
+}
+
 /** Whether a selection of `count` rows satisfies an action's `selection` requirement (undefined ⇒ always). */
 export function selectionAllows(spec: SelectionSpec | undefined, count: number): boolean {
   if (spec === undefined) {

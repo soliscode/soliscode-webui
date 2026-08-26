@@ -22,7 +22,6 @@ import {
   createAudioContextPlayer,
   createNotificationRuntime,
   isSafeAssetRef,
-  type CommandDefinition,
   type LabelStyle,
   type NotificationRuntime,
   type SoundPlayer,
@@ -37,6 +36,14 @@ import {
 } from '@soliscode/connection';
 import { CommandTracker } from '@soliscode/data';
 import type { ExprContext } from '@soliscode/expr';
+
+import { createActionParamsLoader, type ActionParamsLoader } from './action-params-loader.js';
+import {
+  resolveParamsDefaults,
+  subjectOf,
+  type ParamsInvocation,
+  type ParamsSubject,
+} from './params-invocation.js';
 import {
   createConnectionSettingsStore,
   createConnectionThemeStore,
@@ -47,7 +54,7 @@ import {
   widgetSupportsCompact,
 } from '@soliscode/settings';
 import { ThemeEngine } from '@soliscode/theme';
-import { ConfigProvider, Modal } from 'antd';
+import { ConfigProvider } from 'antd';
 import {
   useCallback,
   useEffect,
@@ -161,6 +168,74 @@ import {
 
 /** The builtin notification panel id (notification-center.md); not part of metadata. */
 const NOTIFICATIONS_PANEL_ID = 'panel.sc-notifications';
+/** The one framework dialog every command parameter form is presented through (ADR-0029 §9). */
+const PARAMS_DIALOG_ID = 'dialog.sc-command-params';
+/** How many captured keys a form lists before it summarises instead. */
+const SUBJECT_KEY_LIMIT = 3;
+
+/**
+ * What this form will act on, stated rather than implied (ADR-0029 §9).
+ *
+ * A form outlives its selection and its owner panel by design, so "the grid's current selection" is
+ * exactly what it is NOT. Naming the captured rows is what keeps that from being a trap: without it a
+ * user returning to a form left open has no way to tell what it is pointed at, and the submit button
+ * looks the same either way.
+ */
+/**
+ * The parameter form's body, and the thing that notices it went away.
+ *
+ * The dialog can be closed by paths that never reach the shell: the host's own chrome button, Esc, a
+ * drawer's mask, or another dialog displacing its slot. Those hide the surface and unmount this
+ * content, and without the cleanup below the shell would still hold the snapshot AND a live defaults
+ * request — so a reply landing afterwards could reopen a dialog the user had just closed. Unmount is
+ * the one signal every close path shares. (A "present as" switch does NOT unmount: the host keeps a
+ * persistent element and re-parents it, which is what preserves a half-typed form across a switch.)
+ */
+function ParamsDialogBody({
+  invocation,
+  close,
+  onClosed,
+}: {
+  invocation: ParamsInvocation;
+  close: () => void;
+  onClosed: (token: number) => void;
+}): ReactElement {
+  const token = invocation.token;
+  useEffect(
+    () => () => {
+      onClosed(token);
+    },
+    [onClosed, token]
+  );
+  return (
+    <>
+      <InvocationSubject subject={invocation.subject} />
+      <CommandForm
+        command={invocation.command}
+        tracker={invocation.tracker}
+        initialValues={invocation.initialValues}
+        onSuccess="close"
+        onClose={close}
+      />
+    </>
+  );
+}
+
+function InvocationSubject({ subject }: { subject: ParamsSubject }): ReactElement | null {
+  if (subject.count === 0) {
+    return null; // a global or menu action acts on no selection; claiming one would be worse than silence
+  }
+  const listed = subject.keys.slice(0, SUBJECT_KEY_LIMIT);
+  const text =
+    subject.keys.length === 0
+      ? `Acting on ${String(subject.count)} selected ${subject.count === 1 ? 'row' : 'rows'}`
+      : `Acting on ${listed.join(', ')}${subject.keys.length > listed.length ? ` and ${String(subject.keys.length - listed.length)} more` : ''}`;
+  return (
+    <div className="sc-invocation-subject" data-subject-count={subject.count}>
+      {text}
+    </div>
+  );
+}
 /** The framework-provided notification panel, surfaced in the catalog alongside metadata panels. The
  *  shell intercepts its id in openWith/resolveMount to mount the notification view, so the layout below
  *  is only a placeholder used for the catalog title. */
@@ -1162,6 +1237,57 @@ function MainShell({
   // runtime's openPanel (overflow toast → panel), row open-view actions, and the catalog dialog's
   // click-to-add don't churn their host (the runtime / the dialogContent memo).
   const openViewRef = useRef<(viewId: string) => void>(() => undefined);
+  // The open parameter form's INVOCATION SNAPSHOT (ADR-0019 B5a; ADR-0029 §9). A `command`-target
+  // action captures its command, every resolved `bind`, the server defaults and the selection it was
+  // invoked against — ONCE — and the form then operates on that snapshot alone.
+  //
+  // The consequences are the point. A selection change does not re-prefill, close or re-validate an
+  // open form: a form the user has typed into must not silently change its values because a row
+  // elsewhere got clicked, and one that quietly re-targeted a different selection is worse than one
+  // that is out of date, because the submit button looks the same either way. An owner panel or view
+  // closing does not close it either — the snapshot already holds everything the submission needs and
+  // `CommandTracker` rides the connection, so discarding a half-typed order ticket because an
+  // unrelated panel was closed would be the worse failure.
+  //
+  // Because it can outlive both, it must SAY what it will act on — see {@link InvocationSubject}.
+  const [paramsInvocation, setParamsInvocation] = useState<ParamsInvocation | null>(null);
+
+  // The §7 defaults round trip, and the only production caller `createActionParamsLoader` has. One
+  // loader per shell; the dialog id is its surface key, so a second invocation while a first is still
+  // resolving supersedes it rather than racing it into the same form.
+  const paramsLoaderRef = useRef<ActionParamsLoader | null>(null);
+  if (paramsLoaderRef.current === null) {
+    paramsLoaderRef.current = createActionParamsLoader(connection);
+  }
+
+  const closeParamsForm = useCallback(() => {
+    paramsLoaderRef.current?.cancel(PARAMS_DIALOG_ID);
+    setParamsInvocation(null);
+    dialogServiceRef.current?.close(PARAMS_DIALOG_ID);
+  }, []);
+
+  /**
+   * The body for `token` unmounted — the dialog closed by SOME path, ours or the host's own chrome.
+   *
+   * Compared rather than cleared unconditionally, because a NEW invocation replacing an open one
+   * unmounts the old keyed body in the same commit that mounts the new: clearing blindly there would
+   * wipe the snapshot that had just arrived.
+   */
+  const forgetParamsInvocation = useCallback((token: number) => {
+    setParamsInvocation((current) =>
+      current === null || current.token === token ? null : current
+    );
+    paramsLoaderRef.current?.cancel(PARAMS_DIALOG_ID);
+  }, []);
+
+  /**
+   * Open the parameter form on a completed snapshot.
+   *
+   * The server defaults are resolved BEFORE the dialog opens, never after: §7 is fail-closed, and a
+   * form that opened and then rewrote the user's fields underneath them is the failure that rule
+   * exists to prevent. A refusal therefore opens nothing and says why.
+   */
+
   const dialogContent = useMemo(
     () => ({
       'dialog.sc-themes': () => (
@@ -1181,6 +1307,23 @@ function MainShell({
           }}
         />
       ),
+      // ADR-0029 §9. The content map is keyed by dialog id, so the per-invocation state lives in the
+      // shell and this closure reads it — exactly where the hard-wired Modal kept it, now behind the
+      // presentation resolution, the settings cascade and the "present as" switcher every other
+      // framework dialog already gets. Nothing here is command-form specific: slice 4's `confirm`
+      // becomes another body in this same host, not a second dialog path.
+      [PARAMS_DIALOG_ID]: (host: { close: () => void }) =>
+        paramsInvocation === null ? null : (
+          <ParamsDialogBody
+            // Keyed by the INVOCATION, not by the command: AntD applies `initialValues` at mount
+            // only, so a second invocation landing on a still-open dialog must remount the form or
+            // the user reads the previous one's values under the new subject.
+            key={paramsInvocation.token}
+            invocation={paramsInvocation}
+            close={host.close}
+            onClosed={forgetParamsInvocation}
+          />
+        ),
       'dialog.sc-panel-catalog': (host: { presentation: string; close: () => void }) => (
         <CatalogDialog
           panels={
@@ -1216,6 +1359,9 @@ function MainShell({
       model,
       settingActions,
       pinningApi,
+      // The open invocation snapshot: the params body reads it, so the map must be rebuilt when it
+      // changes. A ref would not re-render, and this content is only ever rendered inside DialogHost.
+      paramsInvocation,
     ]
   );
   // Settings service per window (settings-framework.md): the declaration registry + cascade + optimistic
@@ -2028,13 +2174,6 @@ function MainShell({
     x: number;
     y: number;
     viewKey: string;
-  } | null>(null);
-  // The open command modal (ADR-0019 B5a): a `command`-target action opens the command's form prefilled
-  // from its evaluated `bind`. One at a time; closed on submit-success / cancel / metadata update.
-  const [commandModal, setCommandModal] = useState<{
-    command: CommandDefinition;
-    initialValues: Record<string, unknown>;
-    tracker: CommandTracker;
   } | null>(null);
   // The intent disambiguation picker (#69): open only when a raised intent resolves to ≥2 handler panels.
   // `audit` carries the safe summary fields already computed at raise time (never the full context payload).
@@ -3456,6 +3595,34 @@ function MainShell({
   // disabled action), routes openPanel/builtin through the dispatcher, and — for a `command` target —
   // evaluates each `bind` expression against the context to prefill the command's form modal. Bind fails
   // closed: an eval error or an unresolved (undefined) value aborts, so a partially-prefilled form never opens.
+  const paramsTokenRef = useRef(0);
+  const openParamsForm = useCallback((invocation: Omit<ParamsInvocation, 'token'>): void => {
+    // One identity per INVOCATION, minted before the round trip so the reply and the mounted form
+    // agree about which one they belong to.
+    const snapshot: ParamsInvocation = { ...invocation, token: ++paramsTokenRef.current };
+    void resolveParamsDefaults(
+      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- created above, never null
+      paramsLoaderRef.current!,
+      PARAMS_DIALOG_ID,
+      snapshot,
+      modelRef.current.app.version
+    ).then((outcome) => {
+      if (outcome.kind === 'ignore') {
+        return; // superseded by a newer invocation — that one owns the dialog now
+      }
+      if (outcome.kind === 'refuse') {
+        notificationRef.current?.center.raise({
+          severity: 'warning',
+          title: 'Not opened',
+          body: outcome.reason,
+        });
+        return;
+      }
+      setParamsInvocation({ ...snapshot, initialValues: outcome.values });
+      dialogServiceRef.current?.open(PARAMS_DIALOG_ID);
+    });
+  }, []);
+
   const invokeAction = useCallback(
     (action: ActionModel, ctx: ExprContext, choice?: string): void => {
       if (!evaluateAction(action, ctx).enabled) {
@@ -3563,10 +3730,13 @@ function MainShell({
           notificationRef.current?.center.raise(result.error);
           return;
         }
-        setCommandModal({
+        openParamsForm({
           command: arrayCommand,
           initialValues: result.values,
           tracker: arrayTracker,
+          subject: subjectOf(ctx),
+          ...(action.scopedId !== undefined ? { actionId: action.scopedId } : {}),
+          ...(action.subjectTable !== undefined ? { tableRef: action.subjectTable } : {}),
         });
         return;
       }
@@ -3590,9 +3760,19 @@ function MainShell({
           initialValues[param] = value;
         }
       }
-      setCommandModal({ command, initialValues, tracker });
+      openParamsForm({
+        command,
+        initialValues,
+        tracker,
+        subject: subjectOf(ctx),
+        // The §7 identity and subject table, both settled at INTERPRET time from the declaration site
+        // — the shell never has to rediscover which view an action came from, and the id is the one
+        // spelling the server routes on.
+        ...(action.scopedId !== undefined ? { actionId: action.scopedId } : {}),
+        ...(action.subjectTable !== undefined ? { tableRef: action.subjectTable } : {}),
+      });
     },
-    [dispatchAction]
+    [dispatchAction, openParamsForm]
   );
 
   // Metadata-declared global actions (not lowered from a menu); rendered as the menu bar's trailing group.
@@ -3702,7 +3882,12 @@ function MainShell({
             // transient surface must never leave a stale action clickable, a form bound to an out-of-date
             // command, or a picker that would open a panel the new metadata no longer maps to this intent.
             setRowMenu(null);
-            setCommandModal(null);
+            // The parameter form closes here too, and this is the ONE thing that closes it — ADR-0029
+            // §9's snapshot survives a selection change and an owner panel closing, but not its own
+            // command's contract changing underneath it. The snapshot holds a command definition the
+            // new catalog may no longer agree with, and submitting against a stale one is exactly the
+            // "form bound to an out-of-date command" this close was written for.
+            closeParamsForm();
             // A still-open picker is a raise that never reached pick/cancel — audit it as force-closed so
             // every raise records exactly one outcome (#69, Codex). Read the ref, not the stale closure.
             const pendingIntent = intentModalRef.current;
@@ -4001,28 +4186,6 @@ function MainShell({
               }}
             />
           )}
-          {/* The command-target action modal (ADR-0019 B5a): the command's form, prefilled from its bind. */}
-          <Modal
-            open={commandModal !== null}
-            title={commandModal?.command.title ?? 'Command'}
-            footer={null}
-            destroyOnHidden
-            onCancel={() => {
-              setCommandModal(null);
-            }}
-          >
-            {commandModal !== null && (
-              <CommandForm
-                command={commandModal.command}
-                tracker={commandModal.tracker}
-                initialValues={commandModal.initialValues}
-                onSuccess="close"
-                onClose={() => {
-                  setCommandModal(null);
-                }}
-              />
-            )}
-          </Modal>
           {/* The intent disambiguation picker (#69): shown only when a raised intent has ≥2 handler panels. */}
           <IntentDisambiguationModal
             intent={intentModal?.intent ?? null}
