@@ -309,6 +309,473 @@
       "client": {
         "pinsDefault": []
       }
+    },
+    {
+      "name": "1.9: a `pins` list on a non-topbar container is rejected — those defaults come from `toolbars`",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "view-toolbar": {
+            "pins": ["theme.color"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only 'topbar' declares a pin list"]
+      }
+    },
+    {
+      "name": "1.8: the same non-topbar `pins` publishes — an unknown chrome subfield stays tolerated",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "view-toolbar": {
+            "pins": ["theme.color"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      }
+    },
+    {
+      "name": "1.9: a settings id in the reserved `action:` namespace is rejected (it would alias a pin entry)",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "action:global:#save",
+            "title": "T",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app"]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is reserved for pinned actions"]
+      },
+      "client": {
+        "absentSettingIds": ["action:global:#save"]
+      }
+    },
+    {
+      "name": "1.8: the same settings id publishes — the namespace is reserved from 1.9",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "action:global:#save",
+            "title": "T",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app"]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "action:global:#save"
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.9 topbar default: metadata settings pins FIRST, then `toolbars.topbar: pinned` actions",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "my.rate",
+            "title": "T",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app"]
+          }
+        ],
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {
+              "topbar": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          },
+          {
+            "name": "quit",
+            "label": "Quit",
+            "toolbars": {
+              "topbar": "available"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["my.rate", "theme.color"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["my.rate", "theme.color", "action:global:#save"]
+      }
+    },
+    {
+      "name": "1.9 view-toolbar default is specificity-first: view before panel before global",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "actions": [
+              {
+                "name": "p",
+                "label": "P",
+                "toolbars": {
+                  "view-toolbar": "pinned"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "v",
+                  "label": "V",
+                  "toolbars": {
+                    "view-toolbar": "pinned"
+                  },
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "g",
+            "label": "G",
+            "toolbars": {
+              "view-toolbar": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefaults": {
+          "view-toolbar": [
+            "action:view:panel.x/grid#v",
+            "action:panel:panel.x#p",
+            "action:global:#g"
+          ]
+        }
+      }
+    },
+    {
+      "name": "1.9 panel-header default: panel before global; a VIEW action cannot reach it",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "actions": [
+              {
+                "name": "p",
+                "label": "P",
+                "toolbars": {
+                  "panel-header": "pinned"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "v",
+                  "label": "V",
+                  "toolbars": {
+                    "view-toolbar": "pinned"
+                  },
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "g",
+            "label": "G",
+            "toolbars": {
+              "panel-header": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefaults": {
+          "panel-header": ["action:panel:panel.x#p", "action:global:#g"]
+        }
+      }
+    },
+    {
+      "name": "1.9: an `available` action is pinnable but NOT in any default list",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {
+              "topbar": "available"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
+      }
+    },
+    {
+      "name": "1.8: the two action-only pin declarations are NOT emitted at all",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "primary": true,
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefaults": {
+          "panel-header": null,
+          "view-toolbar": null
+        }
+      }
+    },
+    {
+      "name": "1.9: a DOCUMENT may not declare an `action:` topbar pin — actions pin via `toolbars.topbar`",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "ok",
+            "label": "Ok",
+            "toolbars": {
+              "topbar": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["action:global:#ok"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["an action is pinned by declaring 'toolbars.topbar' on the action"]
+      },
+      "client": {
+        "pinsDefault": ["action:global:#ok"]
+      }
+    },
+    {
+      "name": "1.9: the emitted default is settings pins THEN pinned actions — the document never spells the action entry",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "my.rate",
+            "title": "T",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app"]
+          }
+        ],
+        "actions": [
+          {
+            "name": "ok",
+            "label": "Ok",
+            "toolbars": {
+              "topbar": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["my.rate"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["my.rate", "action:global:#ok"]
+      }
+    },
+    {
+      "name": "1.8: an `action:`-shaped SETTINGS id may still be pinned — the rule is 1.9-only",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "action:mine",
+            "title": "T",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app"]
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["action:mine"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["action:mine"]
+      }
+    },
+    {
+      "name": "1.8: `toolbars` is not validated and contributes no topbar pin — the field is 1.9+",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "ok",
+            "label": "Ok",
+            "toolbars": {
+              "topbar": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
+      }
     }
   ]
 }

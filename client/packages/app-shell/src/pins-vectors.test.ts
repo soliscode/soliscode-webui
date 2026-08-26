@@ -25,6 +25,12 @@ interface PinsCase {
   client?: {
     /** Expected parsed value of the emitted `chrome.topbar.pins` declaration's default. */
     pinsDefault?: string[];
+    /**
+     * Expected default of any `chrome.<container>.pins` declaration (ADR-0029 §6), by container.
+     * An explicit `null` asserts the declaration is NOT emitted at all — which is what a =<1.8
+     * document must do, and the only way to tell "emitted empty" from "not emitted".
+     */
+    pinsDefaults?: Record<string, string[] | null>;
     /** Setting ids that must NOT appear in the model (the action-type drop). */
     absentSettingIds?: string[];
     /** Spot-checks on emitted declarations, matched by id. */
@@ -47,6 +53,21 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
           expect(decl).toBeDefined();
           expect(JSON.parse(decl?.default as string)).toEqual(c.client.pinsDefault);
           expect(decl?.ui?.hidden).toBe(true); // never a raw text row
+        }
+        for (const [container, expected] of Object.entries(c.client?.pinsDefaults ?? {})) {
+          const decl = model.settings.find((d) => d.id === `chrome.${container}.pins`);
+          if (expected === null) {
+            expect(decl, `chrome.${container}.pins must not be emitted`).toBeUndefined();
+            continue;
+          }
+          expect(decl, `chrome.${container}.pins`).toBeDefined();
+          expect(JSON.parse(decl?.default as string), `chrome.${container}.pins`).toEqual(expected);
+          expect(decl?.ui?.hidden).toBe(true);
+          // The two action-only lists are APP-SCOPE ONLY: a global list is shared across apps and
+          // these hold nothing app-invariant (ADR-0029 §6).
+          if (container !== 'topbar') {
+            expect(decl?.scopes).toEqual(['app']);
+          }
         }
         for (const absent of c.client?.absentSettingIds ?? []) {
           expect(

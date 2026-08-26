@@ -359,8 +359,22 @@ every command (publish-time validation) since any command can time out during fa
 Actions are the scoped affordance layer over commands ([actions-framework.md](../components/frontend/actions-framework.md)).
 Scope is **positional**: top-level `actions[]` (global), a panel's `actions[]`, a view's `actions[]`,
 a table view's `config.rowActions[]` (row). Every action carries `{ name, label, icon?, description? }`
-(`description` is a hover tooltip) plus `menuLocation?`/`placement?`/`primary?` and a presence-
-discriminated `target` (`command`/`builtin`/`openPanel`/`intent`). Phases A and B are both **complete**:
+(`description` is a hover tooltip) plus `menuLocation?`/`placement?` and a presence-discriminated
+`target` (`command`/`builtin`/`openPanel`/`intent`).
+
+**From `metadataVersion` 1.9 (ADR-0029 §6)** toolbar membership is the pin model: `primary` and
+`placement: "toolbar"` / `"overflow"` are **publish errors**, replaced by a per-container map
+
+```jsonc
+"toolbars": { "view-toolbar": "pinned", "panel-header": "available" }
+```
+
+whose keys are the three toolbar containers (`topbar`, `panel-header`, `view-toolbar`) and whose values
+mean *pinned by default* and *pinnable, off by default*; **absent = not pinnable there**, the default
+for every action. A container may be named only at or **below** the action's own scope — how an
+inherited action reaches a subordinate toolbar, and why a row action can name none. `placement` keeps
+`menu | context | row-inline`. Also from 1.9, an action `name` must be a namespaced identifier: it is
+spelled as a scope-qualified wire id, and a name carrying `:`, `/` or `#` could not be. Phases A and B are both **complete**:
 all four scopes are interpreted and surfaced (global → menu bar/top bar, panel → panel header, view →
 view toolbar, row → row context menu), as are the `builtin`/`openPanel`/`command` targets — the last via
 a command-form modal host prefilled from the action's `bind`. `enabledWhen`/`visibleWhen`/`selection` and
@@ -544,15 +558,21 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently 1.6 (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
-  #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135 — each
-  extends ADR-0015): the server validates only known versions and
+  currently **1.9** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
+  x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
+  `menuLocation` and identifier action names, ADR-0029 §5/§6 — each extends ADR-0015): the server
+  validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
   rules may be version-conditional (e.g. the menu-item allow-list applies from 1.1; the gauge
   binding — and its relaxation of the xAxis/series requirement for that type — from 1.3;
   `titlePosition` from 1.5; the `min`/`max`/`last` aggregate functions from 1.6; the
   pie binding likewise from 1.4).
+- **1.9 is the only minor so far that REMOVES rather than adds**, so it is the only one an existing
+  document cannot adopt by changing the version string alone. It lands across two slices of ADR-0029 —
+  the pin model, then required `menuLocation` — which is why a document may satisfy the first and not
+  yet the second; the bundled definitions move only when both are in.
 - `app.version` is semver. **Additive** changes (new panels/tables/commands, new optional config)
   are minor and adopted live by connected clients via `METADATA_UPDATE`. **Breaking** changes
   (removed/retyped columns, removed panels) are major; open panels on affected views show

@@ -217,6 +217,10 @@ describe('interpret', () => {
         icon: 'table',
         description: 'Open the order blotter',
         target: { kind: 'openPanel', panel: 'panel.blotter' },
+        // A global action now carries the §7 scope-qualified wire id too (ADR-0029 §6): it had never
+        // been minted on this registration path, so a global action could not be named on the wire —
+        // and a pin entry names one.
+        scopedId: 'global:#open-blotter',
       });
       expect(model2.actions.get('app-settings')?.target).toEqual({
         kind: 'builtin',

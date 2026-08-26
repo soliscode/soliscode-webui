@@ -28,6 +28,8 @@ import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
+import { splitToolbar, type ToolbarMember } from './pin-resolve.js';
+import { effectivePins } from './pin-policy.js';
 import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 import { panelSettingApplies } from './view-settings.js';
@@ -96,44 +98,56 @@ export function PanelHeaderBar({
 
   const ctx = useMemo(() => buildScopeContext({ appId, panelId }), [appId, panelId]);
   useSettingsRefresh(settingsService);
+  // The user's pin list for this container decides which members render inline (ADR-0029 §6). At
+  // =<1.8 the list is empty and `splitToolbar` falls through to the declared `primary` split.
+  // Deliberately NOT memoized. `useSettingsRefresh` above re-renders this surface on every committed
+  // settings mutation, but a `useMemo` keyed on [service, accessor] would return its cached list every
+  // time — neither dep changes when a pin is written, so the strip would keep rendering the list it
+  // captured at mount. A pin edit that persists and never appears is the exact failure this slice is
+  // about, and only the e2e could see it: the unit tests mount fresh.
+  const pins = effectivePins(settingsService, accessor, 'panel-header');
 
-  // Split the visible panel actions by slot: `primary`/`placement:"toolbar"` render as inline buttons, the
-  // rest fall to the overflow menu (ADR-0019, #70). A non-visible action drops from both.
-  const inline: ReactElement[] = [];
-  const overflow: OverflowItem[] = [];
+  // Members first, then the inline/overflow split — shared with the view toolbar so the two surfaces
+  // cannot drift (ADR-0019 #70; ADR-0029 §6 makes the split the user's pin list at 1.9). A non-visible
+  // action drops from both.
+  const members: ToolbarMember[] = [];
   for (const scoped of actions) {
     const slot = toolbarSlot(scoped, 'panel');
     if (slot === 'hidden') {
       continue;
     }
+    const { visible, enabled } = evaluateAction(scoped.action, ctx);
+    if (visible) {
+      members.push({ scoped, enabled, slot });
+    }
+  }
+  const split = splitToolbar(members, pins);
+  const inline: ReactElement[] = [];
+  const overflow: OverflowItem[] = [];
+  for (const { scoped, enabled } of split.overflow) {
+    overflow.push({ action: scoped.action, enabled });
+  }
+  for (const { scoped, enabled } of split.inline) {
     const { action } = scoped;
-    const { visible, enabled } = evaluateAction(action, ctx);
-    if (!visible) {
-      continue;
-    }
-    if (slot === 'inline') {
-      inline.push(
-        <ActionControl
-          key={action.id}
-          name={action.id}
-          size="small"
-          labelStyle={labelStyle}
-          action={action}
-          ctx={ctx}
-          enabled={enabled}
-          settings={{ service: settingsService, appId, ctx }}
-          {...(bound === undefined ? {} : { bound })}
-          onInvoke={() => {
-            invoke(action, ctx);
-          }}
-          onSelect={(value) => {
-            invoke(action, ctx, value);
-          }}
-        />
-      );
-    } else {
-      overflow.push({ action, enabled });
-    }
+    inline.push(
+      <ActionControl
+        key={action.id}
+        name={action.id}
+        size="small"
+        labelStyle={labelStyle}
+        action={action}
+        ctx={ctx}
+        enabled={enabled}
+        settings={{ service: settingsService, appId, ctx }}
+        {...(bound === undefined ? {} : { bound })}
+        onInvoke={() => {
+          invoke(action, ctx);
+        }}
+        onSelect={(value) => {
+          invoke(action, ctx, value);
+        }}
+      />
+    );
   }
 
   // The panel settings gear (ADR-0028 / #146): the same `settings` icon the topbar builtin uses, so

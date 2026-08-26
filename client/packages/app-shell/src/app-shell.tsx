@@ -142,7 +142,8 @@ import {
 } from './action-context.js';
 import { collectArrayBulkValues, invokeBulkPerRow } from './bulk-invoke.js';
 import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
-import { readPins, togglePin } from './pin-policy.js';
+import { pinnableIn, readPins, togglePin } from './pin-policy.js';
+import { PinEditor } from './pin-editor.js';
 import { registerThemeWidgets, ThemeEngineContext } from './theme-widgets.js';
 import { TopbarPins } from './topbar-pins.js';
 import {
@@ -1193,13 +1194,19 @@ function MainShell({
       toggle: (id: string, scope: 'global' | 'app' | 'panel' | 'view') => {
         void togglePin(id, scope, {
           accessor: accessorFor(scope),
+          container: 'topbar',
           defaultList: defaultPins,
-          resolvesHere: pinnable,
+          // The SHARED predicate: this list also holds `action:` entries, and a settings-only rule
+          // here pruned every one of them on an unrelated settings toggle (ADR-0029 §6).
+          pinnableHere: pinnableIn('topbar', {
+            settingPinnable: pinnable,
+            actions: model.actions,
+          }),
           frameworkIds: FRAMEWORK_PINNABLE_IDS,
         });
       },
     };
-  }, [pinnable, chromeAccessor, globalSettingsAccessor, defaultPins]);
+  }, [pinnable, chromeAccessor, globalSettingsAccessor, defaultPins, model.actions]);
   // Framework action-item handlers (ADR-0023): shared by the Settings dialog rows and the strip.
   const settingActions = useMemo(
     () => ({
@@ -1422,6 +1429,20 @@ function MainShell({
           }}
           actions={settingActions}
           pinning={pinningApi}
+          // The pin editor is a render SLOT: it resolves `action:` entries through the action
+          // registry, which the settings package deliberately knows nothing about (ADR-0029 §6).
+          pinEditor={(scope) => (
+            <PinEditor
+              service={settingsService}
+              actions={model.actions}
+              appId={model.app.id}
+              scope={scope}
+              settingPinnable={pinnable}
+              onAction={(action, detail) => {
+                connection.recordAction(action, { detail });
+              }}
+            />
+          )}
         />
       ),
     }),
@@ -4135,6 +4156,11 @@ function MainShell({
                 appId={model.app.id}
                 declarations={model.settings}
                 actions={settingActions}
+                actionRegistry={model.actions}
+                invokeAction={(action, choice) => {
+                  invokeAction(action, buildScopeContext({ appId: model.app.id }), choice);
+                }}
+                bound={boundRuntimeFor('app')}
                 labelStyle={topbarLabelStyle}
                 settingsLoaded={settingsLoaded}
                 onCommit={(id, value) => {

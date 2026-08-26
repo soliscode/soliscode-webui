@@ -1865,6 +1865,56 @@ describe('AppShell — topbar pinning (ADR-0023)', () => {
     ).toHaveLength(1);
   });
 
+  it("a settings-row pin toggle does NOT delete the document's ACTION pins (ADR-0029 §6)", async () => {
+    // The blocker, pinned at the WIRING rather than at the pattern. `pin-policy.test.ts` builds
+    // `pinnableIn` itself and so proves only that the function is right; reverting THIS call site to
+    // the settings-only predicate left that test — and the whole suite — green. Both writers of the
+    // list have to be exercised through the shell for the regression to be visible.
+    const withAction = JSON.parse(METADATA) as Record<string, unknown>;
+    withAction['metadataVersion'] = '1.9';
+    withAction['actions'] = [
+      {
+        name: 'save',
+        label: 'Save Workspace',
+        target: { builtin: 'settings' },
+        toolbars: { topbar: 'pinned' },
+      },
+    ];
+    const conn = makeConnection();
+    render(<AppShell model={interpret(JSON.stringify(withAction))} connection={conn.client} />);
+    await flushMicrotasks();
+    const strip = (): Element | null => document.querySelector('[data-topbar-pins]');
+    await waitFor(() => {
+      expect(strip()?.querySelector('[data-action="save"]')).not.toBeNull();
+    });
+
+    // Toggle an UNRELATED settings row on the App tab — the write rewrites the whole list.
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole('tab', { name: /^App:/ }));
+    // Scoped to the ACTIVE panel: AntD keeps the inactive one mounted, so an unscoped query can
+    // silently address the wrong tab — and therefore the wrong write scope.
+    // A row that actually exists on the APP tab: the theme axes are global-scoped, so an earlier
+    // version of this test clicked the GLOBAL tab's `theme.color` — and at global scope `prune`
+    // deliberately preserves non-framework ids, which made it blind to the very defect it exists
+    // for. It passed against the reverted call site until a probe inside `prune` showed the scope.
+    const appPin = (): HTMLElement =>
+      document.querySelector(
+        '.ant-tabs-tabpane-active [data-pin="chrome.topbar.labelStyle"]'
+      ) as HTMLElement;
+    await waitFor(() => {
+      expect(appPin()).not.toBeNull();
+    });
+    fireEvent.click(appPin());
+    await flushMicrotasks();
+
+    // The action pin survives. With a settings-only predicate it was pruned here, on a user's FIRST
+    // toggle, whether or not they had ever opened the pin editor.
+    expect(strip()?.querySelector('[data-action="save"]')).not.toBeNull();
+  });
+
   it('the Settings dialog Themes ACTION row opens the themes dialog', async () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);

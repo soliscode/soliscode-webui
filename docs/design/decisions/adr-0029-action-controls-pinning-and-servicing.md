@@ -56,8 +56,10 @@ what they settled on and where they disagree with the design below.
   declaration rather than on the surface that renders it.
 - **Eclipse's `visibleWhen`/`enabledWhen`** — already ours since ADR-0019, same names.
 - **Office's Quick Access Toolbar is our pin model**, including the two parts easy to omit: the user
-  **reorders**, and there is a **reset to the application default**. Both are in scope below. (The reset
-  comes free — the settings row's existing reset-to-inherited clears the user's list.)
+  **reorders**, and there is a **reset**. Both are in scope below. (The parenthetical here first said
+  the reset "comes free — the settings row's existing reset-to-inherited clears the user's list".
+  **Superseded** by *§6 as gated*: the pin setting is `ui.hidden`, so no settings row is ever rendered
+  for it and the generic reset is unreachable. The pin editor owns an explicit reset-to-**inherited**.)
 - **Siren's `fields[].value` is precedent for server-described field defaults** — not for a round-trip
   (Siren describes an action inline in a representation; we fetch on open). Its example is worth
   reading directly:
@@ -480,8 +482,199 @@ the rest**. A user who has arranged nine actions and loses one to a republish mu
 eight. Correspondingly, §10's "pin names an unknown or non-pinnable action" is a **publish-time** check
 on the app's declared defaults only — never a runtime invalidation of a user's stored list.
 
-The list is **ordered and user-reorderable**, and reset-to-app-default is the settings row's existing
-reset-to-inherited.
+The list is **ordered and user-reorderable**, with a reset. (This paragraph first spelled that
+"reset-to-app-default is the settings row's existing reset-to-inherited". **Superseded** by *§6 as
+gated*: a hidden setting has no row, and clearing an App-scope override falls back to the user's
+GLOBAL list before it reaches the app default — so the control is reset-to-inherited, and says so.)
+
+#### §6 as gated (2026-08-26, slice 2)
+
+The decisions §6 leaves open, the defects in shipped code it would otherwise inherit, and three of this
+slice's own first answers that the gate rejected. Two gates ran: the external review ruled on the model,
+and the stand-in review that followed found that two of those rulings, implemented literally, would
+certify reachability the runtime cannot deliver. Both rejections are recorded.
+
+**`available` is not a default pin, and `pinned` differs from it only in the emitted default.**
+`"pinned"` seeds the container's default pin list; `"available"` does not. **Both** make an action
+*pinnable in that container*, which is what the pin editor offers; absent means not pinnable there.
+
+**Both also grant an INHERITED action membership of that surface**, and that is not the rejected
+reading returning by the back door — it is forced by §6. `toolbars` is what replaces the inherited
+`placement: "toolbar"` opt-in, so a broader-scope action reaches a subordinate toolbar by naming it and
+by nothing else; if only `pinned` granted membership, an inherited `"available"` action would be
+pinnable and invisible until pinned, and the capability §6 exists to preserve would work for exactly
+one of the two states. For an OWN-scope action the question does not arise: it is a member already, and
+`toolbars` only decides whether it can be pinned. So the state answers "is it in the default pin list",
+and the KEY's presence answers "does this surface show it at all" — one field, two questions, which is
+the shape a reader is most likely to get wrong. A
+first draft had `available` mean "in that container's overflow menu, promotable inline by pinning" —
+the Office QAT reading — and the gate was right to reject it: it would make `toolbars` a second
+menu-placement vocabulary one slice before §5 makes `menuLocation` the menu vocabulary. A second draft
+then made the two states disjoint, so that a `"pinned"` action the user *unpinned* appeared in neither
+the list nor the offer and could never be recovered except by discarding the whole override. Pinnability
+and default membership are one field but two questions, and only the second is what `pinned` answers.
+
+**Slice 2 deletes the two `menuLocation` hide-rules and NOTHING ELSE about toolbar membership.**
+This is the correction that matters most, and it reverses this slice's first answer.
+
+`toolbarSlot` (`action-placement.ts`) and `showsInRowMenu` (`row-action-menu.tsx`) each return "not
+here" for any action declaring `menuLocation`. Once §5 requires the field on every action, the first
+makes every action unpinnable and the second empties every row menu. Each is defensible alone and they
+are jointly fatal; the second was missed in this slice's proposal and found at the gate. Both deletions
+are **version-gated to 1.9** — a ≤1.8 document keeps the old behaviour.
+
+What slice 2 must **not** do is delete `toolbarSlot`'s other rule, the one sending every non-`primary`
+own-scope action to its surface's overflow menu. That fallback is the framework's actual reachability
+guarantee today, and **`menuLocation` cannot replace it, because `menuLocation` places nothing
+anywhere**: it is parsed, consulted twice to *hide*, and never read to build a menu. Global actions
+render in a flat strip regardless of it; panel and view menus do not exist until slice 3. So a
+panel- or view-scope action carrying only `menuLocation` publishes clean at 1.9 and renders on zero
+surfaces — the "publishes clean, does nothing" failure this ADR exists to remove, which this slice's
+first answer would have introduced while adding a publish rule that certified the opposite.
+
+The overflow fallback therefore **stays until slice 3**, which builds the per-surface menus that
+replace it. §6's "toolbar presence is purely the pin model" becomes true then, not here. Concretely, at
+1.9 in slice 2: `toolbars` decides the **inline strip**, the overflow keeps its own-scope default home,
+and nothing that renders today stops rendering.
+
+**Consequently there is no reachability publish rule in this slice.** One was specified and is
+withdrawn: with the fallback retained, slice 2 opens no reachability hole, so the rule could only ever
+have fired on configurations that were already unreachable before it (`placement: "menu"` at panel or
+view scope). A publish rule that cannot fail for the reason it was written is worse than no rule — it
+reads, to the next author, as a guarantee. It lands in **slice 3**, where the overflow fallback retires,
+`menuLocation` starts placing things, and "reachable" finally means something checkable.
+
+**1.9 therefore means one thing here and a stricter thing in slice 3**, and that is accepted rather
+than designed around. §5 requires `menuLocation` on every action, so no rule slice 2 writes is
+forward-compatible with slice 3 short of requiring the field — which, per the paragraph above, would
+demand a field that does nothing. Withholding `1.9` from the known-version set until slice 3 was also
+weighed and rejected: nothing could then declare it, so the pin model would ship with no document
+exercising it, which is the failure #145, #143 and #147 all were. The residue is bounded and named:
+a 1.9 document valid under slice 2 may be rejected by slice 3, and `dev-harness.json` — the only
+bundled document moving here — will need a second, small edit in slice 3 for `menuLocation` and for
+`bulk: "per-row"`'s honest `mode`.
+
+**Pin entries use §7's wire grammar, not §6's example.** The stored form is `action:` +
+`formatActionId(scope, name)` — e.g. `action:view:panel.blotter/grid#cancel-order`, from
+`@soliscode/protocol`'s `action-id.ts`, the helper the §7 frames and the Java `ActionId` already share.
+§6's `panel.blotter/cancel-order` predates that grammar and is superseded. Two consequences follow from
+reusing the helper rather than restating it: an action whose name is not an identifier cannot be
+spelled, so the identifier rule of *Action names must be namespaced identifiers* (§7) **lands in this
+slice**; and a view-scope action under a view that declares no `id` is **not pinnable**, enforced at
+publish, because `interpreter.ts` already withholds `scopedId` in exactly that case (slice 5's lesson:
+a defaulted view id is a client invention, and a pin list keyed on one would re-key itself on the next
+republish).
+
+That identifier rule's two narrow predecessors — the `optionsFromServer` check and
+`checkDefaultsAddressable` — are **gated off at 1.9, not deleted**. Deleting them, as §7 first said,
+would leave a ≤1.8 document with a non-identifier name publishing clean and failing at runtime, which
+is the protection they exist for; and running them alongside the general rule would report one name
+twice.
+
+**A settings id may not begin with `action:`.** The claim that "the two namespaces cannot collide" is
+not self-evidently true: a settings `id` has no charset rule beyond non-blank and the reserved
+`chrome.`/`theme.`/`dialog.`/`sound.` prefixes, so an app could declare a setting named exactly like a
+pin entry. `action:` joins that reserved list at 1.9.
+
+**One list per container, N surfaces — and TWO predicates, named separately.** Conflating them is a
+data-loss bug, not a tidiness question:
+
+- **Render**, instance-aware: an entry renders where the surface is **at or below the action's declared
+  scope** — how §6's inherited opt-in survives, a panel-scope action naming `view-toolbar` appearing in
+  every view toolbar under that panel. An entry that does not resolve *on this surface* is **skipped**.
+- **Prune** (write-time), instance-**agnostic** and container-**aware**: an entry survives if it names a
+  declared action whose `toolbars[container]` is `pinned` or `available` — or, for `topbar` only, a
+  pinnable settings id — regardless of which panel or view instance it belongs to.
+
+Reusing the render predicate for the prune is the concrete failure: `togglePin` rewrites the whole
+list, so a single pin, unpin or reorder performed on `panel.prices`'s toolbar would silently delete
+every `panel.blotter` entry from the app-scoped list. Conversely, dropping the container dimension from
+the prune keeps a view-only action in the `topbar` list forever. This also settles §6's earlier
+sentence about a bare settings id in a `panel-header` or `view-toolbar` list: it is **pruned** at write
+time (it is not pinnable in that container), which is what §6 said, and skipped at render meanwhile.
+
+**A pin resolves by exact scope-qualified id.** `ActionRegistry.resolveWithScope` dedupes by *bare*
+name with nearest-scope winning, so resolving a pin through a surface's resolved map would let
+`action:panel:panel.blotter#cancel` silently bind to a *different* `cancel` declared nearer — a pinned
+button that invokes another command. An entry matches one action identity; where a nearer same-name
+action has shadowed it, the entry is **skipped, never re-bound**. Note that neither lookup exists yet:
+`ActionRegistry.byId` indexes only menu- and global-scope actions, and both the editor and the prune
+need an all-scopes `scopedId → action` index this slice must add.
+
+**A DOCUMENT declares only settings ids in `chrome.topbar.pins`.** An `action:` entry there is a
+publish error at 1.9 — which reverses this slice's own first answer, where such an entry was merely
+checked against the actions declaring `toolbars.topbar`. The reason it cannot be allowed at all is that
+`chromeTopbarPinsSetting` filters the declared list to settings ids, so the entry was **dropped and
+took the framework default with it** (a present `pins` array means "deliberately bare"): an empty top
+bar, published clean, with no diagnostic anywhere. The fixture that was supposed to cover it asserted
+`valid: true` and carried no client expectation, which is why the corpus stayed green — a fixture
+pinning one side of a cross-language rule. An action reaches the default list by declaring
+`toolbars.topbar: "pinned"` on the action, and only that way. A USER's stored list is a different
+thing and does carry `action:` entries: that is what the pin editor writes.
+
+**Default order.** `topbar` = the ADR-0023 metadata/framework settings pins first in declared order,
+then `toolbars.topbar: "pinned"` actions in declaration order — every existing document's topbar is
+visually unchanged and action pins append. `panel-header` and `view-toolbar` take no metadata pin list
+and default **specificity-first**: view ▷ panel ▷ global for a view toolbar, panel ▷ global for a panel
+header. A `pins` key on any container but `topbar` is a **publish error** at 1.9 naming `toolbars`;
+unknown chrome subfields are otherwise tolerated, so without this it would publish clean and be
+silently ignored.
+
+**The 32-entry cap is per RENDERED SURFACE, not per stored list.** ADR-0023's cap normalised a list
+whose entries all rendered in one place. A `view-toolbar` list is now the union of every pinned action
+across every view in the app, so an app with more than 32 publishes clean — each action is individually
+valid — and the client silently drops the tail. Worse, under specificity-first the entries cut first
+would be the *global* ones, which appear on every toolbar. Capping what a surface renders keeps the
+number's original meaning (how many affordances fit in one strip) and makes the aggregate list's length
+a non-event.
+
+**`panel-header` and `view-toolbar` are APP-SCOPE ONLY.** `topbar` keeps ADR-0023's `[global, app]`.
+This is the one place "scopes are unchanged" does not survive the change in what the entries are: a
+global-scope list is shared by every app, and ADR-0023 could store one safely only because its entries
+were the three app-invariant framework ids. These two lists contain nothing app-invariant, and the
+cascade finds a global value before a declaration default — so pinning in app A would shadow app B's
+emitted default with ids that do not resolve in B, rendering B's toolbars empty. A `view-toolbar` list
+is app-wide by construction anyway (pinning in one Blotter pins in every Blotter, which §6 already
+states), so app scope loses nothing.
+
+**The pin editor is its own component, not a settings row**, and owes five behaviours the generic row
+would have given it. ADR-0023 fences `SettingDeclaration` `type: "action"` to framework-emitted items,
+so app actions must not be modelled as settings. The editor resolves each entry through its own
+namespace — bare id → settings declaration, `action:` → the new action index — and renders label +
+reorder + unpin over one ordered list, with the container's pinnable-but-unlisted actions offered
+beneath. There is no cascade behaviour only `SettingRow` gets right (it delegates all of that to
+`SettingsService`, and the pin list already bypasses the generic widget path), but these do not come
+free: the **source badge**; **reset disabled unless overridden at this scope**; **surfacing a rejected
+persist** — today's `togglePin` call site discards the promise, which the editor must not inherit; the
+parent's **`service.onChange` subscription**, which `SettingRow` documents as a host contract; and the
+**`setting.change`/`setting.reset` audit hook**, which today's pin toggle does not emit — this slice
+decides that rather than inheriting it by accident.
+
+Reordering is **keyboard-operable** (up/down controls, not drag alone): the "drag-only is not operable"
+note under *Follow-ups and explicit non-goals* applies here, and a drag-only reorder is the "it renders"
+bar this ADR declines.
+
+**Reset is reset-to-INHERITED, and the earlier text saying it comes free is superseded.** Because
+`chrome.<container>.pins` is `ui.hidden`, the Settings dialog never renders a row for it, so the
+generic reset is unreachable — §6's "the settings row's existing reset-to-inherited" and the
+Consequences line calling it reset-to-app-default are both wrong on this point. The editor owns an
+explicit per-scope reset that clears the override at the active tab; on the App tab with a global
+override present it falls back to *the user's global list*, not the app default, so it is labelled
+**reset to inherited**, shows provenance, and is disabled when there is no override at that scope.
+
+**`toolbars` keys validate against the three TOOLBAR containers**, not `CHROME_CONTAINERS`: that set
+also holds `menubar` and `row`, neither of which is a toolbar and neither of which is pinnable. Row
+scope needs no special case — ROW is deeper than every container, so the at-or-below comparison already
+denies it every one.
+
+**Nits settled.** `primary` is rejected by *presence*, so `"primary": false` also fails: a retired field
+should fail loudly rather than be silently tolerated when inert. `placement: "menu"` stays legal and is
+orthogonal to `toolbars` — both apply.
+
+**This slice also carries its spec propagation**, which the slice table does not itemise: doc 07's
+action field list and its stale §Versioning minor, and `actions-framework.md`'s `Placement`/`primary`
+type and its description of the `primary`/overflow split. `MetadataValidator.java` is 11 lines from its
+2000-line Checkstyle cap, so the pin-list rules land in a new class rather than in it.
 
 ### 7. Server-supplied defaults and options — one new SWP frame pair
 

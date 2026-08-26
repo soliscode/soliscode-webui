@@ -56,3 +56,57 @@ describe('toolbarSlot (ADR-0019 #70)', () => {
     expect(toolbarSlot(scoped({ placement: 'toolbar' }, 'panel'), 'view')).toBe('inline'); // panel→view opt-in
   });
 });
+
+describe('menuLocation and the pin model (ADR-0029 §6, slice 2)', () => {
+  const withMenu = (pinModel: boolean): ScopedAction => ({
+    action: {
+      id: 'save',
+      label: 'Save',
+      target: { kind: 'builtin', action: 'settings' },
+      menuLocation: 'File/Save',
+      ...(pinModel ? { pinModel: true } : {}),
+    },
+    scope: 'view',
+  });
+
+  it('=<1.8: a menuLocation action is still hidden from the toolbar', () => {
+    expect(toolbarSlot(withMenu(false), 'view')).toBe('hidden');
+  });
+
+  it('1.9: a menuLocation action is NO LONGER hidden — it is a pinnable overflow member', () => {
+    // §5 makes `menuLocation` required on every action from 1.9. Keeping the old hide rule would
+    // therefore make EVERY action unpinnable the moment slice 3 lands — defensible alone, fatal beside
+    // the next slice, which is why this deletion belongs to slice 2 rather than slice 3.
+    expect(toolbarSlot(withMenu(true), 'view')).toBe('overflow');
+  });
+
+  it('1.9: an INHERITED action is a member only when it names this container in `toolbars`', () => {
+    const inherited = (toolbars?: Record<string, 'pinned' | 'available'>): ScopedAction => ({
+      action: {
+        id: 'export',
+        label: 'Export',
+        target: { kind: 'builtin', action: 'settings' },
+        pinModel: true,
+        ...(toolbars === undefined ? {} : { toolbars }),
+      },
+      scope: 'panel',
+    });
+    expect(toolbarSlot(inherited(), 'view')).toBe('hidden');
+    expect(toolbarSlot(inherited({ 'view-toolbar': 'available' }), 'view')).toBe('overflow');
+    // Naming a DIFFERENT container is not an opt-in to this one.
+    expect(toolbarSlot(inherited({ 'panel-header': 'pinned' }), 'view')).toBe('hidden');
+  });
+
+  it('1.9: an own-scope action with no `toolbars` still has its overflow home', () => {
+    const own: ScopedAction = {
+      action: {
+        id: 'plain',
+        label: 'Plain',
+        target: { kind: 'builtin', action: 'settings' },
+        pinModel: true,
+      },
+      scope: 'view',
+    };
+    expect(toolbarSlot(own, 'view')).toBe('overflow');
+  });
+});
