@@ -2162,6 +2162,14 @@ function MainShell({
         const current = modelRef.current;
         portal.render(
           <PanelHeaderBar
+            dropdownOptions={{
+              // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- created at boot
+              loader: () => paramsLoaderRef.current!,
+              metadataVersion: () => modelRef.current.app.version,
+              metadataEtag: () => '',
+              timeoutMsFor: (id) => modelRef.current.commands.get(id)?.timeoutMs,
+              selectionKeys: () => [],
+            }}
             onSettingAction={(action, detail) => {
               connection.recordAction(action, { detail });
             }}
@@ -2223,9 +2231,10 @@ function MainShell({
             // the request's subject has to be what is selected when the list opens.
             dropdownOptions={{
               // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- created at boot
-              loader: paramsLoaderRef.current!,
-              metadataVersion: modelRef.current.app.version,
-              metadataEtag: '',
+              loader: () => paramsLoaderRef.current!,
+              metadataVersion: () => modelRef.current.app.version,
+              metadataEtag: () => '',
+              timeoutMsFor: (id) => modelRef.current.commands.get(id)?.timeoutMs,
               selectionKeys: () => store.snapshot().keys,
             }}
             invoke={(action, ctx, choice) => {
@@ -2309,6 +2318,16 @@ function MainShell({
         // Icon-only: a row is short, and every affordance carries its label as its accessible name and
         // its tooltip (inline-affordance.ts), so nothing is lost.
         labelStyle: 'icon',
+        // A row-inline dropdown asks about ITS row, and a row affordance carries no selection — the
+        // subject is the row the control sits in, which the action's own bind resolves.
+        dropdownOptions: {
+          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- created at boot
+          loader: () => paramsLoaderRef.current!,
+          metadataVersion: () => modelRef.current.app.version,
+          metadataEtag: () => '',
+          timeoutMsFor: (id) => modelRef.current.commands.get(id)?.timeoutMs,
+          selectionKeys: () => [],
+        },
         invoke: (action, ctx, choice) => {
           invokeActionRef.current(action, ctx, choice);
         },
@@ -4154,6 +4173,15 @@ function MainShell({
                 settingsService={settingsService}
                 appId={model.app.id}
                 bound={boundRuntimeFor('app')}
+                dropdownOptions={{
+                  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- at boot
+                  loader: () => paramsLoaderRef.current!,
+                  metadataVersion: () => modelRef.current.app.version,
+                  metadataEtag: () => '',
+                  timeoutMsFor: (id) => modelRef.current.commands.get(id)?.timeoutMs,
+                  // The bar carries the app context only — no selection, exactly as its guards do.
+                  selectionKeys: () => [],
+                }}
                 invoke={(action, choice) => {
                   // The menu bar has only the app/global context (no selection/row) — a global command
                   // action binds from literals or fails closed.
@@ -4356,6 +4384,15 @@ function MainShell({
               // it renders the state read when it opened and never a pending one. Keyed by the view
               // so an entry it begins is the same entry the inline control is waiting on.
               bound={boundRuntimeFor(rowMenu.viewKey)}
+              dropdownOptions={{
+                // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- created at boot
+                loader: () => paramsLoaderRef.current!,
+                metadataVersion: () => modelRef.current.app.version,
+                metadataEtag: () => '',
+                timeoutMsFor: (id) => modelRef.current.commands.get(id)?.timeoutMs,
+                // A row menu acts on the row it opened over, not on the grid's selection.
+                selectionKeys: () => [],
+              }}
               x={rowMenu.x}
               y={rowMenu.y}
               settingsService={settingsService}

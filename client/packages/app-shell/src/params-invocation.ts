@@ -4,6 +4,7 @@ import type { CommandTracker } from '@soliscode/data';
 import type { ExprContext } from '@soliscode/expr';
 
 import { selectionCount, selectionKeys } from './action-context.js';
+import { ACTION_PARAMS_STALE_METADATA } from './action-params-loader.js';
 import type { ActionParamsLoader } from './action-params-loader.js';
 
 /**
@@ -133,7 +134,7 @@ export async function resolveParamsDefaults(
     return { kind: 'ignore' };
   }
   if (result.kind === 'error') {
-    if (result.code === 'ACTION_PARAMS_STALE_METADATA') {
+    if (result.code === ACTION_PARAMS_STALE_METADATA) {
       // INERT, not a failure. §7 is explicit: metadata moving under a request in flight is a race,
       // not an error the user can act on — so the form opens on what the document declares, exactly
       // as it would against a server that services no action parameters. Refusing here would turn a

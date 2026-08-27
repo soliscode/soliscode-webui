@@ -228,7 +228,11 @@ export function PanelHeaderBar({
               // inline too, so `enabled` and the toggle controls must resolve across all of them.
               menuOptionsOf: menuOptionsOf(
                 dropdownOptions,
-                { container: 'panel-header', instance: panelId },
+                // `:menu`, NOT the strip's container. The same action is inline in the strip AND an
+                // item in this surface's menu; sharing a key would make opening one supersede the
+                // other's request and read the other's latch — exactly the collision the key exists
+                // to prevent, and I had written both copies the same.
+                { container: 'panel-header:menu', instance: panelId },
                 refreshOptions
               ),
               menuMembers: members.map(({ scoped, enabled }) => ({

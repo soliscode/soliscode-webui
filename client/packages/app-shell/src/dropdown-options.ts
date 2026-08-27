@@ -12,7 +12,11 @@
  */
 import type { ActionParamsResult } from '@soliscode/connection';
 
-import type { ActionParamsLoader, ActionParamsQuery } from './action-params-loader.js';
+import {
+  ACTION_PARAMS_STALE_METADATA,
+  type ActionParamsLoader,
+  type ActionParamsQuery,
+} from './action-params-loader.js';
 import type { ActionModel } from './interpreter.js';
 
 /**
@@ -89,7 +93,7 @@ export function optionsFrom(
     // STALE_METADATA is the one error that is not one: metadata moved under a request in flight,
     // which is a race rather than something the user can act on, so §7 calls it INERT — the control
     // falls back to its declared values exactly as `unsupported` does.
-    if (result.code === 'STALE_METADATA') {
+    if (result.code === ACTION_PARAMS_STALE_METADATA) {
       return { values: declared(action), busy: false, truncated: false };
     }
     return {
@@ -191,11 +195,22 @@ export function cancelOptions(action: ActionModel, deps: DropdownOptionsDeps): v
  * documented fallback, not a degraded mode.
  */
 export interface DropdownOptionsRuntime {
-  loader: ActionParamsLoader;
-  metadataVersion: string;
-  metadataEtag: string;
+  /**
+   * LAZY, all of it. The shell holds the loader and the model in refs, and a component that read
+   * them while rendering would be reading a ref during render — which the React Compiler lint
+   * rejects, correctly: a ref read during render is a value the compiler cannot see change.
+   */
+  loader: () => ActionParamsLoader;
+  metadataVersion: () => string;
+  metadataEtag: () => string;
   /** The selection this surface acts over, read at ASK time rather than captured at render. */
   selectionKeys: () => readonly string[];
+  /**
+   * The target command's `timeoutMs`, which §7 says bounds the request. The form's caller passes it
+   * and the dropdown's did not, so every dropdown used the connection default instead of the deadline
+   * the document asked for — a bound with a comment and no effect.
+   */
+  timeoutMsFor?: (commandId: string) => number | undefined;
 }
 
 /**
@@ -214,14 +229,17 @@ export function dropdownDepsFor(
   if (runtime === undefined || action.optionsFromServer !== true) {
     return undefined;
   }
+  const commandId = action.target.kind === 'command' ? action.target.command : undefined;
+  const timeoutMs = commandId === undefined ? undefined : runtime.timeoutMsFor?.(commandId);
   return {
-    loader: runtime.loader,
+    loader: runtime.loader(),
     surface,
     query: {
       tableRef: action.subjectTable ?? '',
       selectionKeys: [...runtime.selectionKeys()],
-      metadataVersion: runtime.metadataVersion,
-      metadataEtag: runtime.metadataEtag,
+      metadataVersion: runtime.metadataVersion(),
+      metadataEtag: runtime.metadataEtag(),
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
     },
   };
 }

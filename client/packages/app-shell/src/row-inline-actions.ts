@@ -25,6 +25,13 @@ import { buildScopeContext, evaluateAction } from './action-context.js';
 import { createBoundToggleObserver, type BoundToggleObserver } from './bound-toggle.js';
 import type { ScopedAction } from './action-placement.js';
 import { presentAction } from './action-presentation.js';
+import {
+  cancelOptions,
+  currentOptions,
+  dropdownDepsFor,
+  requestOptions,
+  type DropdownOptionsRuntime,
+} from './dropdown-options.js';
 import { commandTargetOf, submitToggle } from './toggle-invoke.js';
 import { toggleKey, type TogglePendingStore } from './toggle-pending.js';
 import { resolveToggleState } from './toggle-state.js';
@@ -85,6 +92,15 @@ export interface RowInlineDeps {
   labelStyle: LabelStyle;
   /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
   invoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
+  /**
+   * What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152).
+   *
+   * The row-inline popup is the THIRD dropdown surface, and the one an MR review found unwired after
+   * this issue's own fix — the resolver existed, `presentAction` accepted it, and this caller passed
+   * nothing, so a row-inline dropdown went on rendering its declared enum. That is the defect #152 is,
+   * reproduced inside the fix for it.
+   */
+  dropdownOptions?: DropdownOptionsRuntime;
   /**
    * Data-backed toggles (ADR-0029 §2, slice 1b-1b). Omitted by a caller with no command runtime —
    * such a toggle then renders its state and refuses the click rather than throwing, which is the
@@ -355,6 +371,31 @@ function createCell(
       control.update(
         presentAction(action, {
           enabled: actionable,
+          ...(() => {
+            const dd = dropdownDepsFor(deps.dropdownOptions, action, {
+              container: 'row-inline',
+              instance: `${deps.panelId}/${deps.viewId}`,
+            });
+            if (dd === undefined) {
+              return {};
+            }
+            const state = currentOptions(action, dd);
+            return {
+              options: {
+                ...state,
+                onOpen: () => {
+                  // Twice: once so §7's busy state shows, once when the answer lands. The affordance
+                  // is imperative, so `render()` is what rebuilds its popup from the new model.
+                  const pending = requestOptions(action, dd);
+                  render();
+                  void pending?.then(render);
+                },
+                onClose: () => {
+                  cancelOptions(action, dd);
+                },
+              },
+            };
+          })(),
           ...(isDataToggle(action) ? { toggle: { state, pending } } : {}),
           onSelect: (value) => {
             // Resolved from `bound` at PICK time, exactly as `onInvoke` is and for the same reason:

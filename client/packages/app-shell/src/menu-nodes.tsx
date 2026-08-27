@@ -174,6 +174,49 @@ function Submenu({
     const first = ref.current?.querySelector<HTMLElement>('[data-menu-item]');
     first?.focus();
   }, [open]);
+
+  // Escape closes THIS submenu, not the menu around it (§7's "cancel" is the value list). Every host
+  // listens in the CAPTURE phase, so the React `onKeyDown` on the item below can never stop them — it
+  // runs long after they have closed the whole menu. This listener is capture-phase too and is bound
+  // only while the submenu is open, so it is nearer in registration order and wins.
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const onKey = (e: globalThis.KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        e.preventDefault();
+        setOpen(false);
+        onClose?.();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, onClose]);
+
+  // A parent that dismisses — an outside click, its own Escape — unmounts this submenu with no close
+  // event reaching it. Cancel on unmount, or the request outlives the menu and its busy state is
+  // still showing when the menu re-opens.
+  //
+  // Behind a REF, with empty deps. `onClose` is a fresh closure on every render (the surface rebuilds
+  // it from the loader), so depending on it re-ran this effect continuously: the cleanup cancelled
+  // the request the open had just issued, and the menu copy went back to rendering declared values.
+  // The cancel belongs to unmount, so the effect has to be one that only unmount can fire.
+  const onCloseRef = useRef(onClose);
+  // Written in an effect, not during render — the compiler lint is right that a ref assignment during
+  // render is a mutation it cannot see.
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+  useEffect(
+    () => () => {
+      onCloseRef.current?.();
+    },
+    []
+  );
   return (
     <div style={{ position: 'relative' }}>
       <button

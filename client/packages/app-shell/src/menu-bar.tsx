@@ -6,7 +6,7 @@
  * action did before this slice. Below 1.9 `MenuBar` renders its original flat strip instead; this
  * component is only reached from the 1.9 branch.
  */
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useReducer, useRef, useState, type ReactElement } from 'react';
 import type { LabelStyle } from '@soliscode/components';
 import type { SettingsService } from '@soliscode/settings';
 
@@ -14,6 +14,7 @@ import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import type { ActionModel } from './interpreter.js';
 import type { BarEntry } from './menu-bar-model.js';
 import { MenuNodes } from './menu-nodes.js';
+import { menuOptionsOf, type DropdownOptionsRuntime } from './dropdown-options.js';
 
 const BAR_STYLE = {
   display: 'flex',
@@ -40,6 +41,8 @@ export interface MenuBarMenusProps {
   invoke: (action: ActionModel, choice?: string) => void;
   settings?: { service: SettingsService; appId: string; ctx: Record<string, unknown> };
   bound?: BoundToggleRuntime;
+  /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
+  dropdownOptions?: DropdownOptionsRuntime;
 }
 
 export function MenuBarMenus({
@@ -48,8 +51,11 @@ export function MenuBarMenus({
   invoke,
   settings,
   bound,
+  dropdownOptions,
 }: MenuBarMenusProps): ReactElement {
   const [openId, setOpenId] = useState<string | null>(null);
+  // A dropdown's resolved values are read during render, so a reply has to redraw the bar.
+  const [, refreshOptions] = useReducer((n: number) => n + 1, 0);
   const navRef = useRef<HTMLElement | null>(null);
 
   // Dismiss on an outside mousedown or Escape, the same contract the other two menu surfaces use —
@@ -130,6 +136,11 @@ export function MenuBarMenus({
                   // The bar carries only the app context — no selection, no row — so a guard reading
                   // `selection` fails closed rather than guessing, exactly as the flat strip did.
                   enabledOf={() => true}
+                  optionsOf={menuOptionsOf(
+                    dropdownOptions,
+                    { container: 'menubar', instance: entry.id },
+                    refreshOptions
+                  )}
                   renderControl={(action, enabled) => (
                     <ActionControl
                       name={action.id}

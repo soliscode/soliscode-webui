@@ -6,9 +6,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ActionParamsResult } from '@soliscode/connection';
-import { createActionParamsLoader } from './action-params-loader.js';
+import { ACTION_PARAMS_STALE_METADATA, createActionParamsLoader } from './action-params-loader.js';
 import {
   currentOptions,
+  dropdownDepsFor,
   dropdownSurfaceKey,
   MAX_RENDERED_OPTIONS,
   optionsFrom,
@@ -45,7 +46,11 @@ describe('optionsFrom — what a reply means', () => {
 
   it('falls back to the declared values on STALE_METADATA, which §7 calls INERT', () => {
     // Metadata moved under a request in flight. That is a race, not something a user can act on.
-    const stale: ActionParamsResult = { kind: 'error', code: 'STALE_METADATA', message: 'moved' };
+    const stale: ActionParamsResult = {
+      kind: 'error',
+      code: ACTION_PARAMS_STALE_METADATA,
+      message: 'moved',
+    };
     const state = optionsFrom(action(), 'side', stale);
     expect(state.values).toEqual(['BUY', 'SELL']);
     expect(state.disabledReason).toBeUndefined();
@@ -185,5 +190,69 @@ describe('paramOf', () => {
   it('is the command target’s param — the one key of `options` a dropdown may read', () => {
     expect(paramOf(action())).toBe('side');
     expect(paramOf(action({ target: { kind: 'builtin', action: 'settings' } as never }))).toBe('');
+  });
+});
+
+describe('the request carries the command deadline §7 asks for', () => {
+  it('passes the target command’s timeoutMs, which the form path already did', () => {
+    // "The deadline is the target command's `timeoutMs`, capped" — a bound the dropdown omitted, so
+    // every dropdown used the connection default instead. A bound with a comment and no effect is
+    // the shape this ADR has removed twice already.
+    const actionParams = vi.fn().mockResolvedValue({ kind: 'unsupported' });
+    const loader = createActionParamsLoader({ actionParams });
+    const deps = dropdownDepsFor(
+      {
+        loader: () => loader,
+        metadataVersion: () => '1',
+        metadataEtag: () => '',
+        selectionKeys: () => [],
+        timeoutMsFor: (id) => (id === 'cmd.order' ? 4321 : undefined),
+      },
+      action(),
+      { container: 'view-toolbar', instance: 'p/v' }
+    );
+    void requestOptions(action(), deps as NonNullable<typeof deps>);
+    expect(actionParams.mock.calls[0]?.[0]).toMatchObject({ timeoutMs: 4321 });
+  });
+
+  it('omits it when the app declares none, rather than inventing a deadline', () => {
+    const actionParams = vi.fn().mockResolvedValue({ kind: 'unsupported' });
+    const loader = createActionParamsLoader({ actionParams });
+    const deps = dropdownDepsFor(
+      {
+        loader: () => loader,
+        metadataVersion: () => '1',
+        metadataEtag: () => '',
+        selectionKeys: () => [],
+      },
+      action(),
+      { container: 'view-toolbar', instance: 'p/v' }
+    );
+    void requestOptions(action(), deps as NonNullable<typeof deps>);
+    expect(actionParams.mock.calls[0]?.[0]).not.toHaveProperty('timeoutMs');
+  });
+});
+
+describe('the disabled reason is SHOWN, not just used to disable', () => {
+  it('becomes the control’s description, which is its tooltip', async () => {
+    // §7 disables "with the error in its tooltip". Gating `enabled` alone leaves a dead control and
+    // no reason — the half of that sentence that a user actually needs.
+    const { presentAction } = await import('./action-presentation.js');
+    const model = presentAction(action(), {
+      enabled: false,
+      onInvoke: () => undefined,
+      options: { values: [], busy: false, disabledReason: 'took too long' },
+    });
+    expect(model.description).toBe('took too long');
+  });
+
+  it('leaves the action’s own description alone when there is no reason', async () => {
+    const { presentAction } = await import('./action-presentation.js');
+    const model = presentAction(action({ description: 'Pick a side' }), {
+      enabled: true,
+      onInvoke: () => undefined,
+      options: { values: ['BUY'], busy: false },
+    });
+    expect(model.description).toBe('Pick a side');
   });
 });

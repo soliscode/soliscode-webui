@@ -11,10 +11,11 @@
 import { type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import { useSetting, type SettingsService } from '@soliscode/settings';
-import { useEffect, useMemo, useRef, type ReactElement } from 'react';
+import { useEffect, useMemo, useReducer, useRef, type ReactElement } from 'react';
 
 import { evaluateAction } from './action-context.js';
 import { MenuNodes } from './menu-nodes.js';
+import { menuOptionsOf, type DropdownOptionsRuntime } from './dropdown-options.js';
 import { buildMenu } from './menu-model.js';
 import type { ScopedAction } from './action-toolbar.js';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
@@ -73,6 +74,8 @@ export interface RowActionMenuProps {
   onInvoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
   /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
   bound?: BoundToggleRuntime;
+  /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
+  dropdownOptions?: DropdownOptionsRuntime;
   onDismiss: () => void;
 }
 
@@ -99,6 +102,7 @@ export function RowActionMenu({
   onInvoke,
   onDismiss,
   bound,
+  dropdownOptions,
 }: RowActionMenuProps): ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
   // The LEAF context, not just the app: a row menu can host an INHERITED view- or panel-scope
@@ -110,6 +114,8 @@ export function RowActionMenu({
     [settingsService, appId, ctx]
   );
   useSettingsRefresh(settingsService);
+  // A dropdown's resolved values are read during render, so a reply has to redraw this menu.
+  const [, refreshOptions] = useReducer((n: number) => n + 1, 0);
   const labelStyle =
     useSetting<LabelStyle | undefined>(accessor, 'chrome.row.labelStyle') ?? 'both';
 
@@ -186,6 +192,11 @@ export function RowActionMenu({
         <MenuNodes
           nodes={menuNodes}
           enabledOf={(action) => evaluateAction(action, ctx).enabled}
+          optionsOf={menuOptionsOf(
+            dropdownOptions,
+            { container: 'row', instance: appId },
+            refreshOptions
+          )}
           // A toggle keeps its own control, which owns the bound-submit path a menu item does not.
           renderControl={(action, enabled) => (
             <ActionControl

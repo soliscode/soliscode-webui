@@ -15,6 +15,16 @@
  */
 import type { ActionParamsResult, ConnectionClient } from '@soliscode/connection';
 
+/**
+ * The reply code meaning "metadata moved under your request".
+ *
+ * Exported and shared because it was hard-coded in two places and I got it wrong in the second: the
+ * dropdown resolver compared against `STALE_METADATA`, the wire says `ACTION_PARAMS_STALE_METADATA`,
+ * and the test agreed with the code rather than with the system — so §7's "inert" fallback was dead
+ * and everything was green. A literal that has to match something else is a constant.
+ */
+export const ACTION_PARAMS_STALE_METADATA = 'ACTION_PARAMS_STALE_METADATA';
+
 /** What a caller must supply. Everything here is part of the request's identity except `timeoutMs`. */
 export interface ActionParamsQuery {
   /** The scope-qualified action id — built with `formatActionId` from `@soliscode/protocol`. */
