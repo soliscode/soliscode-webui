@@ -22,7 +22,7 @@ import {
   type SettingDeclaration,
   type SettingsService,
 } from '@soliscode/settings';
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, useReducer, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
@@ -30,6 +30,7 @@ import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
 import { splitToolbar, type ToolbarMember } from './pin-resolve.js';
 import { buildMenu } from './menu-model.js';
+import { dropdownDepsFor, menuOptionsOf, type DropdownOptionsRuntime } from './dropdown-options.js';
 import { effectivePins } from './pin-policy.js';
 import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
@@ -60,6 +61,8 @@ export interface PanelHeaderBarProps {
    * is what that surface honestly is — not a control that guesses.
    */
   bound?: BoundToggleRuntime;
+  /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
+  dropdownOptions?: DropdownOptionsRuntime;
   /**
    * Audit hook for panel-scope settings edits (`setting.changed` / `setting.reset`), as the settings
    * dialog has. Without it a panel-scope edit is the only settings change that leaves no ACTION_LOG
@@ -84,6 +87,7 @@ export function PanelHeaderBar({
   hostedViewTypes,
   settingsService,
   bound,
+  dropdownOptions,
   invoke,
   onSettingAction,
 }: PanelHeaderBarProps): ReactElement | null {
@@ -99,6 +103,10 @@ export function PanelHeaderBar({
 
   const ctx = useMemo(() => buildScopeContext({ appId, panelId }), [appId, panelId]);
   useSettingsRefresh(settingsService);
+  // A dropdown's resolved values live in the loader and are read during render, so a reply has to
+  // bring this surface back — otherwise the request lands and the list keeps showing the declared
+  // enum, which is the defect #152 exists to fix, one level up.
+  const [, refreshOptions] = useReducer((n: number) => n + 1, 0);
   // The user's pin list for this container decides which members render inline (ADR-0029 §6). At
   // =<1.8 the list is empty and `splitToolbar` falls through to the declared `primary` split.
   // Deliberately NOT memoized. `useSettingsRefresh` above re-renders this surface on every committed
@@ -143,6 +151,10 @@ export function PanelHeaderBar({
         name={action.id}
         size="small"
         labelStyle={labelStyle}
+        options={dropdownDepsFor(dropdownOptions, action, {
+          container: 'panel-header',
+          instance: panelId,
+        })}
         action={action}
         ctx={ctx}
         enabled={enabled}
@@ -214,6 +226,11 @@ export function PanelHeaderBar({
               menu,
               // Every member, not just the overflow half: the menu holds what the strip renders
               // inline too, so `enabled` and the toggle controls must resolve across all of them.
+              menuOptionsOf: menuOptionsOf(
+                dropdownOptions,
+                { container: 'panel-header', instance: panelId },
+                refreshOptions
+              ),
               menuMembers: members.map(({ scoped, enabled }) => ({
                 action: scoped.action,
                 enabled,

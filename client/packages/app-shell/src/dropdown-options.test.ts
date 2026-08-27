@@ -1,0 +1,189 @@
+/**
+ * §7's option contract (#152), clause by clause. The resolver is pure on purpose: every one of these
+ * is a rule the ADR states in a sentence, and a sentence with no test is how `optionsFromServer` came
+ * to be validated on both sides, gated in `WELCOME`, decoded by the worker — and read by nothing.
+ */
+import { describe, expect, it, vi } from 'vitest';
+
+import type { ActionParamsResult } from '@soliscode/connection';
+import { createActionParamsLoader } from './action-params-loader.js';
+import {
+  currentOptions,
+  dropdownSurfaceKey,
+  MAX_RENDERED_OPTIONS,
+  optionsFrom,
+  paramOf,
+  requestOptions,
+} from './dropdown-options.js';
+import type { ActionModel } from './interpreter.js';
+
+const action = (over: Partial<ActionModel> = {}): ActionModel =>
+  ({
+    id: 'side',
+    label: 'Side',
+    control: 'dropdown',
+    choiceValues: ['BUY', 'SELL'],
+    optionsFromServer: true,
+    scopedId: 'view:panel.x/grid#side',
+    target: { kind: 'command', command: 'cmd.order', param: 'side' },
+    ...over,
+  }) as ActionModel;
+
+const QUERY = {
+  tableRef: 'prices',
+  selectionKeys: ['SIM1'],
+  metadataVersion: '1',
+  metadataEtag: 'e',
+};
+
+describe('optionsFrom — what a reply means', () => {
+  it('falls back to the DECLARED values when the server does not advertise the capability', () => {
+    // §7: "a deployment fact, not a failure". Collapsing this into an error would let a deployment
+    // without the feature brick every action that declares it.
+    expect(optionsFrom(action(), 'side', { kind: 'unsupported' }).values).toEqual(['BUY', 'SELL']);
+  });
+
+  it('falls back to the declared values on STALE_METADATA, which §7 calls INERT', () => {
+    // Metadata moved under a request in flight. That is a race, not something a user can act on.
+    const stale: ActionParamsResult = { kind: 'error', code: 'STALE_METADATA', message: 'moved' };
+    const state = optionsFrom(action(), 'side', stale);
+    expect(state.values).toEqual(['BUY', 'SELL']);
+    expect(state.disabledReason).toBeUndefined();
+  });
+
+  it('DISABLES with the message on any other error', () => {
+    const state = optionsFrom(action(), 'side', {
+      kind: 'error',
+      code: 'TIMEOUT',
+      message: 'took too long',
+    });
+    expect(state.values).toEqual([]);
+    expect(state.disabledReason).toBe('took too long');
+  });
+
+  it('uses the error CODE when the message is empty, so support has something to act on', () => {
+    expect(
+      optionsFrom(action(), 'side', { kind: 'error', code: 'DENIED', message: '' }).disabledReason
+    ).toBe('DENIED');
+  });
+
+  it('renders the server values for THIS param', () => {
+    expect(
+      optionsFrom(action(), 'side', {
+        kind: 'ok',
+        defaults: {},
+        options: { side: ['BUY'], other: ['X'] },
+      }).values
+    ).toEqual(['BUY']);
+  });
+
+  it('FAILS CLOSED when the reply is ok but says nothing about this param', () => {
+    // Different from `unsupported`: the server answered a question about this action and omitted the
+    // one value set the control exists to show. Falling back to declared would hide that.
+    const state = optionsFrom(action(), 'side', { kind: 'ok', defaults: {}, options: {} });
+    expect(state.values).toEqual([]);
+    expect(state.disabledReason).toContain('side');
+  });
+
+  it('treats an EMPTY list as a valid answer that disables rather than errors', () => {
+    const state = optionsFrom(action(), 'side', {
+      kind: 'ok',
+      defaults: {},
+      options: { side: [] },
+    });
+    expect(state.values).toEqual([]);
+    expect(state.disabledReason).toBe('No choices here');
+  });
+
+  it('caps what it renders and SAYS it truncated', () => {
+    const many = Array.from({ length: MAX_RENDERED_OPTIONS + 1 }, (_, i) => `v${String(i)}`);
+    const state = optionsFrom(action(), 'side', {
+      kind: 'ok',
+      defaults: {},
+      options: { side: many },
+    });
+    expect(state.values).toHaveLength(MAX_RENDERED_OPTIONS);
+    // Silently rendering a prefix is a guard that cannot fail: the user cannot tell it from a short
+    // list, so the surface has to be able to say so.
+    expect(state.truncated).toBe(true);
+  });
+
+  it('ignores `defaults`, which belong to the form', () => {
+    expect(
+      optionsFrom(action(), 'side', {
+        kind: 'ok',
+        defaults: { side: { kind: 'string', v: 'BUY' } as never },
+        options: { side: ['SELL'] },
+      }).values
+    ).toEqual(['SELL']);
+  });
+});
+
+describe('currentOptions / requestOptions — the §7 latches', () => {
+  const loaderWith = (result: ActionParamsResult) =>
+    createActionParamsLoader({ actionParams: vi.fn().mockResolvedValue(result) });
+  const deps = (loader: ReturnType<typeof loaderWith>) => ({
+    loader,
+    surface: { container: 'view-toolbar', instance: 'panel.x/grid' },
+    query: QUERY,
+  });
+
+  it('shows the declared values, and asks nothing, when the action does not opt in', () => {
+    const loader = loaderWith({ kind: 'ok', defaults: {}, options: { side: ['X'] } });
+    const a = action({ optionsFromServer: false });
+    expect(currentOptions(a, deps(loader)).values).toEqual(['BUY', 'SELL']);
+    expect(requestOptions(a, deps(loader))).toBeUndefined();
+  });
+
+  it('is BUSY with an empty list while in flight — never the declared values as a placeholder', () => {
+    const loader = loaderWith({ kind: 'ok', defaults: {}, options: { side: ['X'] } });
+    void requestOptions(action(), deps(loader));
+    const state = currentOptions(action(), deps(loader));
+    expect(state.busy).toBe(true);
+    expect(state.values).toEqual([]); // a list that changes under the cursor is worse than a bare one
+  });
+
+  it('retains the answer for THIS question, and re-asks when the question changes', async () => {
+    const loader = loaderWith({ kind: 'ok', defaults: {}, options: { side: [] } });
+    await requestOptions(action(), deps(loader));
+    // Disabled, and it STAYS disabled without re-asking — the latch §7 describes.
+    expect(currentOptions(action(), deps(loader)).disabledReason).toBe('No choices here');
+    expect(requestOptions(action(), deps(loader))).toBeUndefined();
+
+    // A different selection is a different question, so the latch does not apply to it. This is the
+    // clause that matters: a disabled control cannot be opened, so it can never clear a latch that is
+    // keyed by anything other than the question itself.
+    const moved = {
+      loader,
+      surface: { container: 'view-toolbar', instance: 'panel.x/grid' },
+      query: { ...QUERY, selectionKeys: ['SIM2'] },
+    };
+    expect(currentOptions(action(), moved).disabledReason).toBeUndefined();
+    expect(requestOptions(action(), moved)).not.toBeUndefined();
+  });
+});
+
+describe('dropdownSurfaceKey', () => {
+  it('separates two live copies of one action, so neither cancels the other', () => {
+    // Since slice 3 the same action is inline in a strip AND an item in that surface's menu.
+    const strip = dropdownSurfaceKey(
+      { container: 'view-toolbar', instance: 'p/v' },
+      'view:p/v#side'
+    );
+    const menu = dropdownSurfaceKey({ container: 'row', instance: 'p/v' }, 'view:p/v#side');
+    expect(strip).not.toBe(menu);
+  });
+
+  it('separates the same action in two panels', () => {
+    expect(dropdownSurfaceKey({ container: 'view-toolbar', instance: 'a/v' }, 'x')).not.toBe(
+      dropdownSurfaceKey({ container: 'view-toolbar', instance: 'b/v' }, 'x')
+    );
+  });
+});
+
+describe('paramOf', () => {
+  it('is the command target’s param — the one key of `options` a dropdown may read', () => {
+    expect(paramOf(action())).toBe('side');
+    expect(paramOf(action({ target: { kind: 'builtin', action: 'settings' } as never }))).toBe('');
+  });
+});

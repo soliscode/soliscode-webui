@@ -20,7 +20,7 @@ import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
-import { MenuNodes } from './menu-nodes.js';
+import { MenuNodes, type MenuNodesProps } from './menu-nodes.js';
 import type { MenuNode } from './menu-model.js';
 import type { ReactNode } from 'react';
 import type { ActionModel } from './interpreter.js';
@@ -59,6 +59,8 @@ export interface ActionOverflowMenuProps {
    * to be given the same ability or it acts and leaves the menu open over itself.
    */
   renderMenuControl?: (action: ActionModel, enabled: boolean, dismiss: () => void) => ReactNode;
+  /** A dropdown's server-resolved values, for the submenu this menu renders (ADR-0029 §7, #152). */
+  menuOptionsOf?: MenuNodesProps['optionsOf'];
   labelStyle: LabelStyle;
   /** Invoke the chosen action; the surface binds its own context before passing this in. */
   /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
@@ -95,6 +97,7 @@ export function ActionOverflowMenu({
   menu,
   menuMembers,
   renderMenuControl,
+  menuOptionsOf,
   labelStyle,
   invoke,
   triggerName = 'overflow-menu',
@@ -199,6 +202,7 @@ export function ActionOverflowMenu({
                 enabledOf={(action) =>
                   (menuMembers ?? items).find((i) => i.action.id === action.id)?.enabled ?? true
                 }
+                {...(menuOptionsOf === undefined ? {} : { optionsOf: menuOptionsOf })}
                 {...(renderMenuControl === undefined
                   ? {}
                   : {

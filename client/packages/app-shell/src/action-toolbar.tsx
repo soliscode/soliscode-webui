@@ -8,7 +8,7 @@
 import type { LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import { useSetting, type SettingsService } from '@soliscode/settings';
-import { useCallback, useMemo, useSyncExternalStore, type ReactElement } from 'react';
+import { useCallback, useMemo, useReducer, useSyncExternalStore, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
@@ -16,6 +16,7 @@ import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
 import { splitToolbar, type ToolbarMember } from './pin-resolve.js';
 import { buildMenu } from './menu-model.js';
+import { dropdownDepsFor, menuOptionsOf, type DropdownOptionsRuntime } from './dropdown-options.js';
 import { effectivePins } from './pin-policy.js';
 import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
@@ -41,6 +42,8 @@ export interface ActionToolbarProps {
    * is what that surface honestly is — not a control that guesses.
    */
   bound?: BoundToggleRuntime;
+  /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
+  dropdownOptions?: DropdownOptionsRuntime;
 }
 
 const TOOLBAR_STYLE = {
@@ -60,6 +63,7 @@ export function ActionToolbar({
   selectionStore,
   settingsService,
   bound,
+  dropdownOptions,
   invoke,
 }: ActionToolbarProps): ReactElement | null {
   // Stable subscribe/snapshot wrappers (keyed on the store) so useSyncExternalStore doesn't re-subscribe
@@ -75,6 +79,10 @@ export function ActionToolbar({
     [settingsService, appId, panelId, viewId]
   );
   useSettingsRefresh(settingsService);
+  // A dropdown's resolved values live in the loader and are read during render, so a reply has to
+  // bring this surface back — otherwise the request lands and the list keeps showing the declared
+  // enum, which is the defect #152 exists to fix, one level up.
+  const [, refreshOptions] = useReducer((n: number) => n + 1, 0);
   const labelStyle =
     useSetting<LabelStyle | undefined>(accessor, 'chrome.view-toolbar.labelStyle') ?? 'both';
   // The user's pin list for this container decides which members render inline (ADR-0029 §6). At
@@ -125,6 +133,10 @@ export function ActionToolbar({
         name={action.id}
         size="small"
         labelStyle={labelStyle}
+        options={dropdownDepsFor(dropdownOptions, action, {
+          container: 'view-toolbar',
+          instance: `${panelId}/${viewId}`,
+        })}
         action={action}
         ctx={ctx}
         enabled={enabled}
@@ -159,6 +171,11 @@ export function ActionToolbar({
               menu,
               // Every member, not just the overflow half: the menu holds what the strip renders
               // inline too, so `enabled` and the toggle controls must resolve across all of them.
+              menuOptionsOf: menuOptionsOf(
+                dropdownOptions,
+                { container: 'view-toolbar', instance: `${panelId}/${viewId}` },
+                refreshOptions
+              ),
               menuMembers: members.map(({ scoped, enabled }) => ({
                 action: scoped.action,
                 enabled,

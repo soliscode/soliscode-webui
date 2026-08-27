@@ -69,10 +69,25 @@ export interface LabeledActionModel {
 
 /** A dropdown's declared values and current pick. See {@link LabeledActionModel.choice}. */
 export interface ActionChoice {
-  values: string[];
+  values: readonly string[];
   /** The pick to show, when the surface knows one. A dropdown has no state source in slice 1c. */
   value?: string;
   onSelect: (value: string) => void;
+  /**
+   * Opening is what ASKS, when the values come from the server (ADR-0029 §7, #152).
+   *
+   * On the CHOICE rather than beside it, because a dropdown renders three ways — an AntD `Select`, a
+   * row-inline popup, and a value submenu — and the round trip belongs to the control, not to one of
+   * its renderings. Wiring it per renderer is how this feature came to be built everywhere except
+   * where a user could see it.
+   */
+  onOpen?: () => void;
+  /** The list closed: cancel, or a reply lands on nothing and the busy state never clears. */
+  onClose?: () => void;
+  /** In flight: one non-selectable busy row, and the trigger is `aria-busy` (§7). */
+  busy?: boolean;
+  /** The server sent more than this client draws — said out loud rather than silently truncated. */
+  truncatedNote?: string;
 }
 
 export interface LabeledActionProps {
@@ -151,10 +166,32 @@ export function LabeledAction({
       disabled={disabled}
       aria-label={label}
       value={choice.value}
+      loading={choice.busy === true}
+      aria-busy={choice.busy === true}
+      onOpenChange={(open: boolean) => {
+        if (open) {
+          choice.onOpen?.();
+        } else {
+          choice.onClose?.();
+        }
+      }}
+      // §7: while in flight the list is one NON-SELECTABLE busy row — not the declared values as a
+      // placeholder, because a list that changes under the user's cursor is worse than a bare one.
+      notFoundContent={
+        choice.busy === true ? <span data-dropdown-busy="">Loading…</span> : undefined
+      }
       // A dropdown with no pick yet shows the LABEL, not an empty box: the affordance has to say what
       // it does before it says what it holds.
       placeholder={label}
-      options={choice.values.map((v) => ({ value: v, label: v }))}
+      options={[
+        ...choice.values.map((v) => ({ value: v, label: v })),
+        // A truncation notice has to be an OPTION, not `notFoundContent`: that only renders when the
+        // list is empty, and a truncated list is by definition full. Disabled, so it is a statement
+        // rather than a choice.
+        ...(choice.truncatedNote === undefined
+          ? []
+          : [{ value: '\u0000truncated', label: choice.truncatedNote, disabled: true }]),
+      ]}
       popupMatchSelectWidth={false}
       // `{...data}` FIRST, then the fixed attributes — the same order the button branch uses, and
       // the order the prop contract documents. Reversed, a caller's `data` could overwrite

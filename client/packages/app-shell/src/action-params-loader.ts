@@ -38,6 +38,19 @@ export interface ActionParamsLoader {
   request(surfaceKey: string, query: ActionParamsQuery): Promise<ActionParamsResult | undefined>;
   /** Forget an in-flight request for a surface; its reply, if any, is dropped. */
   cancel(surfaceKey: string): void;
+  /**
+   * The answer this surface already has for THIS question, if any (ADR-0029 §7 as gated, #152).
+   *
+   * §7 disables a dropdown after an error "until the selection, the action or the metadata changes",
+   * and says an empty option list disables it on the same terms. Both are latches, and the thing they
+   * are latched to is precisely the request SIGNATURE — so they are retained here, where the signature
+   * already lives, rather than recomputed in a second module.
+   *
+   * Queried against the CURRENT query, not stored as "the last answer for this surface": a disabled
+   * control cannot be opened, so it cannot issue the request that would clear a last-answer-wins
+   * latch, and it would stay disabled until something unrelated moved.
+   */
+  retained(surfaceKey: string, query: ActionParamsQuery): ActionParamsResult | undefined;
   /** The signature currently in flight for a surface, or `undefined`. For tests and diagnostics. */
   inFlight(surfaceKey: string): string | undefined;
 }
@@ -64,6 +77,8 @@ export function createActionParamsLoader(
 ): ActionParamsLoader {
   /** surface key → the signature and token of the request currently current for it. */
   const current = new Map<string, { signature: string; token: number }>();
+  /** surface key → the signature that was answered, and what the answer was. */
+  const answered = new Map<string, { signature: string; result: ActionParamsResult }>();
   let tokens = 0;
 
   return {
@@ -90,12 +105,18 @@ export function createActionParamsLoader(
             return undefined; // superseded or cancelled while in flight
           }
           current.delete(surfaceKey);
+          answered.set(surfaceKey, { signature, result });
           return result;
         });
     },
 
     cancel(surfaceKey) {
       current.delete(surfaceKey);
+    },
+
+    retained(surfaceKey, query) {
+      const held = answered.get(surfaceKey);
+      return held?.signature === signatureOf(query) ? held.result : undefined;
     },
 
     inFlight(surfaceKey) {

@@ -38,6 +38,25 @@ export interface MenuNodesProps {
    * `ActionControl` because each carries a different settings/bound context.
    */
   renderControl?: (action: ActionModel, enabled: boolean) => ReactNode;
+  /**
+   * A dropdown's values, when they come from the server (ADR-0029 §7, #152).
+   *
+   * The submenu is the THIRD rendering of a dropdown and the one that does not go through
+   * `presentAction`, so it asks for the same resolved model rather than reading `choiceValues`. A
+   * surface that cannot ask omits this, and the declared enum renders — the documented fallback.
+   */
+  optionsOf?: (action: ActionModel) =>
+    | {
+        values: readonly string[];
+        busy: boolean;
+        disabledReason?: string;
+        truncated: boolean;
+        onOpen: () => void;
+        onClose: () => void;
+      }
+    // `undefined` for an action that does not ask the server — the declared enum renders, which is
+    // most dropdowns and every fallback.
+    | undefined;
   /** `choice` is a DROPDOWN's picked value, from the submenu of its values (ADR-0029 §5). */
   invoke: (action: ActionModel, choice?: string) => void;
   /** Called after an item is invoked, so the host popup can dismiss itself. */
@@ -120,9 +139,33 @@ function useRovingFocus(): {
 function Submenu({
   title,
   children,
+  onOpen,
+  onClose,
+  busy,
+  disabledReason,
+  truncatedNote,
   ...rest
-}: MenuNodesProps & { title: string; children: readonly MenuNode[] }): ReactElement {
+}: MenuNodesProps & {
+  title: string;
+  children: readonly MenuNode[];
+  /** §7's round trip, when this submenu is a dropdown's values (#152). */
+  onOpen?: () => void;
+  onClose?: () => void;
+  busy?: boolean;
+  disabledReason?: string;
+  truncatedNote?: string;
+}): ReactElement {
   const [open, setOpen] = useState(false);
+  // Opening is what asks; closing cancels, or a reply lands on a submenu that is gone and the busy
+  // state never clears when it re-opens.
+  const setOpenState = (next: boolean): void => {
+    setOpen(next);
+    if (next) {
+      onOpen?.();
+    } else {
+      onClose?.();
+    }
+  };
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!open) {
@@ -138,21 +181,32 @@ function Submenu({
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={open}
+        {...(busy === true ? { 'aria-busy': true } : {})}
+        aria-disabled={disabledReason !== undefined}
+        title={disabledReason}
         data-menu-item=""
         data-submenu={title}
-        style={ITEM_STYLE}
+        style={{ ...ITEM_STYLE, opacity: disabledReason === undefined ? 1 : 0.5 }}
         onClick={() => {
-          setOpen((o) => !o);
+          if (disabledReason !== undefined) {
+            return; // §7's latch: disabled until the selection, the action or the metadata changes
+          }
+          setOpenState(!open);
         }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             e.stopPropagation();
-            setOpen(true);
-          } else if (e.key === 'ArrowLeft' && open) {
+            if (disabledReason === undefined) {
+              setOpenState(true);
+            }
+          } else if ((e.key === 'ArrowLeft' || e.key === 'Escape') && open) {
+            // Escape closes THIS submenu, not the whole menu — the hosts catch Escape at the document
+            // level, so stopping it here is what makes §7's "cancel" mean the value list rather than
+            // the surrounding menu.
             e.preventDefault();
             e.stopPropagation();
-            setOpen(false);
+            setOpenState(false);
           }
         }}
       >
@@ -161,7 +215,23 @@ function Submenu({
       </button>
       {open && (
         <div ref={ref} style={SUBMENU_STYLE}>
-          <MenuNodes {...rest} nodes={children} depth={(rest.depth ?? 0) + 1} />
+          {busy === true ? (
+            // §7: one NON-SELECTABLE busy row — never the declared values as a placeholder.
+            <div role="menu" data-menu-level={String((rest.depth ?? 0) + 1)}>
+              <div role="menuitem" aria-disabled data-dropdown-busy="" style={ITEM_STYLE}>
+                Loading…
+              </div>
+            </div>
+          ) : (
+            <>
+              <MenuNodes {...rest} nodes={children} depth={(rest.depth ?? 0) + 1} />
+              {truncatedNote !== undefined && (
+                <div role="menuitem" aria-disabled data-dropdown-truncated="" style={ITEM_STYLE}>
+                  {truncatedNote}
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
@@ -173,6 +243,7 @@ export function MenuNodes({
   nodes,
   enabledOf,
   renderControl,
+  optionsOf,
   invoke,
   onDone,
   depth = 0,
@@ -219,6 +290,7 @@ export function MenuNodes({
               depth={depth}
               enabledOf={enabledOf}
               {...(renderControl === undefined ? {} : { renderControl })}
+              {...(optionsOf === undefined ? {} : { optionsOf })}
               invoke={invoke}
               {...(onDone === undefined ? {} : { onDone })}
             >
@@ -244,6 +316,8 @@ export function MenuNodes({
         // instead of an item. Dropdown-ness is a property of the node being drawn; enablement is a
         // property of the action it acts on. They are different questions about different objects.
         if (shown.control === 'dropdown') {
+          const resolved = optionsOf?.(action);
+          const values = resolved?.values ?? action.choiceValues ?? [];
           return (
             <Submenu
               key={`${shown.id}.${String(index)}`}
@@ -252,10 +326,24 @@ export function MenuNodes({
               depth={depth}
               enabledOf={enabledOf}
               invoke={invoke}
+              {...(resolved === undefined
+                ? {}
+                : {
+                    onOpen: resolved.onOpen,
+                    onClose: resolved.onClose,
+                    busy: resolved.busy,
+                    ...(resolved.disabledReason === undefined
+                      ? {}
+                      : { disabledReason: resolved.disabledReason }),
+                    ...(resolved.truncated
+                      ? { truncatedNote: `showing the first ${String(values.length)}` }
+                      : {}),
+                  })}
               {...(renderControl === undefined ? {} : { renderControl })}
+              {...(optionsOf === undefined ? {} : { optionsOf })}
               {...(onDone === undefined ? {} : { onDone })}
             >
-              {(action.choiceValues ?? []).map((value) => ({
+              {values.map((value) => ({
                 kind: 'item' as const,
                 action: { ...action, id: `${action.id}:${value}`, label: value, control: 'button' },
                 scope: node.scope,

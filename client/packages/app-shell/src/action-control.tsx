@@ -18,6 +18,12 @@ import type { ExprContext } from '@soliscode/expr';
 import { useEffect, useReducer, type ReactElement } from 'react';
 
 import { presentAction, type PresentOptions } from './action-presentation.js';
+import {
+  cancelOptions,
+  currentOptions,
+  requestOptions,
+  type DropdownOptionsDeps,
+} from './dropdown-options.js';
 import type { ActionModel } from './interpreter.js';
 import { commandTargetOf, submitToggle } from './toggle-invoke.js';
 import { toggleKey, type TogglePendingStore } from './toggle-pending.js';
@@ -41,6 +47,14 @@ export interface BoundToggleRuntime {
 }
 
 export interface ActionControlProps {
+  /**
+   * What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152).
+   *
+   * Omitted, the control renders its declared enum — which is right for every action that does not
+   * opt in, and is the documented fallback for one that does on a deployment that cannot answer. A
+   * surface that CAN ask passes this; one with no connection honestly cannot.
+   */
+  options?: DropdownOptionsDeps;
   action: ActionModel;
   ctx: ExprContext;
   enabled: boolean;
@@ -66,6 +80,7 @@ export interface ActionControlProps {
 }
 
 export function ActionControl({
+  options,
   action,
   ctx,
   enabled,
@@ -116,6 +131,18 @@ export function ActionControl({
   // make it a control that answers a click by doing nothing. Folding this into `enabled` also makes
   // every refusal inside `submit` unreachable from a click, which is what lets `afterInvoke` fire
   // unconditionally without dismissing a menu over a control that did nothing.
+  // Redraw when a reply lands: the resolved list lives in the loader, and this control reads it on
+  // render, so something has to bring it back.
+  const [, refreshOptions] = useReducer((n: number) => n + 1, 0);
+
+  // What this dropdown should show right now. A lookup, not a subscription: `currentOptions` reports
+  // the retained answer for the CURRENT question, so a control the server disabled comes back to life
+  // the moment the selection, the action or the metadata moves.
+  const dropdown =
+    options === undefined
+      ? { values: action.choiceValues ?? [], busy: false, truncated: false }
+      : currentOptions(action, options);
+
   const commandTarget = commandTargetOf(action);
   const actionable =
     binding === undefined ||
@@ -159,7 +186,35 @@ export function ActionControl({
       labelStyle={labelStyle}
       action={presentAction(action, {
         enabled:
-          enabled && actionable && !anyPending && (binding === undefined || shown !== undefined),
+          enabled &&
+          actionable &&
+          !anyPending &&
+          (binding === undefined || shown !== undefined) &&
+          // §7's latch: an error, a timeout or an empty option list disables the control until the
+          // selection, the action or the metadata changes. `currentOptions` answers for the CURRENT
+          // question, so the control comes back by itself rather than waiting to be invalidated.
+          dropdown.disabledReason === undefined,
+        options: {
+          ...dropdown,
+          ...(options === undefined
+            ? {}
+            : {
+                onOpen: () => {
+                  // TWO redraws, and both are load-bearing. The reply has to redraw this control —
+                  // `currentOptions` is a lookup taken during render, so without it the request
+                  // lands, the loader retains it, and the list goes on showing the declared values.
+                  // And firing the request has to redraw it too, or §7's busy state never appears
+                  // and the user sees the declared enum until the answer replaces it — which is
+                  // precisely the "list that changes under the cursor" §7 refuses.
+                  const pending = requestOptions(action, options);
+                  refreshOptions();
+                  void pending?.then(refreshOptions);
+                },
+                onClose: () => {
+                  cancelOptions(action, options);
+                },
+              }),
+        },
         ...(settings === undefined ? {} : { settings }),
         ...(binding === undefined ? {} : { toggle: { state: shown, pending: anyPending } }),
         onInvoke:

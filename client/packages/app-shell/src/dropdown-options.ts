@@ -1,0 +1,260 @@
+/**
+ * What a dropdown's values are, when the action asks the server for them (ADR-0029 §3/§7, #152).
+ *
+ * **One resolver, three surfaces.** A dropdown renders as a toolbar `Select`, as a row-inline popup,
+ * and — since slice 3 — as a value submenu inside a menu. The first two reach their values through
+ * `presentAction`; the third reads them off the action. Wiring the round trip into one or two of those
+ * is how this issue came to exist in the first place: everything under the surface was built, and a
+ * feature that changes nothing a user sees is indistinguishable from one that was never written.
+ *
+ * The transport, the supersession and the retention all already exist in `action-params-loader`. This
+ * is the part that decides what a control SHOWS.
+ */
+import type { ActionParamsResult } from '@soliscode/connection';
+
+import type { ActionParamsLoader, ActionParamsQuery } from './action-params-loader.js';
+import type { ActionModel } from './interpreter.js';
+
+/**
+ * How many options a surface will draw. Mirrors the server's `MAX_OPTIONS_PER_PARAM`, deliberately:
+ * the server already refuses to send more, so a client cap at the same number can only ever fire on a
+ * server that disagrees with this one — and then it says so, rather than rendering a prefix. A silently
+ * truncated list is a guard that cannot fail, because the user cannot tell it from a short one.
+ */
+export const MAX_RENDERED_OPTIONS = 500;
+
+/** Which copy of a control is asking. Two live copies of one action must not supersede each other. */
+export interface DropdownSurface {
+  /** `topbar` | `panel-header` | `view-toolbar` | `row` | `row-inline` — the presentation branch. */
+  container: string;
+  /** The surface INSTANCE: the same action in two panels is two controls asking two questions. */
+  instance: string;
+}
+
+/**
+ * The surface key for one live dropdown.
+ *
+ * The scope-qualified action id alone is not enough: since slice 3 the same action can be on screen
+ * twice at once — inline in a strip and as an item in that surface's menu, which is the complete list —
+ * and keying on the action would make opening one cancel the other's in-flight request. That looks
+ * exactly like a dropdown that intermittently fails to populate, which is the worst kind of bug to own.
+ *
+ * The SELECTION is deliberately absent: it belongs to the request signature, where a changed selection
+ * means the same control asking a new question and correctly superseding itself.
+ */
+export function dropdownSurfaceKey(surface: DropdownSurface, scopedActionId: string): string {
+  return `dropdown:${surface.container}:${surface.instance}:${scopedActionId}`;
+}
+
+/** What a surface needs in order to draw the control. */
+export interface DropdownOptionsState {
+  /** The values to render. The declared enum until the server answers otherwise. */
+  values: readonly string[];
+  /** A request is in flight: show one non-selectable busy row, and mark the trigger `aria-busy`. */
+  busy: boolean;
+  /**
+   * Why the control is disabled, or undefined when it is not. Covers BOTH §7 latches — an error or a
+   * timeout, and an empty option list, which §7 calls a valid answer meaning "no choices here".
+   */
+  disabledReason?: string;
+  /** The server sent more than this client will draw; the surface says so rather than truncating. */
+  truncated: boolean;
+}
+
+/** The declared values, which are what every fallback falls back TO. */
+function declared(action: ActionModel): readonly string[] {
+  return action.choiceValues ?? [];
+}
+
+/**
+ * Turn one reply into what the control shows.
+ *
+ * `unsupported` and a stale-metadata race are **deployment facts, not failures** (§7): the control
+ * falls back to what the document declares and carries on. A reply that is `ok` but omits the param
+ * this dropdown names is a different thing — the server answered a question about this action and said
+ * nothing about the value set the control exists to show — so it fails closed.
+ */
+export function optionsFrom(
+  action: ActionModel,
+  param: string,
+  result: ActionParamsResult | undefined
+): DropdownOptionsState {
+  if (result === undefined) {
+    return { values: declared(action), busy: false, truncated: false };
+  }
+  if (result.kind === 'unsupported') {
+    return { values: declared(action), busy: false, truncated: false };
+  }
+  if (result.kind === 'error') {
+    // STALE_METADATA is the one error that is not one: metadata moved under a request in flight,
+    // which is a race rather than something the user can act on, so §7 calls it INERT — the control
+    // falls back to its declared values exactly as `unsupported` does.
+    if (result.code === 'STALE_METADATA') {
+      return { values: declared(action), busy: false, truncated: false };
+    }
+    return {
+      values: [],
+      busy: false,
+      disabledReason: result.message === '' ? result.code : result.message,
+      truncated: false,
+    };
+  }
+  const values = result.options[param];
+  if (values === undefined) {
+    return {
+      values: [],
+      busy: false,
+      disabledReason: `the server returned no options for '${param}'`,
+      truncated: false,
+    };
+  }
+  if (values.length === 0) {
+    // §7: an empty list is a VALID answer meaning "no choices in this context" — the control renders
+    // disabled, not errored, and stays that way until the question changes.
+    return { values: [], busy: false, disabledReason: 'No choices here', truncated: false };
+  }
+  return {
+    values: values.slice(0, MAX_RENDERED_OPTIONS),
+    busy: false,
+    truncated: values.length > MAX_RENDERED_OPTIONS,
+  };
+}
+
+/** Everything the resolver needs that is not the action itself. */
+export interface DropdownOptionsDeps {
+  loader: ActionParamsLoader;
+  surface: DropdownSurface;
+  /** The request's subject, minus the action id — the surface knows its table and selection. */
+  query: Omit<ActionParamsQuery, 'action'>;
+}
+
+/**
+ * The state a dropdown should render right now, without asking.
+ *
+ * Called on every render: it reports the retained answer for the CURRENT question, so a control the
+ * server disabled comes back to life the moment the selection, the action or the metadata moves —
+ * which is §7's rule, expressed as a lookup rather than as invalidation anybody has to remember.
+ */
+export function currentOptions(
+  action: ActionModel,
+  deps: DropdownOptionsDeps
+): DropdownOptionsState {
+  if (action.optionsFromServer !== true || action.scopedId === undefined) {
+    return { values: declared(action), busy: false, truncated: false };
+  }
+  const key = dropdownSurfaceKey(deps.surface, action.scopedId);
+  const query = { ...deps.query, action: action.scopedId };
+  if (deps.loader.inFlight(key) !== undefined) {
+    // §7: while in flight the list is EMPTY and busy — never the declared values as a placeholder,
+    // because a list that changes under the user's cursor is worse than one that is briefly bare.
+    return { values: [], busy: true, truncated: false };
+  }
+  return optionsFrom(action, paramOf(action), deps.loader.retained(key, query));
+}
+
+/** The command param this dropdown fills — the one key of `options` it may read. */
+export function paramOf(action: ActionModel): string {
+  return action.target.kind === 'command' ? (action.target.param ?? '') : '';
+}
+
+/**
+ * Ask, when the control opens. Resolves once the answer is in (or was superseded, in which case the
+ * caller does nothing — the newer opening owns the control).
+ */
+export function requestOptions(
+  action: ActionModel,
+  deps: DropdownOptionsDeps
+): Promise<void> | undefined {
+  if (action.optionsFromServer !== true || action.scopedId === undefined) {
+    return undefined;
+  }
+  const key = dropdownSurfaceKey(deps.surface, action.scopedId);
+  const query = { ...deps.query, action: action.scopedId };
+  if (deps.loader.retained(key, query) !== undefined) {
+    return undefined; // already answered for this exact question; §7's latch, not a re-ask
+  }
+  return deps.loader.request(key, query).then(() => undefined);
+}
+
+/** Forget an in-flight request — the control closed, or its host did. */
+export function cancelOptions(action: ActionModel, deps: DropdownOptionsDeps): void {
+  if (action.scopedId !== undefined) {
+    deps.loader.cancel(dropdownSurfaceKey(deps.surface, action.scopedId));
+  }
+}
+
+/**
+ * What a surface needs in order to be ABLE to ask — supplied once by the shell and shared by every
+ * surface, so no surface invents its own idea of the request's subject.
+ *
+ * A surface with no connection omits it, and every dropdown renders its declared enum: that is the
+ * documented fallback, not a degraded mode.
+ */
+export interface DropdownOptionsRuntime {
+  loader: ActionParamsLoader;
+  metadataVersion: string;
+  metadataEtag: string;
+  /** The selection this surface acts over, read at ASK time rather than captured at render. */
+  selectionKeys: () => readonly string[];
+}
+
+/**
+ * The deps for one live control.
+ *
+ * `tableRef` comes from the action's own `subjectTable` — the table the surface declaring it is bound
+ * to — because a dropdown asks about the action, and the action already knows which table it acts on.
+ * Undefined when the action carries no subject: there is no question to ask, so the control keeps its
+ * declared values.
+ */
+export function dropdownDepsFor(
+  runtime: DropdownOptionsRuntime | undefined,
+  action: ActionModel,
+  surface: DropdownSurface
+): DropdownOptionsDeps | undefined {
+  if (runtime === undefined || action.optionsFromServer !== true) {
+    return undefined;
+  }
+  return {
+    loader: runtime.loader,
+    surface,
+    query: {
+      tableRef: action.subjectTable ?? '',
+      selectionKeys: [...runtime.selectionKeys()],
+      metadataVersion: runtime.metadataVersion,
+      metadataEtag: runtime.metadataEtag,
+    },
+  };
+}
+
+/** The `optionsOf` callback `MenuNodes` takes, built from the same runtime. */
+export function menuOptionsOf(
+  runtime: DropdownOptionsRuntime | undefined,
+  surface: DropdownSurface,
+  /**
+   * Redraw the surface. Required, not optional: the resolved list lives in the loader and the menu
+   * reads it during render, so a caller that cannot redraw would render the declared values forever
+   * — which is the defect this whole issue is.
+   */
+  refresh: () => void
+) {
+  return (action: ActionModel) => {
+    const deps = dropdownDepsFor(runtime, action, surface);
+    if (deps === undefined) {
+      return undefined;
+    }
+    const state = currentOptions(action, deps);
+    return {
+      ...state,
+      onOpen: () => {
+        // Twice, as in `ActionControl`: once so §7's busy row appears, once when the answer lands.
+        const pending = requestOptions(action, deps);
+        refresh();
+        void pending?.then(refresh);
+      },
+      onClose: () => {
+        cancelOptions(action, deps);
+        refresh();
+      },
+    };
+  };
+}

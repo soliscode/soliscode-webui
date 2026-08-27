@@ -2,6 +2,7 @@ package com.soliscode.webui.datasource.spi.tck;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
@@ -120,7 +121,12 @@ public abstract class AbstractActionPluginTck {
             for (final Map.Entry<String, List<String>> entry : answer.options().entrySet()) {
                 assertFalse(entry.getKey().isBlank(), "an option list must name a parameter");
                 assertNotNull(entry.getValue(), "an option list must not be null (empty is the answer)");
-                assertFalse(entry.getValue().contains(null), "option values must not be null");
+                // `List.of(...).contains(null)` THROWS rather than returning false, so this
+                // assertion could only ever have passed by not running — and until #152 no plugin
+                // returned an options entry at all, so it never did. A guard that cannot execute
+                // looks exactly like one that passes.
+                assertFalse(entry.getValue().stream().anyMatch(Objects::isNull),
+                        "option values must not be null");
             }
         }
     }

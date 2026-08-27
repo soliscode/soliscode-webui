@@ -2218,6 +2218,16 @@ function MainShell({
             // this is the surface the bound form exists for. Its pending entries are keyed by
             // (surface, action, SUBJECT) and share the shell's one store with the inline row toggles.
             bound={boundRuntimeFor(`${panelId}/${viewId}`)}
+            // A dropdown that asks the server for its values (ADR-0029 §7, #152). The selection is
+            // read at ASK time, not captured here: the toolbar re-renders on a selection change, but
+            // the request's subject has to be what is selected when the list opens.
+            dropdownOptions={{
+              // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- created at boot
+              loader: paramsLoaderRef.current!,
+              metadataVersion: modelRef.current.app.version,
+              metadataEtag: '',
+              selectionKeys: () => store.snapshot().keys,
+            }}
             invoke={(action, ctx, choice) => {
               invokeActionRef.current(action, ctx, choice);
             }}

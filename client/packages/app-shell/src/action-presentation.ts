@@ -54,6 +54,23 @@ export interface PresentOptions {
    */
   toggle?: { state: boolean | undefined; pending: boolean };
   /**
+   * A dropdown's RESOLVED values, when the action asks the server for them (ADR-0029 §7, #152).
+   *
+   * Supplied the same way `toggle` is, and for the same reason: this function maps an action onto a
+   * model and stays pure, so the round trip that decides the values happens outside it. Absent, the
+   * declared enum is what renders — which is every action that does not opt in, and the documented
+   * fallback for the ones that do when the deployment cannot answer.
+   */
+  options?: {
+    values: readonly string[];
+    busy: boolean;
+    disabledReason?: string;
+    truncated?: boolean;
+    /** Fired when the list opens — this is what asks the server (§7). */
+    onOpen?: () => void;
+    onClose?: () => void;
+  };
+  /**
    * What a DROPDOWN does with the value the user picks (ADR-0029 §3).
    *
    * Only the callback: the value SET comes off the action, resolved once at interpret time, because
@@ -159,11 +176,26 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
   const pressed = opts.toggle !== undefined ? opts.toggle.state : toggleState(action, binding);
   // `choice` present ⇒ a dropdown, exactly as `pressed` present ⇒ a toggle. The two are mutually
   // exclusive by control type and the interpreter already enforces that, so no surface has to.
-  const values = action.control === 'dropdown' ? action.choiceValues : undefined;
+  // The resolved list wins when there is one. `busy` renders as an EMPTY list (§7: never the declared
+  // values as a placeholder, because a list that changes under the user's cursor is worse than one
+  // that is briefly bare) — which the surface pairs with its own busy row.
+  const values =
+    action.control === 'dropdown' ? (opts.options?.values ?? action.choiceValues) : undefined;
   const choice: ActionChoice | undefined =
     values === undefined
       ? undefined
-      : { values, onSelect: opts.onSelect ?? ((): void => undefined) };
+      : {
+          values,
+          onSelect: opts.onSelect ?? ((): void => undefined),
+          // The round trip rides on the CHOICE, so every renderer of a dropdown gets it: the AntD
+          // `Select`, the row-inline popup, and the value submenu all read one model.
+          ...(opts.options?.onOpen === undefined ? {} : { onOpen: opts.options.onOpen }),
+          ...(opts.options?.onClose === undefined ? {} : { onClose: opts.options.onClose }),
+          ...(opts.options?.busy === true ? { busy: true } : {}),
+          ...(opts.options?.truncated === true
+            ? { truncatedNote: `showing the first ${String(values.length)}` }
+            : {}),
+        };
   return {
     label: action.label,
     // A toggle's glyph IS its state, so it comes from `icons`; a button's from `icon`. The interpreter

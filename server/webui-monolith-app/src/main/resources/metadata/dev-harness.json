@@ -197,6 +197,13 @@
           "required": true,
           "minimum": 1,
           "title": "Quantity"
+        },
+        {
+          "id": "side",
+          "type": "enum",
+          "required": false,
+          "title": "Side",
+          "values": ["BUY", "SELL", "SHORT", "COVER"]
         }
       ]
     }
@@ -331,6 +338,28 @@
               "view-toolbar": "available"
             },
             "menuLocation": "More"
+          },
+          {
+            "name": "order-side",
+            "label": "Side",
+            "icon": "table",
+            "control": "dropdown",
+            "optionsFromServer": true,
+            "choiceValues": ["BUY", "SELL", "SHORT", "COVER"],
+            "menuLocation": "Order/Side",
+            "menuGroup": "2_bulk",
+            "menuOrder": 20,
+            "toolbars": {
+              "view-toolbar": "pinned"
+            },
+            "target": {
+              "command": "cmd.order",
+              "param": "side",
+              "bind": {
+                "symbol": "selection.keys[0]",
+                "qty": "1"
+              }
+            }
           }
         ],
         "config": {

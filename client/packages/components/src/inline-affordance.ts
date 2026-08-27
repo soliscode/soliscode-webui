@@ -60,9 +60,14 @@ export function createInlineAffordance(): InlineAffordance {
       if (closePopup) {
         closePopup();
         closePopup = undefined;
+        choice.onClose?.(); // cancel: a reply landing on a closed list never clears its busy state
         return;
       }
       const current = choice;
+      // Opening is what ASKS, when the values come from the server (ADR-0029 §7, #152). The popup is
+      // built from the model as it is NOW; a reply arriving later re-renders the affordance, which
+      // rebuilds this popup with the resolved values.
+      current.onOpen?.();
       closePopup = openChoicePopup(el, {
         ...current,
         onSelect: (value) => {
