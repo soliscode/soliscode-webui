@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
   type ReactElement,
+  type ReactNode,
   type KeyboardEvent,
 } from 'react';
 import { resolveIcon } from '@soliscode/components';
@@ -28,9 +29,17 @@ export interface MenuNodesProps {
   nodes: readonly MenuNode[];
   /** Whether an action is currently invokable; a disabled item stays focusable, per ADR-0029 §2. */
   enabledOf: (action: ActionModel) => boolean;
-  /** A toggle's checked state, when the action is one — rendered as `aria-checked`. */
-  checkedOf?: (action: ActionModel) => boolean | undefined;
-  invoke: (action: ActionModel) => void;
+  /**
+   * Render a control that a plain menu item cannot be — today, a TOGGLE.
+   *
+   * A toggle carries the whole bound-submit path (`submitToggle`, pending keys, the `mixed` state,
+   * the actionable guard); a menu item that merely called `invoke` would look right and would not
+   * work, which is the failure this framework keeps producing. Each surface passes its own
+   * `ActionControl` because each carries a different settings/bound context.
+   */
+  renderControl?: (action: ActionModel, enabled: boolean) => ReactNode;
+  /** `choice` is a DROPDOWN's picked value, from the submenu of its values (ADR-0029 §5). */
+  invoke: (action: ActionModel, choice?: string) => void;
   /** Called after an item is invoked, so the host popup can dismiss itself. */
   onDone?: () => void;
   /** Nesting depth, for the submenu's own indentation and test hooks. */
@@ -163,7 +172,7 @@ function Submenu({
 export function MenuNodes({
   nodes,
   enabledOf,
-  checkedOf,
+  renderControl,
   invoke,
   onDone,
   depth = 0,
@@ -209,7 +218,7 @@ export function MenuNodes({
               nodes={nodes}
               depth={depth}
               enabledOf={enabledOf}
-              {...(checkedOf === undefined ? {} : { checkedOf })}
+              {...(renderControl === undefined ? {} : { renderControl })}
               invoke={invoke}
               {...(onDone === undefined ? {} : { onDone })}
             >
@@ -218,9 +227,48 @@ export function MenuNodes({
           );
         }
         const { action } = node;
-        const checked = checkedOf?.(action);
         const enabled = enabledOf(action);
         const icon = action.icon === undefined ? undefined : resolveIcon(action.icon);
+        // A DROPDOWN is a submenu of its values (§5), not an item. Rendered as one it invoked with no
+        // choice at all — `invokeAction` only takes the dropdown path when a choice is present, so the
+        // command went out with its picked parameter missing. It was also an AntD `Select` portalled to
+        // the body inside a popup that dismisses on any outside mousedown, so picking a value closed
+        // the host before the pick committed.
+        if (action.control === 'dropdown') {
+          return (
+            <Submenu
+              key={`${action.id}.${String(index)}`}
+              title={action.label}
+              nodes={nodes}
+              depth={depth}
+              enabledOf={enabledOf}
+              invoke={invoke}
+              {...(renderControl === undefined ? {} : { renderControl })}
+              {...(onDone === undefined ? {} : { onDone })}
+            >
+              {(action.choiceValues ?? []).map((value) => ({
+                kind: 'item' as const,
+                action: { ...action, id: `${action.id}:${value}`, label: value, control: 'button' },
+                scope: node.scope,
+                choice: value,
+                of: action,
+              }))}
+            </Submenu>
+          );
+        }
+        // A TOGGLE renders through the surface's own control: see `renderControl`.
+        const control = action.control === 'toggle' ? renderControl?.(action, enabled) : undefined;
+        if (control !== undefined) {
+          return (
+            // `role="none"` rather than `menuitem`: the child is a button with `aria-pressed`, and
+            // claiming `menuitemcheckbox` here without wiring `aria-checked` to the resolved toggle
+            // state would be exactly the lie `LabeledAction`'s original rationale warned about.
+            // Promoting it properly is #153.
+            <div key={`${action.id}.${String(index)}`} role="none" style={ITEM_STYLE}>
+              {control}
+            </div>
+          );
+        }
         return (
           <button
             key={`${action.id}.${String(index)}`}
@@ -228,8 +276,7 @@ export function MenuNodes({
             // A toggle is a CHECKED menu item (§5). `aria-pressed` is the toolbar's spelling and
             // would be wrong inside `role="menu"`, which is why `LabeledAction`'s rationale changes
             // with this slice rather than being left to contradict the DOM.
-            role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
-            {...(checked === undefined ? {} : { 'aria-checked': checked })}
+            role="menuitem"
             aria-disabled={!enabled}
             data-menu-item=""
             data-action={action.id}
@@ -241,7 +288,8 @@ export function MenuNodes({
               if (!enabled) {
                 return; // soft-disabled: focusable and announced, but inert
               }
-              invoke(action);
+              const choice = (node as { choice?: string }).choice;
+              invoke((node as { of?: ActionModel }).of ?? action, choice);
               onDone?.();
             }}
           >

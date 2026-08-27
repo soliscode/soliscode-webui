@@ -231,6 +231,12 @@ public final class MetadataValidator {
         private boolean schema18;
         /** True for metadataVersion 1.9+ (ADR-0029 §5/§6: the pin model and the required menu path). */
         private boolean schema19;
+        /**
+         * Menu placements, collected across the whole document and checked per RENDERED SURFACE once
+         * it has been read (ADR-0029 §5). A collision or a non-flat row path most often involves two
+         * different scopes, which a per-`actions[]` check cannot see.
+         */
+        private final ActionMenus.Surfaces menuSurfaces = new ActionMenus.Surfaces();
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -267,6 +273,9 @@ public final class MetadataValidator {
             validateMenus();
             validateActions();
             validateChrome();
+            // Every surface is known only now: a menu holds its own scope's actions PLUS the inherited
+            // ones that opted in, so the rules that are properties of a surface run last.
+            menuSurfaces.check(this::err);
             validateDialogs();
             validateSettings();
             AssetRef.checkSounds(root.path("sounds"), this::err);
@@ -663,6 +672,7 @@ public final class MetadataValidator {
             if (!viewIds.add(viewId)) {
                 err(base, "duplicate view id within panel: " + viewId);
             }
+            menuSurfaces.view(panelId == null ? "" : panelId, viewId);
             validateViewTitle(view, base);
             validateViewContent(view, base);
             // View-scope actions[] and a table view's row-scope config.rowActions[] (ADR-0019 B5b): each is
@@ -1406,9 +1416,6 @@ public final class MetadataValidator {
                 return;
             }
             final Set<String> names = new HashSet<>();
-            // Collected per SURFACE (this one actions[] list plus what it inherits is what a menu
-            // draws), so a path that is both an item and a submenu is caught where it collides.
-            final List<List<String>> menuPaths = new ArrayList<>();
             for (int i = 0; i < actions.size(); i++) {
                 final JsonNode node = actions.get(i);
                 final String abase = base + "/" + i;
@@ -1431,8 +1438,12 @@ public final class MetadataValidator {
                         ActionControls.check(node, abase,
                                 new ActionControls.Site(scope, panelId, viewId, schema19), this::err,
                                 root.path("settings"), root.path("commands"), root.path("tables"));
-                menuPaths.add(ActionMenus.check(node, abase,
-                        new ActionControls.Site(scope, panelId, viewId, schema19), this::err));
+                final List<String> menuPath = ActionMenus.check(node, abase,
+                        new ActionControls.Site(scope, panelId, viewId, schema19), this::err);
+                if (schema19) {
+                    menuSurfaces.add(new ActionMenus.Entry(scope, panelId, viewId, menuPath,
+                            node.path("toolbars"), node.path("placement").asText(null), abase));
+                }
                 ActionControls.checkGuard(node, "enabledWhen", abase, this::err);
                 ActionControls.checkGuard(node, "visibleWhen", abase, this::err);
                 if (targetRequired) {
@@ -1442,7 +1453,6 @@ public final class MetadataValidator {
                 // delivery on it, #68) — validated as an array of role strings, like app/panel/command.
                 requireRoles(abase, node);
             }
-            ActionMenus.checkCollisions(menuPaths, base, this::err);
         }
 
 

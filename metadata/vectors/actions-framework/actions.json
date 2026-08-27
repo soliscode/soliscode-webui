@@ -11037,6 +11037,468 @@
           }
         ]
       }
+    },
+    {
+      "name": "1.9: a NBSP-only segment is blank on BOTH sides (Java isBlank says otherwise — measured)",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/ /B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a U+2007 figure-space segment is blank on both sides",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/ /B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a U+202F narrow-nbsp segment is blank on both sides",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/ /B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a U+FEFF BOM-only segment is blank on both sides",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/﻿/B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a segment padded with NBSP is trimmed identically, not rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/ Order /B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a U+001C segment is blank on both sides — the divergence in the OTHER direction",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/\u001c/B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"],
+        "resolvedMenus": [
+          {
+            "scope": {
+              "kind": "global"
+            },
+            "nodes": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.9: a leaf/branch collision ACROSS scopes on one view toolbar is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "actions": [
+              {
+                "name": "order",
+                "label": "Order",
+                "menuLocation": "Order",
+                "toolbars": {
+                  "view-toolbar": "available"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "cancel",
+                  "label": "Cancel",
+                  "menuLocation": "Order/Cancel",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is both an item and a submenu"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: the same two paths are fine when the panel action does NOT reach that toolbar",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "actions": [
+              {
+                "name": "order",
+                "label": "Order",
+                "menuLocation": "Order",
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "cancel",
+                  "label": "Cancel",
+                  "menuLocation": "Order/Cancel",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: a GLOBAL action opting into view toolbars collides there too",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "cancel",
+                  "label": "Cancel",
+                  "menuLocation": "Order/Cancel",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "order",
+            "label": "Order",
+            "menuLocation": "Order",
+            "toolbars": {
+              "view-toolbar": "available"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is both an item and a submenu"]
+      },
+      "client": {
+        "actionIds": ["order"]
+      }
+    },
+    {
+      "name": "1.9: an inherited `context` action with a nested path is rejected — a row menu is flat",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "deep",
+                  "label": "Deep",
+                  "menuLocation": "A/B",
+                  "placement": "context",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ],
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["needs a single-segment 'menuLocation'"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: a single-segment `context` action reaching the row menu is fine",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "flat",
+                  "label": "Flat",
+                  "menuLocation": "Flat",
+                  "placement": "context",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ],
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: a nested path on a view action that does NOT reach the row menu is fine",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "deep",
+                  "label": "Deep",
+                  "menuLocation": "A/B",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ],
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
     }
   ]
 }

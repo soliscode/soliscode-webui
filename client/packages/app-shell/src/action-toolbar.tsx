@@ -153,7 +153,35 @@ export function ActionToolbar({
       <ActionOverflowMenu
         settings={{ service: settingsService, appId, ctx }}
         items={overflow}
-        {...(menu === undefined ? {} : { menu })}
+        {...(menu === undefined
+          ? {}
+          : {
+              menu,
+              // Every member, not just the overflow half: the menu holds what the strip renders
+              // inline too, so `enabled` and the toggle controls must resolve across all of them.
+              menuMembers: members.map(({ scoped, enabled }) => ({
+                action: scoped.action,
+                enabled,
+              })),
+              renderMenuControl: (action: ActionModel, enabled: boolean) => (
+                <ActionControl
+                  name={action.id}
+                  size="small"
+                  labelStyle={labelStyle}
+                  action={action}
+                  ctx={ctx}
+                  enabled={enabled}
+                  settings={{ service: settingsService, appId, ctx }}
+                  {...(bound === undefined ? {} : { bound })}
+                  onInvoke={() => {
+                    invoke(action, ctx);
+                  }}
+                  onSelect={(value) => {
+                    invoke(action, ctx, value);
+                  }}
+                />
+              ),
+            })}
         labelStyle={labelStyle}
         triggerName="view-toolbar-overflow"
         // The overflow is the SAME surface as the strip beside it — an action that falls into it

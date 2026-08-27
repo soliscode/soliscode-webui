@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -25,6 +26,30 @@ final class ActionMenus {
     private static final char SEPARATOR = '/';
 
     /**
+     * What counts as blank in a menu segment — written out as codepoints rather than delegated to
+     * {@code String.isBlank()}, because the two languages do NOT agree and this rule has to.
+     *
+     * <p>Measured, not assumed: {@code "\u00A0".isBlank()} is <strong>false</strong> in Java and
+     * {@code "\u00A0".trim() === ""} is <strong>true</strong> in JavaScript. Same for U+2007, U+202F
+     * and U+FEFF. Delegating would have let {@code "A/\u00A0/B"} publish here and be rejected by the
+     * client, so the action's menu entry would vanish with no diagnostic anywhere — the exact
+     * "publishes clean, renders nothing" this slice exists to remove, introduced by its own grammar.
+     *
+     * <p>The set is the UNION of both languages' notions, which is the safe direction: a segment either
+     * side would read as empty is blank on both.
+     */
+    private static final Pattern BLANK_SEGMENT = Pattern.compile(
+            "^[\\u0009-\\u000D\\u001C-\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A"
+                    + "\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]*$");
+
+    /** The same class, for trimming a segment once it is known not to be blank. */
+    private static final Pattern EDGE_BLANK = Pattern.compile(
+            "^[\\u0009-\\u000D\\u001C-\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A"
+                    + "\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]+"
+                    + "|[\\u0009-\\u000D\\u001C-\\u0020\\u0085\\u00A0\\u1680"
+                    + "\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]+$");
+
+    /**
      * How deep a menu path may nest. Generous against any real menu and the thing that keeps "no
      * escaping" honest: without a cap, a pathological path is the only way a `/`-free segment rule can
      * be worked around.
@@ -40,10 +65,9 @@ final class ActionMenus {
     /**
      * Split a menu path into its segments, or return null when the path is malformed.
      *
-     * <p>Shared with the caller that reports the error so the grammar has ONE implementation. The
-     * blank test is {@link String#isBlank()}, which is the same Unicode-whitespace rule the client's
-     * mirrored {@code isBlank} applies — "whitespace" being a different rule per language unless the
-     * codepoints are written down (#141).
+     * <p>Shared with the caller that reports the error so the grammar has ONE implementation per side,
+     * and the blank rule is spelled in codepoints ({@link #BLANK_SEGMENT}) rather than delegated — see
+     * that field for the measurements, and #141 for the last time "whitespace" meant two things.
      */
     static List<String> segments(final String path) {
         if (path.isEmpty() || path.charAt(0) == SEPARATOR
@@ -52,10 +76,10 @@ final class ActionMenus {
         }
         final List<String> out = new ArrayList<>();
         for (final String segment : path.split(String.valueOf(SEPARATOR), -1)) {
-            if (segment.isBlank()) {
+            if (BLANK_SEGMENT.matcher(segment).matches()) {
                 return null;
             }
-            out.add(segment.trim());
+            out.add(EDGE_BLANK.matcher(segment).replaceAll(""));
         }
         return out.size() > MAX_DEPTH ? null : out;
     }
@@ -159,6 +183,123 @@ final class ActionMenus {
             err.accept(base + "/target/mode", "a 'per-row' bulk action requires mode 'submit' from "
                     + "metadataVersion 1.9 — it fans out commands and opens no form (ADR-0029 §9b)");
         }
+    }
+
+    /**
+     * One action's menu placement, remembered until every surface is known.
+     *
+     * <p>Collisions and row flatness are properties of a RENDERED SURFACE, not of a declared
+     * {@code actions[]} list, and the two are not the same set: a view toolbar's menu holds its own
+     * view actions plus every inherited action that opted in through {@code toolbars}, and a row menu
+     * holds its row actions plus every inherited action placed {@code context}. Checking a list at a
+     * time therefore misses exactly the collisions that involve two different scopes — which is most of
+     * them, since a path an author repeats is most easily repeated one scope up.
+     */
+    record Entry(ActionControls.Scope scope, String panelId, String viewId, List<String> path,
+            JsonNode toolbars, String placement, String base) {
+    }
+
+    /** Accumulates entries and the set of views, so surfaces can be derived once the document is read. */
+    static final class Surfaces {
+
+        private final List<Entry> entries = new ArrayList<>();
+        private final List<String[]> views = new ArrayList<>();
+
+        void add(final Entry entry) {
+            entries.add(entry);
+        }
+
+        /** Every leaf view, registered as the validator walks the layout — a view with no actions of
+         *  its own still hosts inherited ones, so it is still a surface that can collide. */
+        void view(final String panelId, final String viewId) {
+            views.add(new String[] {panelId, viewId});
+        }
+
+        private boolean opts(final Entry e, final String container) {
+            final String state = e.toolbars() == null ? null : e.toolbars().path(container).asText(null);
+            return "pinned".equals(state) || "available".equals(state);
+        }
+
+        /** The menu-bar surface: every global action. */
+        private List<Entry> bar() {
+            return entries.stream().filter(e -> e.scope() == ActionControls.Scope.GLOBAL).toList();
+        }
+
+        private List<Entry> panelHeader(final String panelId) {
+            return entries.stream()
+                    .filter(e -> (e.scope() == ActionControls.Scope.PANEL && panelId.equals(e.panelId()))
+                            || (e.scope() == ActionControls.Scope.GLOBAL && opts(e, "panel-header")))
+                    .toList();
+        }
+
+        private List<Entry> viewToolbar(final String panelId, final String viewId) {
+            return entries.stream()
+                    .filter(e -> (e.scope() == ActionControls.Scope.VIEW && panelId.equals(e.panelId())
+                                    && viewId.equals(e.viewId()))
+                            || (e.scope() == ActionControls.Scope.PANEL && panelId.equals(e.panelId())
+                                    && opts(e, "view-toolbar"))
+                            || (e.scope() == ActionControls.Scope.GLOBAL && opts(e, "view-toolbar")))
+                    .toList();
+        }
+
+        private List<Entry> rowMenu(final String panelId, final String viewId) {
+            return entries.stream()
+                    .filter(e -> (e.scope() == ActionControls.Scope.ROW && panelId.equals(e.panelId())
+                                    && viewId.equals(e.viewId()))
+                            || (e.scope() != ActionControls.Scope.ROW
+                                    && "context".equals(e.placement())
+                                    && reaches(e, panelId, viewId)))
+                    .toList();
+        }
+
+        private boolean reaches(final Entry e, final String panelId, final String viewId) {
+            return switch (e.scope()) {
+                case GLOBAL -> true;
+                case PANEL -> panelId.equals(e.panelId());
+                case VIEW -> panelId.equals(e.panelId()) && viewId.equals(e.viewId());
+                case ROW -> false;
+            };
+        }
+
+        /** Run every surface's rules once the whole document has been read. */
+        void check(final BiConsumer<String, String> err) {
+            checkSurfaceCollisions(bar(), "/actions", err);
+            final Set<String> panels = new HashSet<>();
+            for (final String[] view : views) {
+                panels.add(view[0]);
+                checkSurfaceCollisions(viewToolbar(view[0], view[1]),
+                        "/panels/" + view[0] + "/views/" + view[1], err);
+                checkRowFlat(rowMenu(view[0], view[1]),
+                        "/panels/" + view[0] + "/views/" + view[1], err);
+            }
+            for (final String panel : panels) {
+                checkSurfaceCollisions(panelHeader(panel), "/panels/" + panel, err);
+            }
+        }
+    }
+
+    /**
+     * A row menu is FLAT, so every action that reaches one needs a single-segment path — including the
+     * inherited `placement: "context"` ones, whose own scope has nothing flat about it. Enforcing this
+     * only where the action is declared let a view action with `menuLocation: "A/B"` publish and then
+     * draw a submenu inside a menu that cannot nest.
+     */
+    private static void checkRowFlat(final List<Entry> members, final String surface,
+            final BiConsumer<String, String> err) {
+        for (final Entry member : members) {
+            if (member.path() != null && member.path().size() != 1
+                    && member.scope() != ActionControls.Scope.ROW) {
+                err.accept(member.base() + "/menuLocation", "a 'context' action reaching the row menu of "
+                        + surface + " needs a single-segment 'menuLocation' — a row context menu is flat "
+                        + "(ADR-0029 §5)");
+            }
+        }
+    }
+
+    /** {@link #checkCollisions(List, String, BiConsumer)} over collected entries. */
+    private static void checkSurfaceCollisions(final List<Entry> members, final String surface,
+            final BiConsumer<String, String> err) {
+        checkCollisions(members.stream().map(Entry::path).toList(), surface, err);
     }
 
     /**

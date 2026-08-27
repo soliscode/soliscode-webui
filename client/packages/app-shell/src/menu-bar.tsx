@@ -130,8 +130,29 @@ export function MenuBarMenus({
                   // The bar carries only the app context — no selection, no row — so a guard reading
                   // `selection` fails closed rather than guessing, exactly as the flat strip did.
                   enabledOf={() => true}
-                  invoke={(action) => {
-                    invoke(action);
+                  renderControl={(action, enabled) => (
+                    <ActionControl
+                      name={action.id}
+                      size="small"
+                      labelStyle={labelStyle}
+                      action={action}
+                      ctx={settings?.ctx ?? {}}
+                      enabled={enabled}
+                      {...(settings === undefined ? {} : { settings })}
+                      {...(bound === undefined ? {} : { bound })}
+                      onInvoke={() => {
+                        invoke(action);
+                      }}
+                      afterInvoke={() => {
+                        setOpenId(null);
+                      }}
+                      onSelect={(value) => {
+                        invoke(action, value);
+                      }}
+                    />
+                  )}
+                  invoke={(action, choice) => {
+                    invoke(action, choice);
                   }}
                   onDone={() => {
                     setOpenId(null);

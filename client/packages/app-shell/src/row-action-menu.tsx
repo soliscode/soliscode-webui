@@ -186,8 +186,28 @@ export function RowActionMenu({
         <MenuNodes
           nodes={menuNodes}
           enabledOf={(action) => evaluateAction(action, ctx).enabled}
-          invoke={(action) => {
-            onInvoke(action, ctx);
+          // A toggle keeps its own control, which owns the bound-submit path a menu item does not.
+          renderControl={(action, enabled) => (
+            <ActionControl
+              name={action.id}
+              size="small"
+              labelStyle={labelStyle}
+              action={action}
+              ctx={ctx}
+              enabled={enabled}
+              settings={{ service: settingsService, appId, ctx }}
+              {...(bound === undefined ? {} : { bound })}
+              onInvoke={() => {
+                onInvoke(action, ctx);
+              }}
+              afterInvoke={onDismiss}
+              onSelect={(value) => {
+                onInvoke(action, ctx, value);
+              }}
+            />
+          )}
+          invoke={(action, choice) => {
+            onInvoke(action, ctx, choice);
           }}
           onDone={onDismiss}
         />

@@ -32,22 +32,37 @@ interface MenuSubmenuNode {
 export type MenuNode = MenuItemNode | MenuSeparatorNode | MenuSubmenuNode;
 
 /**
+ * What counts as blank in a menu segment — the SAME codepoints the server spells out, and spelled here
+ * rather than delegated to `trim()` for the reason #141 exists.
+ *
+ * These do not agree by default, which I measured rather than assumed: `"\u00A0".trim() === ""` is
+ * **true** in JavaScript and `"\u00A0".isBlank()` is **false** in Java (likewise U+2007, U+202F,
+ * U+FEFF). Delegating would have let `"A/\u00A0/B"` publish on the server and be rejected here, so the
+ * action's menu entry would vanish with no diagnostic anywhere. The set is the UNION of both notions,
+ * which is the safe direction: a segment either language would read as empty is blank on both.
+ */
+// The control characters are deliberate — U+0009-U+000D and U+001C-U+001F are exactly where the two
+// languages disagree, so `no-control-regex` is disabled for the two lines that encode the agreement.
+const BLANK_CLASS =
+  '[\\u0009-\\u000D\\u001C-\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]';
+const BLANK_SEGMENT = new RegExp(`^${BLANK_CLASS}*$`);
+const EDGE_BLANK = new RegExp(`^${BLANK_CLASS}+|${BLANK_CLASS}+$`, 'g');
+
+/**
  * Split a `menuLocation`, or return null when it is malformed.
  *
- * The mirror of the server's `ActionMenus.segments`, and deliberately the same shape of rule: at least
- * one segment, no leading/trailing separator, no blank segment, depth-capped. `trim()` here and
- * `String.isBlank()` there agree because both are Unicode whitespace — the one place #141 says to write
- * the codepoints down rather than say "whitespace".
+ * The mirror of the server's `ActionMenus.segments`: at least one segment, no leading/trailing
+ * separator, no blank segment, depth-capped — with the blank rule written in codepoints on both sides.
  */
 export function splitMenuPath(path: string): string[] | null {
   if (path === '' || path.startsWith('/') || path.endsWith('/')) {
     return null;
   }
   const parts = path.split('/');
-  if (parts.length > MAX_MENU_DEPTH || parts.some((p) => p.trim() === '')) {
+  if (parts.length > MAX_MENU_DEPTH || parts.some((p) => BLANK_SEGMENT.test(p))) {
     return null;
   }
-  return parts.map((p) => p.trim());
+  return parts.map((p) => p.replace(EDGE_BLANK, ''));
 }
 
 /** Nearest-scope-first, the same precedence ADR-0019 uses for name resolution. */

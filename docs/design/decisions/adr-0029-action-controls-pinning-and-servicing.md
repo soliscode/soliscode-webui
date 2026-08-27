@@ -456,9 +456,16 @@ surface nowhere while still publishing and still being offered by the pin editor
 **`menuLocation` gets a grammar, because this slice makes it required.** It has none today: the server
 never looks at it, and the client's whole treatment is a truthiness check, so `"   "` is a path and
 `""` silently means absent. Required from 1.9: at least one segment; `/`-separated; every segment
-non-blank after trimming, under the **same codepoint rule both languages already share** for blank ids
-(the mirrored `isBlank`); no leading or trailing separator and no empty interior segment; depth capped
-at 4. A segment cannot contain `/` and there is deliberately no escape — §5 rejected escaping, and the
+non-blank; no leading or trailing separator and no empty interior segment; depth capped at 4.
+
+**Blank is spelled in codepoints, because the two languages do not agree** — a first draft of this
+paragraph said they did, delegating to `String.isBlank()` and `trim()` as "the same Unicode-whitespace
+rule". Measured, they diverge in **both** directions: `U+00A0` (also `U+2007`, `U+202F`, `U+FEFF`) is
+blank to JavaScript and **not** to Java, so a path with an `U+00A0`-only segment would have published
+and then been dropped by the client, taking the action's menu entry with it and reporting nothing;
+`U+001C` (also `U+001D`-`U+001F`) is blank to Java and **not** to JavaScript, which fails the other
+way. The rule is the **union** of both notions, written out on each side and pinned by a fixture in
+each direction — which is what #141 meant, and what the first draft of this very sentence got wrong. A segment cannot contain `/` and there is deliberately no escape — §5 rejected escaping, and the
 cap is what keeps that honest. Enforced on both sides and pinned by accept/reject vectors, because
 "whitespace" is a different rule per language unless the codepoints are written down (#141).
 

@@ -22,6 +22,7 @@ import { createPortal } from 'react-dom';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { MenuNodes } from './menu-nodes.js';
 import type { MenuNode } from './menu-model.js';
+import type { ReactNode } from 'react';
 import type { ActionModel } from './interpreter.js';
 
 /** A visible overflow action + whether its guard leaves it enabled (a disabled item still shows, greyed). */
@@ -42,6 +43,16 @@ export interface ActionOverflowMenuProps {
    * through the popup mechanics.
    */
   menu?: readonly MenuNode[];
+  /**
+   * Every MEMBER of the surface, with its guard result — not just the overflow half.
+   *
+   * The menu holds members the strip also renders inline, so resolving `enabled` from `items` alone
+   * defaulted every pinned member to enabled, and gating the popup on `items.length` hid the whole
+   * menu whenever the user had pinned everything.
+   */
+  menuMembers?: readonly OverflowItem[];
+  /** Render a control a menu item cannot be — a toggle (see `MenuNodes.renderControl`). */
+  renderMenuControl?: (action: ActionModel, enabled: boolean) => ReactNode;
   labelStyle: LabelStyle;
   /** Invoke the chosen action; the surface binds its own context before passing this in. */
   /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
@@ -76,6 +87,8 @@ const MORE_ICON = resolveIcon('more');
 export function ActionOverflowMenu({
   items,
   menu,
+  menuMembers,
+  renderMenuControl,
   labelStyle,
   invoke,
   triggerName = 'overflow-menu',
@@ -97,7 +110,7 @@ export function ActionOverflowMenu({
   }
 
   // The popover is "showing" only when open AND there is something to show.
-  const showing = open && items.length > 0;
+  const showing = open && (menu !== undefined ? menu.length > 0 : items.length > 0);
 
   // Dismiss on an outside mousedown or Escape — bound only while showing. The trigger and the popup both
   // count as "inside", so a click on the kebab toggles it closed via onClick rather than being dismissed
@@ -174,10 +187,11 @@ export function ActionOverflowMenu({
               <MenuNodes
                 nodes={menu}
                 enabledOf={(action) =>
-                  items.find((i) => i.action.id === action.id)?.enabled ?? true
+                  (menuMembers ?? items).find((i) => i.action.id === action.id)?.enabled ?? true
                 }
-                invoke={(action) => {
-                  invoke(action);
+                {...(renderMenuControl === undefined ? {} : { renderControl: renderMenuControl })}
+                invoke={(action, choice) => {
+                  invoke(action, choice);
                 }}
                 onDone={() => {
                   setOpen(false);
