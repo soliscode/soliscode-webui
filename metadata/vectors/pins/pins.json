@@ -428,7 +428,8 @@
             },
             "target": {
               "builtin": "settings"
-            }
+            },
+            "menuLocation": "save"
           },
           {
             "name": "quit",
@@ -438,7 +439,8 @@
             },
             "target": {
               "builtin": "settings"
-            }
+            },
+            "menuLocation": "quit"
           }
         ],
         "chrome": {
@@ -475,7 +477,8 @@
                 },
                 "target": {
                   "builtin": "settings"
-                }
+                },
+                "menuLocation": "p"
               }
             ],
             "view": {
@@ -490,7 +493,8 @@
                   },
                   "target": {
                     "builtin": "settings"
-                  }
+                  },
+                  "menuLocation": "v"
                 }
               ]
             }
@@ -505,7 +509,8 @@
             },
             "target": {
               "builtin": "settings"
-            }
+            },
+            "menuLocation": "g"
           }
         ]
       },
@@ -543,7 +548,8 @@
                 },
                 "target": {
                   "builtin": "settings"
-                }
+                },
+                "menuLocation": "p"
               }
             ],
             "view": {
@@ -558,7 +564,8 @@
                   },
                   "target": {
                     "builtin": "settings"
-                  }
+                  },
+                  "menuLocation": "v"
                 }
               ]
             }
@@ -573,7 +580,8 @@
             },
             "target": {
               "builtin": "settings"
-            }
+            },
+            "menuLocation": "g"
           }
         ]
       },
@@ -603,7 +611,8 @@
             },
             "target": {
               "builtin": "settings"
-            }
+            },
+            "menuLocation": "save"
           }
         ]
       },
@@ -660,7 +669,8 @@
             },
             "target": {
               "builtin": "settings"
-            }
+            },
+            "menuLocation": "ok"
           }
         ],
         "chrome": {
@@ -703,7 +713,8 @@
             },
             "target": {
               "builtin": "settings"
-            }
+            },
+            "menuLocation": "ok"
           }
         ],
         "chrome": {

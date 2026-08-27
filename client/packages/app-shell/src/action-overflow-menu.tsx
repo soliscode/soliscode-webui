@@ -7,7 +7,7 @@
  * `overflow: hidden` content box can't clip it. `createPortal` keeps the React tree intact, so AntD theming
  * from the app-shell's ConfigProvider still applies even though the DOM node hangs off `document.body`.
  *
- * It is a plain vertical button list — deliberately NOT `role="menu"` (matching the row menu, which avoids
+ * At =<1.8 it is a plain vertical button list — deliberately NOT `role="menu"` (matching the row menu, which avoids
  * the menuitem + roving-arrow semantics we don't implement) — so the trigger advertises
  * `aria-expanded`/`aria-controls`, not `aria-haspopup="menu"`. Dismisses on outside mousedown (the trigger
  * and popup both count as "inside", so a trigger click toggles rather than close-then-reopen), Escape, and
@@ -20,6 +20,8 @@ import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
+import { MenuNodes } from './menu-nodes.js';
+import type { MenuNode } from './menu-model.js';
 import type { ActionModel } from './interpreter.js';
 
 /** A visible overflow action + whether its guard leaves it enabled (a disabled item still shows, greyed). */
@@ -31,6 +33,15 @@ export interface OverflowItem {
 export interface ActionOverflowMenuProps {
   /** The surface's overflow-slot actions (already visibility-filtered + guard-evaluated). */
   items: OverflowItem[];
+  /**
+   * The RESOLVED MENU for this surface (ADR-0029 §5), from 1.9 only.
+   *
+   * Present, it replaces the flat list: the overflow stops being a button strip in a popup and becomes
+   * the surface's menu, nested and grouped. Absent (=<1.8) the flat rendering is unchanged, byte for
+   * byte — the whole version gate for this surface is one optional prop rather than a branch threaded
+   * through the popup mechanics.
+   */
+  menu?: readonly MenuNode[];
   labelStyle: LabelStyle;
   /** Invoke the chosen action; the surface binds its own context before passing this in. */
   /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
@@ -64,6 +75,7 @@ const MORE_ICON = resolveIcon('more');
 
 export function ActionOverflowMenu({
   items,
+  menu,
   labelStyle,
   invoke,
   triggerName = 'overflow-menu',
@@ -158,31 +170,46 @@ export function ActionOverflowMenu({
             data-action-overflow
             style={{ ...POPUP_STYLE, left: pos.left, top: pos.top }}
           >
-            {items.map(({ action, enabled }) => (
-              <ActionControl
-                key={action.id}
-                name={action.id}
-                size="small"
-                labelStyle={labelStyle}
-                data={{ 'data-overflow-item': '' }}
-                action={action}
-                ctx={settings?.ctx ?? {}}
-                enabled={enabled}
-                {...(settings === undefined ? {} : { settings })}
-                {...(bound === undefined ? {} : { bound })}
-                onInvoke={() => {
+            {menu !== undefined ? (
+              <MenuNodes
+                nodes={menu}
+                enabledOf={(action) =>
+                  items.find((i) => i.action.id === action.id)?.enabled ?? true
+                }
+                invoke={(action) => {
                   invoke(action);
                 }}
-                onSelect={(value) => {
-                  invoke(action, value);
-                }}
-                // See `ActionControl.afterInvoke`: a bound toggle replaces `onInvoke`, so a
-                // dismissal folded into it stops happening for that one control type.
-                afterInvoke={() => {
+                onDone={() => {
                   setOpen(false);
                 }}
               />
-            ))}
+            ) : (
+              items.map(({ action, enabled }) => (
+                <ActionControl
+                  key={action.id}
+                  name={action.id}
+                  size="small"
+                  labelStyle={labelStyle}
+                  data={{ 'data-overflow-item': '' }}
+                  action={action}
+                  ctx={settings?.ctx ?? {}}
+                  enabled={enabled}
+                  {...(settings === undefined ? {} : { settings })}
+                  {...(bound === undefined ? {} : { bound })}
+                  onInvoke={() => {
+                    invoke(action);
+                  }}
+                  onSelect={(value) => {
+                    invoke(action, value);
+                  }}
+                  // See `ActionControl.afterInvoke`: a bound toggle replaces `onInvoke`, so a
+                  // dismissal folded into it stops happening for that one control type.
+                  afterInvoke={() => {
+                    setOpen(false);
+                  }}
+                />
+              ))
+            )}
           </div>,
           document.body
         )}

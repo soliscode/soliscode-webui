@@ -1,0 +1,257 @@
+/**
+ * The renderer for a resolved menu (ADR-0029 §5, #148 slice 3): `MenuNode[]` in, real menu DOM out.
+ *
+ * One implementation for all three surfaces — the app menu bar, the panel-header/view-toolbar overflow
+ * and the row context menu — for the same reason `toolbarSlot` is shared: three copies of a menu are
+ * three menus that will disagree about nesting, grouping and keyboard focus.
+ *
+ * **This reverses a recorded decision.** `LabeledAction` says the overflow "is deliberately a plain
+ * button list rather than `role="menu"` … so `menuitemcheckbox` semantics would be a lie about the
+ * surrounding structure". From 1.9 the structure IS a menu, so the semantics follow it: `menuitem`,
+ * `menuitemcheckbox` for a toggle, a submenu per path segment, and roving-arrow navigation — the ADR's
+ * own bar being that "it renders" is not the bar.
+ */
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type KeyboardEvent,
+} from 'react';
+import { resolveIcon } from '@soliscode/components';
+
+import type { ActionModel } from './interpreter.js';
+import type { MenuNode } from './menu-model.js';
+
+export interface MenuNodesProps {
+  nodes: readonly MenuNode[];
+  /** Whether an action is currently invokable; a disabled item stays focusable, per ADR-0029 §2. */
+  enabledOf: (action: ActionModel) => boolean;
+  /** A toggle's checked state, when the action is one — rendered as `aria-checked`. */
+  checkedOf?: (action: ActionModel) => boolean | undefined;
+  invoke: (action: ActionModel) => void;
+  /** Called after an item is invoked, so the host popup can dismiss itself. */
+  onDone?: () => void;
+  /** Nesting depth, for the submenu's own indentation and test hooks. */
+  depth?: number;
+}
+
+const ITEM_STYLE = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: '8px',
+  width: '100%',
+  padding: '4px 10px',
+  background: 'none',
+  border: 'none',
+  textAlign: 'left',
+  cursor: 'pointer',
+  font: 'inherit',
+  color: 'inherit',
+} as const;
+
+const SUBMENU_STYLE = {
+  position: 'absolute',
+  left: '100%',
+  top: 0,
+  minWidth: '160px',
+  padding: '4px 0',
+  background: 'var(--sc-color-surface)',
+  border: '1px solid var(--sc-color-border)',
+  borderRadius: '4px',
+  boxShadow: '0 4px 16px rgba(0,0,0,0.18)',
+  zIndex: 1,
+} as const;
+
+/**
+ * Roving focus over the items of ONE menu level.
+ *
+ * Arrow keys move, Home/End jump, and a disabled item is still a stop — a menu that skips disabled
+ * items hides them from a keyboard user entirely, which is the opposite of what soft-disable is for.
+ */
+function useRovingFocus(): {
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
+} {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const onKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    const container = containerRef.current;
+    if (container === null) {
+      return;
+    }
+    const items = [...container.children]
+      .filter((c): c is HTMLElement => c instanceof HTMLElement)
+      .flatMap((c) => (c.dataset['menuItem'] === undefined ? [] : [c]));
+    if (items.length === 0) {
+      return;
+    }
+    const active = document.activeElement;
+    const at = items.findIndex((i) => i === active || i.contains(active));
+    let next = -1;
+    if (e.key === 'ArrowDown') {
+      next = at < 0 ? 0 : (at + 1) % items.length;
+    } else if (e.key === 'ArrowUp') {
+      next = at <= 0 ? items.length - 1 : at - 1;
+    } else if (e.key === 'Home') {
+      next = 0;
+    } else if (e.key === 'End') {
+      next = items.length - 1;
+    }
+    if (next >= 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      items[next]?.focus();
+    }
+  }, []);
+  return { containerRef, onKeyDown };
+}
+
+/** One submenu: a focusable parent item that opens a nested menu on click, Enter or ArrowRight. */
+function Submenu({
+  title,
+  children,
+  ...rest
+}: MenuNodesProps & { title: string; children: readonly MenuNode[] }): ReactElement {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const first = ref.current?.querySelector<HTMLElement>('[data-menu-item]');
+    first?.focus();
+  }, [open]);
+  return (
+    <div style={{ position: 'relative' }}>
+      <button
+        type="button"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-menu-item=""
+        data-submenu={title}
+        style={ITEM_STYLE}
+        onClick={() => {
+          setOpen((o) => !o);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(true);
+          } else if (e.key === 'ArrowLeft' && open) {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      >
+        <span style={{ flex: 1 }}>{title}</span>
+        <span aria-hidden="true">▸</span>
+      </button>
+      {open && (
+        <div ref={ref} style={SUBMENU_STYLE}>
+          <MenuNodes {...rest} nodes={children} depth={(rest.depth ?? 0) + 1} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Render one menu level. The host supplies the popup; this owns structure, roles and keyboard. */
+export function MenuNodes({
+  nodes,
+  enabledOf,
+  checkedOf,
+  invoke,
+  onDone,
+  depth = 0,
+}: MenuNodesProps): ReactElement {
+  const { containerRef, onKeyDown } = useRovingFocus();
+  // A menu takes focus when it opens. Without this the focus stays on the TRIGGER, which sits outside
+  // this container, so no arrow key ever reaches the handler below — the roving focus would exist and
+  // be unreachable, which is the "it renders" bar rather than the operable one. Only the top level
+  // does it; a submenu focuses its first item itself, on open.
+  useEffect(() => {
+    if (depth === 0) {
+      containerRef.current?.focus();
+    }
+  }, [containerRef, depth]);
+  return (
+    <div
+      ref={containerRef}
+      role="menu"
+      // A `role="menu"` container must itself be focusable: the roving focus lives on the ITEMS, so
+      // without this the container is an interactive role nothing can reach, and a keyboard user
+      // arriving before any item has focus has nowhere to arrive. Caught by `jsx-a11y`, which is the
+      // kind of thing the security/a11y lint gates exist to notice.
+      tabIndex={-1}
+      data-menu-level={String(depth)}
+      onKeyDown={onKeyDown}
+      style={{ display: 'flex', flexDirection: 'column', minWidth: '160px' }}
+    >
+      {nodes.map((node, index) => {
+        if (node.kind === 'separator') {
+          return (
+            <div
+              key={`sep.${String(index)}`}
+              role="separator"
+              style={{ borderTop: '1px solid var(--sc-color-border)', margin: '4px 0' }}
+            />
+          );
+        }
+        if (node.kind === 'submenu') {
+          return (
+            <Submenu
+              key={`sub.${node.title}.${String(index)}`}
+              title={node.title}
+              nodes={nodes}
+              depth={depth}
+              enabledOf={enabledOf}
+              {...(checkedOf === undefined ? {} : { checkedOf })}
+              invoke={invoke}
+              {...(onDone === undefined ? {} : { onDone })}
+            >
+              {node.children}
+            </Submenu>
+          );
+        }
+        const { action } = node;
+        const checked = checkedOf?.(action);
+        const enabled = enabledOf(action);
+        const icon = action.icon === undefined ? undefined : resolveIcon(action.icon);
+        return (
+          <button
+            key={`${action.id}.${String(index)}`}
+            type="button"
+            // A toggle is a CHECKED menu item (§5). `aria-pressed` is the toolbar's spelling and
+            // would be wrong inside `role="menu"`, which is why `LabeledAction`'s rationale changes
+            // with this slice rather than being left to contradict the DOM.
+            role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+            {...(checked === undefined ? {} : { 'aria-checked': checked })}
+            aria-disabled={!enabled}
+            data-menu-item=""
+            data-action={action.id}
+            // The hook the flat bar emitted via `itemData`, kept: a builtin menu item is addressable
+            // by what it DOES, which is what a lowered `menus[]` item has instead of a stable name.
+            {...(action.target.kind === 'builtin' ? { 'data-builtin': action.target.action } : {})}
+            style={{ ...ITEM_STYLE, opacity: enabled ? 1 : 0.5 }}
+            onClick={() => {
+              if (!enabled) {
+                return; // soft-disabled: focusable and announced, but inert
+              }
+              invoke(action);
+              onDone?.();
+            }}
+          >
+            {icon !== undefined && <span aria-hidden="true">{icon}</span>}
+            {/* Menu items ALWAYS show their text: `labelStyle` governs the bar and the strips, and an
+                "icon" style here would render a menu of unlabelled glyphs (ADR-0029 §5 as gated). */}
+            <span style={{ flex: 1 }}>{action.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}

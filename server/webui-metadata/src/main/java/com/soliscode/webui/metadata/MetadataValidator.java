@@ -1406,6 +1406,9 @@ public final class MetadataValidator {
                 return;
             }
             final Set<String> names = new HashSet<>();
+            // Collected per SURFACE (this one actions[] list plus what it inherits is what a menu
+            // draws), so a path that is both an item and a submenu is caught where it collides.
+            final List<List<String>> menuPaths = new ArrayList<>();
             for (int i = 0; i < actions.size(); i++) {
                 final JsonNode node = actions.get(i);
                 final String abase = base + "/" + i;
@@ -1428,6 +1431,8 @@ public final class MetadataValidator {
                         ActionControls.check(node, abase,
                                 new ActionControls.Site(scope, panelId, viewId, schema19), this::err,
                                 root.path("settings"), root.path("commands"), root.path("tables"));
+                menuPaths.add(ActionMenus.check(node, abase,
+                        new ActionControls.Site(scope, panelId, viewId, schema19), this::err));
                 ActionControls.checkGuard(node, "enabledWhen", abase, this::err);
                 ActionControls.checkGuard(node, "visibleWhen", abase, this::err);
                 if (targetRequired) {
@@ -1437,6 +1442,7 @@ public final class MetadataValidator {
                 // delivery on it, #68) — validated as an array of role strings, like app/panel/command.
                 requireRoles(abase, node);
             }
+            ActionMenus.checkCollisions(menuPaths, base, this::err);
         }
 
 

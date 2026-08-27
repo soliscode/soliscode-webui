@@ -15,6 +15,7 @@ import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
 import { splitToolbar, type ToolbarMember } from './pin-resolve.js';
+import { buildMenu } from './menu-model.js';
 import { effectivePins } from './pin-policy.js';
 import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
@@ -104,6 +105,13 @@ export function ActionToolbar({
     }
   }
   const split = splitToolbar(members, pins);
+  // From 1.9 the overflow IS this surface's menu (ADR-0029 §5): nested by `menuLocation`, grouped by
+  // `menuGroup`, and holding every MEMBER — own-scope plus inherited actions that opted in through
+  // `toolbars`, which is why it is built from `members` and not from the overflow half of the split.
+  // Reading it as "own-scope only" would delete §6's inherited opt-in from the other direction.
+  const menu = members.some((m) => m.scoped.action.pinModel === true)
+    ? buildMenu(members.map((m) => m.scoped))
+    : undefined;
   const inline: ReactElement[] = [];
   const overflow: OverflowItem[] = [];
   for (const { scoped, enabled } of split.overflow) {
@@ -145,6 +153,7 @@ export function ActionToolbar({
       <ActionOverflowMenu
         settings={{ service: settingsService, appId, ctx }}
         items={overflow}
+        {...(menu === undefined ? {} : { menu })}
         labelStyle={labelStyle}
         triggerName="view-toolbar-overflow"
         // The overflow is the SAME surface as the strip beside it — an action that falls into it

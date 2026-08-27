@@ -362,6 +362,16 @@ a table view's `config.rowActions[]` (row). Every action carries `{ name, label,
 (`description` is a hover tooltip) plus `menuLocation?`/`placement?` and a presence-discriminated
 `target` (`command`/`builtin`/`openPanel`/`intent`).
 
+**From `metadataVersion` 1.9 (ADR-0029 §5)** `menuLocation` is **required** on every action — it is
+what puts the action in its surface's menu, and menu membership is what makes every action reachable.
+It is a `/`-separated path of at most four non-blank segments (no leading, trailing or empty segment),
+it is **position and identity, never the rendered text** (`label` is what a user reads), and at row
+scope it is a single segment because a row context menu is flat. Two optional companions order it:
+`menuGroup` (groups sort lexicographically, ungrouped last, with a separator between them) and
+`menuOrder` (within a group; then nearest scope, then declaration order). `placement: "menu"` is a
+publish error at 1.9 — every action is in its surface's menu already, so `placement` now names only the
+*additional* surfaces `context` and `row-inline`.
+
 **From `metadataVersion` 1.9 (ADR-0029 §6)** toolbar membership is the pin model: `primary` and
 `placement: "toolbar"` / `"overflow"` are **publish errors**, replaced by a per-container map
 
@@ -561,7 +571,9 @@ contrast lint (Q5).
   currently **1.9** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
-  `menuLocation` and identifier action names, ADR-0029 §5/§6 — each extends ADR-0015): the server
+  `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
+  `placement: "toolbar"|"overflow"|"menu"`, `per-row` requiring `mode: "submit"`, and identifier
+  action names — ADR-0029 §5/§5b/§6/§9b — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

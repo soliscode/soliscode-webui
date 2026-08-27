@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { buildMenu, describeMenu } from './menu-model.js';
 import { interpret, type ActionScope } from './interpreter.js';
 
 const VECTOR_DIR = join(
@@ -30,6 +31,17 @@ interface ActionCase {
     chrome?: Record<string, string>;
     /** Optional: ids the interpreter keeps at a given non-global scope (`atScope`), in order. */
     scopedActions?: { scope: ActionScope; ids: string[] }[];
+    /**
+     * Optional: the RESOLVED MENU a surface renders (ADR-0029 §5), flattened by `describeMenu` —
+     * `id` for an item, `---` for a separator, `Title[` … `]` for a submenu.
+     *
+     * This expectation exists because no other one in this corpus can see the ordering rule:
+     * `actionIds`/`scopedActions` resolve through `atScope`, which returns document order and is
+     * untouched by `menuGroup`/`menuOrder`, so a fixture written against those passes whether the rule
+     * exists, is inverted, or is deleted. Client-only by design — the server parse-checks the fields
+     * and never renders, the same narrower contract `metadata/vectors/expr/` uses.
+     */
+    resolvedMenus?: { scope: ActionScope; nodes: string[] }[];
   };
 }
 
@@ -57,6 +69,12 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
             const decl = model.settings.find((s) => s.id === `chrome.${container}.labelStyle`);
             expect(decl?.default, `chrome.${container}.labelStyle default`).toBe(expected);
           }
+        }
+        for (const { scope, nodes } of c.client.resolvedMenus ?? []) {
+          expect(
+            describeMenu(buildMenu(model.actions.resolveWithScope(scope))),
+            `resolved menu at ${scope.kind}`
+          ).toEqual(nodes);
         }
         if (c.client.scopedActions !== undefined) {
           for (const { scope, ids } of c.client.scopedActions) {

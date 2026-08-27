@@ -26,9 +26,17 @@ export interface LabeledActionModel {
    * hands over whichever one applies, so this primitive stays decoupled from the action registry the
    * way the rest of its shape already is.
    *
-   * `aria-pressed` rather than `aria-checked`, on every surface including the overflow menu — that menu
-   * is deliberately a plain button list rather than `role="menu"` (ADR-0019 #70), so `menuitemcheckbox`
-   * semantics would be a lie about the surrounding structure.
+   * `aria-pressed` rather than `aria-checked`, because THIS primitive is a button: a toolbar control,
+   * a bar item, a row-inline affordance.
+   *
+   * *(Superseded in part by ADR-0029 §5, slice 3.* That sentence used to read "on every surface
+   * including the overflow menu — that menu is deliberately a plain button list rather than
+   * `role="menu"`, so `menuitemcheckbox` semantics would be a lie about the surrounding structure".
+   * From metadataVersion 1.9 the three menu surfaces ARE menus, and a toggle in one is rendered by
+   * `MenuNodes` as a `menuitemcheckbox` with `aria-checked` — the semantics followed the structure
+   * rather than the structure being kept flat to justify the semantics. Below 1.9 those surfaces are
+   * still button lists and still render through this primitive, so the rationale above is live for
+   * them, not merely historical.*)
    */
   pressed?: boolean;
   /**

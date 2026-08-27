@@ -421,9 +421,142 @@ ordering rules disagree.
 From 1.9, `menus[]` carries **only** the `builtin` and `separator` items it lowers into
 `legacy-menu:*` actions, and those generated actions are exempt from §5's required `menuLocation`
 because their position comes from the menu's own item order — they are internal-scope, menu-bar-only,
-and never authored. An app is expected to move to `actions[]` + `menuLocation`; `menus[]` is not
+and never authored.
+
+*(Amended at the slice-3 gate.* **That first sentence describes the status quo, not a change**:
+`MENU_ITEM_TYPES_1_1` has restricted `menus[]` to exactly `builtin` and `separator` since
+metadataVersion **1.1**, and `menus[]` has no group or order field to remove. The exemption is likewise
+a no-op on both sides as the code stands — the server validates `actions[]` and never sees a generated
+action, and the client builds lowered actions without routing them through `interpretAction` — so
+implementing either as a new 1.9 guard would add a check that cannot fail.
+
+§5b's one piece of real content is what neither sentence says: **a lowered item's position in the
+merged menu.** Within a menu that both `menus[]` declares and a `menuLocation` names, lowered items
+come **first, in the menu's own item order**, then authored actions by group then order, with a
+separator between the two populations. That is an exception and is stated rather than derived: lowered
+items carry no `menuGroup`, so §5's own default would sort them *after* every grouped action — putting
+a document's declared menu behind the actions that merged into it — and the tie-break cannot separate
+the two at all, because `menu` scope is not in `global`'s inheritance chain.*) An app is expected to move to `actions[]` + `menuLocation`; `menus[]` is not
 removed here (that is a later major), but it gains no new capability and cannot express grouping or
 ordering.
+
+#### §5 / §5b as gated (2026-08-27, slice 3)
+
+The last slice, and the second breaking one. Four decisions the sections above leave open would each
+have shipped a rule that reads as a guarantee and cannot fire; they are settled here first.
+
+**A surface's menu holds its MEMBERS, not only its own-scope actions.** §5's "each action appears in
+its own surface's menu" names the *default home*, not the membership rule. Membership is
+`toolbarSlot(scoped, ownScope) !== 'hidden'` — own-scope actions plus inherited ones that opted in
+through `toolbars`. Reading it the other way would delete §6's inherited opt-in from the other
+direction: a panel-scope action declaring `toolbars: {"view-toolbar": "available"}` and not yet pinned
+renders today in every view toolbar's overflow, and under "own surface only" it would render on that
+surface nowhere while still publishing and still being offered by the pin editor.
+
+**`menuLocation` gets a grammar, because this slice makes it required.** It has none today: the server
+never looks at it, and the client's whole treatment is a truthiness check, so `"   "` is a path and
+`""` silently means absent. Required from 1.9: at least one segment; `/`-separated; every segment
+non-blank after trimming, under the **same codepoint rule both languages already share** for blank ids
+(the mirrored `isBlank`); no leading or trailing separator and no empty interior segment; depth capped
+at 4. A segment cannot contain `/` and there is deliberately no escape — §5 rejected escaping, and the
+cap is what keeps that honest. Enforced on both sides and pinned by accept/reject vectors, because
+"whitespace" is a different rule per language unless the codepoints are written down (#141).
+
+**`label` is what renders; `menuLocation` is position, not text.** ADR-0019 already defines `label` as
+"menu/button text (+ accessible name)", the shipped renderer uses it, and ADR-0019's own row example
+disagrees with itself (`"label": "Amend…"` beside `"menuLocation": "Amend"`). Making the leaf segment
+the menu text would give every action two names, one of which the renderer ignores. So: the leaf is an
+identity/position key, `label` is the string a user reads, everywhere.
+
+That removes §5's stated reason for requiring the field at row scope ("one spelling for what this is
+called in a menu"), and the honest replacement is narrower: requiring it at row scope buys a *position
+and grouping key* in a flat menu, and one uniform rule instead of a scope-shaped exception. A row menu
+gets its separators from `menuGroup`, and its single segment is what sorts within one.
+
+**The ordering vector needs a shape the corpus does not have.** §10 asks for a fixture pinning the
+`menuGroup`+`menuOrder` tie-break, but every client expectation the corpus can express resolves through
+`atScope`, which returns document order and is untouched by either field — so the fixture would pass
+identically whether the rule exists, is inverted, or is deleted. The corpus gains a **resolved-menu**
+expectation (per surface: ordered nodes, items and separators), and the tie-break is mutation-verified
+before the slice ships. That expectation is legitimately client-only — the server parse-checks and
+never renders — the same narrower-contract pattern `metadata/vectors/expr/` already uses.
+
+**Menu membership becomes unconditional, and that is what replaces the reachability rule.** Slice 2
+recorded that a reachability rule "lands in slice 3"; it does not, and the promise is withdrawn rather
+than deferred again. Required `menuLocation` places nothing by itself — that was slice 2's own finding.
+What makes reachability structural is that every member of a surface appears in that surface's menu
+whatever its `placement`. `placement` therefore selects only *additional* surfaces from 1.9:
+`row-inline` adds the inline cell, `context` adds an inherited action to the row menu, and
+**`placement: "menu"` is rejected at 1.9** — it now describes the default rather than a choice, and a
+field that means nothing is the kind this ADR keeps deleting.
+
+This closes a hole that exists right now: `{ "placement": "row-inline", "selection": … }` at row scope
+publishes clean at 1.9 and renders on **zero** surfaces, because `showsInline` drops it (a selection
+requirement cannot be met in a row context) and `showsInRowMenu` excludes `row-inline`. Under
+unconditional membership it appears in the row menu.
+
+**What slice 3 ships are the checks that CAN fail**: `menuLocation` present and syntactically valid;
+exactly one segment at row scope; and no path that is both a leaf and a branch within one surface
+(`"Order"` beside `"Order/Cancel"`) — a publish error, checkable per surface on both sides. Two actions
+with the *identical* full path are legal and order by the tie-break; their labels differ, which is what
+a user sees.
+
+**Merging `menus[]` with `menuLocation`.** Segment 1 addresses a top-level menu **by title**, because
+§5 promises no existing `menuLocation` value changes meaning and matching by id would break that. The
+bar renders declared `menus[]` in document order, then menus brought into existence by a `menuLocation`
+in first-referencing-action order. Within one menu, **lowered `legacy-menu:*` items come first, in the
+menu's own item order, then authored actions by group then order** — stated as an exception rather than
+derived, because lowered items carry no `menuGroup` and §5's default sorts ungrouped items *after*
+grouped ones, and because the tie-break's first clause cannot separate the two populations at all
+(`menu` scope is not in `global`'s inheritance chain, and registration order puts globals first).
+
+**The path nests inside the one menu** on the panel header and the view toolbar, which have no bar
+above them. The panel settings gear stays a sibling of that menu, not an item in it: it is ADR-0028
+chrome for the panel, not an action.
+
+**These are real menus, and that reverses a recorded decision.** `LabeledAction` says today that the
+overflow "is deliberately a plain button list rather than `role="menu"` … so `menuitemcheckbox`
+semantics would be a lie about the surrounding structure". From 1.9 the structure changes, so the
+semantics follow: the three surfaces get `role="menu"`/`menuitem`/`menuitemcheckbox` with roving-arrow
+keyboard navigation, `pressed` maps to `aria-checked` inside a menu and stays `aria-pressed` on a
+toolbar, and that rationale is rewritten rather than left contradicting the code. The narrower reading
+— keep flat popups, use the two new fields for headings only — is **rejected**: it would leave
+`menuLocation` a path in the schema and not in practice, remove capability from `menus[]` that actions
+could not then express, and force every already-published path to be reinterpreted when real menus
+arrive.
+
+**A 1.9 document that omits or malforms `menuLocation` keeps its action.** §10's "mirrored by an
+interpreter drop" is right for a field the client would otherwise act on wrongly; here dropping the
+action would also remove it from its toolbar and from any pin list naming it, so an authoring slip
+would amputate a working affordance. Publish is the enforcement point; the runtime logs and renders the
+action without a menu home. This matches how 1.9 already treats `primary` — the field is dropped, the
+action is not — and is pinned by a vector carrying **both** halves.
+
+**`labelStyle` governs the bar and the strips, never menu items.** A menu of unlabelled glyphs is what
+`"icon"` would otherwise produce; menu items always show their text.
+
+**`bulk: "per-row"` requires `mode: "submit"`** at 1.9, as §9b deferred. The client mirrors the
+rejection: per-row routes before any mode branch, so a `form`-mode per-row action changes nothing at
+runtime today and would otherwise keep spreading through unvalidated local metadata.
+
+**`optionsFromServer` is inert, and that is not this slice's to fix.** It is parsed, validated on both
+sides, gated in `WELCOME`, and decoded by the worker — and **nothing in the window ever reads
+`result.options`**, so a dropdown declaring it renders its declared enum forever. That is #143's shape
+("an optional wiring is forgotten wherever nobody looks") in §3/§7's own feature. It is filed as its
+own issue, and **#148 does not close until it lands** — recording it here rather than discovering it
+after the umbrella is closed is the whole point.
+
+**Kept cheap for the command palette**, which stays out of scope (the ADR's recommended follow-up).
+Two constraints preserve that: nothing but menu placement may depend on `menuLocation`'s *presence* —
+not ids, not pins (which key on the §7 wire id), not audit — and the own-scope-default-home behaviour
+this slice retires is exactly what a later relaxation would restore. Relaxing a required field later is
+additive; it is *adding* one that forces a breaking bump, so slice 3 forecloses nothing.
+
+**Spec propagation and capacity.** Doc 07's action field list and its 1.9 line, and
+`actions-framework.md`'s `ActionModel`, its menu-bar section (which already claims the bar is built
+from `menuLocation` — it is not) and its Migration note all move with this slice. `MetadataValidator`
+is 1931/2000 lines against the Checkstyle cap, so the menu rules land in a new class, as the pin rules
+did.
 
 ### 6. Pins replace toolbar placement entirely
 

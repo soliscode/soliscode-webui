@@ -104,7 +104,9 @@ scope *sets* differ — actions add a **row** scope and key the view scope per *
   "icon": "edit",                   // named icon token (built-in inline-SVG registry) or { "asset": "icons/amend.svg" }
   "description": "Amend the order", // hover tooltip (optional)
   "menuLocation": "Order/Amend",    // hierarchical menu path (menu surfaces)
-  "placement": "menu",              // menu | context | row-inline (optional)
+  "placement": "context",           // context | row-inline (optional). `menu` was retired at 1.9:
+                                    // every member of a surface is in that surface's menu already,
+                                    // so `placement` now names only ADDITIONAL surfaces.
                                     // `toolbar` / `overflow` were RETIRED at metadataVersion 1.9
   "toolbars": {                     // 1.9+ (ADR-0029 §6): per-container toolbar membership.
     "view-toolbar": "pinned"        //   "pinned" = pinnable AND in that container's default pin
@@ -171,7 +173,7 @@ forms-engine's prefill mapping rather than introducing a second spelling (CLAUDE
 
 // Row (operates on the one row)
 "config": { "rowActions": [
-  { "name": "amend", "label": "Amend…", "icon": "edit", "menuLocation": "Amend",
+  { "name": "amend", "label": "Amend…", "icon": "edit", "menuLocation": "amend",
     "enabledWhen": "status == 'OPEN'",   // bare identifiers = the row's fields (row scope)
     "target": { "command": "cmd.amend", "mode": "form",
                 "bind": { "orderId": "row.key", "qty": "row.qty" } } }
@@ -197,7 +199,11 @@ type ActionTarget =
 
 interface ActionModel {                 // resolved from metadata
   name: string; label: string; icon?: IconRef; scope: ActionScope;
-  menuLocation?: string; placement: Placement; primary: boolean; // `primary` =<1.8 only
+  menuLocation?: string; // REQUIRED from 1.9. Position + leaf key, never the rendered text: `label`
+                         // is what a user reads, on every surface (ADR-0029 §5 as gated).
+  menuGroup?: string; menuOrder?: number; // 1.9+; groups sort lexicographically, then order, then
+                         // nearest scope, then declaration order.
+  placement: Placement; primary: boolean; // `primary` =<1.8 only
   toolbars?: Record<'topbar' | 'panel-header' | 'view-toolbar', 'pinned' | 'available'>; // 1.9+
   selection?: { mode: 'single' | 'multi'; min?: number; max?: number };
   enabledWhen?: string; visibleWhen?: string; requiredRoles: string[];
@@ -301,14 +307,22 @@ gets no such path — a blank bind **is** a parse error on both sides.
 
 **Rendering surfaces** (`@soliscode/components` + chrome):
 
-- **Menu bar** (global) — built from global actions' `menuLocation`. **Phase A** *lowers* each `menus[]`
-  item into a generated global action (fully rendered through the action-derived tree; separators/order
-  stay menu-layout data), so `menus[]` keeps working. Demoting `menus[]` to ordering/grouping hints only
-  is the later target, once the action schema grows explicit ordering/grouping (see Migration).
+- **Menu bar** (global) — **=<1.8**: a flat strip. This bullet used to claim it was "built from global
+  actions' `menuLocation`"; it was not — every global action rendered into one trailing group and the
+  field was never read. **From 1.9** it is a real menu bar: segment 1 of a `menuLocation` names a
+  top-level menu **by title**, a one-segment path renders inline in the bar (what globals did before),
+  and longer paths nest. `menus[]` still *lowers* each item into a generated `legacy-menu:*` action, and
+  a menu that both `menus[]` declares and a `menuLocation` names **merges**: lowered items first in
+  their declared order, a separator, then authored actions by group and order. Demoting `menus[]` was
+  the later target and is now done — see §5b of ADR-0029, which also records that the item allow-list
+  had already bound it since 1.1.
 > **From metadataVersion 1.9** the inline/overflow split below is the USER's pin list, not a declared
-> flag: `toolbars` says which container an action may be pinned to (and which pins it by default), and
-> the overflow remains every own-scope action's default home until ADR-0029 slice 3 builds the
-> per-surface menus that replace it. The `primary` wording in this section describes =<1.8.
+> flag: `toolbars` says which container an action may be pinned to (and which pins it by default). The
+> overflow is no longer a fallback but the surface's **menu** — nested by `menuLocation`, grouped by
+> `menuGroup`, holding every MEMBER of the surface (own-scope plus inherited actions that opted in
+> through `toolbars`), with `role="menu"` and roving-arrow keyboard. A pinned action appears inline AND
+> in the menu; the menu is the complete list, the pins are shortcuts. The `primary` wording in this
+> section describes =<1.8.
 
 - **Panel header** (panel) — `primary` actions as toolbar buttons, the rest in the header overflow
   menu, beside the framework built-ins (close/float/pop-out — #118, #119) the layout manager already
