@@ -98,3 +98,59 @@ describe('MenuNodes', () => {
     expect(screen.getByRole('menu').getAttribute('tabindex')).toBe('-1');
   });
 });
+
+describe('a dropdown value resolves everything through the action it acts on', () => {
+  it('is DISABLED when the dropdown is, rather than defaulting to enabled', () => {
+    // The value items are synthesised (`side:SELL`), so asking `enabledOf` about the synthesised id
+    // found no member and fell back to `true` — a disabled dropdown whose values were all clickable,
+    // each invoking the real action with a choice.
+    const invoke = vi.fn();
+    render(
+      <MenuNodes
+        nodes={[
+          item({ id: 'side', label: 'Side', control: 'dropdown', choiceValues: ['BUY', 'SELL'] }),
+        ]}
+        enabledOf={(action) => action.id !== 'side'}
+        invoke={invoke}
+      />
+    );
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Side/ }));
+    });
+    const value = screen.getByRole('menuitem', { name: 'SELL' });
+    expect(value.getAttribute('aria-disabled')).toBe('true');
+    act(() => {
+      fireEvent.click(value);
+    });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('a delegated control still dismisses its host', () => {
+  it('the surface renderer is handed the dismissal, because MenuNodes cannot fire it for a control', () => {
+    // `MenuNodes` closes the host for items it draws itself; a toggle is drawn by the surface, so if
+    // the dismissal does not travel with it the popup stays open over a control that already acted.
+    const dismissed: string[] = [];
+    render(
+      <MenuNodes
+        nodes={[item({ id: 'live', control: 'toggle' })]}
+        enabledOf={() => true}
+        renderControl={(action) => (
+          <button
+            data-surface-control={action.id}
+            onClick={() => {
+              dismissed.push(action.id);
+            }}
+          >
+            surface
+          </button>
+        )}
+        invoke={vi.fn()}
+      />
+    );
+    act(() => {
+      fireEvent.click(document.querySelector('[data-surface-control="live"]') as HTMLElement);
+    });
+    expect(dismissed).toEqual(['live']);
+  });
+});

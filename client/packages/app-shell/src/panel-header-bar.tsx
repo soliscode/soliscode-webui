@@ -218,7 +218,11 @@ export function PanelHeaderBar({
                 action: scoped.action,
                 enabled,
               })),
-              renderMenuControl: (action: ActionModel, enabled: boolean) => (
+              renderMenuControl: (
+                action: ActionModel,
+                enabled: boolean,
+                dismissMenu: () => void
+              ) => (
                 <ActionControl
                   name={action.id}
                   size="small"
@@ -231,6 +235,11 @@ export function PanelHeaderBar({
                   onInvoke={() => {
                     invoke(action, ctx);
                   }}
+                  // The menu must close on EVERY activation path. `MenuNodes` dismisses its host for
+                  // items it renders itself; a toggle is rendered here instead, so the dismissal has
+                  // to come with it — the row menu and the bar pass this and these two did not, which
+                  // left the popup open over a control that had already acted.
+                  afterInvoke={dismissMenu}
                   onSelect={(value) => {
                     invoke(action, ctx, value);
                   }}

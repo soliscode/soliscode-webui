@@ -464,8 +464,10 @@ rule". Measured, they diverge in **both** directions: `U+00A0` (also `U+2007`, `
 blank to JavaScript and **not** to Java, so a path with an `U+00A0`-only segment would have published
 and then been dropped by the client, taking the action's menu entry with it and reporting nothing;
 `U+001C` (also `U+001D`-`U+001F`) is blank to Java and **not** to JavaScript, which fails the other
-way. The rule is the **union** of both notions, written out on each side and pinned by a fixture in
-each direction — which is what #141 meant, and what the first draft of this very sentence got wrong. A segment cannot contain `/` and there is deliberately no escape — §5 rejected escaping, and the
+way. The rule is the **union** of both notions plus `U+0085` (which neither calls blank and which
+renders as nothing), written out on each side and pinned by a fixture in each direction — which is what
+#141 meant, and what the first draft of this very sentence got wrong. The "plus" is stated because the
+first correction claimed a plain union and a review checked it codepoint by codepoint. A segment cannot contain `/` and there is deliberately no escape — §5 rejected escaping, and the
 cap is what keeps that honest. Enforced on both sides and pinned by accept/reject vectors, because
 "whitespace" is a different rule per language unless the codepoints are written down (#141).
 

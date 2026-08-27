@@ -226,18 +226,27 @@ export function MenuNodes({
             </Submenu>
           );
         }
-        const { action } = node;
+        // A dropdown's value items are SYNTHESISED (`side:SELL`), so every question about them —
+        // enablement above all — has to be asked of the action they act on. Asking about the
+        // synthesised id found no member and defaulted to enabled, so a disabled dropdown's values
+        // were all clickable and invoked the real action with a choice.
+        const action = (node as { of?: ActionModel }).of ?? node.action;
         const enabled = enabledOf(action);
-        const icon = action.icon === undefined ? undefined : resolveIcon(action.icon);
+        const shown = node.action; // label/icon of the value item itself, when this is one
+        const icon = shown.icon === undefined ? undefined : resolveIcon(shown.icon);
         // A DROPDOWN is a submenu of its values (§5), not an item. Rendered as one it invoked with no
         // choice at all — `invokeAction` only takes the dropdown path when a choice is present, so the
         // command went out with its picked parameter missing. It was also an AntD `Select` portalled to
         // the body inside a popup that dismisses on any outside mousedown, so picking a value closed
         // the host before the pick committed.
-        if (action.control === 'dropdown') {
+        // `shown`, not `action`: a synthesised VALUE item carries the parent dropdown in `of`, so
+        // testing the parent made every value re-enter this branch and render another submenu
+        // instead of an item. Dropdown-ness is a property of the node being drawn; enablement is a
+        // property of the action it acts on. They are different questions about different objects.
+        if (shown.control === 'dropdown') {
           return (
             <Submenu
-              key={`${action.id}.${String(index)}`}
+              key={`${shown.id}.${String(index)}`}
               title={action.label}
               nodes={nodes}
               depth={depth}
@@ -279,7 +288,7 @@ export function MenuNodes({
             role="menuitem"
             aria-disabled={!enabled}
             data-menu-item=""
-            data-action={action.id}
+            data-action={shown.id}
             // The hook the flat bar emitted via `itemData`, kept: a builtin menu item is addressable
             // by what it DOES, which is what a lowered `menus[]` item has instead of a stable name.
             {...(action.target.kind === 'builtin' ? { 'data-builtin': action.target.action } : {})}
@@ -296,7 +305,7 @@ export function MenuNodes({
             {icon !== undefined && <span aria-hidden="true">{icon}</span>}
             {/* Menu items ALWAYS show their text: `labelStyle` governs the bar and the strips, and an
                 "icon" style here would render a menu of unlabelled glyphs (ADR-0029 §5 as gated). */}
-            <span style={{ flex: 1 }}>{action.label}</span>
+            <span style={{ flex: 1 }}>{shown.label}</span>
           </button>
         );
       })}

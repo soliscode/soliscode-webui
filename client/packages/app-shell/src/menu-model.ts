@@ -37,9 +37,12 @@ export type MenuNode = MenuItemNode | MenuSeparatorNode | MenuSubmenuNode;
  *
  * These do not agree by default, which I measured rather than assumed: `"\u00A0".trim() === ""` is
  * **true** in JavaScript and `"\u00A0".isBlank()` is **false** in Java (likewise U+2007, U+202F,
- * U+FEFF). Delegating would have let `"A/\u00A0/B"` publish on the server and be rejected here, so the
- * action's menu entry would vanish with no diagnostic anywhere. The set is the UNION of both notions,
- * which is the safe direction: a segment either language would read as empty is blank on both.
+ * U+FEFF); `U+001C`-`U+001F` fail the other way. Delegating would have let `"A/\u00A0/B"` publish on
+ * the server and be rejected here, so the action's menu entry would vanish with no diagnostic anywhere.
+ *
+ * The set is the union of both notions **plus U+0085 (NEL)**, which neither language calls blank and
+ * which renders as nothing — included deliberately, and called out because "the union" was the claim
+ * until a review checked it codepoint by codepoint and found the extra one.
  */
 // The control characters are deliberate — U+0009-U+000D and U+001C-U+001F are exactly where the two
 // languages disagree, so `no-control-regex` is disabled for the two lines that encode the agreement.

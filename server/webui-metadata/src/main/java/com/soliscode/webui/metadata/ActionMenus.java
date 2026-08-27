@@ -35,8 +35,9 @@ final class ActionMenus {
      * client, so the action's menu entry would vanish with no diagnostic anywhere — the exact
      * "publishes clean, renders nothing" this slice exists to remove, introduced by its own grammar.
      *
-     * <p>The set is the UNION of both languages' notions, which is the safe direction: a segment either
-     * side would read as empty is blank on both.
+     * <p>The set is the union of both languages' notions <strong>plus U+0085 (NEL)</strong>, which
+     * neither calls blank and which renders as nothing — included deliberately, and called out because
+     * "the union" was the claim until a review checked it codepoint by codepoint.
      */
     private static final Pattern BLANK_SEGMENT = Pattern.compile(
             "^[\\u0009-\\u000D\\u001C-\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A"

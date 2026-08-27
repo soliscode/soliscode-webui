@@ -51,8 +51,14 @@ export interface ActionOverflowMenuProps {
    * menu whenever the user had pinned everything.
    */
   menuMembers?: readonly OverflowItem[];
-  /** Render a control a menu item cannot be — a toggle (see `MenuNodes.renderControl`). */
-  renderMenuControl?: (action: ActionModel, enabled: boolean) => ReactNode;
+  /**
+   * Render a control a menu item cannot be — a toggle (see `MenuNodes.renderControl`).
+   *
+   * `dismiss` is handed back because the control is rendered by the SURFACE and activated inside this
+   * popup: `MenuNodes` closes the host for the items it draws itself, and a control it delegates has
+   * to be given the same ability or it acts and leaves the menu open over itself.
+   */
+  renderMenuControl?: (action: ActionModel, enabled: boolean, dismiss: () => void) => ReactNode;
   labelStyle: LabelStyle;
   /** Invoke the chosen action; the surface binds its own context before passing this in. */
   /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
@@ -105,12 +111,16 @@ export function ActionOverflowMenu({
   // cheaper than an effect, no extra commit) — otherwise the document listeners below would linger bound
   // and the popover could spring back open at a stale position when items reappear (Codex). Guarded on
   // `open` so it can't loop.
-  if (open && items.length === 0) {
+  // What this surface has to show: the MENU at 1.9, the overflow half below it. Three gates used to
+  // ask `items.length` and only one of them learned about the menu, so pinning every member emptied
+  // `items`, left `menu` full, and the whole surface menu vanished.
+  const hasContent = menu !== undefined ? menu.length > 0 : items.length > 0;
+  if (open && !hasContent) {
     setOpen(false);
   }
 
   // The popover is "showing" only when open AND there is something to show.
-  const showing = open && (menu !== undefined ? menu.length > 0 : items.length > 0);
+  const showing = open && hasContent;
 
   // Dismiss on an outside mousedown or Escape — bound only while showing. The trigger and the popup both
   // count as "inside", so a click on the kebab toggles it closed via onClick rather than being dismissed
@@ -142,8 +152,8 @@ export function ActionOverflowMenu({
     };
   }, [showing]);
 
-  if (items.length === 0) {
-    return null; // nothing overflowed → no kebab
+  if (!hasContent) {
+    return null; // nothing to show → no kebab
   }
 
   const toggle = (): void => {
@@ -189,7 +199,14 @@ export function ActionOverflowMenu({
                 enabledOf={(action) =>
                   (menuMembers ?? items).find((i) => i.action.id === action.id)?.enabled ?? true
                 }
-                {...(renderMenuControl === undefined ? {} : { renderControl: renderMenuControl })}
+                {...(renderMenuControl === undefined
+                  ? {}
+                  : {
+                      renderControl: (action: ActionModel, enabled: boolean) =>
+                        renderMenuControl(action, enabled, () => {
+                          setOpen(false);
+                        }),
+                    })}
                 invoke={(action, choice) => {
                   invoke(action, choice);
                 }}

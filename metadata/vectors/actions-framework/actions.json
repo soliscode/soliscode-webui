@@ -11499,6 +11499,104 @@
       "client": {
         "actionIds": []
       }
+    },
+    {
+      "name": "1.9: a collision under an ID-LESS view is still caught — the surface renders either way",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "order",
+                "label": "Order",
+                "menuLocation": "Order",
+                "toolbars": {
+                  "view-toolbar": "available"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "cancel",
+                  "label": "Cancel",
+                  "menuLocation": "Order/Cancel",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is both an item and a submenu"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: row flatness under an ID-LESS view is enforced too",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "deep",
+                  "label": "Deep",
+                  "menuLocation": "A/B",
+                  "placement": "context",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ],
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["needs a single-segment 'menuLocation'"]
+      },
+      "client": {
+        "actionIds": []
+      }
     }
   ]
 }
