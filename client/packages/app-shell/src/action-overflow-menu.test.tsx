@@ -94,3 +94,69 @@ describe('ActionOverflowMenu (#70)', () => {
     expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull(); // closed after invoke
   });
 });
+
+describe('at 1.9 the overflow IS the surface menu (ADR-0029 §5)', () => {
+  const save = action('save', 'Save');
+
+  it('opens when EVERY member is pinned inline, so the overflow half is empty', () => {
+    // Three gates asked `items.length` and only one learned about the menu: pin everything and the
+    // surface menu vanished — the complete list of a surface's actions, hidden by the user having
+    // promoted all of them. `items` is the =<1.8 flat list; `menu` is the 1.9 one.
+    render(
+      <ActionOverflowMenu
+        items={[]}
+        menu={[{ kind: 'item', scope: 'view', action: save }]}
+        menuMembers={[{ action: save, enabled: true }]}
+        labelStyle="both"
+        invoke={vi.fn()}
+      />
+    );
+    fireEvent.click(kebab());
+    expect(screen.getByRole('menuitem', { name: 'Save' })).toBeTruthy();
+  });
+
+  it('resolves `enabled` from the MEMBERS, not from the overflow half', () => {
+    const invoke = vi.fn();
+    render(
+      <ActionOverflowMenu
+        items={[]}
+        menu={[{ kind: 'item', scope: 'view', action: save }]}
+        menuMembers={[{ action: save, enabled: false }]}
+        labelStyle="both"
+        invoke={invoke}
+      />
+    );
+    fireEvent.click(kebab());
+    const el = screen.getByRole('menuitem', { name: 'Save' });
+    expect(el.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(el);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('the overflow hands its delegated control a real dismissal', () => {
+  it('closes the popup when a surface-rendered control invokes', () => {
+    // `MenuNodes` closes the host for the items it draws; a toggle is drawn by the SURFACE, so the
+    // dismissal has to be handed back. Passing a no-op here left the popup open over a control that
+    // had already acted — which is the behaviour a transient menu exists to avoid.
+    const toggle = action('live', 'Live');
+    render(
+      <ActionOverflowMenu
+        items={[]}
+        menu={[{ kind: 'item', scope: 'view', action: { ...toggle, control: 'toggle' } }]}
+        menuMembers={[{ action: toggle, enabled: true }]}
+        renderMenuControl={(a, _enabled, dismiss) => (
+          <button data-surface-control={a.id} onClick={dismiss}>
+            surface
+          </button>
+        )}
+        labelStyle="both"
+        invoke={vi.fn()}
+      />
+    );
+    fireEvent.click(kebab());
+    expect(document.querySelector('[data-surface-control="live"]')).not.toBeNull();
+    fireEvent.click(document.querySelector('[data-surface-control="live"]') as HTMLElement);
+    expect(document.querySelector('[data-action-overflow]')).toBeNull();
+  });
+});

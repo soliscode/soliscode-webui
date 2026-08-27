@@ -8,6 +8,7 @@ import type { ScopedAction } from './action-placement.js';
 import { interpret, type ActionModel } from './interpreter.js';
 import { splitByPins, splitToolbar, type ToolbarMember } from './pin-resolve.js';
 import { toolbarSlot } from './action-placement.js';
+import { showsInRowMenu } from './row-action-menu.js';
 import { MAX_PINS } from './pin-policy.js';
 
 function action(id: string, scopedId?: string, extra: Partial<ActionModel> = {}): ActionModel {
@@ -262,5 +263,56 @@ describe('a GLOBAL action now carries the §7 wire id (ADR-0029 §6)', () => {
     expect(model.actions.getScoped('global:#run')?.action.id).toBe('run');
     // A menu-lowered action cannot collide: `scopedActionId` withholds an id for `menu` scope.
     expect(model.actions.getScoped('menu:#run')).toBeUndefined();
+  });
+});
+
+describe('menu membership is unconditional at 1.9 (ADR-0029 §5 as gated)', () => {
+  const rowAction = (extra: Record<string, unknown>): ScopedAction => ({
+    action: {
+      id: 'cancel',
+      label: 'Cancel',
+      target: { kind: 'builtin', action: 'settings' },
+      pinModel: true,
+      ...extra,
+    },
+    scope: 'row',
+  });
+
+  it('a `row-inline` row action is ALSO in the row menu — it was in neither before', () => {
+    // `{ placement: "row-inline", selection: … }` rendered on zero surfaces at 1.9: `showsInline`
+    // drops it (a selection requirement cannot be met in a row context) and the row menu excluded
+    // `row-inline`. This is what makes reachability structural rather than a rule that cannot fire.
+    expect(showsInRowMenu(rowAction({ placement: 'row-inline' }))).toBe(true);
+    expect(showsInRowMenu(rowAction({ placement: 'row-inline', selection: { min: 1 } }))).toBe(
+      true
+    );
+  });
+
+  it('=<1.8 keeps the old exclusion', () => {
+    expect(
+      showsInRowMenu({
+        action: {
+          id: 'cancel',
+          label: 'Cancel',
+          target: { kind: 'builtin', action: 'settings' },
+          placement: 'row-inline',
+        },
+        scope: 'row',
+      })
+    ).toBe(false);
+  });
+
+  it('an INHERITED action still needs `placement: "context"` to reach the row menu', () => {
+    expect(
+      showsInRowMenu({
+        action: {
+          id: 'export',
+          label: 'Export',
+          target: { kind: 'builtin', action: 'settings' },
+          pinModel: true,
+        },
+        scope: 'view',
+      })
+    ).toBe(false);
   });
 });

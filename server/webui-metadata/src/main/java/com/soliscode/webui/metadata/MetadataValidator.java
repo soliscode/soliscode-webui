@@ -231,6 +231,12 @@ public final class MetadataValidator {
         private boolean schema18;
         /** True for metadataVersion 1.9+ (ADR-0029 §5/§6: the pin model and the required menu path). */
         private boolean schema19;
+        /**
+         * Menu placements, collected across the whole document and checked per RENDERED SURFACE once
+         * it has been read (ADR-0029 §5). A collision or a non-flat row path most often involves two
+         * different scopes, which a per-`actions[]` check cannot see.
+         */
+        private final ActionMenus.Surfaces menuSurfaces = new ActionMenus.Surfaces();
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -267,6 +273,9 @@ public final class MetadataValidator {
             validateMenus();
             validateActions();
             validateChrome();
+            // Every surface is known only now: a menu holds its own scope's actions PLUS the inherited
+            // ones that opted in, so the rules that are properties of a surface run last.
+            menuSurfaces.check(this::err);
             validateDialogs();
             validateSettings();
             AssetRef.checkSounds(root.path("sounds"), this::err);
@@ -569,7 +578,8 @@ public final class MetadataValidator {
                     err(base, "a panel requires a 'view' or a 'layout'");
                 }
                 // Panel-scope actions[] (ADR-0019 B5b): their own name namespace.
-                validateActionList(node.path("actions"), base + "/actions", Scope.PANEL, panelId, null);
+                validateActionList(node.path("actions"), base + "/actions", Scope.PANEL, panelId, null,
+                        null);
                 // Panel intent handlers (FDC3 `listensFor`, #69): each entry a non-empty string name.
                 final JsonNode intents = node.path("intents");
                 if (!intents.isMissingNode() && !intents.isNull()) {
@@ -663,6 +673,7 @@ public final class MetadataValidator {
             if (!viewIds.add(viewId)) {
                 err(base, "duplicate view id within panel: " + viewId);
             }
+            menuSurfaces.view(panelId == null ? "" : panelId, viewId);
             validateViewTitle(view, base);
             validateViewContent(view, base);
             // View-scope actions[] and a table view's row-scope config.rowActions[] (ADR-0019 B5b): each is
@@ -670,9 +681,10 @@ public final class MetadataValidator {
             // An EXPLICIT id only: a defaulted `view0` is the validator's invention, not the author's,
             // so an action beneath it has no id it could be pinned by (ADR-0029 §6, slice 5's lesson).
             final String pinnableViewId = explicitId.isEmpty() ? null : explicitId;
-            validateActionList(view.path("actions"), base + "/actions", Scope.VIEW, panelId, pinnableViewId);
+            validateActionList(view.path("actions"), base + "/actions", Scope.VIEW, panelId,
+                    pinnableViewId, viewId);
             validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions",
-                    Scope.ROW, panelId, pinnableViewId);
+                    Scope.ROW, panelId, pinnableViewId, viewId);
         }
 
         /**
@@ -1384,7 +1396,7 @@ public final class MetadataValidator {
          * name namespace (the client registry dedupes per scope, nearest-wins across the inheritance chain).
          */
         private void validateActions() {
-            validateActionList(root.path("actions"), "/actions", Scope.GLOBAL, null, null);
+            validateActionList(root.path("actions"), "/actions", Scope.GLOBAL, null, null, null);
         }
 
         /**
@@ -1397,7 +1409,7 @@ public final class MetadataValidator {
          * are accepted; `mode`/`confirm` are checked by {@link ActionControls} (ADR-0029 §9b).
          */
         private void validateActionList(final JsonNode actions, final String base, final Scope scope,
-                final String panelId, final String viewId) {
+                final String panelId, final String viewId, final String renderedViewId) {
             if (actions.isMissingNode() || actions.isNull()) {
                 return;
             }
@@ -1428,6 +1440,17 @@ public final class MetadataValidator {
                         ActionControls.check(node, abase,
                                 new ActionControls.Site(scope, panelId, viewId, schema19), this::err,
                                 root.path("settings"), root.path("commands"), root.path("tables"));
+                final List<String> menuPath = ActionMenus.check(node, abase,
+                        new ActionControls.Site(scope, panelId, viewId, schema19), this::err);
+                if (schema19) {
+                    // The RENDERED id, not the pinnable one. They differ for a view that declares no
+                    // `id`: pinning withholds it deliberately (a defaulted id is a client invention and
+                    // must never reach a stored pin list, slice 5's lesson), but the view still EXISTS
+                    // and still draws a menu — so keying surfaces on the pinnable id made every
+                    // collision under an id-less view invisible.
+                    menuSurfaces.add(new ActionMenus.Entry(scope, panelId, renderedViewId, menuPath,
+                            node.path("toolbars"), node.path("placement").asText(null), abase));
+                }
                 ActionControls.checkGuard(node, "enabledWhen", abase, this::err);
                 ActionControls.checkGuard(node, "visibleWhen", abase, this::err);
                 if (targetRequired) {

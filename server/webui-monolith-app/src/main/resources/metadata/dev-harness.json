@@ -216,7 +216,10 @@
           },
           "toolbars": {
             "panel-header": "pinned"
-          }
+          },
+          "menuLocation": "Order/New",
+          "menuGroup": "1_order",
+          "menuOrder": 10
         },
         {
           "name": "panel-settings",
@@ -227,7 +230,8 @@
           },
           "toolbars": {
             "panel-header": "available"
-          }
+          },
+          "menuLocation": "Settings"
         },
         {
           "name": "panel-scoped-guard",
@@ -239,7 +243,10 @@
           },
           "toolbars": {
             "panel-header": "pinned"
-          }
+          },
+          "menuLocation": "Order/Guarded",
+          "menuGroup": "1_order",
+          "menuOrder": 20
         },
         {
           "name": "panel-needs-selection",
@@ -251,7 +258,10 @@
           },
           "toolbars": {
             "panel-header": "pinned"
-          }
+          },
+          "menuLocation": "Order/Selected",
+          "menuGroup": "1_order",
+          "menuOrder": 20
         }
       ],
       "view": {
@@ -269,7 +279,10 @@
             },
             "toolbars": {
               "view-toolbar": "pinned"
-            }
+            },
+            "menuLocation": "Watchlist",
+            "menuGroup": "1_view",
+            "menuOrder": 10
           },
           {
             "name": "prices-detail",
@@ -281,7 +294,10 @@
             },
             "toolbars": {
               "view-toolbar": "pinned"
-            }
+            },
+            "menuLocation": "Detail",
+            "menuGroup": "1_view",
+            "menuOrder": 20
           },
           {
             "name": "bulk-order",
@@ -294,11 +310,15 @@
               "bind": {
                 "symbol": "row.symbol",
                 "qty": "1"
-              }
+              },
+              "mode": "submit"
             },
             "toolbars": {
               "view-toolbar": "pinned"
-            }
+            },
+            "menuLocation": "Order/Bulk",
+            "menuGroup": "2_bulk",
+            "menuOrder": 10
           },
           {
             "name": "prices-overflow",
@@ -309,7 +329,8 @@
             },
             "toolbars": {
               "view-toolbar": "available"
-            }
+            },
+            "menuLocation": "More"
           }
         ],
         "config": {
@@ -321,7 +342,10 @@
               "description": "Open the watchlist panel",
               "target": {
                 "openPanel": "panel.watchlist"
-              }
+              },
+              "menuLocation": "Watchlist",
+              "menuGroup": "1_row",
+              "menuOrder": 10
             },
             {
               "name": "row-many",
@@ -330,7 +354,10 @@
               "enabledWhen": "selection.count >= 2",
               "target": {
                 "openPanel": "panel.watchlist"
-              }
+              },
+              "menuLocation": "Many",
+              "menuGroup": "1_row",
+              "menuOrder": 20
             },
             {
               "name": "row-order",
@@ -342,7 +369,10 @@
                   "symbol": "row.key",
                   "qty": "1"
                 }
-              }
+              },
+              "menuLocation": "Order",
+              "menuGroup": "2_cmd",
+              "menuOrder": 10
             },
             {
               "name": "row-order-now",
@@ -356,7 +386,10 @@
                 },
                 "mode": "submit",
                 "confirm": "Buy 1 {row.key} at {row.price}?"
-              }
+              },
+              "menuLocation": "Order now",
+              "menuGroup": "2_cmd",
+              "menuOrder": 20
             },
             {
               "name": "row-order-refused",
@@ -370,7 +403,10 @@
                 },
                 "mode": "submit",
                 "confirm": "Buy 2,000,000 {row.key}?"
-              }
+              },
+              "menuLocation": "Order refused",
+              "menuGroup": "2_cmd",
+              "menuOrder": 30
             }
           ],
           "columns": [
@@ -645,6 +681,44 @@
           "action": "notifications"
         }
       ]
+    }
+  ],
+  "actions": [
+    {
+      "name": "open-watchlist",
+      "label": "Open Watchlist",
+      "icon": "table",
+      "menuLocation": "Market/Open/Watchlist",
+      "menuGroup": "1_open",
+      "menuOrder": 10,
+      "target": {
+        "openPanel": "panel.watchlist"
+      }
+    },
+    {
+      "name": "open-tree",
+      "label": "Open Tree",
+      "icon": "table",
+      "menuLocation": "Market/Open/Tree",
+      "menuGroup": "1_open",
+      "menuOrder": 10,
+      "target": {
+        "openPanel": "panel.tree"
+      }
+    },
+    {
+      "name": "app-settings",
+      "label": "Settings",
+      "icon": "settings",
+      "menuLocation": "Market/Settings",
+      "menuGroup": "2_app",
+      "menuOrder": 10,
+      "toolbars": {
+        "topbar": "available"
+      },
+      "target": {
+        "builtin": "settings"
+      }
     }
   ]
 }

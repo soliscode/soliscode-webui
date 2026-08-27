@@ -1,0 +1,314 @@
+/**
+ * The renderer for a resolved menu (ADR-0029 §5, #148 slice 3): `MenuNode[]` in, real menu DOM out.
+ *
+ * One implementation for all three surfaces — the app menu bar, the panel-header/view-toolbar overflow
+ * and the row context menu — for the same reason `toolbarSlot` is shared: three copies of a menu are
+ * three menus that will disagree about nesting, grouping and keyboard focus.
+ *
+ * **This reverses a recorded decision.** `LabeledAction` says the overflow "is deliberately a plain
+ * button list rather than `role="menu"` … so `menuitemcheckbox` semantics would be a lie about the
+ * surrounding structure". From 1.9 the structure IS a menu, so the semantics follow it: `menuitem`,
+ * `menuitemcheckbox` for a toggle, a submenu per path segment, and roving-arrow navigation — the ADR's
+ * own bar being that "it renders" is not the bar.
+ */
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type KeyboardEvent,
+} from 'react';
+import { resolveIcon } from '@soliscode/components';
+
+import type { ActionModel } from './interpreter.js';
+import type { MenuNode } from './menu-model.js';
+
+export interface MenuNodesProps {
+  nodes: readonly MenuNode[];
+  /** Whether an action is currently invokable; a disabled item stays focusable, per ADR-0029 §2. */
+  enabledOf: (action: ActionModel) => boolean;
+  /**
+   * Render a control that a plain menu item cannot be — today, a TOGGLE.
+   *
+   * A toggle carries the whole bound-submit path (`submitToggle`, pending keys, the `mixed` state,
+   * the actionable guard); a menu item that merely called `invoke` would look right and would not
+   * work, which is the failure this framework keeps producing. Each surface passes its own
+   * `ActionControl` because each carries a different settings/bound context.
+   */
+  renderControl?: (action: ActionModel, enabled: boolean) => ReactNode;
+  /** `choice` is a DROPDOWN's picked value, from the submenu of its values (ADR-0029 §5). */
+  invoke: (action: ActionModel, choice?: string) => void;
+  /** Called after an item is invoked, so the host popup can dismiss itself. */
+  onDone?: () => void;
+  /** Nesting depth, for the submenu's own indentation and test hooks. */
+  depth?: number;
+}
+
+const ITEM_STYLE = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: '8px',
+  width: '100%',
+  padding: '4px 10px',
+  background: 'none',
+  border: 'none',
+  textAlign: 'left',
+  cursor: 'pointer',
+  font: 'inherit',
+  color: 'inherit',
+} as const;
+
+const SUBMENU_STYLE = {
+  position: 'absolute',
+  left: '100%',
+  top: 0,
+  minWidth: '160px',
+  padding: '4px 0',
+  background: 'var(--sc-color-surface)',
+  border: '1px solid var(--sc-color-border)',
+  borderRadius: '4px',
+  boxShadow: '0 4px 16px rgba(0,0,0,0.18)',
+  zIndex: 1,
+} as const;
+
+/**
+ * Roving focus over the items of ONE menu level.
+ *
+ * Arrow keys move, Home/End jump, and a disabled item is still a stop — a menu that skips disabled
+ * items hides them from a keyboard user entirely, which is the opposite of what soft-disable is for.
+ */
+function useRovingFocus(): {
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
+} {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const onKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    const container = containerRef.current;
+    if (container === null) {
+      return;
+    }
+    const items = [...container.children]
+      .filter((c): c is HTMLElement => c instanceof HTMLElement)
+      .flatMap((c) => (c.dataset['menuItem'] === undefined ? [] : [c]));
+    if (items.length === 0) {
+      return;
+    }
+    const active = document.activeElement;
+    const at = items.findIndex((i) => i === active || i.contains(active));
+    let next = -1;
+    if (e.key === 'ArrowDown') {
+      next = at < 0 ? 0 : (at + 1) % items.length;
+    } else if (e.key === 'ArrowUp') {
+      next = at <= 0 ? items.length - 1 : at - 1;
+    } else if (e.key === 'Home') {
+      next = 0;
+    } else if (e.key === 'End') {
+      next = items.length - 1;
+    }
+    if (next >= 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      items[next]?.focus();
+    }
+  }, []);
+  return { containerRef, onKeyDown };
+}
+
+/** One submenu: a focusable parent item that opens a nested menu on click, Enter or ArrowRight. */
+function Submenu({
+  title,
+  children,
+  ...rest
+}: MenuNodesProps & { title: string; children: readonly MenuNode[] }): ReactElement {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const first = ref.current?.querySelector<HTMLElement>('[data-menu-item]');
+    first?.focus();
+  }, [open]);
+  return (
+    <div style={{ position: 'relative' }}>
+      <button
+        type="button"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-menu-item=""
+        data-submenu={title}
+        style={ITEM_STYLE}
+        onClick={() => {
+          setOpen((o) => !o);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(true);
+          } else if (e.key === 'ArrowLeft' && open) {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      >
+        <span style={{ flex: 1 }}>{title}</span>
+        <span aria-hidden="true">▸</span>
+      </button>
+      {open && (
+        <div ref={ref} style={SUBMENU_STYLE}>
+          <MenuNodes {...rest} nodes={children} depth={(rest.depth ?? 0) + 1} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Render one menu level. The host supplies the popup; this owns structure, roles and keyboard. */
+export function MenuNodes({
+  nodes,
+  enabledOf,
+  renderControl,
+  invoke,
+  onDone,
+  depth = 0,
+}: MenuNodesProps): ReactElement {
+  const { containerRef, onKeyDown } = useRovingFocus();
+  // A menu takes focus when it opens. Without this the focus stays on the TRIGGER, which sits outside
+  // this container, so no arrow key ever reaches the handler below — the roving focus would exist and
+  // be unreachable, which is the "it renders" bar rather than the operable one. Only the top level
+  // does it; a submenu focuses its first item itself, on open.
+  useEffect(() => {
+    if (depth === 0) {
+      containerRef.current?.focus();
+    }
+  }, [containerRef, depth]);
+  return (
+    <div
+      ref={containerRef}
+      role="menu"
+      // A `role="menu"` container must itself be focusable: the roving focus lives on the ITEMS, so
+      // without this the container is an interactive role nothing can reach, and a keyboard user
+      // arriving before any item has focus has nowhere to arrive. Caught by `jsx-a11y`, which is the
+      // kind of thing the security/a11y lint gates exist to notice.
+      tabIndex={-1}
+      data-menu-level={String(depth)}
+      onKeyDown={onKeyDown}
+      style={{ display: 'flex', flexDirection: 'column', minWidth: '160px' }}
+    >
+      {nodes.map((node, index) => {
+        if (node.kind === 'separator') {
+          return (
+            <div
+              key={`sep.${String(index)}`}
+              role="separator"
+              style={{ borderTop: '1px solid var(--sc-color-border)', margin: '4px 0' }}
+            />
+          );
+        }
+        if (node.kind === 'submenu') {
+          return (
+            <Submenu
+              key={`sub.${node.title}.${String(index)}`}
+              title={node.title}
+              nodes={nodes}
+              depth={depth}
+              enabledOf={enabledOf}
+              {...(renderControl === undefined ? {} : { renderControl })}
+              invoke={invoke}
+              {...(onDone === undefined ? {} : { onDone })}
+            >
+              {node.children}
+            </Submenu>
+          );
+        }
+        // A dropdown's value items are SYNTHESISED (`side:SELL`), so every question about them —
+        // enablement above all — has to be asked of the action they act on. Asking about the
+        // synthesised id found no member and defaulted to enabled, so a disabled dropdown's values
+        // were all clickable and invoked the real action with a choice.
+        const action = (node as { of?: ActionModel }).of ?? node.action;
+        const enabled = enabledOf(action);
+        const shown = node.action; // label/icon of the value item itself, when this is one
+        const icon = shown.icon === undefined ? undefined : resolveIcon(shown.icon);
+        // A DROPDOWN is a submenu of its values (§5), not an item. Rendered as one it invoked with no
+        // choice at all — `invokeAction` only takes the dropdown path when a choice is present, so the
+        // command went out with its picked parameter missing. It was also an AntD `Select` portalled to
+        // the body inside a popup that dismisses on any outside mousedown, so picking a value closed
+        // the host before the pick committed.
+        // `shown`, not `action`: a synthesised VALUE item carries the parent dropdown in `of`, so
+        // testing the parent made every value re-enter this branch and render another submenu
+        // instead of an item. Dropdown-ness is a property of the node being drawn; enablement is a
+        // property of the action it acts on. They are different questions about different objects.
+        if (shown.control === 'dropdown') {
+          return (
+            <Submenu
+              key={`${shown.id}.${String(index)}`}
+              title={action.label}
+              nodes={nodes}
+              depth={depth}
+              enabledOf={enabledOf}
+              invoke={invoke}
+              {...(renderControl === undefined ? {} : { renderControl })}
+              {...(onDone === undefined ? {} : { onDone })}
+            >
+              {(action.choiceValues ?? []).map((value) => ({
+                kind: 'item' as const,
+                action: { ...action, id: `${action.id}:${value}`, label: value, control: 'button' },
+                scope: node.scope,
+                choice: value,
+                of: action,
+              }))}
+            </Submenu>
+          );
+        }
+        // A TOGGLE renders through the surface's own control: see `renderControl`.
+        const control = action.control === 'toggle' ? renderControl?.(action, enabled) : undefined;
+        if (control !== undefined) {
+          return (
+            // `role="none"` rather than `menuitem`: the child is a button with `aria-pressed`, and
+            // claiming `menuitemcheckbox` here without wiring `aria-checked` to the resolved toggle
+            // state would be exactly the lie `LabeledAction`'s original rationale warned about.
+            // Promoting it properly is #153.
+            <div key={`${action.id}.${String(index)}`} role="none" style={ITEM_STYLE}>
+              {control}
+            </div>
+          );
+        }
+        return (
+          <button
+            key={`${action.id}.${String(index)}`}
+            type="button"
+            // A toggle is a CHECKED menu item (§5). `aria-pressed` is the toolbar's spelling and
+            // would be wrong inside `role="menu"`, which is why `LabeledAction`'s rationale changes
+            // with this slice rather than being left to contradict the DOM.
+            role="menuitem"
+            aria-disabled={!enabled}
+            data-menu-item=""
+            data-action={shown.id}
+            // The hook the flat bar emitted via `itemData`, kept: a builtin menu item is addressable
+            // by what it DOES, which is what a lowered `menus[]` item has instead of a stable name.
+            {...(action.target.kind === 'builtin' ? { 'data-builtin': action.target.action } : {})}
+            style={{ ...ITEM_STYLE, opacity: enabled ? 1 : 0.5 }}
+            onClick={() => {
+              if (!enabled) {
+                return; // soft-disabled: focusable and announced, but inert
+              }
+              const choice = (node as { choice?: string }).choice;
+              invoke((node as { of?: ActionModel }).of ?? action, choice);
+              onDone?.();
+            }}
+          >
+            {icon !== undefined && <span aria-hidden="true">{icon}</span>}
+            {/* Menu items ALWAYS show their text: `labelStyle` governs the bar and the strips, and an
+                "icon" style here would render a menu of unlabelled glyphs (ADR-0029 §5 as gated). */}
+            <span style={{ flex: 1 }}>{shown.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}

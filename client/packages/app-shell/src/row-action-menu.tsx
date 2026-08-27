@@ -14,6 +14,8 @@ import { useSetting, type SettingsService } from '@soliscode/settings';
 import { useEffect, useMemo, useRef, type ReactElement } from 'react';
 
 import { evaluateAction } from './action-context.js';
+import { MenuNodes } from './menu-nodes.js';
+import { buildMenu } from './menu-model.js';
 import type { ScopedAction } from './action-toolbar.js';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { settingsContextFrom, useSettingsRefresh } from './action-presentation.js';
@@ -30,13 +32,26 @@ const NON_MENU_PLACEMENTS = new Set(['menu', 'toolbar', 'overflow']);
  */
 export function showsInRowMenu({ action, scope }: ScopedAction): boolean {
   const placement = action.placement;
+  if (action.pinModel === true) {
+    // 1.9 (ADR-0029 §5 as gated): menu membership is UNCONDITIONAL. A row-scope action is in the row
+    // menu whatever its `placement`, and `placement` names only ADDITIONAL surfaces — `row-inline`
+    // adds the inline cell on top of the menu entry rather than replacing it.
+    //
+    // This closes a hole that was live at 1.9: `{ placement: "row-inline", selection: … }` rendered on
+    // ZERO surfaces, because `showsInline` drops it (a selection requirement cannot be met in a row
+    // context) and this predicate excluded `row-inline`. Unconditional membership is what makes
+    // reachability structural — it is the reachability rule, rather than a publish check that could
+    // never fire.
+    return scope === 'row' || placement === 'context';
+  }
   if (placement !== undefined && NON_MENU_PLACEMENTS.has(placement)) {
     return false;
   }
-  if (action.menuLocation !== undefined && action.pinModel !== true) {
-    // =<1.8 ONLY — the row-menu twin of the rule in `toolbarSlot`, and the one that was missed at the
-    // gate. §5 requires `menuLocation` on every action from 1.9, so leaving this in place would empty
-    // every row context menu the moment slice 3 lands.
+  if (action.menuLocation !== undefined) {
+    // Reachable only at =<1.8 — the 1.9 branch above returns first, which is why this no longer
+    // repeats the `pinModel` test (the compiler pointed out it could never be false here). The rule
+    // itself is the row-menu twin of `toolbarSlot`'s: §5 requires `menuLocation` on every action from
+    // 1.9, so leaving it live would empty every row context menu the moment this slice landed.
     return false;
   }
   return scope === 'row'
@@ -118,6 +133,16 @@ export function RowActionMenu({
     };
   }, [onDismiss]);
 
+  // From 1.9 this is a real menu (ADR-0029 §5): grouped, `role="menu"`, roving-arrow keyboard. A row
+  // menu is flat by rule — a row action's path is a single segment — so `menuGroup` is what gives it
+  // separators, and there is nothing to nest.
+  const members = actions
+    .filter(showsInRowMenu)
+    .filter((m) => evaluateAction(m.action, ctx).visible);
+  const menuNodes = members.some((m) => m.action.pinModel === true)
+    ? buildMenu(members)
+    : undefined;
+
   const items = actions.filter(showsInRowMenu).flatMap(({ action }) => {
     const { visible, enabled } = evaluateAction(action, ctx);
     if (!visible) {
@@ -147,11 +172,53 @@ export function RowActionMenu({
     ];
   });
 
+  if (menuNodes !== undefined) {
+    if (menuNodes.length === 0) {
+      return null;
+    }
+    return (
+      <div
+        ref={ref}
+        className="sc-row-menu"
+        data-row-menu
+        style={{ ...MENU_STYLE, left: x, top: y }}
+      >
+        <MenuNodes
+          nodes={menuNodes}
+          enabledOf={(action) => evaluateAction(action, ctx).enabled}
+          // A toggle keeps its own control, which owns the bound-submit path a menu item does not.
+          renderControl={(action, enabled) => (
+            <ActionControl
+              name={action.id}
+              size="small"
+              labelStyle={labelStyle}
+              action={action}
+              ctx={ctx}
+              enabled={enabled}
+              settings={{ service: settingsService, appId, ctx }}
+              {...(bound === undefined ? {} : { bound })}
+              onInvoke={() => {
+                onInvoke(action, ctx);
+              }}
+              afterInvoke={onDismiss}
+              onSelect={(value) => {
+                onInvoke(action, ctx, value);
+              }}
+            />
+          )}
+          invoke={(action, choice) => {
+            onInvoke(action, ctx, choice);
+          }}
+          onDone={onDismiss}
+        />
+      </div>
+    );
+  }
   if (items.length === 0) {
     return null; // no visible row action → no menu (the native menu was already suppressed by the grid)
   }
-  // A vertical list of native buttons (each a LabeledAction) — deliberately NOT role="menu", which would
-  // require menuitem children + roving-arrow keyboard semantics we don't implement.
+  // =<1.8: a vertical list of native buttons (each a LabeledAction) — deliberately NOT role="menu".
+  // 1.9 renders the branch above instead, where the structure IS a menu and so are the semantics.
   return (
     <div ref={ref} className="sc-row-menu" data-row-menu style={{ ...MENU_STYLE, left: x, top: y }}>
       {items}

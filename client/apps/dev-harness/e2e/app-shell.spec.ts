@@ -47,7 +47,11 @@ test('a builtin notifications menu item renders and opens the notification panel
 }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  const notifications = page.locator('[data-builtin="notifications"]');
+  // From metadataVersion 1.9 the bar is a real menu bar (ADR-0029 §5): a `menus[]` item is an item
+  // INSIDE its menu's dropdown, not a button rendered inline in the strip. Opening the menu first is
+  // the behaviour change, and it is the point of the slice — the spec asserted the flat shape.
+  await page.locator('[data-menu-trigger="Market"]').click();
+  const notifications = page.locator('[role="menu"] [data-builtin="notifications"]');
   await expect(notifications).toBeVisible();
   await notifications.click();
   await expect(page.getByLabel('Severity filter')).toBeVisible({ timeout: 10_000 });

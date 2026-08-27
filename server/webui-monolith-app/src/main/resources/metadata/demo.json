@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.1",
+  "metadataVersion": "1.9",
   "app": {
     "id": "demo",
     "version": "1.0.0",
@@ -182,26 +182,35 @@
             "name": "prices-open-blotter",
             "label": "Blotter",
             "icon": "table",
-            "primary": true,
             "description": "Open the order blotter",
             "target": {
               "openPanel": "panel.blotter"
+            },
+            "menuLocation": "Blotter",
+            "menuGroup": "1_open",
+            "menuOrder": 10,
+            "toolbars": {
+              "view-toolbar": "pinned"
             }
           },
           {
             "name": "prices-detail",
             "label": "Detail",
-            "primary": true,
             "description": "Enabled when exactly one row is selected",
             "enabledWhen": "selection.count == 1",
             "target": {
               "openPanel": "panel.watchlist"
+            },
+            "menuLocation": "Watchlist",
+            "menuGroup": "1_open",
+            "menuOrder": 20,
+            "toolbars": {
+              "view-toolbar": "pinned"
             }
           },
           {
             "name": "bulk-order",
             "label": "Order all",
-            "primary": true,
             "description": "Submit an order for each selected row (one command per row)",
             "enabledWhen": "selection.count >= 1",
             "target": {
@@ -210,7 +219,14 @@
               "bind": {
                 "symbol": "row.symbol",
                 "qty": "1"
-              }
+              },
+              "mode": "submit"
+            },
+            "menuLocation": "Order/Bulk",
+            "menuGroup": "2_order",
+            "menuOrder": 10,
+            "toolbars": {
+              "view-toolbar": "pinned"
             }
           }
         ],
@@ -223,7 +239,10 @@
               "description": "Open the order blotter",
               "target": {
                 "openPanel": "panel.blotter"
-              }
+              },
+              "menuLocation": "Blotter",
+              "menuGroup": "1_row",
+              "menuOrder": 10
             },
             {
               "name": "row-many",
@@ -232,7 +251,10 @@
               "enabledWhen": "selection.count >= 2",
               "target": {
                 "openPanel": "panel.watchlist"
-              }
+              },
+              "menuLocation": "Many",
+              "menuGroup": "1_row",
+              "menuOrder": 20
             },
             {
               "name": "row-order",
@@ -244,7 +266,10 @@
                   "symbol": "row.symbol",
                   "qty": "1"
                 }
-              }
+              },
+              "menuLocation": "Order",
+              "menuGroup": "2_row",
+              "menuOrder": 10
             }
           ],
           "columns": [

@@ -387,8 +387,18 @@ export interface ActionModel {
    * replaces them.
    */
   placement?: string;
-  /** A hierarchical menu path (e.g. `Market/Blotter`) for menu placement. */
+  /**
+   * A `/`-separated menu path (e.g. `Market/Blotter`), REQUIRED from metadataVersion 1.9.
+   *
+   * Position and identity, never the rendered text: `label` is the string a user reads on every
+   * surface. ADR-0019's own example had the two disagreeing, which is how a field acquires two
+   * spellings one of which the renderer ignores (ADR-0029 §5 as gated).
+   */
   menuLocation?: string;
+  /** 1.9+: the sort key an item groups under; groups sort lexicographically, ungrouped last. */
+  menuGroup?: string;
+  /** 1.9+: the sort position within a group; unordered items sort last, then by nearest scope. */
+  menuOrder?: number;
   /** Promote to a visible button vs the overflow menu. Retired at 1.9; dropped from a 1.9 document. */
   primary?: boolean;
   /**
@@ -1957,7 +1967,12 @@ function interpretAction(
   }
   const declaredPlacement = str(raw['placement']);
   const placement =
-    declaredPlacement === '' || (deps.schema19 && RETIRED_PLACEMENTS.has(declaredPlacement))
+    declaredPlacement === '' ||
+    (deps.schema19 && RETIRED_PLACEMENTS.has(declaredPlacement)) ||
+    // `menu` retires at 1.9 (ADR-0029 §5 as gated): every member of a surface is in that surface's
+    // menu, so the value describes the default rather than a choice. The server rejects it; this is
+    // the mirroring drop of the FIELD, not of the action.
+    (deps.schema19 && declaredPlacement === 'menu')
       ? undefined
       : declaredPlacement;
   const toolbars = deps.schema19 ? toolbarMembership(raw['toolbars']) : undefined;
@@ -2083,6 +2098,10 @@ function interpretAction(
     ...(selectionSpec(raw['selection']) ? { selection: selectionSpec(raw['selection']) } : {}),
     ...(placement !== undefined ? { placement } : {}),
     ...(str(raw['menuLocation']) ? { menuLocation: str(raw['menuLocation']) } : {}),
+    ...(deps.schema19 && str(raw['menuGroup']) ? { menuGroup: str(raw['menuGroup']) } : {}),
+    ...(deps.schema19 && typeof raw['menuOrder'] === 'number' && Number.isInteger(raw['menuOrder'])
+      ? { menuOrder: raw['menuOrder'] }
+      : {}),
     // `primary` and the two toolbar placements are publish ERRORS at 1.9 and dropped here, so a
     // document that slipped past an older validator cannot render from a field 1.9 retired.
     ...(!deps.schema19 && raw['primary'] === true ? { primary: true } : {}),

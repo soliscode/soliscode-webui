@@ -13,6 +13,8 @@ import { useMemo, type ReactElement } from 'react';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel, ActionRegistry, ActionTarget, MenuModel } from './interpreter.js';
+import { buildMenuBar } from './menu-bar-model.js';
+import { MenuBarMenus } from './menu-bar.js';
 
 export interface MenuBarProps {
   menus: MenuModel[];
@@ -119,6 +121,24 @@ export function MenuBar({
   // omit the nav entirely rather than leaving an empty padded landmark in the topbar.
   if (menus.length === 0 && globalActions.length === 0) {
     return null;
+  }
+  // From 1.9 the bar is a real menu bar (ADR-0029 §5): `menuLocation` finally places things, `menus[]`
+  // and authored actions merge into one vocabulary, and a dropdown is a dropdown. Below 1.9 the flat
+  // strip below renders exactly as it did — this whole surface's version gate is one branch.
+  if (globalActions.some((a) => a.pinModel === true)) {
+    return (
+      <MenuBarMenus
+        entries={buildMenuBar(
+          menus,
+          (id) => actions.get(id),
+          globalActions.map((action) => ({ action, scope: 'global' as const }))
+        )}
+        labelStyle={labelStyle}
+        invoke={invoke}
+        {...(settings === undefined ? {} : { settings })}
+        {...(bound === undefined ? {} : { bound })}
+      />
+    );
   }
   return (
     <nav className="sc-menubar" aria-label="Application menu" style={MENU_BAR_STYLE}>

@@ -9690,7 +9690,8 @@
             },
             "target": {
               "builtin": "settings"
-            }
+            },
+            "menuLocation": "save"
           }
         ]
       },
@@ -9874,7 +9875,8 @@
                   },
                   "target": {
                     "builtin": "settings"
-                  }
+                  },
+                  "menuLocation": "zoom"
                 }
               ]
             }
@@ -9910,7 +9912,8 @@
                 },
                 "target": {
                   "builtin": "settings"
-                }
+                },
+                "menuLocation": "export"
               }
             ],
             "view": {
@@ -9953,7 +9956,8 @@
                     "placement": "context",
                     "target": {
                       "builtin": "settings"
-                    }
+                    },
+                    "menuLocation": "cancel"
                   }
                 ]
               }
@@ -10099,7 +10103,8 @@
                   },
                   "target": {
                     "builtin": "settings"
-                  }
+                  },
+                  "menuLocation": "zoom"
                 }
               ]
             }
@@ -10138,7 +10143,8 @@
                   },
                   "target": {
                     "builtin": "settings"
-                  }
+                  },
+                  "menuLocation": "zoom"
                 }
               ]
             }
@@ -10166,7 +10172,8 @@
             "label": "Save",
             "target": {
               "builtin": "settings"
-            }
+            },
+            "menuLocation": "save"
           }
         ]
       },
@@ -10199,7 +10206,8 @@
                     "label": "Cancel",
                     "target": {
                       "builtin": "settings"
-                    }
+                    },
+                    "menuLocation": "cancel"
                   }
                 ]
               }
@@ -10231,6 +10239,58 @@
             },
             "target": {
               "builtin": "settings"
+            },
+            "menuLocation": "save"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: `menuLocation` is required — it is what puts an action in its surface's menu",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'menuLocation' is required from metadataVersion 1.9"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.8: `menuLocation` stays optional",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "target": {
+              "builtin": "settings"
             }
           }
         ]
@@ -10240,6 +10300,1302 @@
       },
       "client": {
         "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a multi-segment path is accepted",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "File/Recent/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a leading separator is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "/File",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a trailing separator is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "File/",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: an empty interior segment is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "File//Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a whitespace-only segment is rejected — the SAME blank rule both languages share",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "File/   /Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a path deeper than four segments is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "a/b/c/d/e",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: exactly four segments is accepted",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "a/b/c/d",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a non-string `menuLocation` is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": 7,
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a string"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a ROW action's path is a single segment — a row context menu is flat",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Order/Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a row action's 'menuLocation' is a single segment"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: a single-segment ROW path is accepted",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: a path that is both an item and a submenu in one surface is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "a",
+            "label": "A",
+            "menuLocation": "Order",
+            "target": {
+              "builtin": "settings"
+            }
+          },
+          {
+            "name": "b",
+            "label": "B",
+            "menuLocation": "Order/Cancel",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is both an item and a submenu"]
+      },
+      "client": {
+        "actionIds": ["a", "b"]
+      }
+    },
+    {
+      "name": "1.9: the SAME collision across DIFFERENT surfaces is fine — each menu is its own",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "b",
+                  "label": "B",
+                  "menuLocation": "Order/Cancel",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "a",
+            "label": "A",
+            "menuLocation": "Order",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["a"]
+      }
+    },
+    {
+      "name": "1.9: two actions with the IDENTICAL full path are legal — their labels differ",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "a",
+            "label": "A",
+            "menuLocation": "Order",
+            "target": {
+              "builtin": "settings"
+            }
+          },
+          {
+            "name": "b",
+            "label": "B",
+            "menuLocation": "Order",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["a", "b"]
+      }
+    },
+    {
+      "name": "1.9: `placement: \"menu\"` is rejected — every action is in its surface's menu already",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "File",
+            "placement": "menu",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["placement 'menu' was removed at metadataVersion 1.9"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.8: `placement: \"menu\"` is still accepted",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "placement": "menu",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: `menuGroup` must be a non-blank string",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "File",
+            "menuGroup": "  ",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'menuGroup' must be a non-blank string"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: `menuOrder` must be an integer",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "File",
+            "menuOrder": "first",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'menuOrder' must be an integer"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: `menuGroup` + `menuOrder` are accepted",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "File",
+            "menuGroup": "1_a",
+            "menuOrder": 10,
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9 menu order: groups sort lexicographically with a separator between them",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "b",
+            "label": "B",
+            "menuLocation": "B",
+            "menuGroup": "2_second",
+            "menuOrder": 10,
+            "target": {
+              "builtin": "settings"
+            }
+          },
+          {
+            "name": "a",
+            "label": "A",
+            "menuLocation": "A",
+            "menuGroup": "1_first",
+            "menuOrder": 20,
+            "target": {
+              "builtin": "settings"
+            }
+          },
+          {
+            "name": "c",
+            "label": "C",
+            "menuLocation": "C",
+            "menuGroup": "1_first",
+            "menuOrder": 10,
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["b", "a", "c"],
+        "resolvedMenus": [
+          {
+            "scope": {
+              "kind": "global"
+            },
+            "nodes": ["c", "a", "---", "b"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.9 menu order: an UNGROUPED item sorts after every grouped one",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "plain",
+            "label": "Plain",
+            "menuLocation": "P",
+            "target": {
+              "builtin": "settings"
+            }
+          },
+          {
+            "name": "grouped",
+            "label": "Grouped",
+            "menuLocation": "G",
+            "menuGroup": "9_last",
+            "menuOrder": 1,
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["plain", "grouped"],
+        "resolvedMenus": [
+          {
+            "scope": {
+              "kind": "global"
+            },
+            "nodes": ["grouped", "---", "plain"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.9 menu order: a group+order TIE falls to declaration order at one scope",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "second",
+            "label": "Second",
+            "menuLocation": "B",
+            "menuGroup": "1_g",
+            "menuOrder": 10,
+            "target": {
+              "builtin": "settings"
+            }
+          },
+          {
+            "name": "first",
+            "label": "First",
+            "menuLocation": "A",
+            "menuGroup": "1_g",
+            "menuOrder": 10,
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["second", "first"],
+        "resolvedMenus": [
+          {
+            "scope": {
+              "kind": "global"
+            },
+            "nodes": ["second", "first"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.9 menu: a multi-segment path nests, and the submenu takes its first-sorting member's place",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "late",
+            "label": "Late",
+            "menuLocation": "Z",
+            "menuGroup": "9_z",
+            "menuOrder": 1,
+            "target": {
+              "builtin": "settings"
+            }
+          },
+          {
+            "name": "early",
+            "label": "Early",
+            "menuLocation": "Sub/Early",
+            "menuGroup": "1_a",
+            "menuOrder": 1,
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["late", "early"],
+        "resolvedMenus": [
+          {
+            "scope": {
+              "kind": "global"
+            },
+            "nodes": ["Sub[", "early", "]", "---", "late"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.9: a NBSP-only segment is blank on BOTH sides (Java isBlank says otherwise — measured)",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/ /B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a U+2007 figure-space segment is blank on both sides",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/ /B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a U+202F narrow-nbsp segment is blank on both sides",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/ /B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a U+FEFF BOM-only segment is blank on both sides",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/﻿/B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a segment padded with NBSP is trimmed identically, not rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/ Order /B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: a U+001C segment is blank on both sides — the divergence in the OTHER direction",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "A/\u001c/B",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a '/'-separated path of at most 4 non-blank segments"]
+      },
+      "client": {
+        "actionIds": ["save"],
+        "resolvedMenus": [
+          {
+            "scope": {
+              "kind": "global"
+            },
+            "nodes": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.9: a leaf/branch collision ACROSS scopes on one view toolbar is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "actions": [
+              {
+                "name": "order",
+                "label": "Order",
+                "menuLocation": "Order",
+                "toolbars": {
+                  "view-toolbar": "available"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "cancel",
+                  "label": "Cancel",
+                  "menuLocation": "Order/Cancel",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is both an item and a submenu"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: the same two paths are fine when the panel action does NOT reach that toolbar",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "actions": [
+              {
+                "name": "order",
+                "label": "Order",
+                "menuLocation": "Order",
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "cancel",
+                  "label": "Cancel",
+                  "menuLocation": "Order/Cancel",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: a GLOBAL action opting into view toolbars collides there too",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "cancel",
+                  "label": "Cancel",
+                  "menuLocation": "Order/Cancel",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "order",
+            "label": "Order",
+            "menuLocation": "Order",
+            "toolbars": {
+              "view-toolbar": "available"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is both an item and a submenu"]
+      },
+      "client": {
+        "actionIds": ["order"]
+      }
+    },
+    {
+      "name": "1.9: an inherited `context` action with a nested path is rejected — a row menu is flat",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "deep",
+                  "label": "Deep",
+                  "menuLocation": "A/B",
+                  "placement": "context",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ],
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["needs a single-segment 'menuLocation'"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: a single-segment `context` action reaching the row menu is fine",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "flat",
+                  "label": "Flat",
+                  "menuLocation": "Flat",
+                  "placement": "context",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ],
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: a nested path on a view action that does NOT reach the row menu is fine",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "deep",
+                  "label": "Deep",
+                  "menuLocation": "A/B",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ],
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: a collision under an ID-LESS view is still caught — the surface renders either way",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "order",
+                "label": "Order",
+                "menuLocation": "Order",
+                "toolbars": {
+                  "view-toolbar": "available"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "cancel",
+                  "label": "Cancel",
+                  "menuLocation": "Order/Cancel",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is both an item and a submenu"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: row flatness under an ID-LESS view is enforced too",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "deep",
+                  "label": "Deep",
+                  "menuLocation": "A/B",
+                  "placement": "context",
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ],
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "menuLocation": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["needs a single-segment 'menuLocation'"]
+      },
+      "client": {
+        "actionIds": []
       }
     }
   ]
