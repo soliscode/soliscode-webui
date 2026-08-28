@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -21,7 +22,10 @@ import java.util.function.Supplier;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.CommandCallback;
+import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.FieldError;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
@@ -112,6 +116,23 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     public static final String COL_THREAD_COUNT = "threadCount";
     public static final String COL_START_TIME = "startTime";
 
+    /** SIGTERM a process (POSIX); see {@link #execute} on what this means on Windows. */
+    public static final String KILL_COMMAND_ID = "cmd.killProcess";
+    /** SIGKILL a process (POSIX). */
+    public static final String FORCE_KILL_COMMAND_ID = "cmd.forceKillProcess";
+    /** The target process id. */
+    public static final String PARAM_PID = "pid";
+    /**
+     * The start time the CLIENT saw, epoch micros — the pid-reuse discriminator (#155).
+     *
+     * A pid alone does not identify a process. Between the sweep that drew the row and the click,
+     * the target can exit and the OS can reuse its pid for another process owned by the same user;
+     * both the self-check and the owner-check would then pass on the wrong process. The identity is
+     * {@code (pid, startTimeMs)}, which is the same identity this plugin's CPU% delta already uses
+     * and which {@link ProcessSample} documents as the reuse discriminator.
+     */
+    public static final String PARAM_STARTED_AT = "startedAt";
+
     /** The per-core cpu history ({@code total} + {@code cpu0}…{@code cpuN}), one row per sweep. */
     public static final String CPU_HISTORY_TABLE = "cpu-history";
     public static final String COL_CORE = "core";
@@ -134,6 +155,16 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     /** used/total × 100 (float64), {@code 0} when {@code totalBytes ≤ 0} — the gauge feed (#123). */
     public static final String COL_USED_PERCENT = "usedPercent";
 
+    /**
+     * How long a process listing may be reused to answer a kill (millis).
+     *
+     * A bulk kill fans out one command per selected row, so a 25-row selection would otherwise run 25
+     * full OSHI sweeps in a few milliseconds. This is deliberately far below any plausible pid-reuse
+     * window: it bounds the identity check's staleness at a fraction of a second, against a sampler
+     * interval measured in seconds.
+     */
+    private static final long KILL_LISTING_TTL_MS = 200;
+
     private static final String PLUGIN_ID = "soliscode.system";
     private static final int DEFAULT_SAMPLE_INTERVAL_MS = 2000;
     private static final int MIN_SAMPLE_INTERVAL_MS = 100;
@@ -152,12 +183,19 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     private final Set<SweepSubscription> active = ConcurrentHashMap.newKeySet();
 
     private PluginContext ctx;
-    private SystemSampler sampler;
+    // VOLATILE because `start()` writes it and {@link #execute} reads it from the command thread —
+    // subscriptions only ever touch it from the sweep thread, which is why it was not before.
+    private volatile SystemSampler sampler;
     private volatile HealthStatus lifecycle = HealthStatus.down("not started");
     private volatile int sampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS;
     private volatile int historyWindowMs = DEFAULT_HISTORY_WINDOW_MS;
     private volatile int processLimit;
     /** The tenure's monotonic {@code sampleTime} origin: wall-clock micros and nanos at start(). */
+    /** The last process listing used to answer a kill, and when it was taken. Guarded by `killLock`. */
+    private final Object killLock = new Object();
+    private List<ProcessSample> killListing;
+    private long killListingAtMs;
+
     private volatile long baseSampleMicros;
     private volatile long baseSampleNanos;
 
@@ -177,7 +215,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     @Override
     public PluginDescriptor descriptor() {
         return new PluginDescriptor(PLUGIN_ID, Version.of(0, 2, 0), Version.of(0, 2, 0),
-                Set.of(Capability.SUBSCRIBE), Set.of());
+                Set.of(Capability.SUBSCRIBE, Capability.COMMAND), Set.of());
     }
 
     @Override
@@ -233,6 +271,122 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             }
         }
         return worst;
+    }
+
+    /**
+     * Terminate a process (#155). {@link #KILL_COMMAND_ID} sends SIGTERM, {@link #FORCE_KILL_COMMAND_ID}
+     * SIGKILL — <b>on POSIX</b>. On Windows both {@code destroy()} and {@code destroyForcibly()} map to
+     * {@code TerminateProcess}, so the two commands are indistinguishable there; the actions say so in
+     * their descriptions rather than implying a distinction the platform does not make.
+     *
+     * <p>Three refusals, all returned as rejects with a reason rather than as silent no-ops, because a
+     * bulk kill over a mixed selection makes partial refusal the NORMAL outcome and the user has to be
+     * able to see which rows were refused and why:
+     *
+     * <ol>
+     * <li><b>the server itself</b> — killing the JVM would take down the UI reporting the result;
+     * <li><b>identity</b> — the live process must still be the one the user selected, by
+     *     {@code (pid, startTimeMs)}. See {@link #PARAM_STARTED_AT};
+     * <li><b>ownership</b> — only processes owned by the user this JVM runs as.
+     * </ol>
+     *
+     * <p>A TOCTOU window remains between the identity check and the signal: the process can exit and its
+     * pid be reused in that gap. It cannot be closed without OS-level process handles, and it is narrowed
+     * from the sampler interval to microseconds. Stating it is the honest position; claiming the check
+     * removes it would not be.
+     *
+     * <p>The owner comparison uses this plugin's own sampler rather than
+     * {@code ProcessHandle.Info.user()}: one source and one clock for both the identity and the owner,
+     * so no rounding or epoch difference between two process APIs can make a correct kill look wrong.
+     */
+    @Override
+    public void execute(final CommandRequest request, final CommandCallback callback) {
+        callback.ack();
+        final String commandId = request.commandId();
+        if (!KILL_COMMAND_ID.equals(commandId) && !FORCE_KILL_COMMAND_ID.equals(commandId)) {
+            callback.reject("UNKNOWN_COMMAND", "this source does not service " + commandId, List.of());
+            return;
+        }
+        final Long pid = request.params().getLong(PARAM_PID);
+        final Long startedAtMicros = request.params().getLong(PARAM_STARTED_AT);
+        if (pid == null) {
+            callback.reject("INVALID_PARAMS", "a process id is required",
+                    List.of(new FieldError(PARAM_PID, "missing")));
+            return;
+        }
+        if (startedAtMicros == null) {
+            // Fail closed. Without the discriminator this is a pid-only kill, which is the defect the
+            // parameter exists to prevent — accepting it "just this once" would make the guard optional.
+            callback.reject("INVALID_PARAMS", "a process start time is required to identify the process",
+                    List.of(new FieldError(PARAM_STARTED_AT, "missing")));
+            return;
+        }
+        if (pid == ProcessHandle.current().pid()) {
+            callback.reject("REFUSED", "refusing to kill the server process", List.of());
+            return;
+        }
+        final Optional<ProcessSample> live = liveProcess(pid);
+        if (live.isEmpty()) {
+            callback.reject("GONE", "process " + pid + " is no longer running", List.of());
+            return;
+        }
+        final ProcessSample sample = live.get();
+        // The column is published as micros (`startTimeMs * 1000`), so this compares like with like.
+        if (sample.startTimeMs() != startedAtMicros / 1000) {
+            callback.reject("GONE", "process " + pid
+                    + " has exited and its id has been reused; refusing to kill the new process",
+                    List.of());
+            return;
+        }
+        final String owner = System.getProperty("user.name", "");
+        if (!owner.isEmpty() && !owner.equals(sample.user())) {
+            callback.reject("REFUSED",
+                    "process " + pid + " belongs to " + sample.user() + ", not to you", List.of());
+            return;
+        }
+        final Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+        if (handle.isEmpty()) {
+            callback.reject("GONE", "process " + pid + " is no longer running", List.of());
+            return;
+        }
+        final boolean forced = FORCE_KILL_COMMAND_ID.equals(commandId);
+        final boolean signalled = forced ? handle.get().destroyForcibly() : handle.get().destroy();
+        if (!signalled) {
+            // The OS refused the signal — a permission the owner check could not see (a setuid binary,
+            // a protected system process). Reported, not swallowed.
+            callback.reject("REFUSED", "the operating system refused to signal process " + pid,
+                    List.of());
+            return;
+        }
+        callback.result(FieldMap.builder()
+                .string("status", "ok")
+                .int64(PARAM_PID, pid)
+                .string("signal", forced ? "SIGKILL" : "SIGTERM")
+                .string("name", sample.name())
+                .build());
+    }
+
+    /**
+     * The current sample for one pid, from a listing at most {@link #KILL_LISTING_TTL_MS} old.
+     *
+     * The TTL exists for the bulk fan-out: N commands arrive within a few milliseconds and would
+     * otherwise each run a full sweep.
+     */
+    private Optional<ProcessSample> liveProcess(final long pid) {
+        final List<ProcessSample> listing;
+        synchronized (killLock) {
+            final long now = System.currentTimeMillis();
+            if (killListing == null || now - killListingAtMs > KILL_LISTING_TTL_MS) {
+                final SystemSampler current = sampler;
+                if (current == null) {
+                    return Optional.empty(); // the source is not started; nothing is known to be alive
+                }
+                killListing = current.processes();
+                killListingAtMs = now;
+            }
+            listing = killListing;
+        }
+        return listing.stream().filter(p -> p.pid() == pid).findFirst();
     }
 
     @Override
