@@ -417,3 +417,131 @@ describe('PanelHeaderBar — toggle controls (ADR-0029 §1/§2, #148 slice 1a)',
     expect(screen.getAllByRole('button', { pressed: false, name: 'Quick search' }).length).toBe(1);
   });
 });
+
+describe('the header lays out like the shell topbar (#158)', () => {
+  /** A service whose declaration is PANEL-scoped, which is what makes the gear appear at all. */
+  const withGear = (): SettingsService => {
+    const svc = new SettingsService();
+    svc.register({
+      id: 'chrome.panel-header.labelStyle',
+      title: 'Panel header label style',
+      type: 'enum',
+      default: 'both',
+      values: ['icon', 'text', 'both'],
+      scopes: ['global', 'app', 'panel'],
+    });
+    return svc;
+  };
+
+  const foldedHost = (): HTMLElement => {
+    const el = document.createElement('div');
+    el.className = 'sc-view-toolbar';
+    el.textContent = 'folded';
+    return el;
+  };
+
+  const headerOf = (): HTMLElement => {
+    const el = document.querySelector('[data-panel-header="panel.x"]');
+    if (!el) {
+      throw new Error('expected a panel header');
+    }
+    return el as HTMLElement;
+  };
+
+  it('puts the settings gear LAST, after the actions', () => {
+    // It used to sit between the inline actions and the overflow, which made it read as one more
+    // action rather than as the panel's own control. The topbar already puts it last.
+    render(
+      <PanelHeaderBar
+        actions={[{ action: model({ id: 'p', label: 'Panel' }), scope: 'panel' }]}
+        appId="app"
+        panelId="panel.x"
+        settingsService={withGear()}
+        invoke={vi.fn()}
+      />
+    );
+    const header = headerOf();
+    const gear = header.querySelector('[data-panel-settings-trigger]');
+    expect(gear).not.toBeNull();
+    expect(header.lastElementChild?.contains(gear as Node)).toBe(true);
+  });
+
+  it('carries the spacer that pushes everything after it to the right', () => {
+    // jsdom has no layout, so this asserts the MECHANISM and not the effect — deleting the spacer
+    // fails here, but only the browser can say the actions actually sit on the right. The e2e
+    // (`panel-header.spec.ts`) measures the geometry; this stops the element vanishing silently.
+    renderHeader([{ action: model({ id: 'p', label: 'Panel' }), scope: 'panel' }]);
+    const spacer = [...headerOf().children].find(
+      (k) => (k as HTMLElement).style.marginLeft === 'auto'
+    );
+    expect(spacer).not.toBeUndefined();
+  });
+
+  it('renders a folded view toolbar between the actions and the gear', () => {
+    // The order the design gate asked to fix: menu, spacer, panel-header pins, folded view-toolbar
+    // pins, gear. Two pin containers share one row, and each editor can only reorder within its own
+    // — so the boundary between them has to be deterministic rather than emergent.
+    const host = foldedHost();
+    render(
+      <PanelHeaderBar
+        actions={[{ action: model({ id: 'p', label: 'Panel' }), scope: 'panel' }]}
+        appId="app"
+        panelId="panel.x"
+        settingsService={withGear()}
+        invoke={vi.fn()}
+        foldedToolbarHost={host}
+      />
+    );
+    const header = headerOf();
+    const kids = [...header.children];
+    // `closest`-style matching, not `querySelector`: an inline action IS the button, and
+    // `querySelector` does not match the element itself — which made the finder silently return -1
+    // and the assertion read as a layout failure.
+    const has = (k: Element, sel: string): boolean =>
+      k.matches(sel) || k.querySelector(sel) !== null;
+    const actionIdx = kids.findIndex((k) => has(k, '[data-action="p"]'));
+    const foldedIdx = kids.findIndex((k) => k.contains(host));
+    const gearIdx = kids.findIndex((k) => has(k, '[data-panel-settings-trigger]'));
+    expect(foldedIdx).toBeGreaterThan(actionIdx);
+    expect(gearIdx).toBeGreaterThan(foldedIdx);
+  });
+
+  it('renders the bar for a folded toolbar ALONE — folding must not remove the only toolbar', () => {
+    // A one-view panel with no panel-scope actions and no visible panel settings still has its
+    // view's actions. Without this the fold would suppress the very bar it moved them into.
+    //
+    // SCOPE: the host here is a stand-in, so this pins what the header does with a host it is GIVEN,
+    // not when it is given one. "Only fold a view that has toolbar actions" is decided in
+    // `mountPanel` and asserted in `panel-header.spec.ts` against the real `ActionToolbar` — an MR
+    // review caught this test claiming the broader property on the strength of a fake with text in
+    // it.
+    const host = foldedHost();
+    render(
+      <PanelHeaderBar
+        actions={[]}
+        appId="app"
+        panelId="panel.x"
+        settingsService={new SettingsService()} // no declarations ⇒ no gear
+        invoke={vi.fn()}
+        foldedToolbarHost={host}
+      />
+    );
+    expect(document.querySelector('[data-panel-header="panel.x"]')).not.toBeNull();
+    expect(headerOf().contains(host)).toBe(true);
+  });
+
+  it('renders NO bar when there is nothing at all — not even an empty row', () => {
+    // The other direction. A bar that always rendered would cost every action-less panel a row, and
+    // would pass the test above for the wrong reason.
+    render(
+      <PanelHeaderBar
+        actions={[]}
+        appId="app"
+        panelId="panel.x"
+        settingsService={new SettingsService()}
+        invoke={vi.fn()}
+      />
+    );
+    expect(document.querySelector('[data-panel-header="panel.x"]')).toBeNull();
+  });
+});

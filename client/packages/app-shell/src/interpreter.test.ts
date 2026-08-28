@@ -2572,3 +2572,37 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
     });
   });
 });
+
+describe('metadataVersion 1.10 is a HIGHER minor than 1.9 (#158)', () => {
+  const doc = (version: string) =>
+    JSON.stringify({
+      metadataVersion: version,
+      app: { id: 'a', version: '1' },
+      actions: [
+        {
+          name: 'go',
+          label: 'Go',
+          menuLocation: 'Go',
+          menuGroup: '1_only_from_1_9',
+          target: { builtin: 'settings' },
+        },
+      ],
+    });
+
+  const groupAt = (version: string): string | undefined =>
+    interpret(doc(version)).actions.all()[0]?.action.menuGroup;
+
+  it('reads 1.10 as NEWER than 1.9, not older', () => {
+    // The trap is string comparison: "1.10" < "1.9" lexically, so anything comparing versions as
+    // TEXT reads 1.10 as the older document and silently reverts every gate the newer one relies on.
+    // `menuGroup` is honoured only from 1.9, so it is the witness — and it is asserted in THREE
+    // versions, because "1.10 keeps it" alone would also pass if the gate were simply always on.
+    expect(groupAt('1.8')).toBeUndefined();
+    expect(groupAt('1.9')).toBe('1_only_from_1_9');
+    expect(groupAt('1.10')).toBe('1_only_from_1_9');
+  });
+
+  it('still refuses a major it does not interpret', () => {
+    expect(() => interpret(doc('2.0'))).toThrow(/metadataVersion major 2/);
+  });
+});

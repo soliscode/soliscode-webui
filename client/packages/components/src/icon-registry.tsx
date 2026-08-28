@@ -184,6 +184,19 @@ builtin(
     '7.92 6 11v5l-2 2v1h16v-1l-2-2z'
 );
 builtin(
+  // A filled square: "stop this", the conventional transport glyph. Distinct from `close` (an X,
+  // "dismiss this") — a row affordance that terminates something is not a dismissal.
+  'stop',
+  'M6 6h12v12H6z'
+);
+builtin('trash', 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z');
+builtin(
+  'refresh',
+  'M17.65 6.35A7.96 7.96 0 0012 4a8 8 0 108 8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z'
+);
+builtin('play', 'M8 5v14l11-7z');
+builtin('pause', 'M6 5h4v14H6zm8 0h4v14h-4z');
+builtin(
   'table',
   'M3 3h18v18H3V3zm2 2v4h6V5H5zm8 0v4h6V5h-6zM5 11v4h6v-4H5zm8 0v4h6v-4h-6zM5 17v2h6v-2H5zm8 0v2h6v-2h-6z'
 );

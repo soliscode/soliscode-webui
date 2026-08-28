@@ -372,6 +372,17 @@ scope it is a single segment because a row context menu is flat. Two optional co
 publish error at 1.9 — every action is in its surface's menu already, so `placement` now names only the
 *additional* surfaces `context` and `row-inline`.
 
+**From `metadataVersion` 1.10 (#158)** an action with `placement: "row-inline"` must declare an
+`icon`. The row surface is icon-only by design — a row is short, and the affordance carries its label
+as its accessible name and its tooltip — and the synthetic action column is sized for a glyph. An
+action without an icon therefore rendered its label CLIPPED ("Kill" as "Ki…"), which is invisible to
+a11y assertions and to any test that queries by label, because both read the accessible name. Sizing
+the column to fit instead was the alternative and it is worse: a row of text buttons eats the grid
+width the row exists to show. The constraint is stated where the action is authored.
+
+This is a REQUIREMENT, not an addition, which is why it takes a new minor rather than tightening 1.9:
+"valid at 1.9" must not change meaning for a document already published against it.
+
 **From `metadataVersion` 1.9 (ADR-0029 §6)** toolbar membership is the pin model: `primary` and
 `placement: "toolbar"` / `"overflow"` are **publish errors**, replaced by a per-container map
 
@@ -568,12 +579,13 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.9** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.10** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
   `placement: "toolbar"|"overflow"|"menu"`, `per-row` requiring `mode: "submit"`, and identifier
-  action names — ADR-0029 §5/§5b/§6/§9b — each extends ADR-0015): the server
+  action names — ADR-0029 §5/§5b/§6/§9b; **1.10** a `row-inline` action must declare an `icon`, #158 —
+  each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

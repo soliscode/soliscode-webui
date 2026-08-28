@@ -29,6 +29,13 @@ export interface ActionToolbarProps {
   actions: ScopedAction[];
   appId: string;
   panelId: string;
+  /**
+   * Rendered INSIDE the panel header rather than as its own strip (#158) — a one-view panel.
+   *
+   * Only chrome changes: the same actions, the same selection subscription, the same scope. The
+   * caller decides, because only it knows how many views the panel has.
+   */
+  folded?: boolean;
   viewId: string;
   /** The view's selection snapshot store — the toolbar re-renders + re-evaluates guards on a set change. */
   selectionStore: SelectionStore;
@@ -54,6 +61,17 @@ const TOOLBAR_STYLE = {
   borderBottom: '1px solid var(--sc-color-border)',
 } as const;
 
+/**
+ * The same strip FOLDED into the panel header (#158): no chrome of its own.
+ *
+ * A strip inside a strip would draw its own bottom border across the middle of the header row and
+ * pad itself away from the controls beside it. Folded, the header owns the row and this contributes
+ * only its controls — which is the whole point of one bar instead of two.
+ */
+const FOLDED_TOOLBAR_STYLE = {
+  display: 'contents',
+} as const;
+
 export function ActionToolbar({
   actions,
   appId,
@@ -63,6 +81,7 @@ export function ActionToolbar({
   settingsService,
   bound,
   invoke,
+  folded,
 }: ActionToolbarProps): ReactElement | null {
   // Stable subscribe/snapshot wrappers (keyed on the store) so useSyncExternalStore doesn't re-subscribe
   // each render, and so the store methods aren't passed unbound.
@@ -159,7 +178,7 @@ export function ActionToolbar({
       <div
         className="sc-view-toolbar"
         data-view-toolbar={`${panelId}/${viewId}`}
-        style={TOOLBAR_STYLE}
+        style={folded === true ? FOLDED_TOOLBAR_STYLE : TOOLBAR_STYLE}
       >
         {inline}
         <ActionOverflowMenu

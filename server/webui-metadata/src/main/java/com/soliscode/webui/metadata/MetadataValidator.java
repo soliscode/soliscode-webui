@@ -78,7 +78,7 @@ public final class MetadataValidator {
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS =
-            Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9");
+            Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -232,6 +232,13 @@ public final class MetadataValidator {
         /** True for metadataVersion 1.9+ (ADR-0029 §5/§6: the pin model and the required menu path). */
         private boolean schema19;
         /**
+         * True for metadataVersion 1.10+ (#158: a row-inline action must declare an icon).
+         *
+         * The gate exists because a new REQUIREMENT is not additive: tightening it at 1.9 would change
+         * what "valid at 1.9" means for documents already published against it.
+         */
+        private boolean schema110;
+        /**
          * Menu placements, collected across the whole document and checked per RENDERED SURFACE once
          * it has been read (ADR-0029 §5). A collision or a non-flat row path most often involves two
          * different scopes, which a per-`actions[]` check cannot see.
@@ -263,6 +270,9 @@ public final class MetadataValidator {
             this.schema17 = this.schema16 && !"1.6".equals(version);
             this.schema18 = this.schema17 && !"1.7".equals(version);
             this.schema19 = this.schema18 && !"1.8".equals(version);
+            // NB the chain is by PREDECESSOR, not string order: "1.10" sorts before "1.9"
+            // lexically, so anything comparing these as text is wrong.
+            this.schema110 = this.schema19 && !"1.9".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -1438,10 +1448,10 @@ public final class MetadataValidator {
                 AssetRef.checkIcon(node.path("icon"), abase + "/icon", this::err);
                 final boolean targetRequired =
                         ActionControls.check(node, abase,
-                                new ActionControls.Site(scope, panelId, viewId, schema19), this::err,
+                                new ActionControls.Site(scope, panelId, viewId, schema19, schema110), this::err,
                                 root.path("settings"), root.path("commands"), root.path("tables"));
                 final List<String> menuPath = ActionMenus.check(node, abase,
-                        new ActionControls.Site(scope, panelId, viewId, schema19), this::err);
+                        new ActionControls.Site(scope, panelId, viewId, schema19, schema110), this::err);
                 if (schema19) {
                     // The RENDERED id, not the pinnable one. They differ for a view that declares no
                     // `id`: pinning withholds it deliberately (a defaulted id is a client invention and

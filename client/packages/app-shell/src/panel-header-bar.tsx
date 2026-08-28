@@ -12,6 +12,7 @@
  * views through a split, so there is no single selection to read. A guard that reaches for `selection.*`
  * therefore fails closed (hidden/disabled), as does a `selection` requirement declared at panel scope.
  */
+import { useCallback } from 'react';
 import { Button, Popover } from 'antd';
 import { resolveIcon, type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
@@ -68,6 +69,16 @@ export interface PanelHeaderBarProps {
    * trail — the row emits the event, and dropping it here would silently lose it.
    */
   onSettingAction?: (action: string, detail: Record<string, unknown>) => void;
+  /**
+   * The single view's toolbar, folded into this bar (#158).
+   *
+   * A DOM element rather than a React child: the toolbar is mounted imperatively by the shell (its
+   * own portal, its own selection subscription), and the header only lends it a position in the row.
+   * That keeps ONE toolbar implementation — the alternative, re-rendering view actions here, would
+   * be a second copy of the enablement, dropdown-surface and bound-toggle wiring, which is how the
+   * two would drift.
+   */
+  foldedToolbarHost?: HTMLElement;
 }
 
 const HEADER_STYLE = {
@@ -79,6 +90,25 @@ const HEADER_STYLE = {
   borderBottom: '1px solid var(--sc-color-border)',
 } as const;
 
+/**
+ * Lends a position in the header row to an imperatively-mounted element.
+ *
+ * Appends rather than replaces, and never clears on unmount: the host belongs to `mountPanel`, which
+ * outlives this render and disposes the toolbar itself. A cleanup that removed it would tear down a
+ * live toolbar every time the header repainted for an unrelated reason.
+ */
+function FoldedSlot({ host }: { host: HTMLElement }): ReactElement {
+  const anchor = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (el && host.parentElement !== el) {
+        el.appendChild(host);
+      }
+    },
+    [host]
+  );
+  return <div ref={anchor} style={{ display: 'contents' }} />;
+}
+
 export function PanelHeaderBar({
   actions,
   appId,
@@ -88,6 +118,7 @@ export function PanelHeaderBar({
   bound,
   invoke,
   onSettingAction,
+  foldedToolbarHost,
 }: PanelHeaderBarProps): ReactElement | null {
   // ADR-0028: bound to the PANEL, not just the app. Without `panelId` the cascade skips panel scope
   // entirely, so every panel override would resolve to nothing — the same defect as #145's app-scope
@@ -201,69 +232,92 @@ export function PanelHeaderBar({
       </Popover>
     );
 
+  const surfaceMenu = (
+    <ActionOverflowMenu
+      settings={{ service: settingsService, appId, ctx }}
+      items={overflow}
+      {...(menu === undefined
+        ? {}
+        : {
+            menu,
+            // Every member, not just the overflow half: the menu holds what the strip renders
+            // inline too, so `enabled` and the toggle controls must resolve across all of them.
+            menuMembers: members.map(({ scoped, enabled }) => ({
+              action: scoped.action,
+              enabled,
+            })),
+            renderMenuControl: (action: ActionModel, enabled: boolean, dismissMenu: () => void) => (
+              <ActionControl
+                name={action.id}
+                size="small"
+                labelStyle={labelStyle}
+                action={action}
+                ctx={ctx}
+                enabled={enabled}
+                settings={{ service: settingsService, appId, ctx }}
+                {...(bound === undefined ? {} : { bound })}
+                onInvoke={() => {
+                  invoke(action, ctx);
+                }}
+                // The menu must close on EVERY activation path. `MenuNodes` dismisses its host for
+                // items it renders itself; a toggle is rendered here instead, so the dismissal has
+                // to come with it — the row menu and the bar pass this and these two did not, which
+                // left the popup open over a control that had already acted.
+                afterInvoke={dismissMenu}
+                onSelect={(value) => {
+                  invoke(action, ctx, value);
+                }}
+              />
+            ),
+          })}
+      labelStyle={labelStyle}
+      triggerName="panel-header-overflow"
+      // The overflow is the SAME surface as the strip beside it — an action that falls into it
+      // does not stop being a bound toggle, and without this one rendered unavailable purely for
+      // having been pushed off the end.
+      {...(bound === undefined ? {} : { bound })}
+      invoke={(action, choice) => {
+        invoke(action, ctx, choice);
+      }}
+    />
+  );
+
   // A panel may have settings and no actions; the strip still has to render, or the gear has nowhere
   // to live. Before ADR-0028 "no visible actions" was the whole emptiness test.
-  if (inline.length === 0 && overflow.length === 0 && settingsGear === null) {
+  //
+  // A FOLDED toolbar counts as content too (#158). Without this clause a one-view panel that
+  // declares view actions but no panel actions and no visible panel settings would render no bar at
+  // all — folding would have removed the only toolbar it had, which is a worse outcome than the two
+  // stacked strips the fold exists to fix. The slot may itself turn out empty (every view action
+  // hidden by its guard); an empty flex row is the cost of not duplicating the toolbar's own
+  // visibility rules here, and duplicating them is how the two would disagree.
+  if (
+    inline.length === 0 &&
+    overflow.length === 0 &&
+    settingsGear === null &&
+    foldedToolbarHost === undefined
+  ) {
     return null; // nothing to put in the strip
   }
   return (
     <DropdownSurfaceProvider
       surface={{ container: 'panel-header', instance: panelId, selectionKeys: () => [] }}
     >
+      {/*
+        Laid out like the SHELL TOPBAR (app-shell.tsx): menu left, a spacer, then the pinned
+        actions, then the settings gear LAST. The two surfaces read as one control at two scopes,
+        so they should not be arranged differently — the gear used to sit mid-row, between the
+        actions and the overflow, which made it look like just another action.
+
+        DOM order IS visual order here (the gap is a spacer, not `row-reverse` or `order`), so the
+        tab sequence follows the eye and the gear is last to reach as well as last to see.
+      */}
       <div className="sc-panel-header" data-panel-header={panelId} style={HEADER_STYLE}>
+        {surfaceMenu}
+        <div style={{ marginLeft: 'auto' }} />
         {inline}
+        {foldedToolbarHost === undefined ? null : <FoldedSlot host={foldedToolbarHost} />}
         {settingsGear}
-        <ActionOverflowMenu
-          settings={{ service: settingsService, appId, ctx }}
-          items={overflow}
-          {...(menu === undefined
-            ? {}
-            : {
-                menu,
-                // Every member, not just the overflow half: the menu holds what the strip renders
-                // inline too, so `enabled` and the toggle controls must resolve across all of them.
-                menuMembers: members.map(({ scoped, enabled }) => ({
-                  action: scoped.action,
-                  enabled,
-                })),
-                renderMenuControl: (
-                  action: ActionModel,
-                  enabled: boolean,
-                  dismissMenu: () => void
-                ) => (
-                  <ActionControl
-                    name={action.id}
-                    size="small"
-                    labelStyle={labelStyle}
-                    action={action}
-                    ctx={ctx}
-                    enabled={enabled}
-                    settings={{ service: settingsService, appId, ctx }}
-                    {...(bound === undefined ? {} : { bound })}
-                    onInvoke={() => {
-                      invoke(action, ctx);
-                    }}
-                    // The menu must close on EVERY activation path. `MenuNodes` dismisses its host for
-                    // items it renders itself; a toggle is rendered here instead, so the dismissal has
-                    // to come with it — the row menu and the bar pass this and these two did not, which
-                    // left the popup open over a control that had already acted.
-                    afterInvoke={dismissMenu}
-                    onSelect={(value) => {
-                      invoke(action, ctx, value);
-                    }}
-                  />
-                ),
-              })}
-          labelStyle={labelStyle}
-          triggerName="panel-header-overflow"
-          // The overflow is the SAME surface as the strip beside it — an action that falls into it
-          // does not stop being a bound toggle, and without this one rendered unavailable purely for
-          // having been pushed off the end.
-          {...(bound === undefined ? {} : { bound })}
-          invoke={(action, choice) => {
-            invoke(action, ctx, choice);
-          }}
-        />
       </div>
     </DropdownSurfaceProvider>
   );
