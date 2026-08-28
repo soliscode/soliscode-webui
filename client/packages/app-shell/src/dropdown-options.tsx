@@ -342,15 +342,20 @@ export function useDropdownDeps(action: ActionModel): DropdownOptionsDeps | unde
   return surface === undefined ? undefined : dropdownDepsFor(runtime, action, surface);
 }
 
-/** The `optionsOf` a menu needs, resolved from the same context. */
+/**
+ * The `optionsOf` a menu needs, resolved from the same context.
+ *
+ * With no surface it resolves NOTHING, exactly as {@link useDropdownDeps} does. A substituted
+ * `none/none` surface looked harmless and was the shape #143 says to delete: two provider-less menus
+ * would share one surface key and cancel each other's requests, which presents as a dropdown that
+ * intermittently fails to populate. The declared enum is the documented fallback; a shared sentinel
+ * identity is not.
+ */
 export function useMenuOptionsOf(refresh: () => void): MenuOptionsOf {
   const runtime = useContext(RuntimeContext);
   const surface = useContext(SurfaceContext);
-  return menuOptionsOf(
-    runtime,
-    surface ?? { container: 'none', instance: 'none', selectionKeys: () => [] },
-    refresh
-  );
+  const resolve = surface === undefined ? undefined : menuOptionsOf(runtime, surface, refresh);
+  return (action) => resolve?.(action);
 }
 
 /**

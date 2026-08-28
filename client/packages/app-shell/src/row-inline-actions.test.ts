@@ -1064,6 +1064,11 @@ describe('a row-inline dropdown latches DISABLED on the server’s answer (§7, 
     await vi.waitFor(() => {
       expect(handle.controls()[0]?.enabled).toBe(false);
     });
+    // §7: "on error or timeout the popup CLOSES, focus returns to the trigger, and the control is
+    // disabled". Leaving it open reopened an EMPTY list over a control that had just been natively
+    // disabled — and a disabled trigger cannot be clicked to close it, so the only way out was an
+    // outside click, with focus already stranded on `document.body`.
+    expect(document.querySelector('.sc-choice-popup')).toBeNull();
     // Natively disabled ⇒ genuinely unfocusable, which is the rule this file already states for
     // everything else unavailable. The focus map and the model are two readers of one fact, and a
     // latch known to only one of them leaves the grid offering a dead control to the keyboard.

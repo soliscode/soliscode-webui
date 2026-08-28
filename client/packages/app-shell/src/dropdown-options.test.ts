@@ -301,3 +301,48 @@ describe('the retained-answer map is bounded', () => {
     expect(loader.retained('dropdown:row-inline:row299:view:p/v#side', q)).not.toBeUndefined();
   });
 });
+
+describe('a menu with no surface resolves NOTHING, rather than sharing one (#143, #152)', () => {
+  const runtime = () => {
+    const loader = createActionParamsLoader({
+      actionParams: vi.fn().mockResolvedValue({ kind: 'unsupported' }),
+    });
+    return { loader: () => loader, metadataVersion: () => '1', metadataEtag: () => 'e' };
+  };
+
+  it('resolves undefined outside a surface provider, EVEN with a runtime present', async () => {
+    // It used to substitute `{container:'none', instance:'none'}`. That reads as harmless and is the
+    // shape #143 says to delete: two provider-less menus would share ONE surface key and cancel each
+    // other's requests, which presents as a dropdown that intermittently fails to populate.
+    // Unreachable today — every `MenuNodes` site sits inside a provider — and that is precisely why
+    // it needs pinning: a refactor changes the reachability, not the rule.
+    //
+    // The runtime is present on purpose: without it the resolver returns undefined anyway, and the
+    // test would pass against the sentinel it exists to forbid.
+    const { renderHook } = await import('@testing-library/react');
+    const { DropdownOptionsProvider, useMenuOptionsOf } = await import('./dropdown-options.js');
+    const { result } = renderHook(() => useMenuOptionsOf(() => undefined), {
+      wrapper: ({ children }) => DropdownOptionsProvider({ runtime: runtime(), children }),
+    });
+    expect(result.current(action())).toBeUndefined();
+  });
+
+  it('resolves for real inside one, so the guard above is not merely always-undefined', async () => {
+    // The accept direction. Asserting only the refusal would pass against a hook that never resolves
+    // anything at all.
+    const { renderHook } = await import('@testing-library/react');
+    const { DropdownOptionsProvider, DropdownSurfaceProvider, useMenuOptionsOf } =
+      await import('./dropdown-options.js');
+    const { result } = renderHook(() => useMenuOptionsOf(() => undefined), {
+      wrapper: ({ children }) =>
+        DropdownOptionsProvider({
+          runtime: runtime(),
+          children: DropdownSurfaceProvider({
+            surface: { container: 'view-toolbar', instance: 'p/v', selectionKeys: () => ['r1'] },
+            children,
+          }),
+        }),
+    });
+    expect(result.current(action())).not.toBeUndefined();
+  });
+});

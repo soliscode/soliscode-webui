@@ -6,7 +6,7 @@
  * target, and `stopImmediatePropagation` only stops ones registered AFTER it — while a host always
  * registers before the submenu inside it.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { claimEscape, pushEscapeLayer } from './escape-layers.js';
 
@@ -59,7 +59,7 @@ describe('the stack inverts if a layer re-registers while something inside it is
     // re-push lands last — i.e. "innermost" — above a child that is genuinely inside it.
     const closed: string[] = [];
     const disposeOuter = pushEscapeLayer(() => closed.push('outer'));
-    pushEscapeLayer(() => closed.push('inner'));
+    const disposeInner = pushEscapeLayer(() => closed.push('inner'));
 
     // The outer layer re-registers (the shape a `[open, onClose]` dependency produces).
     disposeOuter();
@@ -69,6 +69,7 @@ describe('the stack inverts if a layer re-registers while something inside it is
     // The child was owed this key and did not get it. `menu-nodes` therefore pushes with `[open]`
     // alone and reads its callback through a ref.
     expect(closed).toEqual(['outer']);
+    disposeInner();
   });
 
   it('a stable registration gives the key to the innermost layer, however often the outer re-renders', () => {
@@ -79,5 +80,44 @@ describe('the stack inverts if a layer re-registers while something inside it is
     expect(closed).toEqual(['inner']);
     claimEscape();
     expect(closed).toEqual(['inner', 'outer']);
+  });
+});
+
+// The stack is module state, so a test that leaves a layer on it makes the NEXT test's verdict
+// depend on test order — and the failure looks exactly like the bug this module fixes (a stale layer
+// swallowing Escape). Drained rather than reset through a production API that only tests would use.
+afterEach(() => {
+  while (claimEscape()) {
+    /* drain */
+  }
+});
+
+describe('the dismissables in this package participate (#152)', () => {
+  it('a choice popup claims Escape, so a host consulting the stack yields to it', async () => {
+    // The popup binds its own Escape to the list element, which only fires when focus is inside — but
+    // a host listening on `document` in the CAPTURE phase runs first regardless. Without a claim the
+    // host takes the key and closes the menu around this list instead of the list.
+    const { openChoicePopup } = await import('./choice-popup.js');
+    const anchor = document.createElement('button');
+    document.body.appendChild(anchor);
+    const onClose = vi.fn();
+    openChoicePopup(anchor, { values: ['A'], onSelect: () => undefined, onClose });
+
+    expect(claimEscape()).toBe(true);
+    expect(document.body.querySelector('.sc-choice-popup')).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    document.body.replaceChildren();
+  });
+
+  it('releases its claim when it closes by another route, rather than swallowing later keys', async () => {
+    // The module's own warning: a layer left on the stack eats every subsequent Escape. That fails
+    // in a way that looks like the original bug, so it needs its own assertion.
+    const { openChoicePopup } = await import('./choice-popup.js');
+    const anchor = document.createElement('button');
+    document.body.appendChild(anchor);
+    const close = openChoicePopup(anchor, { values: ['A'], onSelect: () => undefined });
+    close();
+    expect(claimEscape()).toBe(false);
+    document.body.replaceChildren();
   });
 });

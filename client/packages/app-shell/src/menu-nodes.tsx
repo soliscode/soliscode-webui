@@ -21,12 +21,11 @@ import {
   type ReactNode,
   type KeyboardEvent,
 } from 'react';
-import { resolveIcon } from '@soliscode/components';
+import { pushEscapeLayer, resolveIcon } from '@soliscode/components';
 
 import type { ActionModel } from './interpreter.js';
 import type { MenuNode } from './menu-model.js';
-import { useMenuOptionsOf } from './dropdown-options.js';
-import { pushEscapeLayer } from './escape-layers.js';
+import { useMenuOptionsOf, type MenuOptionsOf } from './dropdown-options.js';
 
 export interface MenuNodesProps {
   nodes: readonly MenuNode[];
@@ -48,18 +47,10 @@ export interface MenuNodesProps {
    * `presentAction`, so it asks for the same resolved model rather than reading `choiceValues`. A
    * surface that cannot ask omits this, and the declared enum renders — the documented fallback.
    */
-  optionsOf?: (action: ActionModel) =>
-    | {
-        values: readonly string[];
-        busy: boolean;
-        disabledReason?: string;
-        truncated: boolean;
-        onOpen: () => void;
-        onClose: () => void;
-      }
-    // `undefined` for an action that does not ask the server — the declared enum renders, which is
-    // most dropdowns and every fallback.
-    | undefined;
+  // `MenuOptionsOf`, not a second spelling of it: the shape returns `undefined` for an action that
+  // does not ask the server — the declared enum renders, which is most dropdowns and every fallback.
+  // Restated inline, the two drifted the moment this MR added `truncated` to one of them.
+  optionsOf?: MenuOptionsOf;
   /** `choice` is a DROPDOWN's picked value, from the submenu of its values (ADR-0029 §5). */
   invoke: (action: ActionModel, choice?: string) => void;
   /** Called after an item is invoked, so the host popup can dismiss itself. */
@@ -190,6 +181,35 @@ function Submenu({
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
+  // §7: "an error closes the submenu and returns focus to that item, leaving the surrounding menu
+  // open." Left open it rendered `role="menu"` with no children — `values` is empty on the error and
+  // empty answers alike — so the user got a blank box beside a parent item that had just gone
+  // disabled, with focus stranded where a value used to be. Closing without the refocus would be no
+  // better: the removed child held focus, so it would fall to `document.body`.
+  //
+  // The close is an ADJUSTMENT DURING RENDER, React's sanctioned answer to "a prop changed, drop the
+  // state derived from it" — not an effect. An effect calling `setOpen` cascades a second render,
+  // and the compiler lint rejects it correctly.
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const [seenReason, setSeenReason] = useState(disabledReason);
+  const [refocus, setRefocus] = useState(false);
+  if (seenReason !== disabledReason) {
+    setSeenReason(disabledReason);
+    if (disabledReason === undefined) {
+      setRefocus(false); // the question moved; the next latch is a fresh one
+    } else if (open) {
+      setOpen(false);
+      setRefocus(true);
+    }
+  }
+  useEffect(() => {
+    if (!refocus) {
+      return;
+    }
+    onCloseRef.current?.();
+    triggerRef.current?.focus();
+  }, [refocus]);
+
   //
   // Depends on `open` ALONE. `onClose` is a fresh closure on every render, so including it made the
   // effect dispose and re-push on every render — which re-inserts this layer at the TOP of the
@@ -224,6 +244,7 @@ function Submenu({
   return (
     <div style={{ position: 'relative' }}>
       <button
+        ref={triggerRef}
         type="button"
         role="menuitem"
         aria-haspopup="menu"

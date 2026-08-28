@@ -13,7 +13,7 @@
  * and popup both count as "inside", so a trigger click toggles rather than close-then-reopen), Escape, and
  * after an invoke.
  */
-import { resolveIcon, type LabelStyle } from '@soliscode/components';
+import { claimEscape, resolveIcon, type LabelStyle } from '@soliscode/components';
 import type { SettingsService } from '@soliscode/settings';
 import { Button, Tooltip } from 'antd';
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
@@ -21,7 +21,6 @@ import { createPortal } from 'react-dom';
 
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { MenuNodes } from './menu-nodes.js';
-import { claimEscape } from './escape-layers.js';
 import { DropdownSurfaceNested } from './dropdown-options.js';
 import type { MenuNode } from './menu-model.js';
 import type { ReactNode } from 'react';
@@ -61,11 +60,12 @@ export interface ActionOverflowMenuProps {
    * to be given the same ability or it acts and leaves the menu open over itself.
    */
   renderMenuControl?: (action: ActionModel, enabled: boolean, dismiss: () => void) => ReactNode;
-  /** A dropdown's server-resolved values, for the submenu this menu renders (ADR-0029 §7, #152). */
-
   labelStyle: LabelStyle;
-  /** Invoke the chosen action; the surface binds its own context before passing this in. */
-  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  /**
+   * Invoke the chosen action; the surface binds its own context before passing this in.
+   *
+   * `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control.
+   */
   invoke: (action: ActionModel, choice?: string) => void;
   /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
   bound?: BoundToggleRuntime;

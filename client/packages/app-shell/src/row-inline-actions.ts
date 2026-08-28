@@ -364,17 +364,16 @@ function createCell(
       // grid uses. Computing it inside the options spread reached neither, so a dropdown the server
       // had disabled stayed clickable and opened an empty list; computing it for the model alone
       // left a natively-disabled button the grid still offered to the keyboard.
-      const rowKey = bound?.key;
-      const dropdownDeps =
-        rowKey === undefined
-          ? undefined
-          : dropdownDepsFor(deps.dropdownOptions, action, {
-              container: 'row-inline',
-              instance: `${deps.panelId}/${deps.viewId}/${rowKey}`,
-              // This affordance's subject is the row it sits in, and every visible row hosts its own
-              // copy asking its own question.
-              selectionKeys: () => [rowKey],
-            });
+      // `current`, not the mutable outer `bound` — the same shadowing hazard this file calls out
+      // where it captures the binding at the top of `render`.
+      const rowKey = current.key;
+      const dropdownDeps = dropdownDepsFor(deps.dropdownOptions, action, {
+        container: 'row-inline',
+        instance: `${deps.panelId}/${deps.viewId}/${rowKey}`,
+        // This affordance's subject is the row it sits in, and every visible row hosts its own copy
+        // asking its own question.
+        selectionKeys: () => [rowKey],
+      });
       const dropdownState =
         dropdownDeps === undefined ? undefined : currentOptions(action, dropdownDeps);
       const determinate = !isDataToggle(action) || state !== undefined;

@@ -8,14 +8,13 @@
  * toolbar — it doesn't subscribe to the selection store. The `onInvoke(action)` seam passes the whole
  * action (not just its target) so B5a can add `command`/`bind` invocation without changing this contract.
  */
-import { type LabelStyle } from '@soliscode/components';
+import { claimEscape, type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import { useSetting, type SettingsService } from '@soliscode/settings';
 import { useEffect, useMemo, useRef, type ReactElement } from 'react';
 
 import { evaluateAction } from './action-context.js';
 import { MenuNodes } from './menu-nodes.js';
-import { claimEscape } from './escape-layers.js';
 import { DropdownSurfaceProvider } from './dropdown-options.js';
 import { buildMenu } from './menu-model.js';
 import type { ScopedAction } from './action-toolbar.js';
@@ -70,12 +69,14 @@ export interface RowActionMenuProps {
   x: number;
   y: number;
   settingsService: SettingsService;
-  /** Invoke the chosen action against the menu's context (the shell routes openPanel/builtin/command). */
-  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  /**
+   * Invoke the chosen action against the menu's context (the shell routes openPanel/builtin/command).
+   *
+   * `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control.
+   */
   onInvoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
   /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
   bound?: BoundToggleRuntime;
-  /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
   onDismiss: () => void;
 }
 

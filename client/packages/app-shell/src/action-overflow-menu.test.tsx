@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
 import type { ActionModel } from './interpreter.js';
+import type { MenuNode } from './menu-model.js';
 
 const action = (id: string, label: string): ActionModel => ({
   id,
@@ -158,5 +159,75 @@ describe('the overflow hands its delegated control a real dismissal', () => {
     expect(document.querySelector('[data-surface-control="live"]')).not.toBeNull();
     fireEvent.click(document.querySelector('[data-surface-control="live"]') as HTMLElement);
     expect(document.querySelector('[data-action-overflow]')).toBeNull();
+  });
+});
+
+describe('Escape belongs to the INNERMOST open thing (ADR-0029 §5/§7, #152)', () => {
+  // The headline of the `escape-layers` claim stack, pinned where it is WIRED rather than where it is
+  // implemented. Its module test re-enacts the stack's contract in its own body, which pins the
+  // pattern and not this: deleting `&& !claimEscape()` from all three hosts, or deleting the
+  // `pushEscapeLayer` effect from `menu-nodes`, left every app-shell test green.
+  const submenu = (): MenuNode => ({
+    kind: 'submenu',
+    title: 'Order',
+    children: [
+      {
+        kind: 'item',
+        scope: 'view',
+        action: {
+          id: 'go',
+          label: 'Go',
+          target: { kind: 'builtin', action: 'settings' },
+        },
+      },
+    ],
+  });
+
+  const openHostWithSubmenu = () => {
+    render(
+      <ActionOverflowMenu
+        items={[{ action: action('go', 'Go'), enabled: true }]}
+        menu={[submenu()]}
+        labelStyle="both"
+        invoke={vi.fn()}
+      />
+    );
+    fireEvent.click(kebab());
+    fireEvent.click(screen.getByRole('menuitem', { name: /Order/ }));
+    expect(screen.getByRole('menuitem', { name: 'Go' })).toBeInTheDocument();
+  };
+
+  it('closes the SUBMENU and leaves the host menu open', () => {
+    openHostWithSubmenu();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    // The submenu is gone...
+    expect(screen.queryByRole('menuitem', { name: 'Go' })).toBeNull();
+    // ...and the menu around it is NOT. Without the claim, the host's document-capture handler runs
+    // first and takes the key, closing everything in one press.
+    expect(screen.getByRole('menuitem', { name: /Order/ })).toBeInTheDocument();
+    expect(kebab()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('closes the HOST on the next Escape, so the key is not swallowed', () => {
+    // The other direction. A stack that never releases its claim would leave a menu no keyboard user
+    // can dismiss — worse than the bug it fixes, and indistinguishable from it in a one-press test.
+    openHostWithSubmenu();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(kebab()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('closes the host on the FIRST Escape when no submenu is open', () => {
+    render(
+      <ActionOverflowMenu
+        items={[{ action: action('go', 'Go'), enabled: true }]}
+        menu={[submenu()]}
+        labelStyle="both"
+        invoke={vi.fn()}
+      />
+    );
+    fireEvent.click(kebab());
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(kebab()).toHaveAttribute('aria-expanded', 'false');
   });
 });

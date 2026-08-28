@@ -1,3 +1,4 @@
+import { claimEscape } from '@soliscode/components';
 /**
  * The app menu bar at metadataVersion 1.9+ (ADR-0029 §5, #148 slice 3).
  *
@@ -14,7 +15,6 @@ import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import type { ActionModel } from './interpreter.js';
 import type { BarEntry } from './menu-bar-model.js';
 import { MenuNodes } from './menu-nodes.js';
-import { claimEscape } from './escape-layers.js';
 import { DropdownSurfaceNested, DropdownSurfaceProvider } from './dropdown-options.js';
 
 const BAR_STYLE = {
@@ -42,7 +42,6 @@ export interface MenuBarMenusProps {
   invoke: (action: ActionModel, choice?: string) => void;
   settings?: { service: SettingsService; appId: string; ctx: Record<string, unknown> };
   bound?: BoundToggleRuntime;
-  /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
 }
 
 export function MenuBarMenus({

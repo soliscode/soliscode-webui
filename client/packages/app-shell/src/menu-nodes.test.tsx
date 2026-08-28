@@ -154,3 +154,78 @@ describe('a delegated control still dismisses its host', () => {
     expect(dismissed).toEqual(['live']);
   });
 });
+
+describe('§7’s error path closes the value list and gives focus back (#152)', () => {
+  const dropdown = (): MenuNode =>
+    item({ id: 'side', label: 'Side', control: 'dropdown', choiceValues: ['BUY', 'SELL'] });
+
+  const optionsOf =
+    (over: { values?: string[]; disabledReason?: string; busy?: boolean }) => () => ({
+      values: over.values ?? [],
+      busy: over.busy ?? false,
+      truncated: false,
+      onOpen: () => undefined,
+      onClose: () => undefined,
+      ...(over.disabledReason === undefined ? {} : { disabledReason: over.disabledReason }),
+    });
+
+  it('closes the submenu and returns focus to its item when the answer is an error', () => {
+    // ADR-0029 §7: "an error closes the submenu and returns focus to that item, leaving the
+    // surrounding menu open." Left open, it rendered `role="menu"` with no children — an empty box
+    // beside a now-disabled parent, with focus stranded where a value item used to be.
+    const { rerender } = render(
+      <MenuNodes
+        nodes={[dropdown()]}
+        enabledOf={() => true}
+        invoke={vi.fn()}
+        optionsOf={optionsOf({ values: ['BUY'] })}
+      />
+    );
+    const trigger = screen.getByRole('menuitem', { name: /Side/ });
+    act(() => {
+      fireEvent.click(trigger);
+    });
+    expect(screen.getByRole('menuitem', { name: 'BUY' })).toBeInTheDocument();
+
+    act(() => {
+      rerender(
+        <MenuNodes
+          nodes={[dropdown()]}
+          enabledOf={() => true}
+          invoke={vi.fn()}
+          optionsOf={optionsOf({ disabledReason: 'took too long' })}
+        />
+      );
+    });
+    expect(screen.queryByRole('menuitem', { name: 'BUY' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: /Side/ })).toHaveAttribute('aria-disabled', 'true');
+    // ...and the surrounding menu is untouched, which is the other half of the sentence.
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /Side/ }));
+  });
+
+  it('does not close a submenu that is merely BUSY — that is the waiting state, not an error', () => {
+    const { rerender } = render(
+      <MenuNodes
+        nodes={[dropdown()]}
+        enabledOf={() => true}
+        invoke={vi.fn()}
+        optionsOf={optionsOf({ values: ['BUY'] })}
+      />
+    );
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Side/ }));
+    });
+    act(() => {
+      rerender(
+        <MenuNodes
+          nodes={[dropdown()]}
+          enabledOf={() => true}
+          invoke={vi.fn()}
+          optionsOf={optionsOf({ busy: true })}
+        />
+      );
+    });
+    expect(document.querySelector('[data-dropdown-busy]')).not.toBeNull();
+  });
+});

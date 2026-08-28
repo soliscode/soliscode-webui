@@ -101,7 +101,17 @@ export function createInlineAffordance(): InlineAffordance {
       // declared values it opened with. This is what turns §7's busy row into the answer.
       const before = choice;
       choice = model.choice;
-      if (closePopup !== undefined && before !== undefined && choice !== undefined) {
+      // §7: an error, a timeout or an empty answer disables the control, and "the popup closes, focus
+      // returns to the trigger". Rebuilding instead REOPENED an empty list over a control that had
+      // just been disabled — and a disabled trigger cannot be clicked to close it, so the only exit
+      // was an outside click, with focus already gone to `document.body`.
+      //
+      // The rule lives here rather than in each owner: any surface that disables a control while its
+      // list is open needs it, and the owners are exactly the places that keep forgetting.
+      if (model.disabled === true && closePopup !== undefined) {
+        closePopup({ restoreFocus: true });
+        closePopup = undefined;
+      } else if (closePopup !== undefined && before !== undefined && choice !== undefined) {
         const values = choice.values;
         const changed =
           before.values.length !== values.length ||
@@ -113,7 +123,7 @@ export function createInlineAffordance(): InlineAffordance {
           // reply caused the rebuild — `onOpen` asks, the synchronous redraw sees `busy` change,
           // this closes, `close` notifies, the owner cancels, and the answer is dropped. Two
           // separate fixes, each right alone, wrong together.
-          closePopup(true);
+          closePopup({ silent: true });
           closePopup = openChoicePopup(el, {
             ...opened,
             onSelect: (value) => {
@@ -156,9 +166,16 @@ export function createInlineAffordance(): InlineAffordance {
       // In-flight (ADR-0029 §2): announced, and left showing the OLD state. The React twin does the
       // same — a state one renderer knows about and the other does not is the drift the shared model
       // exists to prevent, which is why they landed together.
-      if (model.pending === true) {
+      // A DROPDOWN's in-flight state lives on the choice, not on `pending` (which is the toggle's
+      // bound-submit state). Reading only `pending` left the one surface that opens a popup silently
+      // waiting: no busy row until this MR, and no announcement on the trigger at all.
+      if (model.pending === true || choice?.busy === true) {
         el.setAttribute('aria-busy', 'true');
-        el.setAttribute('data-pending', 'true');
+        // `data-pending` is the TOGGLE's optimistic-state hook, and a dropdown awaiting its options
+        // is not in that state — it styles and tests differently.
+        if (model.pending === true) {
+          el.setAttribute('data-pending', 'true');
+        }
         el.setAttribute('aria-disabled', String(model.disabled === true));
       } else {
         el.removeAttribute('aria-busy');

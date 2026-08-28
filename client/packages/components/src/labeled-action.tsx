@@ -1,6 +1,7 @@
 import { Button, Select, Tooltip } from 'antd';
-import type { ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 
+import { pushEscapeLayer } from './escape-layers.js';
 import { resolveIcon, type IconRef } from './icon-registry.js';
 
 /** How a container presents its affordances (actions-framework.md): icon-only, text-only, or both. */
@@ -121,6 +122,20 @@ export function LabeledAction({
   data,
 }: LabeledActionProps): ReactElement {
   const { label, icon, description, disabled, pressed, pending, choice, onInvoke } = action;
+  // The `Select`'s open state is CONTROLLED so that the escape-layer claim can actually close it —
+  // an uncontrolled AntD `Select` can only be closed by gestures it owns.
+  const [selectOpen, setSelectOpen] = useState(false);
+  const disposeEscape = useRef<(() => void) | undefined>(undefined);
+  // A control unmounted while its list is open (a menu dismissing around it, a cell recycled) would
+  // otherwise leave its claim on the stack — and a layer that never disposes swallows every later
+  // Escape, which is worse than the bug the stack fixes.
+  useEffect(
+    () => () => {
+      disposeEscape.current?.();
+      disposeEscape.current = undefined;
+    },
+    []
+  );
   const resolvedIcon =
     labelStyle === 'icon' || labelStyle === 'both' ? resolveIcon(icon) : undefined;
   // Text shows when the container asks for it, or whenever there's no icon to carry the affordance —
@@ -171,10 +186,23 @@ export function LabeledAction({
       onOpenChange={(open: boolean) => {
         if (open) {
           choice.onOpen?.();
+          // This list can be open INSIDE an open menu — the 1.9 menu bar renders inline action
+          // controls in the same `<nav>` its outside-mousedown test treats as "inside", so opening
+          // this does not dismiss the bar menu. Without a claim, the bar's document-capture handler
+          // takes Escape first and closes the menu along with this list.
+          disposeEscape.current?.();
+          disposeEscape.current = pushEscapeLayer(() => {
+            setSelectOpen(false);
+            choice.onClose?.();
+          });
         } else {
+          disposeEscape.current?.();
+          disposeEscape.current = undefined;
           choice.onClose?.();
         }
+        setSelectOpen(open);
       }}
+      open={selectOpen}
       // §7: while in flight the list is one NON-SELECTABLE busy row — not the declared values as a
       // placeholder, because a list that changes under the user's cursor is worse than a bare one.
       notFoundContent={

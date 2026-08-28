@@ -210,7 +210,7 @@ describe('onClose — who is told when the list goes away (ADR-0029 §7, #152)',
     // alone, wrong together.
     const onClose = vi.fn();
     const close = openChoicePopup(anchor(), choiceWith(onClose));
-    close(true);
+    close({ silent: true });
     expect(onClose).not.toHaveBeenCalled();
     expect(list()).toBeNull(); // it really did close
   });
@@ -220,5 +220,85 @@ describe('onClose — who is told when the list goes away (ADR-0029 §7, #152)',
     const close = openChoicePopup(anchor(), choiceWith(onClose));
     close();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('§7 in-flight and truncation are things the user can SEE (#152)', () => {
+  const status = (): HTMLElement | null => document.body.querySelector('.sc-choice-status');
+  const note = (): HTMLElement | null => document.body.querySelector('.sc-choice-note');
+
+  it('renders a busy row while in flight, instead of an empty box', () => {
+    // §7's own words, already on `ActionChoice.busy`: "one non-selectable busy row". The list opens
+    // with the declared values, the reply's BUSY state rebuilds it with none, and this renderer drew
+    // nothing at all — a white rectangle, for the whole round trip.
+    openChoicePopup(anchor(), { values: [], busy: true, onSelect: () => undefined });
+    expect(status()).not.toBeNull();
+    expect(options()).toHaveLength(0); // a status is not a choice
+  });
+
+  it('keeps focus INSIDE the list while busy, so Escape can still cancel', () => {
+    // The popup's key handling is bound to the list. With no options, `focusAt` had nothing to focus
+    // and focus fell to `document.body` on the rebuild — leaving a list that cannot be dismissed
+    // from the keyboard at all, which is the opposite of §7's "Escape cancels".
+    const el = anchor();
+    el.focus();
+    openChoicePopup(el, { values: [], busy: true, onSelect: () => undefined });
+    expect(list()?.contains(document.activeElement)).toBe(true);
+  });
+
+  it('can still be cancelled from the keyboard while busy', () => {
+    const onClose = vi.fn();
+    openChoicePopup(anchor(), { values: [], busy: true, onSelect: () => undefined, onClose });
+    (list() as HTMLElement).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(list()).toBeNull();
+  });
+
+  it('says out loud that the list was truncated', () => {
+    openChoicePopup(anchor(), {
+      values: ['A', 'B'],
+      truncatedNote: 'showing the first 500',
+      onSelect: () => undefined,
+    });
+    expect(note()?.textContent).toBe('showing the first 500');
+    expect(options()).toHaveLength(2); // the note is not one of them
+  });
+
+  it('leaves arrow navigation over the VALUES only', () => {
+    // A status or note row that joined the roving focus would be reachable, and Enter on it would
+    // index past the end of `values`.
+    openChoicePopup(anchor(), {
+      values: ['A', 'B'],
+      busy: true,
+      truncatedNote: 'more',
+      onSelect: () => undefined,
+    });
+    expect(options()).toHaveLength(2);
+    expect(status()?.tabIndex).toBe(-1);
+    expect(note()?.tabIndex).toBe(-1);
+  });
+
+  it('draws no busy row when nothing is in flight', () => {
+    openChoicePopup(anchor(), { values: ['A'], onSelect: () => undefined });
+    expect(status()).toBeNull();
+    expect(note()).toBeNull();
+  });
+});
+
+describe('restoreFocus is the caller’s call (§7’s "focus returns to the trigger")', () => {
+  it('leaves focus alone by default, so a rebuild does not fight the list it is about to reopen', () => {
+    const el = anchor();
+    const close = openChoicePopup(el, { values: ['A'], onSelect: () => undefined });
+    close();
+    expect(document.activeElement).not.toBe(el);
+  });
+
+  it('puts focus back on the trigger when asked — the grid re-enters cell mode from there', () => {
+    const el = anchor();
+    const close = openChoicePopup(el, { values: ['A'], onSelect: () => undefined });
+    close({ restoreFocus: true });
+    expect(document.activeElement).toBe(el);
   });
 });
