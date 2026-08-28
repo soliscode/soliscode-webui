@@ -15,7 +15,6 @@ import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel, ActionRegistry, ActionTarget, MenuModel } from './interpreter.js';
 import { buildMenuBar } from './menu-bar-model.js';
 import { MenuBarMenus } from './menu-bar.js';
-import type { DropdownOptionsRuntime } from './dropdown-options.js';
 
 export interface MenuBarProps {
   menus: MenuModel[];
@@ -31,7 +30,6 @@ export interface MenuBarProps {
   /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
   bound?: BoundToggleRuntime;
   /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
-  dropdownOptions?: DropdownOptionsRuntime;
   /**
    * The settings service + app id, so a global settings-backed toggle in the menu reflects its state
    * (ADR-0029 §2). Without them such a toggle would still *write* on click — `invokeAction` owns that —
@@ -109,7 +107,6 @@ export function MenuBar({
   settingsService,
   appId,
   bound,
-  dropdownOptions,
 }: MenuBarProps): ReactElement | null {
   // The menu bar's context is the app — no panel, no view — so every toggle here resolves to `app`
   // scope, which is exactly what `settingScopeForAction('global')` gives them.
@@ -141,7 +138,6 @@ export function MenuBar({
         invoke={invoke}
         {...(settings === undefined ? {} : { settings })}
         {...(bound === undefined ? {} : { bound })}
-        {...(dropdownOptions === undefined ? {} : { dropdownOptions })}
       />
     );
   }

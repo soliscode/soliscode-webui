@@ -22,7 +22,7 @@ import {
   cancelOptions,
   currentOptions,
   requestOptions,
-  type DropdownOptionsDeps,
+  useDropdownDeps,
 } from './dropdown-options.js';
 import type { ActionModel } from './interpreter.js';
 import { commandTargetOf, submitToggle } from './toggle-invoke.js';
@@ -47,14 +47,6 @@ export interface BoundToggleRuntime {
 }
 
 export interface ActionControlProps {
-  /**
-   * What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152).
-   *
-   * Omitted, the control renders its declared enum — which is right for every action that does not
-   * opt in, and is the documented fallback for one that does on a deployment that cannot answer. A
-   * surface that CAN ask passes this; one with no connection honestly cannot.
-   */
-  options?: DropdownOptionsDeps;
   action: ActionModel;
   ctx: ExprContext;
   enabled: boolean;
@@ -80,7 +72,6 @@ export interface ActionControlProps {
 }
 
 export function ActionControl({
-  options,
   action,
   ctx,
   enabled,
@@ -138,6 +129,11 @@ export function ActionControl({
   // What this dropdown should show right now. A lookup, not a subscription: `currentOptions` reports
   // the retained answer for the CURRENT question, so a control the server disabled comes back to life
   // the moment the selection, the action or the metadata moves.
+  // Resolved from CONTEXT, not from a prop. There are eleven `ActionControl` render sites and four
+  // review rounds each found another that had not been passed one — an optional prop across eleven
+  // sites is a shape that guarantees the next miss, which is #143's lesson. A surface declares its
+  // container once at its root; every control inside it, including ones added later, can ask.
+  const options = useDropdownDeps(action);
   const dropdown =
     options === undefined
       ? { values: action.choiceValues ?? [], busy: false, truncated: false }

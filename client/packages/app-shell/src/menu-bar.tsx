@@ -6,7 +6,7 @@
  * action did before this slice. Below 1.9 `MenuBar` renders its original flat strip instead; this
  * component is only reached from the 1.9 branch.
  */
-import { useEffect, useReducer, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { LabelStyle } from '@soliscode/components';
 import type { SettingsService } from '@soliscode/settings';
 
@@ -14,7 +14,7 @@ import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import type { ActionModel } from './interpreter.js';
 import type { BarEntry } from './menu-bar-model.js';
 import { MenuNodes } from './menu-nodes.js';
-import { menuOptionsOf, type DropdownOptionsRuntime } from './dropdown-options.js';
+import { DropdownSurfaceProvider } from './dropdown-options.js';
 
 const BAR_STYLE = {
   display: 'flex',
@@ -42,7 +42,6 @@ export interface MenuBarMenusProps {
   settings?: { service: SettingsService; appId: string; ctx: Record<string, unknown> };
   bound?: BoundToggleRuntime;
   /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
-  dropdownOptions?: DropdownOptionsRuntime;
 }
 
 export function MenuBarMenus({
@@ -51,11 +50,8 @@ export function MenuBarMenus({
   invoke,
   settings,
   bound,
-  dropdownOptions,
 }: MenuBarMenusProps): ReactElement {
   const [openId, setOpenId] = useState<string | null>(null);
-  // A dropdown's resolved values are read during render, so a reply has to redraw the bar.
-  const [, refreshOptions] = useReducer((n: number) => n + 1, 0);
   const navRef = useRef<HTMLElement | null>(null);
 
   // Dismiss on an outside mousedown or Escape, the same contract the other two menu surfaces use —
@@ -83,97 +79,96 @@ export function MenuBarMenus({
   }, [openId]);
 
   return (
-    <nav ref={navRef} className="sc-menubar" aria-label="Application menu" style={BAR_STYLE}>
-      {entries.map((entry) => {
-        if (entry.kind === 'action') {
+    <DropdownSurfaceProvider
+      surface={{ container: 'menubar', instance: 'app', selectionKeys: () => [] }}
+    >
+      <nav ref={navRef} className="sc-menubar" aria-label="Application menu" style={BAR_STYLE}>
+        {entries.map((entry) => {
+          if (entry.kind === 'action') {
+            return (
+              <ActionControl
+                key={entry.action.id}
+                name={entry.action.id}
+                size="small"
+                labelStyle={labelStyle}
+                action={entry.action}
+                ctx={settings?.ctx ?? {}}
+                enabled
+                {...(settings === undefined ? {} : { settings })}
+                {...(bound === undefined ? {} : { bound })}
+                onInvoke={() => {
+                  invoke(entry.action);
+                }}
+                onSelect={(value) => {
+                  invoke(entry.action, value);
+                }}
+              />
+            );
+          }
+          const open = openId === entry.id;
           return (
-            <ActionControl
-              key={entry.action.id}
-              name={entry.action.id}
-              size="small"
-              labelStyle={labelStyle}
-              action={entry.action}
-              ctx={settings?.ctx ?? {}}
-              enabled
-              {...(settings === undefined ? {} : { settings })}
-              {...(bound === undefined ? {} : { bound })}
-              onInvoke={() => {
-                invoke(entry.action);
-              }}
-              onSelect={(value) => {
-                invoke(entry.action, value);
-              }}
-            />
+            <div key={entry.id} style={{ position: 'relative' }} data-menu={entry.id}>
+              <button
+                type="button"
+                className="sc-menu-title"
+                aria-haspopup="menu"
+                aria-expanded={open}
+                data-menu-trigger={entry.title}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  font: 'inherit',
+                  color: 'inherit',
+                  padding: '4px 8px',
+                  cursor: 'pointer',
+                }}
+                onClick={() => {
+                  setOpenId(open ? null : entry.id);
+                }}
+              >
+                {entry.title}
+              </button>
+              {open && (
+                <div style={DROPDOWN_STYLE}>
+                  <MenuNodes
+                    nodes={entry.nodes}
+                    // The bar carries only the app context — no selection, no row — so a guard reading
+                    // `selection` fails closed rather than guessing, exactly as the flat strip did.
+                    enabledOf={() => true}
+                    renderControl={(action, enabled) => (
+                      <ActionControl
+                        name={action.id}
+                        size="small"
+                        labelStyle={labelStyle}
+                        action={action}
+                        ctx={settings?.ctx ?? {}}
+                        enabled={enabled}
+                        {...(settings === undefined ? {} : { settings })}
+                        {...(bound === undefined ? {} : { bound })}
+                        onInvoke={() => {
+                          invoke(action);
+                        }}
+                        afterInvoke={() => {
+                          setOpenId(null);
+                        }}
+                        onSelect={(value) => {
+                          invoke(action, value);
+                        }}
+                      />
+                    )}
+                    invoke={(action, choice) => {
+                      invoke(action, choice);
+                    }}
+                    onDone={() => {
+                      setOpenId(null);
+                    }}
+                  />
+                </div>
+              )}
+            </div>
           );
-        }
-        const open = openId === entry.id;
-        return (
-          <div key={entry.id} style={{ position: 'relative' }} data-menu={entry.id}>
-            <button
-              type="button"
-              className="sc-menu-title"
-              aria-haspopup="menu"
-              aria-expanded={open}
-              data-menu-trigger={entry.title}
-              style={{
-                background: 'none',
-                border: 'none',
-                font: 'inherit',
-                color: 'inherit',
-                padding: '4px 8px',
-                cursor: 'pointer',
-              }}
-              onClick={() => {
-                setOpenId(open ? null : entry.id);
-              }}
-            >
-              {entry.title}
-            </button>
-            {open && (
-              <div style={DROPDOWN_STYLE}>
-                <MenuNodes
-                  nodes={entry.nodes}
-                  // The bar carries only the app context — no selection, no row — so a guard reading
-                  // `selection` fails closed rather than guessing, exactly as the flat strip did.
-                  enabledOf={() => true}
-                  optionsOf={menuOptionsOf(
-                    dropdownOptions,
-                    { container: 'menubar', instance: entry.id },
-                    refreshOptions
-                  )}
-                  renderControl={(action, enabled) => (
-                    <ActionControl
-                      name={action.id}
-                      size="small"
-                      labelStyle={labelStyle}
-                      action={action}
-                      ctx={settings?.ctx ?? {}}
-                      enabled={enabled}
-                      {...(settings === undefined ? {} : { settings })}
-                      {...(bound === undefined ? {} : { bound })}
-                      onInvoke={() => {
-                        invoke(action);
-                      }}
-                      afterInvoke={() => {
-                        setOpenId(null);
-                      }}
-                      onSelect={(value) => {
-                        invoke(action, value);
-                      }}
-                    />
-                  )}
-                  invoke={(action, choice) => {
-                    invoke(action, choice);
-                  }}
-                  onDone={() => {
-                    setOpenId(null);
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </nav>
+        })}
+      </nav>
+    </DropdownSurfaceProvider>
   );
 }

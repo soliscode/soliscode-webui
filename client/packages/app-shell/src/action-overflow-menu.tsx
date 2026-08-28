@@ -20,7 +20,8 @@ import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
-import { MenuNodes, type MenuNodesProps } from './menu-nodes.js';
+import { MenuNodes } from './menu-nodes.js';
+import { DropdownSurfaceNested } from './dropdown-options.js';
 import type { MenuNode } from './menu-model.js';
 import type { ReactNode } from 'react';
 import type { ActionModel } from './interpreter.js';
@@ -60,7 +61,7 @@ export interface ActionOverflowMenuProps {
    */
   renderMenuControl?: (action: ActionModel, enabled: boolean, dismiss: () => void) => ReactNode;
   /** A dropdown's server-resolved values, for the submenu this menu renders (ADR-0029 §7, #152). */
-  menuOptionsOf?: MenuNodesProps['optionsOf'];
+
   labelStyle: LabelStyle;
   /** Invoke the chosen action; the surface binds its own context before passing this in. */
   /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
@@ -97,7 +98,6 @@ export function ActionOverflowMenu({
   menu,
   menuMembers,
   renderMenuControl,
-  menuOptionsOf,
   labelStyle,
   invoke,
   triggerName = 'overflow-menu',
@@ -189,63 +189,67 @@ export function ActionOverflowMenu({
       {showing &&
         pos !== null &&
         createPortal(
-          <div
-            ref={popupRef}
-            id={popupId}
-            className="sc-action-overflow"
-            data-action-overflow
-            style={{ ...POPUP_STYLE, left: pos.left, top: pos.top }}
-          >
-            {menu !== undefined ? (
-              <MenuNodes
-                nodes={menu}
-                enabledOf={(action) =>
-                  (menuMembers ?? items).find((i) => i.action.id === action.id)?.enabled ?? true
-                }
-                {...(menuOptionsOf === undefined ? {} : { optionsOf: menuOptionsOf })}
-                {...(renderMenuControl === undefined
-                  ? {}
-                  : {
-                      renderControl: (action: ActionModel, enabled: boolean) =>
-                        renderMenuControl(action, enabled, () => {
-                          setOpen(false);
-                        }),
-                    })}
-                invoke={(action, choice) => {
-                  invoke(action, choice);
-                }}
-                onDone={() => {
-                  setOpen(false);
-                }}
-              />
-            ) : (
-              items.map(({ action, enabled }) => (
-                <ActionControl
-                  key={action.id}
-                  name={action.id}
-                  size="small"
-                  labelStyle={labelStyle}
-                  data={{ 'data-overflow-item': '' }}
-                  action={action}
-                  ctx={settings?.ctx ?? {}}
-                  enabled={enabled}
-                  {...(settings === undefined ? {} : { settings })}
-                  {...(bound === undefined ? {} : { bound })}
-                  onInvoke={() => {
-                    invoke(action);
+          // A NESTED surface: the menu copy of an action is a different live control from the
+          // strip copy beside it, so it gets its own container suffix. Sharing one would make
+          // opening either supersede the other's request and read the other's latch.
+          <DropdownSurfaceNested suffix="menu">
+            <div
+              ref={popupRef}
+              id={popupId}
+              className="sc-action-overflow"
+              data-action-overflow
+              style={{ ...POPUP_STYLE, left: pos.left, top: pos.top }}
+            >
+              {menu !== undefined ? (
+                <MenuNodes
+                  nodes={menu}
+                  enabledOf={(action) =>
+                    (menuMembers ?? items).find((i) => i.action.id === action.id)?.enabled ?? true
+                  }
+                  {...(renderMenuControl === undefined
+                    ? {}
+                    : {
+                        renderControl: (action: ActionModel, enabled: boolean) =>
+                          renderMenuControl(action, enabled, () => {
+                            setOpen(false);
+                          }),
+                      })}
+                  invoke={(action, choice) => {
+                    invoke(action, choice);
                   }}
-                  onSelect={(value) => {
-                    invoke(action, value);
-                  }}
-                  // See `ActionControl.afterInvoke`: a bound toggle replaces `onInvoke`, so a
-                  // dismissal folded into it stops happening for that one control type.
-                  afterInvoke={() => {
+                  onDone={() => {
                     setOpen(false);
                   }}
                 />
-              ))
-            )}
-          </div>,
+              ) : (
+                items.map(({ action, enabled }) => (
+                  <ActionControl
+                    key={action.id}
+                    name={action.id}
+                    size="small"
+                    labelStyle={labelStyle}
+                    data={{ 'data-overflow-item': '' }}
+                    action={action}
+                    ctx={settings?.ctx ?? {}}
+                    enabled={enabled}
+                    {...(settings === undefined ? {} : { settings })}
+                    {...(bound === undefined ? {} : { bound })}
+                    onInvoke={() => {
+                      invoke(action);
+                    }}
+                    onSelect={(value) => {
+                      invoke(action, value);
+                    }}
+                    // See `ActionControl.afterInvoke`: a bound toggle replaces `onInvoke`, so a
+                    // dismissal folded into it stops happening for that one control type.
+                    afterInvoke={() => {
+                      setOpen(false);
+                    }}
+                  />
+                ))
+              )}
+            </div>
+          </DropdownSurfaceNested>,
           document.body
         )}
     </>

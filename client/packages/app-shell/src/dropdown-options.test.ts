@@ -129,7 +129,11 @@ describe('currentOptions / requestOptions — the §7 latches', () => {
     createActionParamsLoader({ actionParams: vi.fn().mockResolvedValue(result) });
   const deps = (loader: ReturnType<typeof loaderWith>) => ({
     loader,
-    surface: { container: 'view-toolbar', instance: 'panel.x/grid' },
+    surface: {
+      container: 'view-toolbar',
+      instance: 'panel.x/grid',
+      selectionKeys: () => QUERY.selectionKeys,
+    },
     query: QUERY,
   });
 
@@ -160,7 +164,11 @@ describe('currentOptions / requestOptions — the §7 latches', () => {
     // keyed by anything other than the question itself.
     const moved = {
       loader,
-      surface: { container: 'view-toolbar', instance: 'panel.x/grid' },
+      surface: {
+        container: 'view-toolbar',
+        instance: 'panel.x/grid',
+        selectionKeys: () => QUERY.selectionKeys,
+      },
       query: { ...QUERY, selectionKeys: ['SIM2'] },
     };
     expect(currentOptions(action(), moved).disabledReason).toBeUndefined();
@@ -172,16 +180,27 @@ describe('dropdownSurfaceKey', () => {
   it('separates two live copies of one action, so neither cancels the other', () => {
     // Since slice 3 the same action is inline in a strip AND an item in that surface's menu.
     const strip = dropdownSurfaceKey(
-      { container: 'view-toolbar', instance: 'p/v' },
+      { container: 'view-toolbar', instance: 'p/v', selectionKeys: () => [] },
       'view:p/v#side'
     );
-    const menu = dropdownSurfaceKey({ container: 'row', instance: 'p/v' }, 'view:p/v#side');
+    const menu = dropdownSurfaceKey(
+      { container: 'row', instance: 'p/v', selectionKeys: () => [] },
+      'view:p/v#side'
+    );
     expect(strip).not.toBe(menu);
   });
 
   it('separates the same action in two panels', () => {
-    expect(dropdownSurfaceKey({ container: 'view-toolbar', instance: 'a/v' }, 'x')).not.toBe(
-      dropdownSurfaceKey({ container: 'view-toolbar', instance: 'b/v' }, 'x')
+    expect(
+      dropdownSurfaceKey(
+        { container: 'view-toolbar', instance: 'a/v', selectionKeys: () => [] },
+        'x'
+      )
+    ).not.toBe(
+      dropdownSurfaceKey(
+        { container: 'view-toolbar', instance: 'b/v', selectionKeys: () => [] },
+        'x'
+      )
     );
   });
 });
@@ -205,11 +224,10 @@ describe('the request carries the command deadline §7 asks for', () => {
         loader: () => loader,
         metadataVersion: () => '1',
         metadataEtag: () => '',
-        selectionKeys: () => [],
         timeoutMsFor: (id) => (id === 'cmd.order' ? 4321 : undefined),
       },
       action(),
-      { container: 'view-toolbar', instance: 'p/v' }
+      { container: 'view-toolbar', instance: 'p/v', selectionKeys: () => [] }
     );
     void requestOptions(action(), deps as NonNullable<typeof deps>);
     expect(actionParams.mock.calls[0]?.[0]).toMatchObject({ timeoutMs: 4321 });
@@ -223,10 +241,9 @@ describe('the request carries the command deadline §7 asks for', () => {
         loader: () => loader,
         metadataVersion: () => '1',
         metadataEtag: () => '',
-        selectionKeys: () => [],
       },
       action(),
-      { container: 'view-toolbar', instance: 'p/v' }
+      { container: 'view-toolbar', instance: 'p/v', selectionKeys: () => [] }
     );
     void requestOptions(action(), deps as NonNullable<typeof deps>);
     expect(actionParams.mock.calls[0]?.[0]).not.toHaveProperty('timeoutMs');
@@ -264,5 +281,23 @@ describe('the disabled reason is SHOWN, not just used to disable', () => {
       options: { values: ['BUY'], busy: false },
     });
     expect(model.description).toBe('Pick a side');
+  });
+});
+
+describe('the retained-answer map is bounded', () => {
+  it('evicts oldest-first, because a row-inline surface key carries a row id', async () => {
+    // Scrolling a large grid would otherwise retain one entry per row per action, forever — a latch
+    // that is also a leak. An evicted entry simply re-asks, which is what a changed question does too.
+    const loader = createActionParamsLoader({
+      actionParams: vi
+        .fn()
+        .mockResolvedValue({ kind: 'ok', defaults: {}, options: { side: ['X'] } }),
+    });
+    const q = { ...QUERY, action: 'view:p/v#side' };
+    for (let i = 0; i < 300; i += 1) {
+      await loader.request(`dropdown:row-inline:row${String(i)}:view:p/v#side`, q);
+    }
+    expect(loader.retained('dropdown:row-inline:row0:view:p/v#side', q)).toBeUndefined();
+    expect(loader.retained('dropdown:row-inline:row299:view:p/v#side', q)).not.toBeUndefined();
   });
 });

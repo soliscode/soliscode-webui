@@ -379,16 +379,13 @@ function createCell(
             const dd =
               rowKey === undefined
                 ? undefined
-                : dropdownDepsFor(
-                    deps.dropdownOptions === undefined
-                      ? undefined
-                      : { ...deps.dropdownOptions, selectionKeys: () => [rowKey] },
-                    action,
-                    {
-                      container: 'row-inline',
-                      instance: `${deps.panelId}/${deps.viewId}/${rowKey}`,
-                    }
-                  );
+                : dropdownDepsFor(deps.dropdownOptions, action, {
+                    container: 'row-inline',
+                    instance: `${deps.panelId}/${deps.viewId}/${rowKey}`,
+                    // This affordance's subject is the row it sits in, and every visible row hosts
+                    // its own copy asking its own question.
+                    selectionKeys: () => [rowKey],
+                  });
             if (dd === undefined) {
               return {};
             }

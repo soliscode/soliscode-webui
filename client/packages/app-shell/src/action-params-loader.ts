@@ -25,6 +25,13 @@ import type { ActionParamsResult, ConnectionClient } from '@soliscode/connection
  */
 export const ACTION_PARAMS_STALE_METADATA = 'ACTION_PARAMS_STALE_METADATA';
 
+/**
+ * How many surfaces' answers are retained at once. Generous against any screen — a grid shows tens of
+ * rows, not hundreds of open dropdowns — and finite, which is the point: the row-inline surface key
+ * carries a row id, so an unbounded map grows with every row the user scrolls past.
+ */
+const MAX_RETAINED_ANSWERS = 256;
+
 /** What a caller must supply. Everything here is part of the request's identity except `timeoutMs`. */
 export interface ActionParamsQuery {
   /** The scope-qualified action id — built with `formatActionId` from `@soliscode/protocol`. */
@@ -87,7 +94,14 @@ export function createActionParamsLoader(
 ): ActionParamsLoader {
   /** surface key → the signature and token of the request currently current for it. */
   const current = new Map<string, { signature: string; token: number }>();
-  /** surface key → the signature that was answered, and what the answer was. */
+  /**
+   * surface key → the signature that was answered, and what the answer was.
+   *
+   * BOUNDED. A row-inline dropdown's surface key carries its row, so scrolling a large grid would
+   * otherwise retain one entry per row per action, forever — a latch that is also a leak. Oldest-first
+   * eviction is right because the latch's whole purpose is "this control, this question, right now":
+   * an evicted entry simply re-asks, which is the same thing that happens when the question changes.
+   */
   const answered = new Map<string, { signature: string; result: ActionParamsResult }>();
   let tokens = 0;
 
@@ -115,7 +129,15 @@ export function createActionParamsLoader(
             return undefined; // superseded or cancelled while in flight
           }
           current.delete(surfaceKey);
+          answered.delete(surfaceKey); // re-insert, so Map order is least-recently-answered first
           answered.set(surfaceKey, { signature, result });
+          while (answered.size > MAX_RETAINED_ANSWERS) {
+            const oldest = answered.keys().next();
+            if (oldest.done === true) {
+              break;
+            }
+            answered.delete(oldest.value);
+          }
           return result;
         });
     },

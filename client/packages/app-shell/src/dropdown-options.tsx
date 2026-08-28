@@ -10,6 +10,7 @@
  * The transport, the supersession and the retention all already exist in `action-params-loader`. This
  * is the part that decides what a control SHOWS.
  */
+import { createContext, useContext, type ReactElement, type ReactNode } from 'react';
 import type { ActionParamsResult } from '@soliscode/connection';
 
 import {
@@ -33,6 +34,15 @@ export interface DropdownSurface {
   container: string;
   /** The surface INSTANCE: the same action in two panels is two controls asking two questions. */
   instance: string;
+  /**
+   * The selection this surface acts over, read at ASK time rather than captured at render.
+   *
+   * On the SURFACE, not the app-wide runtime, because it is the one part of a request's subject that
+   * differs per surface: a view toolbar asks about its grid's selection, a row menu about the row it
+   * opened over, the menu bar about nothing. One runtime and per-surface selection is what lets the
+   * runtime be provided once, which is what stops the next control being missed.
+   */
+  selectionKeys: () => readonly string[];
 }
 
 /**
@@ -203,8 +213,6 @@ export interface DropdownOptionsRuntime {
   loader: () => ActionParamsLoader;
   metadataVersion: () => string;
   metadataEtag: () => string;
-  /** The selection this surface acts over, read at ASK time rather than captured at render. */
-  selectionKeys: () => readonly string[];
   /**
    * The target command's `timeoutMs`, which §7 says bounds the request. The form's caller passes it
    * and the dropdown's did not, so every dropdown used the connection default instead of the deadline
@@ -236,7 +244,7 @@ export function dropdownDepsFor(
     surface,
     query: {
       tableRef: action.subjectTable ?? '',
-      selectionKeys: [...runtime.selectionKeys()],
+      selectionKeys: [...surface.selectionKeys()],
       metadataVersion: runtime.metadataVersion(),
       metadataEtag: runtime.metadataEtag(),
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
@@ -244,8 +252,20 @@ export function dropdownDepsFor(
   };
 }
 
-/** The `optionsOf` callback `MenuNodes` takes, built from the same runtime. */
-export function menuOptionsOf(
+/** What `MenuNodes.optionsOf` returns for one action — undefined when it does not ask the server. */
+export type MenuOptionsOf = (action: ActionModel) =>
+  | {
+      values: readonly string[];
+      busy: boolean;
+      disabledReason?: string;
+      truncated: boolean;
+      onOpen: () => void;
+      onClose: () => void;
+    }
+  | undefined;
+
+/** The `optionsOf` callback `MenuNodes` takes — reached through {@link useMenuOptionsOf}. */
+function menuOptionsOf(
   runtime: DropdownOptionsRuntime | undefined,
   surface: DropdownSurface,
   /**
@@ -275,4 +295,93 @@ export function menuOptionsOf(
       },
     };
   };
+}
+
+/**
+ * The runtime, and the surface a control sits in, carried by CONTEXT rather than passed per control.
+ *
+ * Four review rounds each found another `ActionControl` that had not been given `options`: the
+ * toolbars, then the row menu and menu bar and panel header, then the topbar pin strip, then the
+ * menu-bar's direct actions and three legacy flat paths. There are eleven render sites. An optional
+ * prop across eleven sites is not a wiring problem to finish, it is a shape that guarantees the next
+ * one is missed — #143's lesson, which this repo has already learned once.
+ *
+ * So a control asks its context instead. A surface declares its container once, at its root, and
+ * every control inside it — including ones added later, and the flat =<1.8 paths nobody remembered —
+ * can ask. A surface that declares nothing yields `undefined`, and its dropdowns render their
+ * declared enum, which is the documented fallback rather than a silent hole.
+ */
+const RuntimeContext = createContext<DropdownOptionsRuntime | undefined>(undefined);
+const SurfaceContext = createContext<DropdownSurface | undefined>(undefined);
+
+export function DropdownOptionsProvider({
+  runtime,
+  children,
+}: {
+  runtime: DropdownOptionsRuntime | undefined;
+  children: ReactNode;
+}): ReactElement {
+  return <RuntimeContext.Provider value={runtime}>{children}</RuntimeContext.Provider>;
+}
+
+/** Declared once at a surface's root; every control inside inherits it. */
+export function DropdownSurfaceProvider({
+  surface,
+  children,
+}: {
+  surface: DropdownSurface;
+  children: ReactNode;
+}): ReactElement {
+  return <SurfaceContext.Provider value={surface}>{children}</SurfaceContext.Provider>;
+}
+
+/** What a control resolves for itself — no prop, so no site can forget it. */
+export function useDropdownDeps(action: ActionModel): DropdownOptionsDeps | undefined {
+  const runtime = useContext(RuntimeContext);
+  const surface = useContext(SurfaceContext);
+  return surface === undefined ? undefined : dropdownDepsFor(runtime, action, surface);
+}
+
+/** The `optionsOf` a menu needs, resolved from the same context. */
+export function useMenuOptionsOf(refresh: () => void): MenuOptionsOf {
+  const runtime = useContext(RuntimeContext);
+  const surface = useContext(SurfaceContext);
+  return menuOptionsOf(
+    runtime,
+    surface ?? { container: 'none', instance: 'none', selectionKeys: () => [] },
+    refresh
+  );
+}
+
+/**
+ * A surface nested inside another — the menu a toolbar opens, whose controls are DIFFERENT live
+ * copies from the ones in the strip beside it.
+ *
+ * Suffixing the parent's container rather than naming a new one keeps the two related and distinct at
+ * once, and means a surface added later inherits whatever its parent declared instead of inventing an
+ * identity that might collide.
+ */
+export function DropdownSurfaceNested({
+  suffix,
+  children,
+}: {
+  suffix: string;
+  children: ReactNode;
+}): ReactElement {
+  const parent = useContext(SurfaceContext);
+  return (
+    <SurfaceContext.Provider
+      value={
+        parent === undefined
+          ? undefined
+          : {
+              container: `${parent.container}:${suffix}`,
+              instance: parent.instance,
+              selectionKeys: parent.selectionKeys,
+            }
+      }
+    >
+      {children}
+    </SurfaceContext.Provider>
+  );
 }

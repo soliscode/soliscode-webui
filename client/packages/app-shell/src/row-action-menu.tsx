@@ -11,11 +11,11 @@
 import { type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import { useSetting, type SettingsService } from '@soliscode/settings';
-import { useEffect, useMemo, useReducer, useRef, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, type ReactElement } from 'react';
 
 import { evaluateAction } from './action-context.js';
 import { MenuNodes } from './menu-nodes.js';
-import { menuOptionsOf, type DropdownOptionsRuntime } from './dropdown-options.js';
+import { DropdownSurfaceProvider } from './dropdown-options.js';
 import { buildMenu } from './menu-model.js';
 import type { ScopedAction } from './action-toolbar.js';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
@@ -75,7 +75,6 @@ export interface RowActionMenuProps {
   /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
   bound?: BoundToggleRuntime;
   /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
-  dropdownOptions?: DropdownOptionsRuntime;
   onDismiss: () => void;
 }
 
@@ -102,7 +101,6 @@ export function RowActionMenu({
   onInvoke,
   onDismiss,
   bound,
-  dropdownOptions,
 }: RowActionMenuProps): ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
   // The LEAF context, not just the app: a row menu can host an INHERITED view- or panel-scope
@@ -114,8 +112,6 @@ export function RowActionMenu({
     [settingsService, appId, ctx]
   );
   useSettingsRefresh(settingsService);
-  // A dropdown's resolved values are read during render, so a reply has to redraw this menu.
-  const [, refreshOptions] = useReducer((n: number) => n + 1, 0);
   const labelStyle =
     useSetting<LabelStyle | undefined>(accessor, 'chrome.row.labelStyle') ?? 'both';
 
@@ -183,46 +179,55 @@ export function RowActionMenu({
       return null;
     }
     return (
-      <div
-        ref={ref}
-        className="sc-row-menu"
-        data-row-menu
-        style={{ ...MENU_STYLE, left: x, top: y }}
+      <DropdownSurfaceProvider
+        surface={{
+          container: 'row',
+          instance: appId,
+          // The row this menu opened over IS its subject; `ACTION_PARAMS_GET` carries selection keys
+          // and nothing else, so an empty list would tell the server "nothing selected" — which is
+          // exactly the case its empty answer is for, disabling every row dropdown.
+          selectionKeys: () => {
+            const key = (ctx as { row?: { key?: unknown } }).row?.key;
+            return typeof key === 'string' ? [key] : [];
+          },
+        }}
       >
-        <MenuNodes
-          nodes={menuNodes}
-          enabledOf={(action) => evaluateAction(action, ctx).enabled}
-          optionsOf={menuOptionsOf(
-            dropdownOptions,
-            { container: 'row', instance: appId },
-            refreshOptions
-          )}
-          // A toggle keeps its own control, which owns the bound-submit path a menu item does not.
-          renderControl={(action, enabled) => (
-            <ActionControl
-              name={action.id}
-              size="small"
-              labelStyle={labelStyle}
-              action={action}
-              ctx={ctx}
-              enabled={enabled}
-              settings={{ service: settingsService, appId, ctx }}
-              {...(bound === undefined ? {} : { bound })}
-              onInvoke={() => {
-                onInvoke(action, ctx);
-              }}
-              afterInvoke={onDismiss}
-              onSelect={(value) => {
-                onInvoke(action, ctx, value);
-              }}
-            />
-          )}
-          invoke={(action, choice) => {
-            onInvoke(action, ctx, choice);
-          }}
-          onDone={onDismiss}
-        />
-      </div>
+        <div
+          ref={ref}
+          className="sc-row-menu"
+          data-row-menu
+          style={{ ...MENU_STYLE, left: x, top: y }}
+        >
+          <MenuNodes
+            nodes={menuNodes}
+            enabledOf={(action) => evaluateAction(action, ctx).enabled}
+            // A toggle keeps its own control, which owns the bound-submit path a menu item does not.
+            renderControl={(action, enabled) => (
+              <ActionControl
+                name={action.id}
+                size="small"
+                labelStyle={labelStyle}
+                action={action}
+                ctx={ctx}
+                enabled={enabled}
+                settings={{ service: settingsService, appId, ctx }}
+                {...(bound === undefined ? {} : { bound })}
+                onInvoke={() => {
+                  onInvoke(action, ctx);
+                }}
+                afterInvoke={onDismiss}
+                onSelect={(value) => {
+                  onInvoke(action, ctx, value);
+                }}
+              />
+            )}
+            invoke={(action, choice) => {
+              onInvoke(action, ctx, choice);
+            }}
+            onDone={onDismiss}
+          />
+        </div>
+      </DropdownSurfaceProvider>
     );
   }
   if (items.length === 0) {
@@ -231,8 +236,27 @@ export function RowActionMenu({
   // =<1.8: a vertical list of native buttons (each a LabeledAction) — deliberately NOT role="menu".
   // 1.9 renders the branch above instead, where the structure IS a menu and so are the semantics.
   return (
-    <div ref={ref} className="sc-row-menu" data-row-menu style={{ ...MENU_STYLE, left: x, top: y }}>
-      {items}
-    </div>
+    <DropdownSurfaceProvider
+      surface={{
+        container: 'row',
+        instance: appId,
+        // The row this menu opened over IS its subject; `ACTION_PARAMS_GET` carries selection keys
+        // and nothing else, so an empty list would tell the server "nothing selected" — which is
+        // exactly the case its empty answer is for, disabling every row dropdown.
+        selectionKeys: () => {
+          const key = (ctx as { row?: { key?: unknown } }).row?.key;
+          return typeof key === 'string' ? [key] : [];
+        },
+      }}
+    >
+      <div
+        ref={ref}
+        className="sc-row-menu"
+        data-row-menu
+        style={{ ...MENU_STYLE, left: x, top: y }}
+      >
+        {items}
+      </div>
+    </DropdownSurfaceProvider>
   );
 }

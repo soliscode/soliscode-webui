@@ -93,7 +93,30 @@ export function createInlineAffordance(): InlineAffordance {
     el,
     update(model, labelStyle) {
       onInvoke = model.onInvoke;
+      // An OPEN list has to be rebuilt when its values change, not just the button behind it. The
+      // popup is imperative DOM built from the model as it was at open, so a reply landing while the
+      // user is looking at the list would otherwise leave them reading — and picking from — the
+      // declared values it opened with. This is what turns §7's busy row into the answer.
+      const before = choice;
       choice = model.choice;
+      if (closePopup !== undefined && before !== undefined && choice !== undefined) {
+        const values = choice.values;
+        const changed =
+          before.values.length !== values.length ||
+          before.values.some((v, i) => v !== values[i]) ||
+          before.busy !== choice.busy;
+        if (changed) {
+          const opened = choice;
+          closePopup();
+          closePopup = openChoicePopup(el, {
+            ...opened,
+            onSelect: (value) => {
+              closePopup = undefined;
+              opened.onSelect(value);
+            },
+          });
+        }
+      }
       actionable = model.disabled !== true;
       // `choice` present ⇒ a dropdown, and the button must SAY so: without these a screen reader
       // announces a plain button that mysteriously moves focus into a list.

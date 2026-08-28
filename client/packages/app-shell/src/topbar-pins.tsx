@@ -24,7 +24,7 @@ import {
   type ActionRegistry,
 } from './interpreter.js';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
-import { dropdownDepsFor, type DropdownOptionsRuntime } from './dropdown-options.js';
+import { DropdownSurfaceProvider } from './dropdown-options.js';
 
 const warned = new Set<string>();
 function warnOnce(id: string, reason: string): void {
@@ -106,7 +106,6 @@ export function TopbarPins({
   actionRegistry,
   invokeAction,
   bound,
-  dropdownOptions,
   labelStyle,
   settingsLoaded,
   onCommit,
@@ -126,15 +125,6 @@ export function TopbarPins({
   invokeAction: (action: ActionModel, choice?: string) => void;
   /** What a bound toggle needs, when a pinned action is one (ADR-0029 §2). */
   bound?: BoundToggleRuntime;
-  /**
-   * What a pinned DROPDOWN needs to ask the server for its values (ADR-0029 §7, #152).
-   *
-   * The topbar strip is the fifth surface that renders an `ActionControl`, and the one still unwired
-   * after the other four were fixed — a global dropdown pinned here went on rendering its declared
-   * enum. Every surface that draws a control has to be able to ask, or the feature is "wired" in
-   * exactly the sense this issue exists to disprove.
-   */
-  dropdownOptions?: DropdownOptionsRuntime;
   labelStyle: LabelStyle;
   settingsLoaded: boolean;
   /** Audit hook for a pinned value commit (the shell maps it to ACTION_LOG like a dialog row). */
@@ -162,105 +152,105 @@ export function TopbarPins({
   const pins = readPins(appAccessor, defaultList);
 
   return (
-    <div
-      className="sc-topbar-pins"
-      data-topbar-pins=""
-      style={{ display: 'flex', alignItems: 'center', gap: 12 }}
+    <DropdownSurfaceProvider
+      surface={{ container: 'topbar', instance: appId, selectionKeys: () => [] }}
     >
-      {/* The cap is applied AFTER resolution, not before: capping the raw list would let 32 stale or
+      <div
+        className="sc-topbar-pins"
+        data-topbar-pins=""
+        style={{ display: 'flex', alignItems: 'center', gap: 12 }}
+      >
+        {/* The cap is applied AFTER resolution, not before: capping the raw list would let 32 stale or
           unrenderable entries consume the whole allowance and hide every valid entry behind them.
           What the cap bounds is what this strip DRAWS. */}
-      {capSurface(pins.filter((id) => renderable(id, declarations, actions, actionRegistry))).map(
-        (id) => {
-          // Same ordering as `renderable`: a declared setting wins over the `action:` prefix, which is
-          // only reserved from 1.9.
-          if (
-            declarations.find((d) => d.id === id) === undefined &&
-            id.startsWith(ACTION_PIN_PREFIX)
-          ) {
-            const found = actionRegistry.getScoped(id.slice(ACTION_PIN_PREFIX.length));
-            if (found === undefined) {
+        {capSurface(pins.filter((id) => renderable(id, declarations, actions, actionRegistry))).map(
+          (id) => {
+            // Same ordering as `renderable`: a declared setting wins over the `action:` prefix, which is
+            // only reserved from 1.9.
+            if (
+              declarations.find((d) => d.id === id) === undefined &&
+              id.startsWith(ACTION_PIN_PREFIX)
+            ) {
+              const found = actionRegistry.getScoped(id.slice(ACTION_PIN_PREFIX.length));
+              if (found === undefined) {
+                return null; // already reported by `renderable`
+              }
+              return (
+                <ActionControl
+                  key={id}
+                  name={found.action.id}
+                  size="small"
+                  labelStyle={labelStyle}
+                  action={found.action}
+                  // The topbar carries only the app context — no selection, no row — exactly as the menu
+                  // bar does, so a guard reading `selection`/`row` fails closed rather than guessing.
+                  ctx={{ app: { id: appId } }}
+                  enabled
+                  settings={{ service, appId, ctx: { app: { id: appId } } }}
+                  {...(bound === undefined ? {} : { bound })}
+                  onInvoke={() => {
+                    invokeAction(found.action);
+                  }}
+                  onSelect={(value) => {
+                    invokeAction(found.action, value);
+                  }}
+                />
+              );
+            }
+            const decl = declarations.find((d) => d.id === id);
+            if (decl === undefined || decl.ui?.hidden === true) {
               return null; // already reported by `renderable`
             }
-            return (
-              <ActionControl
-                key={id}
-                name={found.action.id}
-                size="small"
-                labelStyle={labelStyle}
-                action={found.action}
-                // The topbar carries only the app context — no selection, no row — exactly as the menu
-                // bar does, so a guard reading `selection`/`row` fails closed rather than guessing.
-                ctx={{ app: { id: appId } }}
-                options={dropdownDepsFor(dropdownOptions, found.action, {
-                  container: 'topbar',
-                  instance: appId,
-                })}
-                enabled
-                settings={{ service, appId, ctx: { app: { id: appId } } }}
-                {...(bound === undefined ? {} : { bound })}
-                onInvoke={() => {
-                  invokeAction(found.action);
-                }}
-                onSelect={(value) => {
-                  invokeAction(found.action, value);
-                }}
-              />
-            );
-          }
-          const decl = declarations.find((d) => d.id === id);
-          if (decl === undefined || decl.ui?.hidden === true) {
-            return null; // already reported by `renderable`
-          }
-          if (decl.type === 'action') {
-            const handler = actions[id];
-            if (handler === undefined) {
-              warnOnce(id, 'action item has no registered handler');
-              return null;
+            if (decl.type === 'action') {
+              const handler = actions[id];
+              if (handler === undefined) {
+                warnOnce(id, 'action item has no registered handler');
+                return null;
+              }
+              return (
+                <LabeledAction
+                  key={id}
+                  name={id}
+                  size="small"
+                  labelStyle={labelStyle}
+                  action={{
+                    label: decl.title,
+                    icon: decl.ui?.icon !== undefined ? decl.ui.icon : undefined,
+                    description: decl.ui?.help,
+                    onInvoke: handler,
+                  }}
+                />
+              );
             }
             return (
-              <LabeledAction
+              <span
                 key={id}
-                name={id}
-                size="small"
-                labelStyle={labelStyle}
-                action={{
-                  label: decl.title,
-                  icon: decl.ui?.icon !== undefined ? decl.ui.icon : undefined,
-                  description: decl.ui?.help,
-                  onInvoke: handler,
-                }}
-              />
+                data-pinned-setting={id}
+                style={settingsLoaded ? undefined : { pointerEvents: 'none', opacity: 0.6 }}
+              >
+                {renderWidget(
+                  decl,
+                  globalAccessor.get(id),
+                  (next) => {
+                    if (settingsLoaded && next !== null && next !== undefined) {
+                      // Audit AFTER persistence succeeds (the dialog-row rule): a rejected save
+                      // rolls back locally and must leave no "changed" audit event.
+                      globalAccessor.set(id, next, 'global').then(
+                        () => {
+                          onCommit?.(id, decl.sensitive === true ? '[redacted]' : next);
+                        },
+                        () => undefined
+                      );
+                    }
+                  },
+                  (next) => globalAccessor.validates(id, next),
+                  'compact'
+                )}
+              </span>
             );
           }
-          return (
-            <span
-              key={id}
-              data-pinned-setting={id}
-              style={settingsLoaded ? undefined : { pointerEvents: 'none', opacity: 0.6 }}
-            >
-              {renderWidget(
-                decl,
-                globalAccessor.get(id),
-                (next) => {
-                  if (settingsLoaded && next !== null && next !== undefined) {
-                    // Audit AFTER persistence succeeds (the dialog-row rule): a rejected save
-                    // rolls back locally and must leave no "changed" audit event.
-                    globalAccessor.set(id, next, 'global').then(
-                      () => {
-                        onCommit?.(id, decl.sensitive === true ? '[redacted]' : next);
-                      },
-                      () => undefined
-                    );
-                  }
-                },
-                (next) => globalAccessor.validates(id, next),
-                'compact'
-              )}
-            </span>
-          );
-        }
-      )}
-    </div>
+        )}
+      </div>
+    </DropdownSurfaceProvider>
   );
 }

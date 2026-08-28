@@ -14,6 +14,7 @@
 import {
   useCallback,
   useEffect,
+  useReducer,
   useRef,
   useState,
   type ReactElement,
@@ -24,6 +25,7 @@ import { resolveIcon } from '@soliscode/components';
 
 import type { ActionModel } from './interpreter.js';
 import type { MenuNode } from './menu-model.js';
+import { useMenuOptionsOf } from './dropdown-options.js';
 
 export interface MenuNodesProps {
   nodes: readonly MenuNode[];
@@ -292,6 +294,14 @@ export function MenuNodes({
   depth = 0,
 }: MenuNodesProps): ReactElement {
   const { containerRef, onKeyDown } = useRovingFocus();
+  // A dropdown's resolved values are read during render, so a reply has to redraw this menu.
+  const [, refreshOptions] = useReducer((n: number) => n + 1, 0);
+  // Resolved from CONTEXT when the host does not supply one — and the host generally should not,
+  // because this component renders INSIDE the surface provider that knows which copy it is. Called
+  // by a host instead, it would read the host's surface: the toolbar's strip rather than the `:menu`
+  // nested under it, so the menu copy would share the strip's key and the nesting would do nothing.
+  const fromContext = useMenuOptionsOf(refreshOptions);
+  const resolveOptions = optionsOf ?? fromContext;
   // A menu takes focus when it opens. Without this the focus stays on the TRIGGER, which sits outside
   // this container, so no arrow key ever reaches the handler below — the roving focus would exist and
   // be unreachable, which is the "it renders" bar rather than the operable one. Only the top level
@@ -333,7 +343,7 @@ export function MenuNodes({
               depth={depth}
               enabledOf={enabledOf}
               {...(renderControl === undefined ? {} : { renderControl })}
-              {...(optionsOf === undefined ? {} : { optionsOf })}
+              optionsOf={resolveOptions}
               invoke={invoke}
               {...(onDone === undefined ? {} : { onDone })}
             >
@@ -359,7 +369,7 @@ export function MenuNodes({
         // instead of an item. Dropdown-ness is a property of the node being drawn; enablement is a
         // property of the action it acts on. They are different questions about different objects.
         if (shown.control === 'dropdown') {
-          const resolved = optionsOf?.(action);
+          const resolved = resolveOptions(action);
           const values = resolved?.values ?? action.choiceValues ?? [];
           return (
             <Submenu
@@ -383,7 +393,7 @@ export function MenuNodes({
                       : {}),
                   })}
               {...(renderControl === undefined ? {} : { renderControl })}
-              {...(optionsOf === undefined ? {} : { optionsOf })}
+              optionsOf={resolveOptions}
               {...(onDone === undefined ? {} : { onDone })}
             >
               {values.map((value) => ({
