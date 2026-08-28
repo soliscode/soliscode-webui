@@ -14,16 +14,18 @@
 import {
   useCallback,
   useEffect,
+  useReducer,
   useRef,
   useState,
   type ReactElement,
   type ReactNode,
   type KeyboardEvent,
 } from 'react';
-import { resolveIcon } from '@soliscode/components';
+import { pushEscapeLayer, resolveIcon } from '@soliscode/components';
 
 import type { ActionModel } from './interpreter.js';
 import type { MenuNode } from './menu-model.js';
+import { useMenuOptionsOf, type MenuOptionsOf } from './dropdown-options.js';
 
 export interface MenuNodesProps {
   nodes: readonly MenuNode[];
@@ -38,6 +40,17 @@ export interface MenuNodesProps {
    * `ActionControl` because each carries a different settings/bound context.
    */
   renderControl?: (action: ActionModel, enabled: boolean) => ReactNode;
+  /**
+   * A dropdown's values, when they come from the server (ADR-0029 §7, #152).
+   *
+   * The submenu is the THIRD rendering of a dropdown and the one that does not go through
+   * `presentAction`, so it asks for the same resolved model rather than reading `choiceValues`. A
+   * surface that cannot ask omits this, and the declared enum renders — the documented fallback.
+   */
+  // `MenuOptionsOf`, not a second spelling of it: the shape returns `undefined` for an action that
+  // does not ask the server — the declared enum renders, which is most dropdowns and every fallback.
+  // Restated inline, the two drifted the moment this MR added `truncated` to one of them.
+  optionsOf?: MenuOptionsOf;
   /** `choice` is a DROPDOWN's picked value, from the submenu of its values (ADR-0029 §5). */
   invoke: (action: ActionModel, choice?: string) => void;
   /** Called after an item is invoked, so the host popup can dismiss itself. */
@@ -120,9 +133,33 @@ function useRovingFocus(): {
 function Submenu({
   title,
   children,
+  onOpen,
+  onClose,
+  busy,
+  disabledReason,
+  truncatedNote,
   ...rest
-}: MenuNodesProps & { title: string; children: readonly MenuNode[] }): ReactElement {
+}: MenuNodesProps & {
+  title: string;
+  children: readonly MenuNode[];
+  /** §7's round trip, when this submenu is a dropdown's values (#152). */
+  onOpen?: () => void;
+  onClose?: () => void;
+  busy?: boolean;
+  disabledReason?: string;
+  truncatedNote?: string;
+}): ReactElement {
   const [open, setOpen] = useState(false);
+  // Opening is what asks; closing cancels, or a reply lands on a submenu that is gone and the busy
+  // state never clears when it re-opens.
+  const setOpenState = (next: boolean): void => {
+    setOpen(next);
+    if (next) {
+      onOpen?.();
+    } else {
+      onClose?.();
+    }
+  };
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!open) {
@@ -131,28 +168,113 @@ function Submenu({
     const first = ref.current?.querySelector<HTMLElement>('[data-menu-item]');
     first?.focus();
   }, [open]);
+
+  // Escape closes THIS submenu, not the menu around it (§7's "cancel" is the value list) — by
+  // CLAIMING the key rather than by racing for it. Two earlier attempts listened on `document` and
+  // tried to stop the event: `stopPropagation` does not stop other listeners on the same target, and
+  // `stopImmediatePropagation` only stops ones registered after it — but a host registers when its
+  // menu opens, necessarily before a submenu inside it does. The innermost layer cannot win by
+  // listening harder, so the hosts ask instead (see `escape-layers`).
+  const onCloseRef = useRef(onClose);
+  // Written in an effect, not during render — the compiler lint is right that a ref assignment during
+  // render is a mutation it cannot see.
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+  // §7: "an error closes the submenu and returns focus to that item, leaving the surrounding menu
+  // open." Left open it rendered `role="menu"` with no children — `values` is empty on the error and
+  // empty answers alike — so the user got a blank box beside a parent item that had just gone
+  // disabled, with focus stranded where a value used to be. Closing without the refocus would be no
+  // better: the removed child held focus, so it would fall to `document.body`.
+  //
+  // The close is an ADJUSTMENT DURING RENDER, React's sanctioned answer to "a prop changed, drop the
+  // state derived from it" — not an effect. An effect calling `setOpen` cascades a second render,
+  // and the compiler lint rejects it correctly.
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const [seenReason, setSeenReason] = useState(disabledReason);
+  const [refocus, setRefocus] = useState(false);
+  if (seenReason !== disabledReason) {
+    setSeenReason(disabledReason);
+    if (disabledReason === undefined) {
+      setRefocus(false); // the question moved; the next latch is a fresh one
+    } else if (open) {
+      setOpen(false);
+      setRefocus(true);
+    }
+  }
+  useEffect(() => {
+    if (!refocus) {
+      return;
+    }
+    onCloseRef.current?.();
+    triggerRef.current?.focus();
+  }, [refocus]);
+
+  //
+  // Depends on `open` ALONE. `onClose` is a fresh closure on every render, so including it made the
+  // effect dispose and re-push on every render — which re-inserts this layer at the TOP of the
+  // stack, above anything already open inside it. The stack's whole contract is that the innermost
+  // layer is last, and a parent that re-registers while a child is open silently inverts it, so the
+  // parent would swallow the Escape its child was owed. The layer reads the current callback through
+  // the ref below instead, which is what a stack entry that outlives a render needs anyway.
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    return pushEscapeLayer(() => {
+      setOpen(false);
+      onCloseRef.current?.();
+    });
+  }, [open]);
+
+  // A parent that dismisses — an outside click, its own Escape — unmounts this submenu with no close
+  // event reaching it. Cancel on unmount, or the request outlives the menu and its busy state is
+  // still showing when the menu re-opens.
+  //
+  // Behind a REF, with empty deps. `onClose` is a fresh closure on every render (the surface rebuilds
+  // it from the loader), so depending on it re-ran this effect continuously: the cleanup cancelled
+  // the request the open had just issued, and the menu copy went back to rendering declared values.
+  // The cancel belongs to unmount, so the effect has to be one that only unmount can fire.
+  useEffect(
+    () => () => {
+      onCloseRef.current?.();
+    },
+    []
+  );
   return (
     <div style={{ position: 'relative' }}>
       <button
+        ref={triggerRef}
         type="button"
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={open}
+        {...(busy === true ? { 'aria-busy': true } : {})}
+        aria-disabled={disabledReason !== undefined}
+        title={disabledReason}
         data-menu-item=""
         data-submenu={title}
-        style={ITEM_STYLE}
+        style={{ ...ITEM_STYLE, opacity: disabledReason === undefined ? 1 : 0.5 }}
         onClick={() => {
-          setOpen((o) => !o);
+          if (disabledReason !== undefined) {
+            return; // §7's latch: disabled until the selection, the action or the metadata changes
+          }
+          setOpenState(!open);
         }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             e.stopPropagation();
-            setOpen(true);
-          } else if (e.key === 'ArrowLeft' && open) {
+            if (disabledReason === undefined) {
+              setOpenState(true);
+            }
+          } else if ((e.key === 'ArrowLeft' || e.key === 'Escape') && open) {
+            // Escape closes THIS submenu, not the whole menu — the hosts catch Escape at the document
+            // level, so stopping it here is what makes §7's "cancel" mean the value list rather than
+            // the surrounding menu.
             e.preventDefault();
             e.stopPropagation();
-            setOpen(false);
+            setOpenState(false);
           }
         }}
       >
@@ -161,7 +283,23 @@ function Submenu({
       </button>
       {open && (
         <div ref={ref} style={SUBMENU_STYLE}>
-          <MenuNodes {...rest} nodes={children} depth={(rest.depth ?? 0) + 1} />
+          {busy === true ? (
+            // §7: one NON-SELECTABLE busy row — never the declared values as a placeholder.
+            <div role="menu" data-menu-level={String((rest.depth ?? 0) + 1)}>
+              <div role="menuitem" aria-disabled data-dropdown-busy="" style={ITEM_STYLE}>
+                Loading…
+              </div>
+            </div>
+          ) : (
+            <>
+              <MenuNodes {...rest} nodes={children} depth={(rest.depth ?? 0) + 1} />
+              {truncatedNote !== undefined && (
+                <div role="menuitem" aria-disabled data-dropdown-truncated="" style={ITEM_STYLE}>
+                  {truncatedNote}
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
@@ -173,11 +311,20 @@ export function MenuNodes({
   nodes,
   enabledOf,
   renderControl,
+  optionsOf,
   invoke,
   onDone,
   depth = 0,
 }: MenuNodesProps): ReactElement {
   const { containerRef, onKeyDown } = useRovingFocus();
+  // A dropdown's resolved values are read during render, so a reply has to redraw this menu.
+  const [, refreshOptions] = useReducer((n: number) => n + 1, 0);
+  // Resolved from CONTEXT when the host does not supply one — and the host generally should not,
+  // because this component renders INSIDE the surface provider that knows which copy it is. Called
+  // by a host instead, it would read the host's surface: the toolbar's strip rather than the `:menu`
+  // nested under it, so the menu copy would share the strip's key and the nesting would do nothing.
+  const fromContext = useMenuOptionsOf(refreshOptions);
+  const resolveOptions = optionsOf ?? fromContext;
   // A menu takes focus when it opens. Without this the focus stays on the TRIGGER, which sits outside
   // this container, so no arrow key ever reaches the handler below — the roving focus would exist and
   // be unreachable, which is the "it renders" bar rather than the operable one. Only the top level
@@ -219,6 +366,7 @@ export function MenuNodes({
               depth={depth}
               enabledOf={enabledOf}
               {...(renderControl === undefined ? {} : { renderControl })}
+              optionsOf={resolveOptions}
               invoke={invoke}
               {...(onDone === undefined ? {} : { onDone })}
             >
@@ -244,6 +392,8 @@ export function MenuNodes({
         // instead of an item. Dropdown-ness is a property of the node being drawn; enablement is a
         // property of the action it acts on. They are different questions about different objects.
         if (shown.control === 'dropdown') {
+          const resolved = resolveOptions(action);
+          const values = resolved?.values ?? action.choiceValues ?? [];
           return (
             <Submenu
               key={`${shown.id}.${String(index)}`}
@@ -252,10 +402,24 @@ export function MenuNodes({
               depth={depth}
               enabledOf={enabledOf}
               invoke={invoke}
+              {...(resolved === undefined
+                ? {}
+                : {
+                    onOpen: resolved.onOpen,
+                    onClose: resolved.onClose,
+                    busy: resolved.busy,
+                    ...(resolved.disabledReason === undefined
+                      ? {}
+                      : { disabledReason: resolved.disabledReason }),
+                    ...(resolved.truncated
+                      ? { truncatedNote: `showing the first ${String(values.length)}` }
+                      : {}),
+                  })}
               {...(renderControl === undefined ? {} : { renderControl })}
+              optionsOf={resolveOptions}
               {...(onDone === undefined ? {} : { onDone })}
             >
-              {(action.choiceValues ?? []).map((value) => ({
+              {values.map((value) => ({
                 kind: 'item' as const,
                 action: { ...action, id: `${action.id}:${value}`, label: value, control: 'button' },
                 scope: node.scope,

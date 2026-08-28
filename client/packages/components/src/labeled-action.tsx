@@ -1,6 +1,7 @@
 import { Button, Select, Tooltip } from 'antd';
-import type { ReactElement } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 
+import { pushEscapeLayer } from './escape-layers.js';
 import { resolveIcon, type IconRef } from './icon-registry.js';
 
 /** How a container presents its affordances (actions-framework.md): icon-only, text-only, or both. */
@@ -69,10 +70,25 @@ export interface LabeledActionModel {
 
 /** A dropdown's declared values and current pick. See {@link LabeledActionModel.choice}. */
 export interface ActionChoice {
-  values: string[];
+  values: readonly string[];
   /** The pick to show, when the surface knows one. A dropdown has no state source in slice 1c. */
   value?: string;
   onSelect: (value: string) => void;
+  /**
+   * Opening is what ASKS, when the values come from the server (ADR-0029 §7, #152).
+   *
+   * On the CHOICE rather than beside it, because a dropdown renders three ways — an AntD `Select`, a
+   * row-inline popup, and a value submenu — and the round trip belongs to the control, not to one of
+   * its renderings. Wiring it per renderer is how this feature came to be built everywhere except
+   * where a user could see it.
+   */
+  onOpen?: () => void;
+  /** The list closed: cancel, or a reply lands on nothing and the busy state never clears. */
+  onClose?: () => void;
+  /** In flight: one non-selectable busy row, and the trigger is `aria-busy` (§7). */
+  busy?: boolean;
+  /** The server sent more than this client draws — said out loud rather than silently truncated. */
+  truncatedNote?: string;
 }
 
 export interface LabeledActionProps {
@@ -106,6 +122,70 @@ export function LabeledAction({
   data,
 }: LabeledActionProps): ReactElement {
   const { label, icon, description, disabled, pressed, pending, choice, onInvoke } = action;
+  // The `Select`'s open state is CONTROLLED so that the escape-layer claim can actually close it —
+  // an uncontrolled AntD `Select` can only be closed by gestures it owns.
+  const [selectOpen, setSelectOpen] = useState(false);
+  const disposeEscape = useRef<(() => void) | undefined>(undefined);
+  // The owner is told on unmount only if this list was actually open. Notifying unconditionally
+  // would cancel a request a DIFFERENT copy of the same action has in flight — the loader is keyed
+  // by surface, not by component instance.
+  const notifyClose = useRef<(() => void) | undefined>(undefined);
+  // §7's disable CLOSES the list. Controlling `open` made that this component's job: an uncontrolled
+  // `Select` at least had AntD's own behaviour to fall back on, and a list left open over a dead
+  // control is the exact shape this MR removed from the row-inline surface.
+  //
+  // Split deliberately: the STATE moves during render (React's sanctioned "a prop changed, drop the
+  // state derived from it"), and the refs and the notification move in an effect. Doing the whole
+  // thing during render reads refs there, which the compiler lint rejects — correctly, since a ref
+  // touched during render is a mutation it cannot see.
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  const [closedByDisable, setClosedByDisable] = useState(false);
+  if (wasDisabled !== disabled) {
+    setWasDisabled(disabled);
+    if (disabled === true && selectOpen) {
+      setSelectOpen(false);
+      setClosedByDisable(true);
+    } else if (disabled !== true) {
+      setClosedByDisable(false); // re-enabled: the next disable is a fresh one
+    }
+  }
+  // ONE drain, used by every close path: the Escape claim, AntD's own dismissal, §7's disable, and
+  // unmount. Two properties come from that, and both were wrong when each path notified for itself:
+  //
+  //  - the owner is told with the callback that was owed AT OPEN, not whichever closure the current
+  //    render holds. `onClose` is rebuilt every render, so a late notification could cancel a
+  //    question other than the one this list actually asked;
+  //  - the notification is ONCE. A second path arriving after the first — AntD emitting
+  //    `onOpenChange(false)` in the same gesture the Escape claim already handled — finds nothing
+  //    owed and stays quiet.
+  const closeOwed = useCallback(() => {
+    disposeEscape.current?.();
+    disposeEscape.current = undefined;
+    const notify = notifyClose.current;
+    notifyClose.current = undefined;
+    notify?.();
+  }, []);
+  // LAYOUT, not passive: between the render-time close and a passive effect the control is disabled
+  // and its list gone while its Escape layer is still on the stack — an Escape landing in that
+  // window would be claimed by a dismissable that no longer exists.
+  useLayoutEffect(() => {
+    if (!closedByDisable) {
+      return;
+    }
+    closeOwed();
+  }, [closedByDisable, closeOwed]);
+  // A control unmounted while its list is open (a menu dismissing around it, a cell recycled) would
+  // otherwise leave its claim on the stack — and a layer that never disposes swallows every later
+  // Escape, which is worse than the bug the stack fixes.
+  // Unmounted with the list open — a menu dismissing around this control, a recycled cell — is a
+  // close no gesture reports. Without this the request outlives the control and its reply lands on
+  // nothing, which is the defect the submenu next door already had.
+  useLayoutEffect(
+    () => () => {
+      closeOwed();
+    },
+    [closeOwed]
+  );
   const resolvedIcon =
     labelStyle === 'icon' || labelStyle === 'both' ? resolveIcon(icon) : undefined;
   // Text shows when the container asks for it, or whenever there's no icon to carry the affordance —
@@ -151,10 +231,47 @@ export function LabeledAction({
       disabled={disabled}
       aria-label={label}
       value={choice.value}
+      loading={choice.busy === true}
+      aria-busy={choice.busy === true}
+      onOpenChange={(open: boolean) => {
+        if (open) {
+          choice.onOpen?.();
+          notifyClose.current = choice.onClose;
+          // This list can be open INSIDE an open menu — the 1.9 menu bar renders inline action
+          // controls in the same `<nav>` its outside-mousedown test treats as "inside", so opening
+          // this does not dismiss the bar menu. Without a claim, the bar's document-capture handler
+          // takes Escape first and closes the menu along with this list.
+          disposeEscape.current?.();
+          disposeEscape.current = pushEscapeLayer(() => {
+            // `claimEscape` has already POPPED this layer, so `closeOwed`'s disposal is a no-op here
+            // — but it is the drain that matters: AntD may still emit `onOpenChange(false)` for the
+            // same gesture, and that path must then find nothing owed.
+            closeOwed();
+            setSelectOpen(false);
+          });
+        } else {
+          closeOwed();
+        }
+        setSelectOpen(open);
+      }}
+      open={selectOpen}
+      // §7: while in flight the list is one NON-SELECTABLE busy row — not the declared values as a
+      // placeholder, because a list that changes under the user's cursor is worse than a bare one.
+      notFoundContent={
+        choice.busy === true ? <span data-dropdown-busy="">Loading…</span> : undefined
+      }
       // A dropdown with no pick yet shows the LABEL, not an empty box: the affordance has to say what
       // it does before it says what it holds.
       placeholder={label}
-      options={choice.values.map((v) => ({ value: v, label: v }))}
+      options={[
+        ...choice.values.map((v) => ({ value: v, label: v })),
+        // A truncation notice has to be an OPTION, not `notFoundContent`: that only renders when the
+        // list is empty, and a truncated list is by definition full. Disabled, so it is a statement
+        // rather than a choice.
+        ...(choice.truncatedNote === undefined
+          ? []
+          : [{ value: '\u0000truncated', label: choice.truncatedNote, disabled: true }]),
+      ]}
       popupMatchSelectWidth={false}
       // `{...data}` FIRST, then the fixed attributes — the same order the button branch uses, and
       // the order the prop contract documents. Reversed, a caller's `data` could overwrite

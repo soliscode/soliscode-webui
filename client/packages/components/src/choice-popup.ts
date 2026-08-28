@@ -14,10 +14,26 @@
  * cooperation from the grid, provided the anchor really is refocused on **every** exit path: select,
  * Escape, Tab, and an outside click. A path that forgets leaves the user on `document.body`.
  */
+import { pushEscapeLayer } from './escape-layers.js';
 import type { ActionChoice } from './labeled-action.js';
 
+/** How a popup is being closed — see {@link ClosePopup}. */
+export interface ClosePopupOptions {
+  /**
+   * Suppress the owner notification, for a REBUILD — the caller closing and immediately reopening the
+   * same list. Notifying would cancel the very request whose reply caused the rebuild.
+   */
+  silent?: boolean;
+  /**
+   * Put focus back on the trigger. §7 asks for it by name when an error closes the list, and the grid
+   * re-enters cell-interaction mode from an affordance's `focusin` — so without it the keyboard user
+   * is left on `document.body` with no way back in.
+   */
+  restoreFocus?: boolean;
+}
+
 /** An open popup. Calling it closes and cleans up; closing twice is a no-op. */
-export type ClosePopup = () => void;
+export type ClosePopup = (options?: ClosePopupOptions) => void;
 
 /**
  * Open the list. Returns a closer, so the caller can dismiss it without knowing how it is built —
@@ -27,6 +43,11 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   const list = document.createElement('div');
   list.className = 'sc-choice-popup';
   list.setAttribute('role', 'listbox');
+  // Focusable, because a list can legitimately have NO options: §7's in-flight state renders a busy
+  // row and no choices. Key handling is bound to this element, so focus falling out of it (to
+  // `document.body`, where the rebuild left it) is a list that cannot be cancelled from the
+  // keyboard — the opposite of what §7 promises.
+  list.tabIndex = -1;
   const label = anchor.getAttribute('aria-label');
   if (label !== null) {
     list.setAttribute('aria-label', label);
@@ -39,11 +60,12 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     0
   );
 
-  const close = (restoreFocus: boolean): void => {
+  const close = (restoreFocus: boolean, silent = false): void => {
     if (closed) {
       return; // every exit path routes here, and several can race (select + outside mousedown)
     }
     closed = true;
+    disposeEscapeLayer();
     document.removeEventListener('mousedown', onDocMouseDown, true);
     window.removeEventListener('resize', onReposition, true);
     window.removeEventListener('scroll', onReposition, true);
@@ -54,10 +76,21 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
       // keyboard user's way back in. Without it they are left on `document.body`.
       anchor.focus();
     }
+    // EVERY DISMISSAL tells the owner — including the ones the popup handles itself: Escape, Tab, an
+    // outside mousedown. Without this a server-backed list (ADR-0029 §7, #152) kept its request in
+    // flight after the user closed it, and a late reply was rebuilt into a list that is gone.
+    //
+    // A REBUILD is not a dismissal, and must not notify: the caller closes and immediately reopens
+    // the same list with resolved values, and telling the owner would cancel the very request whose
+    // arrival caused the rebuild. That is not hypothetical — it is what the first version did.
+    if (!silent) {
+      choice.onClose?.();
+    }
   };
 
   const focusAt = (index: number): void => {
     if (options.length === 0) {
+      list.focus();
       return;
     }
     const next = ((index % options.length) + options.length) % options.length;
@@ -68,7 +101,36 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     options[next]?.focus();
   };
 
-  choice.values.forEach((value, index) => {
+  /** A row that is not a choice: announced, never focusable, never selectable. */
+  const statusRow = (className: string, text: string): void => {
+    const el = document.createElement('div');
+    el.className = className;
+    el.textContent = text;
+    // Out of the roving focus deliberately. A status that joined it would be reachable by arrow, and
+    // Enter on it would index past the end of `values`.
+    el.tabIndex = -1;
+    list.appendChild(el);
+  };
+
+  if (choice.busy === true) {
+    // `aria-live`, not `role="option"`: the answer replaces this row a moment later, and a screen
+    // reader should hear that it is waiting rather than be offered a choice it cannot make.
+    const el = document.createElement('div');
+    el.className = 'sc-choice-status';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.textContent = 'Loading…';
+    el.tabIndex = -1;
+    list.appendChild(el);
+  }
+
+  // While in flight the busy row is the WHOLE list. The resolver already returns no values when it
+  // is busy, but the rule belongs at the sink too: a renderer that trusts a distant producer for
+  // "never the declared values as a placeholder" is one refactor from showing a list that changes
+  // under the user's cursor mid-pick.
+  const renderedValues = choice.busy === true ? [] : choice.values;
+
+  renderedValues.forEach((value, index) => {
     const option = document.createElement('div');
     option.className = 'sc-choice-option';
     option.setAttribute('role', 'option');
@@ -85,6 +147,12 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     options.push(option);
     list.appendChild(option);
   });
+
+  if (choice.truncatedNote !== undefined) {
+    // Said out loud. A silently rendered prefix is indistinguishable from a short list, which is the
+    // one thing a cap must never be.
+    statusRow('sc-choice-note', choice.truncatedNote);
+  }
 
   list.addEventListener('keydown', (event) => {
     switch (event.key) {
@@ -142,6 +210,14 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     list.style.top = `${String(Math.round(rect.bottom))}px`;
   }
 
+  // The popup JOINS the claim stack (escape-layers). Its own Escape handler is bound to the list, so
+  // it only ever fires when focus is inside — but a host listening on `document` in the capture phase
+  // runs first regardless and would take the key, closing the menu around this list instead of the
+  // list. Reachability is not the argument: a dismissable that does not claim is one refactor away
+  // from being the innermost thing on screen.
+  const disposeEscapeLayer = pushEscapeLayer(() => {
+    close(true);
+  });
   anchor.setAttribute('aria-expanded', 'true');
   document.body.appendChild(list);
   onReposition();
@@ -151,7 +227,7 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   window.addEventListener('resize', onReposition, true);
   window.addEventListener('scroll', onReposition, true);
   focusAt(current);
-  return () => {
-    close(false);
+  return (options) => {
+    close(options?.restoreFocus ?? false, options?.silent ?? false);
   };
 }

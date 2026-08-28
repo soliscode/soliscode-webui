@@ -341,6 +341,38 @@ gets no such path — a blank bind **is** a parse error on both sides.
   hover buttons. Inline **cell editing** stays governed by `editable[]` (grid.md); `rowActions` are
   row-level operations.
 
+**Dismissal, and who owns Escape (#152).** A dropdown renders three ways — an AntD `Select`, a
+row-inline popup, a value submenu — and any of them can be open *inside* something else that also
+dismisses on Escape. The obvious implementation does not work and was tried twice: `stopPropagation`
+does not stop other listeners on the **same** target, and `stopImmediatePropagation` stops only those
+registered **after** it — but a host registers when its menu opens, necessarily before a submenu
+inside it does. The innermost layer cannot win by listening harder.
+
+So it wins by being asked. `escape-layers` (in `@soliscode/components`, low enough for every
+dismissable to reach) is a claim stack: a dismissable calls `pushEscapeLayer(close)` while it is open
+and disposes on close; a host consults `claimEscape()` **before** acting and does nothing if an inner
+layer took the key. Two rules follow, and both fail in ways that look like the bug they prevent:
+
+- **Every dismissable claims.** Not only the ones nested today — reachability is a property of the
+  current layout, not of the control. The `Select` in the 1.9 menu bar is the worked example: it
+  renders inside the same `<nav>` the bar's outside-mousedown test treats as "inside", so its list is
+  open *under* an open bar menu, and before it claimed, one Escape closed both.
+- **Every claim is disposed**, including on unmount. A layer left on the stack swallows every later
+  Escape — worse than the original defect, and indistinguishable from it on screen.
+
+A layer must also not **re-register while something inside it is open**: dispose-and-push lands last,
+i.e. "innermost", so a parent re-pushing on every render would take the key its own child was owed.
+That is why the registering effect depends on `open` alone and reads its callback through a ref.
+
+**What a server-backed dropdown must render (§7).** The resolver returns `values`, `busy`,
+`truncated` and `disabledReason`, and a surface that consumes only `values` is the failure this issue
+exists to remove, one level in: it publishes clean, reaches the resolver, and still shows the user
+nothing. Each of the three renderings owes all four — one **non-selectable** busy row (never the
+declared values as a placeholder), `aria-busy` on the trigger, a stated truncation, and, on an error
+or an empty answer, a control that **disables and closes its list, returning focus to the trigger**.
+The close is enforced at the popup rather than in each owner, because the owners are where it gets
+forgotten: a control whose model becomes `disabled` closes its own list.
+
 ## Interactions
 
 - **app-shell** — interprets `actions[]` into the registry; renders the global menu bar; owns the

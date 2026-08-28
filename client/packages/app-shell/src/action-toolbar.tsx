@@ -16,6 +16,7 @@ import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
 import { splitToolbar, type ToolbarMember } from './pin-resolve.js';
 import { buildMenu } from './menu-model.js';
+import { DropdownSurfaceProvider } from './dropdown-options.js';
 import { effectivePins } from './pin-policy.js';
 import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
@@ -41,6 +42,7 @@ export interface ActionToolbarProps {
    * is what that surface honestly is — not a control that guesses.
    */
   bound?: BoundToggleRuntime;
+  /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
 }
 
 const TOOLBAR_STYLE = {
@@ -75,6 +77,9 @@ export function ActionToolbar({
     [settingsService, appId, panelId, viewId]
   );
   useSettingsRefresh(settingsService);
+  // A dropdown's resolved values live in the loader and are read during render, so a reply has to
+  // bring this surface back — otherwise the request lands and the list keeps showing the declared
+  // enum, which is the defect #152 exists to fix, one level up.
   const labelStyle =
     useSetting<LabelStyle | undefined>(accessor, 'chrome.view-toolbar.labelStyle') ?? 'both';
   // The user's pin list for this container decides which members render inline (ADR-0029 §6). At
@@ -144,63 +149,71 @@ export function ActionToolbar({
     return null; // no visible toolbar actions → no strip
   }
   return (
-    <div
-      className="sc-view-toolbar"
-      data-view-toolbar={`${panelId}/${viewId}`}
-      style={TOOLBAR_STYLE}
+    <DropdownSurfaceProvider
+      surface={{
+        container: 'view-toolbar',
+        instance: `${panelId}/${viewId}`,
+        selectionKeys: () => selection.keys,
+      }}
     >
-      {inline}
-      <ActionOverflowMenu
-        settings={{ service: settingsService, appId, ctx }}
-        items={overflow}
-        {...(menu === undefined
-          ? {}
-          : {
-              menu,
-              // Every member, not just the overflow half: the menu holds what the strip renders
-              // inline too, so `enabled` and the toggle controls must resolve across all of them.
-              menuMembers: members.map(({ scoped, enabled }) => ({
-                action: scoped.action,
-                enabled,
-              })),
-              renderMenuControl: (
-                action: ActionModel,
-                enabled: boolean,
-                dismissMenu: () => void
-              ) => (
-                <ActionControl
-                  name={action.id}
-                  size="small"
-                  labelStyle={labelStyle}
-                  action={action}
-                  ctx={ctx}
-                  enabled={enabled}
-                  settings={{ service: settingsService, appId, ctx }}
-                  {...(bound === undefined ? {} : { bound })}
-                  onInvoke={() => {
-                    invoke(action, ctx);
-                  }}
-                  // The menu must close on EVERY activation path. `MenuNodes` dismisses its host for
-                  // items it renders itself; a toggle is rendered here instead, so the dismissal has
-                  // to come with it — the row menu and the bar pass this and these two did not, which
-                  // left the popup open over a control that had already acted.
-                  afterInvoke={dismissMenu}
-                  onSelect={(value) => {
-                    invoke(action, ctx, value);
-                  }}
-                />
-              ),
-            })}
-        labelStyle={labelStyle}
-        triggerName="view-toolbar-overflow"
-        // The overflow is the SAME surface as the strip beside it — an action that falls into it
-        // does not stop being a bound toggle, and without this one rendered unavailable purely for
-        // having been pushed off the end.
-        {...(bound === undefined ? {} : { bound })}
-        invoke={(action, choice) => {
-          invoke(action, ctx, choice);
-        }}
-      />
-    </div>
+      <div
+        className="sc-view-toolbar"
+        data-view-toolbar={`${panelId}/${viewId}`}
+        style={TOOLBAR_STYLE}
+      >
+        {inline}
+        <ActionOverflowMenu
+          settings={{ service: settingsService, appId, ctx }}
+          items={overflow}
+          {...(menu === undefined
+            ? {}
+            : {
+                menu,
+                // Every member, not just the overflow half: the menu holds what the strip renders
+                // inline too, so `enabled` and the toggle controls must resolve across all of them.
+                menuMembers: members.map(({ scoped, enabled }) => ({
+                  action: scoped.action,
+                  enabled,
+                })),
+                renderMenuControl: (
+                  action: ActionModel,
+                  enabled: boolean,
+                  dismissMenu: () => void
+                ) => (
+                  <ActionControl
+                    name={action.id}
+                    size="small"
+                    labelStyle={labelStyle}
+                    action={action}
+                    ctx={ctx}
+                    enabled={enabled}
+                    settings={{ service: settingsService, appId, ctx }}
+                    {...(bound === undefined ? {} : { bound })}
+                    onInvoke={() => {
+                      invoke(action, ctx);
+                    }}
+                    // The menu must close on EVERY activation path. `MenuNodes` dismisses its host for
+                    // items it renders itself; a toggle is rendered here instead, so the dismissal has
+                    // to come with it — the row menu and the bar pass this and these two did not, which
+                    // left the popup open over a control that had already acted.
+                    afterInvoke={dismissMenu}
+                    onSelect={(value) => {
+                      invoke(action, ctx, value);
+                    }}
+                  />
+                ),
+              })}
+          labelStyle={labelStyle}
+          triggerName="view-toolbar-overflow"
+          // The overflow is the SAME surface as the strip beside it — an action that falls into it
+          // does not stop being a bound toggle, and without this one rendered unavailable purely for
+          // having been pushed off the end.
+          {...(bound === undefined ? {} : { bound })}
+          invoke={(action, choice) => {
+            invoke(action, ctx, choice);
+          }}
+        />
+      </div>
+    </DropdownSurfaceProvider>
   );
 }

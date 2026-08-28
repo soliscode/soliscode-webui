@@ -2,7 +2,8 @@ import type { CommandDefinition } from '@soliscode/components';
 import { compile } from '@soliscode/expr';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { FieldVal, PanelRow } from '@soliscode/connection';
+import type { ActionParamsResult, FieldVal, PanelRow } from '@soliscode/connection';
+import { createActionParamsLoader } from './action-params-loader.js';
 
 import type { ScopedAction } from './action-placement.js';
 import type { ActionModel } from './interpreter.js';
@@ -1012,5 +1013,141 @@ describe('bound inline toggles — subject identity and pending (round 3)', () =
     expect(b.controls()[0]?.enabled).toBe(true); // and b still observes its subject
     a.dispose();
     b.dispose();
+  });
+});
+
+describe('a row-inline dropdown latches DISABLED on the server’s answer (§7, #152)', () => {
+  const sideAction = () =>
+    action({
+      id: 'side',
+      label: 'Side',
+      control: 'dropdown',
+      choiceValues: ['BUY', 'SELL'],
+      optionsFromServer: true,
+      scopedId: 'row:panel.x/grid#side',
+      target: { kind: 'command', command: 'cmd.order', param: 'side' },
+    } as Partial<ActionModel>);
+
+  function withServer(answer: ActionParamsResult) {
+    const actionParams = vi.fn().mockResolvedValue(answer);
+    const loader = createActionParamsLoader({ actionParams });
+    const column = rowInlineColumn({
+      actions: [scoped(sideAction())],
+      appId: 'app',
+      panelId: 'panel.x',
+      viewId: 'grid',
+      labelStyle: 'icon',
+      invoke: vi.fn(),
+      dropdownOptions: {
+        loader: () => loader,
+        metadataVersion: () => '1',
+        metadataEtag: () => 'e',
+      },
+    });
+    if (!column) {
+      throw new Error('expected an inline action column');
+    }
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    return { handle, cell, actionParams };
+  }
+
+  it('disables the CONTROL, not just its description, when the answer is empty', async () => {
+    // §7 says an empty list disables. Reading `disabledReason` only in `presentAction` turned it into
+    // a tooltip and left `disabled` coming from `enabled: actionable` — so the affordance stayed
+    // clickable and opened an empty popup, which is exactly the "renders and cannot work" shape.
+    const { handle, cell } = withServer({ kind: 'ok', defaults: {}, options: { side: [] } });
+    expect(handle.controls()[0]?.enabled).toBe(true); // nothing asked yet
+
+    cell.querySelector('button')?.click(); // opens ⇒ asks
+    await vi.waitFor(() => {
+      expect(handle.controls()[0]?.enabled).toBe(false);
+    });
+    // §7: "on error or timeout the popup CLOSES, focus returns to the trigger, and the control is
+    // disabled". Leaving it open reopened an EMPTY list over a control that had just been natively
+    // disabled — and a disabled trigger cannot be clicked to close it, so the only way out was an
+    // outside click, with focus already stranded on `document.body`.
+    expect(document.querySelector('.sc-choice-popup')).toBeNull();
+    // Natively disabled ⇒ genuinely unfocusable, which is the rule this file already states for
+    // everything else unavailable. The focus map and the model are two readers of one fact, and a
+    // latch known to only one of them leaves the grid offering a dead control to the keyboard.
+    expect(cell.querySelector('button')?.disabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('stays ENABLED when the server answers with values — the other direction', async () => {
+    // A latch that disabled unconditionally would pass the test above and break every dropdown that
+    // works. Asserting only the disabling half is how a guard that cannot pass gets shipped.
+    const { handle, cell } = withServer({ kind: 'ok', defaults: {}, options: { side: ['BUY'] } });
+    cell.querySelector('button')?.click();
+    // The server's answer is a strict SUBSET of the declared enum, so "one option" is the only
+    // assertion that can tell a resolved list from the declared placeholder.
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('.sc-choice-option')).toHaveLength(1);
+    });
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    expect(cell.querySelector('button')?.disabled).toBe(false);
+    handle.dispose();
+  });
+
+  it('asks PER ROW, so one row’s empty answer does not disable the others', async () => {
+    // Every visible row hosts its own copy of the affordance and each asks about itself. Keying the
+    // question by anything coarser — the action, or the view — makes one row's "no choices here" the
+    // whole column's, which looks exactly like a feature that intermittently fails to populate.
+    const actionParams = vi.fn().mockImplementation((req: { selectionKeys?: string[] }) => {
+      const only = req.selectionKeys?.[0];
+      return Promise.resolve({
+        kind: 'ok',
+        defaults: {},
+        options: { side: only === 'r1' ? [] : ['BUY'] },
+      });
+    });
+    const loader = createActionParamsLoader({ actionParams });
+    const column = rowInlineColumn({
+      actions: [scoped(sideAction())],
+      appId: 'app',
+      panelId: 'panel.x',
+      viewId: 'grid',
+      labelStyle: 'icon',
+      invoke: vi.fn(),
+      dropdownOptions: {
+        loader: () => loader,
+        metadataVersion: () => '1',
+        metadataEtag: () => 'e',
+      },
+    });
+    if (!column) {
+      throw new Error('expected an inline action column');
+    }
+    const cells = ['r1', 'r2'].map((key) => {
+      const el = document.createElement('div');
+      const handle = column.create(el);
+      handle.update(row({ status: 'OPEN' }, key));
+      return { el, handle };
+    });
+    for (const { el } of cells) {
+      el.querySelector('button')?.click();
+    }
+    await vi.waitFor(() => {
+      expect(cells[0]?.handle.controls()[0]?.enabled).toBe(false);
+    });
+    expect(cells[1]?.handle.controls()[0]?.enabled).toBe(true);
+    // Two questions, not one answer shared.
+    expect(actionParams).toHaveBeenCalledTimes(2);
+    for (const { handle } of cells) {
+      handle.dispose();
+    }
+  });
+
+  it('does not disable a row-inline dropdown that never asks', () => {
+    const { column } = built([
+      scoped(action({ id: 'plain', control: 'dropdown', choiceValues: ['A'] })),
+    ]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    handle.dispose();
   });
 });

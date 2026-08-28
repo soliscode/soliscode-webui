@@ -13,7 +13,7 @@
  * and popup both count as "inside", so a trigger click toggles rather than close-then-reopen), Escape, and
  * after an invoke.
  */
-import { resolveIcon, type LabelStyle } from '@soliscode/components';
+import { claimEscape, resolveIcon, type LabelStyle } from '@soliscode/components';
 import type { SettingsService } from '@soliscode/settings';
 import { Button, Tooltip } from 'antd';
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
@@ -21,6 +21,7 @@ import { createPortal } from 'react-dom';
 
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { MenuNodes } from './menu-nodes.js';
+import { DropdownSurfaceNested } from './dropdown-options.js';
 import type { MenuNode } from './menu-model.js';
 import type { ReactNode } from 'react';
 import type { ActionModel } from './interpreter.js';
@@ -60,8 +61,11 @@ export interface ActionOverflowMenuProps {
    */
   renderMenuControl?: (action: ActionModel, enabled: boolean, dismiss: () => void) => ReactNode;
   labelStyle: LabelStyle;
-  /** Invoke the chosen action; the surface binds its own context before passing this in. */
-  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  /**
+   * Invoke the chosen action; the surface binds its own context before passing this in.
+   *
+   * `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control.
+   */
   invoke: (action: ActionModel, choice?: string) => void;
   /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
   bound?: BoundToggleRuntime;
@@ -140,7 +144,7 @@ export function ActionOverflowMenu({
       setOpen(false);
     };
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !claimEscape()) {
         setOpen(false);
       }
     };
@@ -186,62 +190,67 @@ export function ActionOverflowMenu({
       {showing &&
         pos !== null &&
         createPortal(
-          <div
-            ref={popupRef}
-            id={popupId}
-            className="sc-action-overflow"
-            data-action-overflow
-            style={{ ...POPUP_STYLE, left: pos.left, top: pos.top }}
-          >
-            {menu !== undefined ? (
-              <MenuNodes
-                nodes={menu}
-                enabledOf={(action) =>
-                  (menuMembers ?? items).find((i) => i.action.id === action.id)?.enabled ?? true
-                }
-                {...(renderMenuControl === undefined
-                  ? {}
-                  : {
-                      renderControl: (action: ActionModel, enabled: boolean) =>
-                        renderMenuControl(action, enabled, () => {
-                          setOpen(false);
-                        }),
-                    })}
-                invoke={(action, choice) => {
-                  invoke(action, choice);
-                }}
-                onDone={() => {
-                  setOpen(false);
-                }}
-              />
-            ) : (
-              items.map(({ action, enabled }) => (
-                <ActionControl
-                  key={action.id}
-                  name={action.id}
-                  size="small"
-                  labelStyle={labelStyle}
-                  data={{ 'data-overflow-item': '' }}
-                  action={action}
-                  ctx={settings?.ctx ?? {}}
-                  enabled={enabled}
-                  {...(settings === undefined ? {} : { settings })}
-                  {...(bound === undefined ? {} : { bound })}
-                  onInvoke={() => {
-                    invoke(action);
+          // A NESTED surface: the menu copy of an action is a different live control from the
+          // strip copy beside it, so it gets its own container suffix. Sharing one would make
+          // opening either supersede the other's request and read the other's latch.
+          <DropdownSurfaceNested suffix="menu">
+            <div
+              ref={popupRef}
+              id={popupId}
+              className="sc-action-overflow"
+              data-action-overflow
+              style={{ ...POPUP_STYLE, left: pos.left, top: pos.top }}
+            >
+              {menu !== undefined ? (
+                <MenuNodes
+                  nodes={menu}
+                  enabledOf={(action) =>
+                    (menuMembers ?? items).find((i) => i.action.id === action.id)?.enabled ?? true
+                  }
+                  {...(renderMenuControl === undefined
+                    ? {}
+                    : {
+                        renderControl: (action: ActionModel, enabled: boolean) =>
+                          renderMenuControl(action, enabled, () => {
+                            setOpen(false);
+                          }),
+                      })}
+                  invoke={(action, choice) => {
+                    invoke(action, choice);
                   }}
-                  onSelect={(value) => {
-                    invoke(action, value);
-                  }}
-                  // See `ActionControl.afterInvoke`: a bound toggle replaces `onInvoke`, so a
-                  // dismissal folded into it stops happening for that one control type.
-                  afterInvoke={() => {
+                  onDone={() => {
                     setOpen(false);
                   }}
                 />
-              ))
-            )}
-          </div>,
+              ) : (
+                items.map(({ action, enabled }) => (
+                  <ActionControl
+                    key={action.id}
+                    name={action.id}
+                    size="small"
+                    labelStyle={labelStyle}
+                    data={{ 'data-overflow-item': '' }}
+                    action={action}
+                    ctx={settings?.ctx ?? {}}
+                    enabled={enabled}
+                    {...(settings === undefined ? {} : { settings })}
+                    {...(bound === undefined ? {} : { bound })}
+                    onInvoke={() => {
+                      invoke(action);
+                    }}
+                    onSelect={(value) => {
+                      invoke(action, value);
+                    }}
+                    // See `ActionControl.afterInvoke`: a bound toggle replaces `onInvoke`, so a
+                    // dismissal folded into it stops happening for that one control type.
+                    afterInvoke={() => {
+                      setOpen(false);
+                    }}
+                  />
+                ))
+              )}
+            </div>
+          </DropdownSurfaceNested>,
           document.body
         )}
     </>

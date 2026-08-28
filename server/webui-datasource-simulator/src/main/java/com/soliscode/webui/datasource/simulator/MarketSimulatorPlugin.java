@@ -111,6 +111,18 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     /** The default order size a freshly-opened order form is prefilled with (ADR-0029 §7). */
     private static final long DEFAULT_ORDER_QTY = 100L;
 
+    /**
+     * The order sides this simulator will actually accept right now (ADR-0029 §3/§7, #152).
+     *
+     * Deliberately a STRICT SUBSET of what `dev-harness.json` declares for the same param: a document
+     * that declares the same set the server returns makes a test that cannot tell "the server's
+     * options rendered" from "the declared ones did", which is the shape this whole issue is about.
+     */
+    private static final List<String> LIVE_SIDES = List.of("BUY", "SELL");
+
+    /** With nothing selected there is no instrument to trade, so there are no sides — a valid empty. */
+    private static final Map<String, List<String>> NO_SIDES = Map.of("side", List.of());
+
     /** The action SPI this plugin implements; discovery cross-checks it against the jar manifest. */
     private static final Version ACTION_SPI_VERSION = Version.of(0, 1, 0);
 
@@ -192,9 +204,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     public ActionParams params(final ActionParamsRequest request) {
         final List<String> selection = request.selectionKeys();
         if (selection.size() != 1 || !symbolKeyedTables.contains(request.tableRef())) {
-            return ActionParams.of(Map.of("qty", DEFAULT_ORDER_QTY), Map.of());
+            // §7: an EMPTY option list is a valid answer meaning "no choices in this context" — the
+            // control disables rather than erroring, which is exactly right with nothing selected.
+            return ActionParams.of(Map.of("qty", DEFAULT_ORDER_QTY), NO_SIDES);
         }
-        return ActionParams.of(Map.of("symbol", selection.get(0), "qty", DEFAULT_ORDER_QTY), Map.of());
+        return ActionParams.of(Map.of("symbol", selection.get(0), "qty", DEFAULT_ORDER_QTY),
+                Map.of("side", LIVE_SIDES));
     }
 
     @Override

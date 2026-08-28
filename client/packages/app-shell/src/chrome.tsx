@@ -15,6 +15,7 @@ import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel, ActionRegistry, ActionTarget, MenuModel } from './interpreter.js';
 import { buildMenuBar } from './menu-bar-model.js';
 import { MenuBarMenus } from './menu-bar.js';
+import { DropdownSurfaceProvider } from './dropdown-options.js';
 
 export interface MenuBarProps {
   menus: MenuModel[];
@@ -29,6 +30,7 @@ export interface MenuBarProps {
   invoke: (action: ActionModel, choice?: string) => void;
   /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
   bound?: BoundToggleRuntime;
+  /** What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152). */
   /**
    * The settings service + app id, so a global settings-backed toggle in the menu reflects its state
    * (ADR-0029 §2). Without them such a toggle would still *write* on click — `invokeAction` owns that —
@@ -141,44 +143,56 @@ export function MenuBar({
     );
   }
   return (
-    <nav className="sc-menubar" aria-label="Application menu" style={MENU_BAR_STYLE}>
-      {menus.map((menu) => (
-        <div
-          key={menu.id}
-          className="sc-menu"
-          data-menu={menu.id}
-          style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
-        >
-          <span className="sc-menu-title" style={{ fontWeight: 600 }}>
-            {menu.title}
-          </span>
-          {menu.items.map((item, index) => {
-            // A separator is a layout entry with no action — render a vertical rule so menu order/grouping
-            // survive the lowering (the index keys it: repeats aren't rejected by metadata).
-            if (item.actionId === undefined) {
-              if (item.type === 'separator') {
-                return (
-                  <span
-                    key={`sep.${String(index)}`}
-                    className="sc-menu-sep"
-                    role="separator"
-                    aria-orientation="vertical"
-                    style={{ alignSelf: 'stretch', borderLeft: '1px solid var(--sc-color-border)' }}
-                  />
-                );
+    // The =<1.8 flat strip renders `ActionControl`s too, and a legacy dropdown declaring
+    // `optionsFromServer` is as entitled to ask as a 1.9 one. Every surface that draws a control
+    // declares itself — that is the whole point of the context, and this was the last one that did not.
+    <DropdownSurfaceProvider
+      surface={{ container: 'menubar', instance: appId ?? 'app', selectionKeys: () => [] }}
+    >
+      <nav className="sc-menubar" aria-label="Application menu" style={MENU_BAR_STYLE}>
+        {menus.map((menu) => (
+          <div
+            key={menu.id}
+            className="sc-menu"
+            data-menu={menu.id}
+            style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
+          >
+            <span className="sc-menu-title" style={{ fontWeight: 600 }}>
+              {menu.title}
+            </span>
+            {menu.items.map((item, index) => {
+              // A separator is a layout entry with no action — render a vertical rule so menu order/grouping
+              // survive the lowering (the index keys it: repeats aren't rejected by metadata).
+              if (item.actionId === undefined) {
+                if (item.type === 'separator') {
+                  return (
+                    <span
+                      key={`sep.${String(index)}`}
+                      className="sc-menu-sep"
+                      role="separator"
+                      aria-orientation="vertical"
+                      style={{
+                        alignSelf: 'stretch',
+                        borderLeft: '1px solid var(--sc-color-border)',
+                      }}
+                    />
+                  );
+                }
+                return null; // unknown item type — render nothing
               }
-              return null; // unknown item type — render nothing
-            }
-            const action = actions.get(item.actionId);
-            return action ? renderAction(action, labelStyle, invoke, settings, bound) : null;
-          })}
-        </div>
-      ))}
-      {globalActions.length > 0 && (
-        <div className="sc-menu" data-menu="__actions__" style={{ display: 'flex', gap: '8px' }}>
-          {globalActions.map((action) => renderAction(action, labelStyle, invoke, settings, bound))}
-        </div>
-      )}
-    </nav>
+              const action = actions.get(item.actionId);
+              return action ? renderAction(action, labelStyle, invoke, settings, bound) : null;
+            })}
+          </div>
+        ))}
+        {globalActions.length > 0 && (
+          <div className="sc-menu" data-menu="__actions__" style={{ display: 'flex', gap: '8px' }}>
+            {globalActions.map((action) =>
+              renderAction(action, labelStyle, invoke, settings, bound)
+            )}
+          </div>
+        )}
+      </nav>
+    </DropdownSurfaceProvider>
   );
 }

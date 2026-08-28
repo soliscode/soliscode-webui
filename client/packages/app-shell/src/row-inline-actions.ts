@@ -25,6 +25,13 @@ import { buildScopeContext, evaluateAction } from './action-context.js';
 import { createBoundToggleObserver, type BoundToggleObserver } from './bound-toggle.js';
 import type { ScopedAction } from './action-placement.js';
 import { presentAction } from './action-presentation.js';
+import {
+  cancelOptions,
+  currentOptions,
+  dropdownDepsFor,
+  requestOptions,
+  type DropdownOptionsRuntime,
+} from './dropdown-options.js';
 import { commandTargetOf, submitToggle } from './toggle-invoke.js';
 import { toggleKey, type TogglePendingStore } from './toggle-pending.js';
 import { resolveToggleState } from './toggle-state.js';
@@ -85,6 +92,15 @@ export interface RowInlineDeps {
   labelStyle: LabelStyle;
   /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
   invoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
+  /**
+   * What a dropdown declaring `optionsFromServer` needs to ask (ADR-0029 §7, #152).
+   *
+   * The row-inline popup is the THIRD dropdown surface, and the one an MR review found unwired after
+   * this issue's own fix — the resolver existed, `presentAction` accepted it, and this caller passed
+   * nothing, so a row-inline dropdown went on rendering its declared enum. That is the defect #152 is,
+   * reproduced inside the fix for it.
+   */
+  dropdownOptions?: DropdownOptionsRuntime;
   /**
    * Data-backed toggles (ADR-0029 §2, slice 1b-1b). Omitted by a caller with no command runtime —
    * such a toggle then renders its state and refuses the click rather than throwing, which is the
@@ -342,8 +358,28 @@ function createCell(
       // `visible` belongs in this AND, not only on the element. Hiding is a style, and a hidden
       // button still answers a queued or programmatic click — the affordance refuses on the model's
       // `disabled`, so a hidden control that reported itself enabled would invoke.
+      // Resolved BEFORE either notion of enablement, because §7's latch disables the CONTROL — an
+      // error, a timeout or an empty option list makes it inert until the question changes. Two
+      // things read it and both must agree: the model's `disabled`, and the FOCUSABILITY map the
+      // grid uses. Computing it inside the options spread reached neither, so a dropdown the server
+      // had disabled stayed clickable and opened an empty list; computing it for the model alone
+      // left a natively-disabled button the grid still offered to the keyboard.
+      // `current`, not the mutable outer `bound` — the same shadowing hazard this file calls out
+      // where it captures the binding at the top of `render`.
+      const rowKey = current.key;
+      const dropdownDeps = dropdownDepsFor(deps.dropdownOptions, action, {
+        container: 'row-inline',
+        instance: `${deps.panelId}/${deps.viewId}/${rowKey}`,
+        // This affordance's subject is the row it sits in, and every visible row hosts its own copy
+        // asking its own question.
+        selectionKeys: () => [rowKey],
+      });
+      const dropdownState =
+        dropdownDeps === undefined ? undefined : currentOptions(action, dropdownDeps);
       const determinate = !isDataToggle(action) || state !== undefined;
-      const actionable = guard.visible && guard.enabled && determinate && !pending;
+      // §7's latch is a hard refusal, not a guard: it survives until the question itself changes.
+      const latched = dropdownState?.disabledReason !== undefined;
+      const actionable = guard.visible && guard.enabled && determinate && !pending && !latched;
       control.el.hidden = !guard.visible;
       // FOCUSABLE, which is not the same thing, and must agree with which form of disabling the
       // renderer applies. A PENDING control is only ARIA-disabled and keeps focus — precisely so the
@@ -351,10 +387,30 @@ function createCell(
       // click — so pending WINS over a guard that flips or a state that goes unreadable while the
       // set is in flight: that is the moment focus should least be yanked away. Everything else
       // unavailable is natively disabled and genuinely unfocusable.
-      enabled.set(action.id, guard.visible && (pending || (guard.enabled && determinate)));
+      enabled.set(
+        action.id,
+        guard.visible && (pending || (guard.enabled && determinate && !latched))
+      );
       control.update(
         presentAction(action, {
           enabled: actionable,
+          ...(dropdownDeps === undefined || dropdownState === undefined
+            ? {}
+            : {
+                options: {
+                  ...dropdownState,
+                  onOpen: () => {
+                    // Twice: once so §7's busy state shows, once when the answer lands. The
+                    // affordance is imperative, so `render()` rebuilds its popup from the new model.
+                    const pending = requestOptions(action, dropdownDeps);
+                    render();
+                    void pending?.then(render);
+                  },
+                  onClose: () => {
+                    cancelOptions(action, dropdownDeps);
+                  },
+                },
+              }),
           ...(isDataToggle(action) ? { toggle: { state, pending } } : {}),
           onSelect: (value) => {
             // Resolved from `bound` at PICK time, exactly as `onInvoke` is and for the same reason:

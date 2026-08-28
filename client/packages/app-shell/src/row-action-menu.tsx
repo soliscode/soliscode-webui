@@ -8,13 +8,14 @@
  * toolbar — it doesn't subscribe to the selection store. The `onInvoke(action)` seam passes the whole
  * action (not just its target) so B5a can add `command`/`bind` invocation without changing this contract.
  */
-import { type LabelStyle } from '@soliscode/components';
+import { claimEscape, type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import { useSetting, type SettingsService } from '@soliscode/settings';
 import { useEffect, useMemo, useRef, type ReactElement } from 'react';
 
 import { evaluateAction } from './action-context.js';
 import { MenuNodes } from './menu-nodes.js';
+import { DropdownSurfaceProvider } from './dropdown-options.js';
 import { buildMenu } from './menu-model.js';
 import type { ScopedAction } from './action-toolbar.js';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
@@ -68,8 +69,11 @@ export interface RowActionMenuProps {
   x: number;
   y: number;
   settingsService: SettingsService;
-  /** Invoke the chosen action against the menu's context (the shell routes openPanel/builtin/command). */
-  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  /**
+   * Invoke the chosen action against the menu's context (the shell routes openPanel/builtin/command).
+   *
+   * `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control.
+   */
   onInvoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
   /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
   bound?: BoundToggleRuntime;
@@ -121,7 +125,7 @@ export function RowActionMenu({
       }
     };
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !claimEscape()) {
         onDismiss();
       }
     };
@@ -177,41 +181,55 @@ export function RowActionMenu({
       return null;
     }
     return (
-      <div
-        ref={ref}
-        className="sc-row-menu"
-        data-row-menu
-        style={{ ...MENU_STYLE, left: x, top: y }}
+      <DropdownSurfaceProvider
+        surface={{
+          container: 'row',
+          instance: appId,
+          // The row this menu opened over IS its subject; `ACTION_PARAMS_GET` carries selection keys
+          // and nothing else, so an empty list would tell the server "nothing selected" — which is
+          // exactly the case its empty answer is for, disabling every row dropdown.
+          selectionKeys: () => {
+            const key = (ctx as { row?: { key?: unknown } }).row?.key;
+            return typeof key === 'string' ? [key] : [];
+          },
+        }}
       >
-        <MenuNodes
-          nodes={menuNodes}
-          enabledOf={(action) => evaluateAction(action, ctx).enabled}
-          // A toggle keeps its own control, which owns the bound-submit path a menu item does not.
-          renderControl={(action, enabled) => (
-            <ActionControl
-              name={action.id}
-              size="small"
-              labelStyle={labelStyle}
-              action={action}
-              ctx={ctx}
-              enabled={enabled}
-              settings={{ service: settingsService, appId, ctx }}
-              {...(bound === undefined ? {} : { bound })}
-              onInvoke={() => {
-                onInvoke(action, ctx);
-              }}
-              afterInvoke={onDismiss}
-              onSelect={(value) => {
-                onInvoke(action, ctx, value);
-              }}
-            />
-          )}
-          invoke={(action, choice) => {
-            onInvoke(action, ctx, choice);
-          }}
-          onDone={onDismiss}
-        />
-      </div>
+        <div
+          ref={ref}
+          className="sc-row-menu"
+          data-row-menu
+          style={{ ...MENU_STYLE, left: x, top: y }}
+        >
+          <MenuNodes
+            nodes={menuNodes}
+            enabledOf={(action) => evaluateAction(action, ctx).enabled}
+            // A toggle keeps its own control, which owns the bound-submit path a menu item does not.
+            renderControl={(action, enabled) => (
+              <ActionControl
+                name={action.id}
+                size="small"
+                labelStyle={labelStyle}
+                action={action}
+                ctx={ctx}
+                enabled={enabled}
+                settings={{ service: settingsService, appId, ctx }}
+                {...(bound === undefined ? {} : { bound })}
+                onInvoke={() => {
+                  onInvoke(action, ctx);
+                }}
+                afterInvoke={onDismiss}
+                onSelect={(value) => {
+                  onInvoke(action, ctx, value);
+                }}
+              />
+            )}
+            invoke={(action, choice) => {
+              onInvoke(action, ctx, choice);
+            }}
+            onDone={onDismiss}
+          />
+        </div>
+      </DropdownSurfaceProvider>
     );
   }
   if (items.length === 0) {
@@ -220,8 +238,27 @@ export function RowActionMenu({
   // =<1.8: a vertical list of native buttons (each a LabeledAction) — deliberately NOT role="menu".
   // 1.9 renders the branch above instead, where the structure IS a menu and so are the semantics.
   return (
-    <div ref={ref} className="sc-row-menu" data-row-menu style={{ ...MENU_STYLE, left: x, top: y }}>
-      {items}
-    </div>
+    <DropdownSurfaceProvider
+      surface={{
+        container: 'row',
+        instance: appId,
+        // The row this menu opened over IS its subject; `ACTION_PARAMS_GET` carries selection keys
+        // and nothing else, so an empty list would tell the server "nothing selected" — which is
+        // exactly the case its empty answer is for, disabling every row dropdown.
+        selectionKeys: () => {
+          const key = (ctx as { row?: { key?: unknown } }).row?.key;
+          return typeof key === 'string' ? [key] : [];
+        },
+      }}
+    >
+      <div
+        ref={ref}
+        className="sc-row-menu"
+        data-row-menu
+        style={{ ...MENU_STYLE, left: x, top: y }}
+      >
+        {items}
+      </div>
+    </DropdownSurfaceProvider>
   );
 }

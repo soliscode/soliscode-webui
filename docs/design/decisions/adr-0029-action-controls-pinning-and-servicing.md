@@ -926,6 +926,68 @@ from metadata; the returned values are re-validated against the current command 
 defaults never overwrite a resolved `bind` value or a user edit — `bind` is the document's instruction
 and the user's typing is the user's.
 
+#### §7's option round-trip as gated (2026-08-27, #152)
+
+§7's runtime contract was written in slice 6 for one surface — a toolbar `Select` — and slice 7 shipped
+everything under it. Nothing ever read `result.options`, so a dropdown declaring `optionsFromServer`
+rendered its declared enum forever: the feature validated, gated, round-tripped and changed nothing a
+user saw. What follows is the contract restated for the surfaces that actually exist.
+
+**There are THREE dropdown surfaces, not one, and a fourth reading of the same static list.** The
+toolbar `Select` (`LabeledAction`), the row-inline popup (`inline-affordance.ts`), and — since slice 3 —
+the value **submenu** inside a menu. The first two reach their values through `presentAction`; the third
+reads `choiceValues` off the action directly. Wiring options into one or two of them would produce
+another instance of exactly this issue, so there is **one resolver** and the renderers adapt to it,
+the way `resolveParamsDefaults` is one thing the form and nothing else re-derives.
+
+**In a menu, "the popup" is the value SUBMENU and "the trigger" is its parent item** — not the kebab,
+not the menu bar. So: the busy row is a non-selectable `menuitem`; `aria-busy` goes on the parent
+submenu item; an error closes the submenu and returns focus to that item, leaving the surrounding menu
+open. Escape closing **only the submenu** has to be implemented deliberately, because both menu hosts
+catch Escape at the document level today and would close the whole menu. And when the parent menu
+dismisses for any reason, the request **cancels** — a reply delivered to a menu that is gone is a busy
+state that never clears when it re-opens.
+
+**The surface key identifies the live control COPY**, not the action: since slice 3 the same action can
+be on screen twice at once — inline in a strip and as an item in that surface's menu, which is the
+complete list. Keying on the action alone would make opening the menu copy cancel the strip copy's
+request, which looks exactly like a dropdown that intermittently fails to populate. The key is the
+surface instance plus the presentation branch plus the scope-qualified action id. **The selection stays
+out of the key and in the request signature**, where the loader already puts it: a changed selection is
+the same control asking a new question, and it should supersede itself.
+
+**The "disabled until the selection, the action or the metadata changes" latch is keyed by the
+SIGNATURE, and queried against the current one** — not stored as "the last error for this surface". A
+disabled control cannot be opened, so it cannot issue the new request that would clear a
+last-error-wins latch; it would stay disabled until something else happened to move. The signature is
+the loader's, and computing it a second time elsewhere is the drift this ADR keeps removing, so the
+latch lives with it.
+
+**An empty `options` list gets the same latch.** §7 already says an empty list is a valid answer meaning
+"no choices in this context" and disables the control rather than erroring. That state persists on the
+same terms as an error — until the signature changes — or the control re-asks on every open and
+re-renders an empty list each time.
+
+**The resolver addresses the target param exactly.** `options` is a map; the dropdown reads the key its
+`target.param` names. A reply that omits that key is **fail-closed**, not "fall back to declared" —
+`unsupported` and `STALE_METADATA` are the two answers that mean "use what the document says", and they
+are deployment facts rather than failures. `defaults` in the same reply is ignored here; it belongs to
+the form.
+
+**The client caps what it renders** at the server's own `MAX_OPTIONS_PER_PARAM`, and shows the
+truncation as a non-selectable row. Silently rendering the first N of a longer list is a guard that
+cannot fail — the user cannot tell a short list from a truncated one.
+
+**A bundled app declares one.** No bundled document declares any `control` at all today (#150), so this
+would otherwise land with nothing above unit level — for the second time on the same feature. The
+bundled dropdown's **declared enum differs from the set the server returns**, deliberately: identical
+lists make an e2e that cannot tell "the server's options rendered" from "the declared ones did".
+
+**Out of scope, and filed rather than implied fixed:** at ≤1.8 the overflow still renders the toolbar
+`Select` portalled to `document.body` inside a popup that dismisses on any outside `mousedown`, so
+picking a value closes the host before the pick commits. Slice 3 fixed that only for 1.9 menus. It is a
+dropdown defect, not an options defect, and shipping options onto that surface does not make it correct.
+
 ### 8. `ActionPlugin` — a new SPI in the same plugin artifact
 
 A plugin jar may implement `ActionPlugin` alongside `DataSourcePlugin`, sharing discovery, shading,

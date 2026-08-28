@@ -169,7 +169,8 @@ export {
   type NotificationRuntimeOptions,
   type NotificationSource,
 } from './notification-runtime.js';
-export { openChoicePopup, type ClosePopup } from './choice-popup.js';
+export { openChoicePopup, type ClosePopup, type ClosePopupOptions } from './choice-popup.js';
+export { claimEscape, pushEscapeLayer } from './escape-layers.js';
 export {
   LabeledAction,
   type ActionChoice,
