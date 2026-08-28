@@ -1,6 +1,7 @@
 package com.soliscode.webui.datasource.system;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -163,6 +164,13 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     public static final String COL_USED_PERCENT = "usedPercent";
 
 
+    /**
+     * How far OSHI's process start time may differ from the JDK's before the two are taken to be
+     * describing different processes (millis). They read the same kernel field and round differently;
+     * a test pins that they agree far inside this bound on the build platform.
+     */
+    private static final long START_TIME_TOLERANCE_MS = 1000;
+
     private static final String PLUGIN_ID = "soliscode.system";
     private static final int DEFAULT_SAMPLE_INTERVAL_MS = 2000;
     private static final int MIN_SAMPLE_INTERVAL_MS = 100;
@@ -184,6 +192,14 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     // VOLATILE because `start()` writes it and {@link #execute} reads it from the command thread —
     // subscriptions only ever touch it from the sweep thread, which is why it was not before.
     private volatile SystemSampler sampler;
+    /**
+     * Held across a kill's check-and-signal, and by {@link #stop()} while it disarms.
+     *
+     * The DOWN check alone only orders SEQUENTIAL calls: a kill could pass it, take its sample, and
+     * still signal after a concurrent `stop()` had returned. The guarantee worth having is "once
+     * `stop()` returns, no command path can act", and that needs the two to share a section.
+     */
+    private final Object killLock = new Object();
     private volatile HealthStatus lifecycle = HealthStatus.down("not started");
     private volatile int sampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS;
     private volatile int historyWindowMs = DEFAULT_HISTORY_WINDOW_MS;
@@ -249,8 +265,10 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         // The COMMAND path must stop too, not just the subscriptions. A kill arriving after `stop()`
         // would otherwise still find a live sampler and signal a process on behalf of a source the
         // host has shut down.
-        sampler = null;
-        lifecycle = HealthStatus.down("stopped");
+        synchronized (killLock) {
+            sampler = null;
+            lifecycle = HealthStatus.down("stopped");
+        }
     }
 
     /** The worst state across active subscriptions (each owns its streak/overrun), gated on lifecycle. */
@@ -322,62 +340,90 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             callback.reject("REFUSED", "refusing to kill the server process", List.of());
             return;
         }
-        if (lifecycle.state() == HealthStatus.State.DOWN) {
-            // Not merely "nothing is alive": a stopped source must not act at all.
-            callback.reject("UNAVAILABLE", "the system source is not running", List.of());
-            return;
+        // EVERYTHING from the liveness check to the signal happens under `killLock`, so a concurrent
+        // `stop()` either completes before this kill starts or waits for it to finish.
+        synchronized (killLock) {
+            if (lifecycle.state() == HealthStatus.State.DOWN) {
+                // Not merely "nothing is alive": a stopped source must not act at all.
+                callback.reject("UNAVAILABLE", "the system source is not running", List.of());
+                return;
+            }
+            final Optional<ProcessSample> live = liveProcess(pid);
+            if (live.isEmpty()) {
+                callback.reject("GONE", "process " + pid + " is no longer running", List.of());
+                return;
+            }
+            final ProcessSample sample = live.get();
+            // The column is published as micros (`startTimeMs * 1000`), so this compares like with like.
+            if (sample.startTimeMs() != startedAtMicros / 1000) {
+                callback.reject("GONE", "process " + pid
+                        + " has exited and its id has been reused; refusing to kill the new process",
+                        List.of());
+                return;
+            }
+            final Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+            if (handle.isEmpty()) {
+                callback.reject("GONE", "process " + pid + " is no longer running", List.of());
+                return;
+            }
+            // The sample and the HANDLE must describe the same process.
+            //
+            // Everything above proves the SAMPLE is the process the user clicked. This proves the handle
+            // about to be signalled is that same process — closing the window between the sweep and
+            // `ProcessHandle.of`, in which the pid could be reused by another process of this same user
+            // (a stranger's is still caught by the ownership check below).
+            //
+            // Beyond here the JDK closes the race itself: `ProcessHandleImpl` captures the start time when
+            // the handle is created and passes it to `destroy0(pid, startTime, force)`, which refuses if
+            // it no longer matches. A reuse after this point cannot be signalled.
+            //
+            // A cross-API comparison, hence a TOLERANCE: OSHI and the JDK read the same kernel field but
+            // round differently. `SystemInfoPluginKillTest` pins that they agree on this platform, so a
+            // disagreement wide enough to matter fails a test rather than silently refusing every kill.
+            final Optional<Instant> handleStart = handle.get().info().startInstant();
+            if (handleStart.isEmpty()
+                    || Math.abs(handleStart.get().toEpochMilli() - sample.startTimeMs())
+                            > START_TIME_TOLERANCE_MS) {
+                callback.reject("GONE", "process " + pid
+                        + " changed identity between listing and signal; refusing", List.of());
+                return;
+            }
+            // OWNERSHIP is asked of `ProcessHandle` on BOTH sides, not of OSHI — the opposite of the
+            // identity check above, and for the same underlying reason. Identity compares against this
+            // plugin's own sample because only that shares a clock with the `startTime` column. Ownership
+            // compares two answers from one API, because OSHI's user string is formatted per platform
+            // (a name here, a domain-qualified name or a numeric uid elsewhere) and comparing it to
+            // `user.name` would refuse every kill on the platforms where they disagree.
+            //
+            // FAIL CLOSED. An earlier version skipped the check when it could not determine the current
+            // user, which is exactly backwards: not knowing who you are is a reason to refuse, and it is
+            // the privileged JVM that is most likely to be unable to say.
+            final Optional<String> owner = handle.get().info().user();
+            final Optional<String> me = ProcessHandle.current().info().user();
+            if (!ownedByMe(owner, me)) {
+                callback.reject("REFUSED", owner.isEmpty() || me.isEmpty()
+                        ? "cannot establish the owner of process " + pid + "; refusing"
+                        : "process " + pid + " belongs to " + owner.get() + ", not to you", List.of());
+                return;
+            }
+            final boolean forced = FORCE_KILL_COMMAND_ID.equals(commandId);
+            final boolean signalled = forced ? handle.get().destroyForcibly() : handle.get().destroy();
+            if (!signalled) {
+                // The OS refused the signal — a permission the owner check could not see (a setuid binary,
+                // a protected system process), or the JDK's own start-time guard refusing a pid that was
+                // reused after the handle was created. Reported, not swallowed.
+                callback.reject("REFUSED", "the operating system refused to signal process " + pid,
+                        List.of());
+                return;
+            }
+            callback.result(FieldMap.builder()
+                    .string("status", "ok")
+                    .int64(PARAM_PID, pid)
+                    .string("signal", forced ? "SIGKILL" : "SIGTERM")
+                    .string("name", sample.name())
+                    .build());
+
         }
-        final Optional<ProcessSample> live = liveProcess(pid);
-        if (live.isEmpty()) {
-            callback.reject("GONE", "process " + pid + " is no longer running", List.of());
-            return;
-        }
-        final ProcessSample sample = live.get();
-        // The column is published as micros (`startTimeMs * 1000`), so this compares like with like.
-        if (sample.startTimeMs() != startedAtMicros / 1000) {
-            callback.reject("GONE", "process " + pid
-                    + " has exited and its id has been reused; refusing to kill the new process",
-                    List.of());
-            return;
-        }
-        final Optional<ProcessHandle> handle = ProcessHandle.of(pid);
-        if (handle.isEmpty()) {
-            callback.reject("GONE", "process " + pid + " is no longer running", List.of());
-            return;
-        }
-        // OWNERSHIP is asked of `ProcessHandle` on BOTH sides, not of OSHI — the opposite of the
-        // identity check above, and for the same underlying reason. Identity compares against this
-        // plugin's own sample because only that shares a clock with the `startTime` column. Ownership
-        // compares two answers from one API, because OSHI's user string is formatted per platform
-        // (a name here, a domain-qualified name or a numeric uid elsewhere) and comparing it to
-        // `user.name` would refuse every kill on the platforms where they disagree.
-        //
-        // FAIL CLOSED. An earlier version skipped the check when it could not determine the current
-        // user, which is exactly backwards: not knowing who you are is a reason to refuse, and it is
-        // the privileged JVM that is most likely to be unable to say.
-        final Optional<String> owner = handle.get().info().user();
-        final Optional<String> me = ProcessHandle.current().info().user();
-        if (!ownedByMe(owner, me)) {
-            callback.reject("REFUSED", owner.isEmpty() || me.isEmpty()
-                    ? "cannot establish the owner of process " + pid + "; refusing"
-                    : "process " + pid + " belongs to " + owner.get() + ", not to you", List.of());
-            return;
-        }
-        final boolean forced = FORCE_KILL_COMMAND_ID.equals(commandId);
-        final boolean signalled = forced ? handle.get().destroyForcibly() : handle.get().destroy();
-        if (!signalled) {
-            // The OS refused the signal — a permission the owner check could not see (a setuid binary,
-            // a protected system process). Reported, not swallowed.
-            callback.reject("REFUSED", "the operating system refused to signal process " + pid,
-                    List.of());
-            return;
-        }
-        callback.result(FieldMap.builder()
-                .string("status", "ok")
-                .int64(PARAM_PID, pid)
-                .string("signal", forced ? "SIGKILL" : "SIGTERM")
-                .string("name", sample.name())
-                .build());
     }
 
     /**

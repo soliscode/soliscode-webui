@@ -5,11 +5,13 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -60,7 +62,8 @@ class SystemInfoPluginKillTest {
         final long self = ProcessHandle.current().pid();
         final CapturingCallback cb = new CapturingCallback();
         // Scripted as a live, own-user process, so ONLY the self-check can refuse it.
-        plugin(sampler(process(self, currentUser()))).execute(kill(self, START_MICROS), cb);
+        plugin(sampler(realProcess(self, currentUser())))
+                .execute(kill(self, realStartMs(self) * 1000), cb);
         assertEquals("REFUSED", cb.rejectCode);
         assertTrue(cb.rejectMessage.contains("server"), cb.rejectMessage);
     }
@@ -97,7 +100,7 @@ class SystemInfoPluginKillTest {
         assumeTrue(!currentUser().equals(ProcessHandle.of(1).get().info().user().orElse("")),
                 "this suite must not be running as the owner of pid 1");
         final CapturingCallback cb = new CapturingCallback();
-        plugin(sampler(process(1, currentUser()))).execute(kill(1, START_MICROS), cb);
+        plugin(sampler(realProcess(1, currentUser()))).execute(kill(1, realStartMs(1) * 1000), cb);
         assertEquals("REFUSED", cb.rejectCode);
         assertTrue(cb.rejectMessage.contains("not to you"), cb.rejectMessage);
     }
@@ -108,10 +111,11 @@ class SystemInfoPluginKillTest {
         assumeTrue(!isWindows(), "POSIX signal semantics");
         final Process victim = new ProcessBuilder("sleep", "30").start();
         try {
-            final SystemInfoPlugin plugin = plugin(sampler(process(victim.pid(), currentUser())));
+            final SystemInfoPlugin plugin =
+                    plugin(sampler(realProcess(victim.pid(), currentUser())));
             plugin.stop();
             final CapturingCallback cb = new CapturingCallback();
-            plugin.execute(kill(victim.pid(), START_MICROS), cb);
+            plugin.execute(kill(victim.pid(), realStartMs(victim.pid()) * 1000), cb);
             assertEquals("UNAVAILABLE", cb.rejectCode);
             // And it really did not act: closing the subscriptions is not the same as disarming the
             // command path, and the process is the only witness that can tell those apart.
@@ -168,7 +172,8 @@ class SystemInfoPluginKillTest {
         try {
             final long pid = victim.pid();
             final CapturingCallback cb = new CapturingCallback();
-            plugin(sampler(process(pid, currentUser()))).execute(kill(pid, START_MICROS), cb);
+            plugin(sampler(realProcess(pid, currentUser())))
+                    .execute(kill(pid, realStartMs(pid) * 1000), cb);
 
             assertNull(cb.rejectCode, "expected no refusal, got " + cb.rejectCode);
             assertNotNull(cb.result);
@@ -193,9 +198,9 @@ class SystemInfoPluginKillTest {
         try {
             final long pid = victim.pid();
             final CapturingCallback cb = new CapturingCallback();
-            plugin(sampler(process(pid, currentUser()))).execute(
+            plugin(sampler(realProcess(pid, currentUser()))).execute(
                     new CommandRequest(SystemInfoPlugin.FORCE_KILL_COMMAND_ID, UUID.randomUUID(),
-                            params(pid, START_MICROS), Map.of(), TIMEOUT),
+                            params(pid, realStartMs(pid) * 1000), Map.of(), TIMEOUT),
                     cb);
             assertNull(cb.rejectCode, "expected no refusal, got " + cb.rejectCode);
             assertEquals("SIGKILL", cb.result.getString("signal"));
@@ -215,7 +220,8 @@ class SystemInfoPluginKillTest {
         try {
             final long pid = victim.pid();
             final CapturingCallback cb = new CapturingCallback();
-            plugin(sampler(process(pid, currentUser()))).execute(kill(pid, START_MICROS), cb);
+            plugin(sampler(realProcess(pid, currentUser())))
+                    .execute(kill(pid, realStartMs(pid) * 1000), cb);
             assertNull(cb.rejectCode, "expected no refusal, got " + cb.rejectCode);
             assertEquals("SIGTERM", cb.result.getString("signal"));
             assertFalse(victim.waitFor(2, TimeUnit.SECONDS),
@@ -236,6 +242,122 @@ class SystemInfoPluginKillTest {
         assertFalse(SystemInfoPlugin.ownedByMe(Optional.empty(), Optional.of("me")));
         assertFalse(SystemInfoPlugin.ownedByMe(Optional.of("me"), Optional.empty()));
         assertFalse(SystemInfoPlugin.ownedByMe(Optional.empty(), Optional.empty()));
+    }
+
+    @Test
+    @DisplayName("OSHI and the JDK agree on a process's start time — the tolerance's premise")
+    void oshiAndJdkAgreeOnStartTime() throws Exception {
+        assumeTrue(!isWindows(), "POSIX process metadata");
+        // The command cross-checks its OSHI sample against the JDK handle it is about to signal, with
+        // a tolerance, because the two round the same kernel field differently. That tolerance is an
+        // ASSUMPTION about this platform, and an assumption nothing tests is how a guard comes to
+        // refuse every kill on some other one. Here it is, measured.
+        final Process victim = new ProcessBuilder("sleep", "30").start();
+        try {
+            final long jdkMs = realStartMs(victim.pid());
+            final ProcessSample oshi = new OshiSystemSampler().processes().stream()
+                    .filter(p -> p.pid() == victim.pid())
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("OSHI did not see the spawned process"));
+            assertTrue(Math.abs(oshi.startTimeMs() - jdkMs) < 1000,
+                    "OSHI " + oshi.startTimeMs() + " vs JDK " + jdkMs + " — if this fails, the "
+                            + "cross-API tolerance in SystemInfoPlugin is wrong for this platform");
+        } finally {
+            reap(victim);
+        }
+    }
+
+    @Test
+    @DisplayName("refuses when the SAMPLE and the HANDLE describe different processes")
+    void refusesWhenSampleAndHandleDisagree() throws Exception {
+        assumeTrue(!isWindows(), "POSIX process metadata");
+        // The window between the sweep and `ProcessHandle.of`: the pid is reused by another process
+        // of this same user, so identity-against-the-sample and ownership both pass, and only the
+        // sample-to-handle pairing can catch it. Simulated by giving the sampler a real, live pid with
+        // a start time that is not that process's — which is precisely what a stale sample IS.
+        final Process victim = new ProcessBuilder("sleep", "30").start();
+        try {
+            final CapturingCallback cb = new CapturingCallback();
+            plugin(sampler(process(victim.pid(), currentUser())))  // fabricated START_MS
+                    .execute(kill(victim.pid(), START_MICROS), cb);
+            assertEquals("GONE", cb.rejectCode);
+            assertTrue(cb.rejectMessage.contains("changed identity"), cb.rejectMessage);
+            assertFalse(victim.waitFor(1, TimeUnit.SECONDS), "it must not have been signalled");
+        } finally {
+            reap(victim);
+        }
+    }
+
+    @Test
+    @DisplayName("stop() waits for a kill in flight — 'once stop returns, nothing acts'")
+    void stopWaitsForAKillInFlight() throws Exception {
+        assumeTrue(!isWindows(), "POSIX signal semantics");
+        // The DOWN check alone only orders SEQUENTIAL calls. The guarantee worth having is that a kill
+        // already inside `execute` cannot signal after `stop()` has returned, and that needs the two to
+        // share a critical section. Pinned by ORDER, with the sampler held open on a latch — no sleeps,
+        // and the assertion cannot pass for the wrong reason: `stop` is only released by the kill.
+        final Process victim = new ProcessBuilder("sleep", "30").start();
+        final CountDownLatch inSampler = new CountDownLatch(1);
+        final CountDownLatch releaseSampler = new CountDownLatch(1);
+        final List<String> order = Collections.synchronizedList(new ArrayList<>());
+        try {
+            final ProcessSample sample = realProcess(victim.pid(), currentUser());
+            final SystemInfoPlugin plugin = plugin(new SystemSampler() {
+                @Override
+                public List<ProcessSample> processes() {
+                    inSampler.countDown();
+                    try {
+                        releaseSampler.await();
+                    } catch (final InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return List.of(sample);
+                }
+
+                @Override
+                public List<CpuSample> cpu() {
+                    return List.of();
+                }
+
+                @Override
+                public List<MemorySample> memory() {
+                    return List.of();
+                }
+            });
+
+            final Thread killer = new Thread(() -> {
+                plugin.execute(kill(victim.pid(), realStartMs(victim.pid()) * 1000),
+                        new CapturingCallback());
+                order.add("kill");
+            });
+            killer.start();
+            assertTrue(inSampler.await(10, TimeUnit.SECONDS), "the kill should have reached the sampler");
+
+            final Thread stopper = new Thread(() -> {
+                plugin.stop();
+                order.add("stop");
+            });
+            stopper.start();
+            // Wait until `stop` is genuinely contending for the lock, so the ordering below is a real
+            // observation rather than a coincidence of scheduling.
+            // BOUNDED. Spinning until BLOCKED hangs forever when the lock is removed — a test that
+            // hangs instead of failing is worse than no test. If `stop()` never contends it has
+            // already returned, and the order assertion below is what reports that.
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (stopper.getState() != Thread.State.BLOCKED
+                    && stopper.getState() != Thread.State.TERMINATED
+                    && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            releaseSampler.countDown();
+            killer.join(10_000);
+            stopper.join(10_000);
+
+            assertEquals(List.of("kill", "stop"), order, "stop() must not return mid-kill");
+        } finally {
+            releaseSampler.countDown();
+            reap(victim);
+        }
     }
 
     // ---- harness ----
@@ -283,6 +405,23 @@ class SystemInfoPluginKillTest {
 
     private static ProcessSample process(final long pid, final String user) {
         return new ProcessSample(pid, "proc-" + pid, user, "RUNNING", 0, 0, 0, 0, 1, START_MS);
+    }
+
+    /**
+     * A sample for a REAL process, carrying its real start time.
+     *
+     * The fabricated {@link #START_MS} is fine for a pid that does not exist, but a real-process test
+     * that also fabricates the start time proves less than it appears to: the command cross-checks the
+     * sample against the handle it is about to signal, so a fabricated time means the test never
+     * exercises the pairing. This is the blind spot the MR review named, closed.
+     */
+    private static ProcessSample realProcess(final long pid, final String user) {
+        return new ProcessSample(pid, "proc-" + pid, user, "RUNNING", 0, 0, 0, 0, 1,
+                realStartMs(pid));
+    }
+
+    private static long realStartMs(final long pid) {
+        return ProcessHandle.of(pid).orElseThrow().info().startInstant().orElseThrow().toEpochMilli();
     }
 
     private static FieldMap params(final long pid, final long startedAtMicros) {
