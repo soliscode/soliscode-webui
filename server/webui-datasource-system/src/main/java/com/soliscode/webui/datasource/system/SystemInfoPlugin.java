@@ -166,10 +166,20 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
 
     /**
      * How far OSHI's process start time may differ from the JDK's before the two are taken to be
-     * describing different processes (millis). They read the same kernel field and round differently;
-     * a test pins that they agree far inside this bound on the build platform.
+     * describing different processes (millis).
+     *
+     * Sized to a SCHEDULER TICK, because that is the only difference the two should ever have: both
+     * read the same kernel field and may round it to a jiffy. On this build platform they agree
+     * exactly — the measurement is an assertion in {@code SystemInfoPluginKillTest}, not a comment.
+     *
+     * The bound is a real exposure, not just slack, which is why it is this small. It is the width of
+     * the window in which a same-user process that takes over the pid between the sweep and the
+     * handle resolution could still be mistaken for the sampled one — so it has to be a rounding
+     * allowance and nothing more. An earlier 1000ms was 50x wider than the rounding needs, which the
+     * MR review caught: the process would have had to be under a second old, and that is a state
+     * every process passes through.
      */
-    private static final long START_TIME_TOLERANCE_MS = 1000;
+    static final long START_TIME_TOLERANCE_MS = 20;
 
     private static final String PLUGIN_ID = "soliscode.system";
     private static final int DEFAULT_SAMPLE_INTERVAL_MS = 2000;

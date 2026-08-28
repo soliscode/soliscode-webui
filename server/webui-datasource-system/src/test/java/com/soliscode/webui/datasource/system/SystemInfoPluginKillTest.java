@@ -259,9 +259,10 @@ class SystemInfoPluginKillTest {
                     .filter(p -> p.pid() == victim.pid())
                     .findFirst()
                     .orElseThrow(() -> new AssertionError("OSHI did not see the spawned process"));
-            assertTrue(Math.abs(oshi.startTimeMs() - jdkMs) < 1000,
+            assertTrue(Math.abs(oshi.startTimeMs() - jdkMs) <= SystemInfoPlugin.START_TIME_TOLERANCE_MS,
                     "OSHI " + oshi.startTimeMs() + " vs JDK " + jdkMs + " — if this fails, the "
-                            + "cross-API tolerance in SystemInfoPlugin is wrong for this platform");
+                            + "cross-API tolerance in SystemInfoPlugin is wrong for this platform. "
+                            + "It is a rounding allowance, and widening it widens a real exposure.");
         } finally {
             reap(victim);
         }
@@ -278,8 +279,12 @@ class SystemInfoPluginKillTest {
         final Process victim = new ProcessBuilder("sleep", "30").start();
         try {
             final CapturingCallback cb = new CapturingCallback();
-            plugin(sampler(process(victim.pid(), currentUser())))  // fabricated START_MS
-                    .execute(kill(victim.pid(), START_MICROS), cb);
+            // JUST outside the tolerance, not wildly outside: the bound is the thing under test, and a
+            // fabricated 1970 timestamp would pass against almost any bound.
+            final long justOutside = realStartMs(victim.pid()) - SystemInfoPlugin.START_TIME_TOLERANCE_MS - 1;
+            plugin(sampler(new ProcessSample(victim.pid(), "proc", currentUser(), "RUNNING",
+                    0, 0, 0, 0, 1, justOutside)))
+                    .execute(kill(victim.pid(), justOutside * 1000), cb);
             assertEquals("GONE", cb.rejectCode);
             assertTrue(cb.rejectMessage.contains("changed identity"), cb.rejectMessage);
             assertFalse(victim.waitFor(1, TimeUnit.SECONDS), "it must not have been signalled");
@@ -356,6 +361,42 @@ class SystemInfoPluginKillTest {
             assertEquals(List.of("kill", "stop"), order, "stop() must not return mid-kill");
         } finally {
             releaseSampler.countDown();
+            reap(victim);
+        }
+    }
+
+    @Test
+    @DisplayName("the tolerance stays rounding-sized — its WIDTH is the exposure")
+    void toleranceStaysNarrow() {
+        // Asserted ABSOLUTELY, not relative to itself. Every other test here expresses its boundary in
+        // terms of the constant, so all of them move with it and none can see it widen — and widening
+        // it is precisely the regression that matters: the bound is the window in which a same-user
+        // process taking over the pid between the sweep and the handle resolution is still mistaken
+        // for the sampled one. An earlier 1000ms meant any process under a second old, which is a
+        // state every process passes through.
+        assertTrue(SystemInfoPlugin.START_TIME_TOLERANCE_MS <= 20,
+                "a cross-API rounding allowance, not slack: " + SystemInfoPlugin.START_TIME_TOLERANCE_MS);
+        assertTrue(SystemInfoPlugin.START_TIME_TOLERANCE_MS > 0, "zero refuses every kill that rounds");
+    }
+
+    @Test
+    @DisplayName("a rounding-sized difference is ACCEPTED — the tolerance is not zero-width")
+    void acceptsWithinTolerance() throws Exception {
+        assumeTrue(!isWindows(), "POSIX signal semantics");
+        // The other side of the boundary. A tolerance of zero would pass the refusal test above and
+        // break every kill on a platform that rounds at all — the failure mode the tolerance exists
+        // to prevent, and one no refusal test can see.
+        final Process victim = new ProcessBuilder("sleep", "30").start();
+        try {
+            final long justInside =
+                    realStartMs(victim.pid()) - SystemInfoPlugin.START_TIME_TOLERANCE_MS + 1;
+            final CapturingCallback cb = new CapturingCallback();
+            plugin(sampler(new ProcessSample(victim.pid(), "proc", currentUser(), "RUNNING",
+                    0, 0, 0, 0, 1, justInside)))
+                    .execute(kill(victim.pid(), justInside * 1000), cb);
+            assertNull(cb.rejectCode, "expected no refusal, got " + cb.rejectCode);
+            assertTrue(victim.waitFor(10, TimeUnit.SECONDS), "it should have been signalled");
+        } finally {
             reap(victim);
         }
     }
