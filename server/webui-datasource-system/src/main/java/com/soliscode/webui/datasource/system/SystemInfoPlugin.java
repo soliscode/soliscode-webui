@@ -125,13 +125,20 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     /**
      * The start time the CLIENT saw, epoch micros — the pid-reuse discriminator (#155).
      *
+     * Declared {@code int64} rather than {@code timestamp} on purpose, and NAMED for its unit. The
+     * client's timestamp contract works in epoch MILLIS and multiplies by 1000 for the wire, while
+     * the {@code startTime} column already carries micros — binding the column to a timestamp param
+     * therefore sent micros x 1000, which this command correctly rejected as a reused pid. Nothing
+     * here is user-facing (the action submits with no form), so the param is an opaque identity
+     * token and the asymmetry simply does not arise.
+     *
      * A pid alone does not identify a process. Between the sweep that drew the row and the click,
      * the target can exit and the OS can reuse its pid for another process owned by the same user;
      * both the self-check and the owner-check would then pass on the wrong process. The identity is
      * {@code (pid, startTimeMs)}, which is the same identity this plugin's CPU% delta already uses
      * and which {@link ProcessSample} documents as the reuse discriminator.
      */
-    public static final String PARAM_STARTED_AT = "startedAt";
+    public static final String PARAM_STARTED_AT = "startedAtMicros";
 
     /** The per-core cpu history ({@code total} + {@code cpu0}…{@code cpuN}), one row per sweep. */
     public static final String CPU_HISTORY_TABLE = "cpu-history";

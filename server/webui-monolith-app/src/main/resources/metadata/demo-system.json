@@ -26,12 +26,8 @@
       "id": "processes",
       "type": "source",
       "source": "system-info",
-      "key": [
-        "pid"
-      ],
-      "requiredRoles": [
-        "system.read"
-      ],
+      "key": ["pid"],
+      "requiredRoles": ["system.read"],
       "columns": [
         {
           "id": "pid",
@@ -71,12 +67,8 @@
       "id": "cpu-history",
       "type": "source",
       "source": "system-info",
-      "key": [
-        "sampleId"
-      ],
-      "requiredRoles": [
-        "system.read"
-      ],
+      "key": ["sampleId"],
+      "requiredRoles": ["system.read"],
       "columns": [
         {
           "id": "sampleId",
@@ -100,12 +92,8 @@
       "id": "memory-history",
       "type": "source",
       "source": "system-info",
-      "key": [
-        "sampleId"
-      ],
-      "requiredRoles": [
-        "system.read"
-      ],
+      "key": ["sampleId"],
+      "requiredRoles": ["system.read"],
       "columns": [
         {
           "id": "sampleId",
@@ -140,19 +128,13 @@
     {
       "id": "cpu",
       "type": "virtual",
-      "key": [
-        "core"
-      ],
-      "requiredRoles": [
-        "system.read"
-      ],
+      "key": ["core"],
+      "requiredRoles": ["system.read"],
       "pipeline": [
         {
           "op": "aggregate",
           "input": "cpu-history",
-          "groupBy": [
-            "core"
-          ],
+          "groupBy": ["core"],
           "aggregates": [
             {
               "id": "percent",
@@ -173,19 +155,13 @@
     {
       "id": "memory",
       "type": "virtual",
-      "key": [
-        "id"
-      ],
-      "requiredRoles": [
-        "system.read"
-      ],
+      "key": ["id"],
+      "requiredRoles": ["system.read"],
       "pipeline": [
         {
           "op": "aggregate",
           "input": "memory-history",
-          "groupBy": [
-            "id"
-          ],
+          "groupBy": ["id"],
           "aggregates": [
             {
               "id": "totalBytes",
@@ -224,19 +200,13 @@
     {
       "id": "memory-by-process",
       "type": "virtual",
-      "key": [
-        "name"
-      ],
-      "requiredRoles": [
-        "system.read"
-      ],
+      "key": ["name"],
+      "requiredRoles": ["system.read"],
       "pipeline": [
         {
           "op": "aggregate",
           "input": "processes",
-          "groupBy": [
-            "name"
-          ],
+          "groupBy": ["name"],
           "aggregates": [
             {
               "id": "rssTotal",
@@ -317,7 +287,7 @@
                 "command": "cmd.killProcess",
                 "bind": {
                   "pid": "row.pid",
-                  "startedAt": "row.startTime"
+                  "startedAtMicros": "row.startTime"
                 },
                 "mode": "submit"
               },
@@ -342,7 +312,7 @@
               "bulk": "per-row",
               "bind": {
                 "pid": "row.pid",
-                "startedAt": "row.startTime"
+                "startedAtMicros": "row.startTime"
               },
               "mode": "submit"
             },
@@ -367,7 +337,7 @@
               "bulk": "per-row",
               "bind": {
                 "pid": "row.pid",
-                "startedAt": "row.startTime"
+                "startedAtMicros": "row.startTime"
               },
               "mode": "submit",
               "confirm": "Force kill {selection.count} process(es)? They are terminated immediately and get no chance to shut down cleanly."
@@ -393,11 +363,7 @@
           "xAxis": {
             "column": "sampleTime",
             "type": "time",
-            "ranges": [
-              "30s",
-              "1m",
-              "5m"
-            ]
+            "ranges": ["30s", "1m", "5m"]
           },
           "seriesKey": "core",
           "seriesCap": 129,
@@ -424,11 +390,7 @@
             "column": "sampleTime",
             "type": "time",
             "range": "1m",
-            "ranges": [
-              "30s",
-              "1m",
-              "5m"
-            ]
+            "ranges": ["30s", "1m", "5m"]
           },
           "seriesKey": "id",
           "seriesCap": 2,
@@ -515,11 +477,7 @@
       "default": 400,
       "minimum": 0,
       "maximum": 2000,
-      "scopes": [
-        "global",
-        "app",
-        "panel"
-      ],
+      "scopes": ["global", "app", "panel"],
       "ui": {
         "group": "Grid",
         "help": "How long a changed row stays highlighted. 0 disables the flash."
@@ -530,11 +488,7 @@
       "title": "Quick search bar",
       "type": "boolean",
       "default": true,
-      "scopes": [
-        "global",
-        "app",
-        "panel"
-      ],
+      "scopes": ["global", "app", "panel"],
       "ui": {
         "group": "Grid",
         "help": "Show the find-in-loaded-rows bar (Cmd/Ctrl+F) above the table."
@@ -556,10 +510,10 @@
           "title": "Process id"
         },
         {
-          "id": "startedAt",
-          "type": "timestamp",
+          "id": "startedAtMicros",
+          "type": "int64",
           "required": true,
-          "title": "Started at"
+          "title": "Started at (epoch micros)"
         }
       ]
     },
@@ -577,10 +531,10 @@
           "title": "Process id"
         },
         {
-          "id": "startedAt",
-          "type": "timestamp",
+          "id": "startedAtMicros",
+          "type": "int64",
           "required": true,
-          "title": "Started at"
+          "title": "Started at (epoch micros)"
         }
       ]
     }
