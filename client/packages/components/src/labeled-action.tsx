@@ -1,5 +1,5 @@
 import { Button, Select, Tooltip } from 'antd';
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 
 import { pushEscapeLayer } from './escape-layers.js';
 import { resolveIcon, type IconRef } from './icon-registry.js';
@@ -149,30 +149,42 @@ export function LabeledAction({
       setClosedByDisable(false); // re-enabled: the next disable is a fresh one
     }
   }
-  useEffect(() => {
-    if (!closedByDisable) {
-      return;
-    }
+  // ONE drain, used by every close path: the Escape claim, AntD's own dismissal, §7's disable, and
+  // unmount. Two properties come from that, and both were wrong when each path notified for itself:
+  //
+  //  - the owner is told with the callback that was owed AT OPEN, not whichever closure the current
+  //    render holds. `onClose` is rebuilt every render, so a late notification could cancel a
+  //    question other than the one this list actually asked;
+  //  - the notification is ONCE. A second path arriving after the first — AntD emitting
+  //    `onOpenChange(false)` in the same gesture the Escape claim already handled — finds nothing
+  //    owed and stays quiet.
+  const closeOwed = useCallback(() => {
     disposeEscape.current?.();
     disposeEscape.current = undefined;
     const notify = notifyClose.current;
     notifyClose.current = undefined;
     notify?.();
-  }, [closedByDisable]);
+  }, []);
+  // LAYOUT, not passive: between the render-time close and a passive effect the control is disabled
+  // and its list gone while its Escape layer is still on the stack — an Escape landing in that
+  // window would be claimed by a dismissable that no longer exists.
+  useLayoutEffect(() => {
+    if (!closedByDisable) {
+      return;
+    }
+    closeOwed();
+  }, [closedByDisable, closeOwed]);
   // A control unmounted while its list is open (a menu dismissing around it, a cell recycled) would
   // otherwise leave its claim on the stack — and a layer that never disposes swallows every later
   // Escape, which is worse than the bug the stack fixes.
-  useEffect(
+  // Unmounted with the list open — a menu dismissing around this control, a recycled cell — is a
+  // close no gesture reports. Without this the request outlives the control and its reply lands on
+  // nothing, which is the defect the submenu next door already had.
+  useLayoutEffect(
     () => () => {
-      disposeEscape.current?.();
-      disposeEscape.current = undefined;
-      // Unmounted with the list open — a menu dismissing around this control, a recycled cell — is a
-      // close no gesture reports. Without this the request outlives the control and its reply lands
-      // on nothing, which is the defect the submenu next door already had.
-      notifyClose.current?.();
-      notifyClose.current = undefined;
+      closeOwed();
     },
-    []
+    [closeOwed]
   );
   const resolvedIcon =
     labelStyle === 'icon' || labelStyle === 'both' ? resolveIcon(icon) : undefined;
@@ -231,19 +243,14 @@ export function LabeledAction({
           // takes Escape first and closes the menu along with this list.
           disposeEscape.current?.();
           disposeEscape.current = pushEscapeLayer(() => {
-            // `claimEscape` has already POPPED this layer, so there is nothing stale to remove — but
-            // the handle is now dead, and leaving it set would make the next `onOpenChange(false)`
-            // notify a second time.
-            disposeEscape.current = undefined;
-            notifyClose.current = undefined;
+            // `claimEscape` has already POPPED this layer, so `closeOwed`'s disposal is a no-op here
+            // — but it is the drain that matters: AntD may still emit `onOpenChange(false)` for the
+            // same gesture, and that path must then find nothing owed.
+            closeOwed();
             setSelectOpen(false);
-            choice.onClose?.();
           });
         } else {
-          disposeEscape.current?.();
-          disposeEscape.current = undefined;
-          notifyClose.current = undefined;
-          choice.onClose?.();
+          closeOwed();
         }
         setSelectOpen(open);
       }}

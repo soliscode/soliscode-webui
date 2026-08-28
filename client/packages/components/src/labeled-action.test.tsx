@@ -279,3 +279,43 @@ describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe('the close a list owes is the one it took ON OPEN (Codex round 8)', () => {
+  const withChoice = (onClose: () => void, onSelect = vi.fn()): LabeledActionModel =>
+    action({ choice: { values: ['BUY'], onSelect, onClose } });
+
+  it('notifies the callback owed at open, not whichever the current render holds', () => {
+    // `onClose` is rebuilt every render (the surface builds it from the loader). Calling the CURRENT
+    // one on close can cancel a question other than the one this list actually asked — the loader is
+    // keyed by surface, and a re-render can hand this component a closure for a different one.
+    const owed = vi.fn();
+    const later = vi.fn();
+    const { rerender } = render(
+      <LabeledAction action={withChoice(owed)} labelStyle="both" size="small" name="side" />
+    );
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    rerender(
+      <LabeledAction action={withChoice(later)} labelStyle="both" size="small" name="side" />
+    );
+    expect(claimEscape()).toBe(true); // dismissed
+
+    expect(owed).toHaveBeenCalledTimes(1);
+    expect(later).not.toHaveBeenCalled();
+  });
+
+  it('notifies exactly ONCE when two close paths fire in sequence', () => {
+    // Real sequence: the user presses Escape, the claim closes this list, and the menu around it
+    // dismisses a moment later — unmounting a control that has already reported its close. Each path
+    // notifying for itself cancelled twice, and a second cancel can land on a question the control
+    // has since re-asked.
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <LabeledAction action={withChoice(onClose)} labelStyle="both" size="small" name="side" />
+    );
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+
+    expect(claimEscape()).toBe(true); // the claim closes it and reports...
+    unmount(); // ...and the surface goes away underneath it
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
