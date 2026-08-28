@@ -55,6 +55,29 @@ test('the actions sit on the RIGHT, with the settings gear farthest right', asyn
   expect(gear.x + gear.width).toBeCloseTo(rightmost, 0);
 });
 
+test('a panel whose view has NO toolbar actions folds nothing — and shows no empty row', async ({
+  page,
+}) => {
+  // The fold is decided by whether the view actually has toolbar-slot actions, not merely by the
+  // panel having one view. Creating the slot unconditionally made its presence mean "there is
+  // content", so a panel like this one rendered an empty padded row with a border — folding a strip
+  // that was never going to draw anything.
+  //
+  // This is the case the unit suite cannot reach: it needs the real `ActionToolbar` deciding it has
+  // nothing to render, and a stand-in host with text in it proves the opposite of the point.
+  await boot(page);
+  const header = page.locator('[data-panel-header="panel.memory"]');
+  await expect(header).toHaveCount(1); // it still has its gear
+  await expect(header.locator('.sc-view-toolbar')).toHaveCount(0);
+  await expect(header.locator('[data-panel-settings-trigger="panel.memory"]')).toHaveCount(1);
+  // EXACT child count, not "nothing visible". The folded slot is `display: contents`, so an
+  // unnecessary one has zero width and hides from any measurement that filters on size — the first
+  // version of this assertion did exactly that and could not tell the two apart. Two children: the
+  // spacer and the gear.
+  const kids = await header.evaluate((el) => el.children.length);
+  expect(kids).toBe(2);
+});
+
 test('a MULTI-view panel keeps its per-view strips', async ({ page }) => {
   // The Gauges panel hosts two views. Their actions act on a specific view, so a panel-level bar
   // could not say which — folding must not apply. Without this the fold would look correct in the

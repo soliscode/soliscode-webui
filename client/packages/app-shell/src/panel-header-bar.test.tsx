@@ -509,6 +509,12 @@ describe('the header lays out like the shell topbar (#158)', () => {
   it('renders the bar for a folded toolbar ALONE — folding must not remove the only toolbar', () => {
     // A one-view panel with no panel-scope actions and no visible panel settings still has its
     // view's actions. Without this the fold would suppress the very bar it moved them into.
+    //
+    // SCOPE: the host here is a stand-in, so this pins what the header does with a host it is GIVEN,
+    // not when it is given one. "Only fold a view that has toolbar actions" is decided in
+    // `mountPanel` and asserted in `panel-header.spec.ts` against the real `ActionToolbar` — an MR
+    // review caught this test claiming the broader property on the strength of a fake with text in
+    // it.
     const host = foldedHost();
     render(
       <PanelHeaderBar

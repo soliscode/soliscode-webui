@@ -132,6 +132,7 @@ import {
 import { acquireSaverRole, claimWindowIdentity } from './window-locks.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
+import { toolbarSlot } from './action-placement.js';
 import { PanelHeaderBar } from './panel-header-bar.js';
 import { RowActionMenu, showsInRowMenu } from './row-action-menu.js';
 import {
@@ -506,6 +507,20 @@ function createRegionLabel(
 }
 
 /** Leaf count of a layout subtree — the caption predicate is "this panel shows more than one view". */
+/** The first leaf view in document order — with `countLeaves === 1`, the panel's only view. */
+function firstLeafView(node: LayoutNode): ViewModel | undefined {
+  if (node.kind === 'view') {
+    return node.view;
+  }
+  for (const child of node.children) {
+    const leaf = firstLeafView(child.node);
+    if (leaf !== undefined) {
+      return leaf;
+    }
+  }
+  return undefined;
+}
+
 function countLeaves(node: LayoutNode): number {
   if (node.kind === 'view') {
     return 1;
@@ -643,7 +658,12 @@ function mountPanel(
   ) => void,
   captionSeam?: CaptionSeam,
   /** Inline row affordances (ADR-0029 §2 amendment); forwarded to each table leaf. */
-  rowInline?: (viewKey: string, view: ViewModel) => RowActionColumn | undefined
+  rowInline?: (viewKey: string, view: ViewModel) => RowActionColumn | undefined,
+  /**
+   * A view's scoped actions (#158), for deciding whether a one-view panel has a toolbar worth
+   * folding. A factory for the same reason `rowInline` is one: this function has no action registry.
+   */
+  viewToolbarActions?: (panelId: string, viewId: string) => ScopedAction[]
 ): () => void {
   const disposers: Array<() => void> = [];
   // Captions name the REGIONS of a multi-view panel; a single-view panel is named by its tab (T15).
@@ -727,7 +747,24 @@ function mountPanel(
   //
   // A multi-view panel gets none: those actions act on a specific view, and a panel-level bar cannot
   // say which. `undefined` therefore means "keep your own strip", which is the pre-#158 behaviour.
-  const folded = countLeaves(panel.layout) === 1 ? document.createElement('div') : undefined;
+  // A one-view panel folds ONLY IF that view actually has toolbar-slot actions. Creating the host
+  // unconditionally made its presence mean "there is content", and a single-view panel with no view
+  // actions, no panel actions and no visible settings then rendered an empty padded row with a
+  // border — folding a strip that was never going to draw anything.
+  //
+  // `toolbarSlot` is the SAME predicate `ActionToolbar` splits on, deliberately: a second reading of
+  // "does this action reach a toolbar" is how the header and the toolbar would come to disagree.
+  // It is a STATIC check — guards are not evaluated here — so a view whose actions are all currently
+  // hidden still gets a row. That is the narrower and more defensible residue: the surface exists,
+  // its actions are conditionally hidden, and evaluating guards here would need the selection this
+  // function has no access to.
+  const soleView = countLeaves(panel.layout) === 1 ? firstLeafView(panel.layout) : undefined;
+  const foldable =
+    soleView !== undefined &&
+    (viewToolbarActions?.(panel.id, soleView.id) ?? []).some(
+      (scoped) => toolbarSlot(scoped, 'view') !== 'hidden'
+    );
+  const folded = foldable ? document.createElement('div') : undefined;
   const header = mountPanelHeader?.(panel, headerHost, folded);
   render(panel.layout, container, folded);
   return () => {
@@ -2183,6 +2220,14 @@ function MainShell({
     [connection, togglePending]
   );
 
+  // A view's scoped actions, for the fold decision (#158). Reads `modelRef` so it never captures a
+  // stale registry, exactly as the surfaces that render those actions do.
+  const viewToolbarActions = useCallback(
+    (panelId: string, viewId: string): ScopedAction[] =>
+      modelRef.current.actions.resolveWithScope({ kind: 'view', panelId, viewId }),
+    []
+  );
+
   const mountPanelHeader = useCallback(
     (
       panel: PanelModel,
@@ -2495,7 +2540,8 @@ function MainShell({
             mountViewToolbar,
             openRowMenu,
             captionSeam,
-            rowInline
+            rowInline,
+            viewToolbarActions
           ),
       });
     },
@@ -2567,7 +2613,8 @@ function MainShell({
               mountViewToolbar,
               openRowMenu,
               captionSeam,
-              rowInline
+              rowInline,
+              viewToolbarActions
             )
         : undefined;
     },

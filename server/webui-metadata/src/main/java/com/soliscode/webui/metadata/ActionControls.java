@@ -811,8 +811,12 @@ public final class ActionControls {
         if (!site.schema110() || !"row-inline".equals(placement)) {
             return;
         }
-        final JsonNode icon = action.path("icon");
-        if (icon.isMissingNode() || icon.isNull() || icon.asText("").isBlank()) {
+        // `resolvesToIcon`, not an emptiness test on the text: an icon is EITHER a registry name or
+        // an `{ asset }` ref (ADR-0026), and `asText("")` reads an object node as blank — so a
+        // hand-rolled check here rejected `icon: { asset: "icons/kill.svg" }`, which every other icon
+        // path accepts. One predicate for "is this an icon", or this rule and the rest of validation
+        // disagree about what an icon is. Found in MR review.
+        if (!resolvesToIcon(action.path("icon"))) {
             err.accept(base + "/icon", "a 'row-inline' action must declare an 'icon' from "
                     + "metadataVersion 1.10: the row surface is icon-only, and an action without one "
                     + "renders its label clipped (#158)");
