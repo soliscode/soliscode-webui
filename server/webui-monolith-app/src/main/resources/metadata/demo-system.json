@@ -223,6 +223,7 @@
       "id": "panel.processes",
       "title": "Processes",
       "view": {
+        "id": "processes",
         "type": "table",
         "table": "processes",
         "config": {
@@ -275,8 +276,80 @@
             }
           ],
           "userFilter": true,
-          "search": true
-        }
+          "search": true,
+          "rowActions": [
+            {
+              "name": "kill-row",
+              "label": "Kill",
+              "description": "Send SIGTERM to this process",
+              "placement": "row-inline",
+              "target": {
+                "command": "cmd.killProcess",
+                "bind": {
+                  "pid": "row.pid",
+                  "startedAtMicros": "row.startTime"
+                },
+                "mode": "submit"
+              },
+              "menuLocation": "Kill",
+              "menuGroup": "1_row",
+              "menuOrder": 10
+            }
+          ]
+        },
+        "actions": [
+          {
+            "name": "kill-process",
+            "label": "Kill",
+            "description": "Send SIGTERM to the selected processes, asking them to shut down (on Windows this is the same as Force Kill)",
+            "selection": {
+              "mode": "multi",
+              "min": 1,
+              "max": 25
+            },
+            "target": {
+              "command": "cmd.killProcess",
+              "bulk": "per-row",
+              "bind": {
+                "pid": "row.pid",
+                "startedAtMicros": "row.startTime"
+              },
+              "mode": "submit"
+            },
+            "toolbars": {
+              "view-toolbar": "pinned"
+            },
+            "menuLocation": "Process/Kill",
+            "menuGroup": "1_process",
+            "menuOrder": 10
+          },
+          {
+            "name": "force-kill-process",
+            "label": "Force Kill",
+            "description": "Send SIGKILL to the selected processes — they are terminated immediately and cannot clean up (on Windows this is the same as Kill)",
+            "selection": {
+              "mode": "multi",
+              "min": 1,
+              "max": 25
+            },
+            "target": {
+              "command": "cmd.forceKillProcess",
+              "bulk": "per-row",
+              "bind": {
+                "pid": "row.pid",
+                "startedAtMicros": "row.startTime"
+              },
+              "mode": "submit",
+              "confirm": "Force kill {selection.count} process(es)? They are terminated immediately and get no chance to shut down cleanly."
+            },
+            "toolbars": {
+              "view-toolbar": "pinned"
+            },
+            "menuLocation": "Process/Force Kill",
+            "menuGroup": "1_process",
+            "menuOrder": 20
+          }
+        ]
       }
     },
     {
@@ -420,6 +493,50 @@
         "group": "Grid",
         "help": "Show the find-in-loaded-rows bar (Cmd/Ctrl+F) above the table."
       }
+    }
+  ],
+  "commands": [
+    {
+      "id": "cmd.killProcess",
+      "title": "Kill Process",
+      "source": "system-info",
+      "timeoutMs": 5000,
+      "unknownOutcomeGuidance": "Check the process list before retrying — the signal may already have been delivered.",
+      "params": [
+        {
+          "id": "pid",
+          "type": "int64",
+          "required": true,
+          "title": "Process id"
+        },
+        {
+          "id": "startedAtMicros",
+          "type": "int64",
+          "required": true,
+          "title": "Started at (epoch micros)"
+        }
+      ]
+    },
+    {
+      "id": "cmd.forceKillProcess",
+      "title": "Force Kill Process",
+      "source": "system-info",
+      "timeoutMs": 5000,
+      "unknownOutcomeGuidance": "Check the process list before retrying — the signal may already have been delivered.",
+      "params": [
+        {
+          "id": "pid",
+          "type": "int64",
+          "required": true,
+          "title": "Process id"
+        },
+        {
+          "id": "startedAtMicros",
+          "type": "int64",
+          "required": true,
+          "title": "Started at (epoch micros)"
+        }
+      ]
     }
   ]
 }

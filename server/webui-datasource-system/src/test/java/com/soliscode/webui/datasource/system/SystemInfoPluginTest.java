@@ -558,7 +558,8 @@ class SystemInfoPluginTest {
         assertEquals("soliscode.system", plugin.descriptor().pluginId());
         subscribeProcesses(plugin);
         assertEquals(Duration.ofMillis(100), scheduler.lastPeriod, "interval clamps to the 100ms floor");
-        assertEquals(Set.of(Capability.SUBSCRIBE), plugin.descriptor().capabilities());
+        assertEquals(Set.of(Capability.SUBSCRIBE, Capability.COMMAND),
+                plugin.descriptor().capabilities());
     }
 
     // ---- harness ----
