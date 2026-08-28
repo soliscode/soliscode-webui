@@ -51,3 +51,33 @@ describe('escape layers', () => {
     expect(a).not.toHaveBeenCalled();
   });
 });
+
+describe('the stack inverts if a layer re-registers while something inside it is open', () => {
+  it('a dispose+push moves an OUTER layer above its own child — which is why deps must be stable', () => {
+    // Not a bug in this module: it is the reason its callers may not re-push on every render. A
+    // React effect that depends on a callback rebuilt each render disposes and re-pushes, and the
+    // re-push lands last — i.e. "innermost" — above a child that is genuinely inside it.
+    const closed: string[] = [];
+    const disposeOuter = pushEscapeLayer(() => closed.push('outer'));
+    pushEscapeLayer(() => closed.push('inner'));
+
+    // The outer layer re-registers (the shape a `[open, onClose]` dependency produces).
+    disposeOuter();
+    pushEscapeLayer(() => closed.push('outer'));
+
+    claimEscape();
+    // The child was owed this key and did not get it. `menu-nodes` therefore pushes with `[open]`
+    // alone and reads its callback through a ref.
+    expect(closed).toEqual(['outer']);
+  });
+
+  it('a stable registration gives the key to the innermost layer, however often the outer re-renders', () => {
+    const closed: string[] = [];
+    pushEscapeLayer(() => closed.push('outer'));
+    pushEscapeLayer(() => closed.push('inner'));
+    claimEscape();
+    expect(closed).toEqual(['inner']);
+    claimEscape();
+    expect(closed).toEqual(['inner', 'outer']);
+  });
+});

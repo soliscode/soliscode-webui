@@ -184,15 +184,28 @@ function Submenu({
   // `stopImmediatePropagation` only stops ones registered after it — but a host registers when its
   // menu opens, necessarily before a submenu inside it does. The innermost layer cannot win by
   // listening harder, so the hosts ask instead (see `escape-layers`).
+  const onCloseRef = useRef(onClose);
+  // Written in an effect, not during render — the compiler lint is right that a ref assignment during
+  // render is a mutation it cannot see.
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+  //
+  // Depends on `open` ALONE. `onClose` is a fresh closure on every render, so including it made the
+  // effect dispose and re-push on every render — which re-inserts this layer at the TOP of the
+  // stack, above anything already open inside it. The stack's whole contract is that the innermost
+  // layer is last, and a parent that re-registers while a child is open silently inverts it, so the
+  // parent would swallow the Escape its child was owed. The layer reads the current callback through
+  // the ref below instead, which is what a stack entry that outlives a render needs anyway.
   useEffect(() => {
     if (!open) {
       return;
     }
     return pushEscapeLayer(() => {
       setOpen(false);
-      onClose?.();
+      onCloseRef.current?.();
     });
-  }, [open, onClose]);
+  }, [open]);
 
   // A parent that dismisses — an outside click, its own Escape — unmounts this submenu with no close
   // event reaching it. Cancel on unmount, or the request outlives the menu and its busy state is
@@ -202,12 +215,6 @@ function Submenu({
   // it from the loader), so depending on it re-ran this effect continuously: the cleanup cancelled
   // the request the open had just issued, and the menu copy went back to rendering declared values.
   // The cancel belongs to unmount, so the effect has to be one that only unmount can fire.
-  const onCloseRef = useRef(onClose);
-  // Written in an effect, not during render — the compiler lint is right that a ref assignment during
-  // render is a mutation it cannot see.
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
   useEffect(
     () => () => {
       onCloseRef.current?.();
