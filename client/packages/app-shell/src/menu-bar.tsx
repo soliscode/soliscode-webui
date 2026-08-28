@@ -14,7 +14,7 @@ import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import type { ActionModel } from './interpreter.js';
 import type { BarEntry } from './menu-bar-model.js';
 import { MenuNodes } from './menu-nodes.js';
-import { DropdownSurfaceProvider } from './dropdown-options.js';
+import { DropdownSurfaceNested, DropdownSurfaceProvider } from './dropdown-options.js';
 
 const BAR_STYLE = {
   display: 'flex',
@@ -130,39 +130,43 @@ export function MenuBarMenus({
               </button>
               {open && (
                 <div style={DROPDOWN_STYLE}>
-                  <MenuNodes
-                    nodes={entry.nodes}
-                    // The bar carries only the app context — no selection, no row — so a guard reading
-                    // `selection` fails closed rather than guessing, exactly as the flat strip did.
-                    enabledOf={() => true}
-                    renderControl={(action, enabled) => (
-                      <ActionControl
-                        name={action.id}
-                        size="small"
-                        labelStyle={labelStyle}
-                        action={action}
-                        ctx={settings?.ctx ?? {}}
-                        enabled={enabled}
-                        {...(settings === undefined ? {} : { settings })}
-                        {...(bound === undefined ? {} : { bound })}
-                        onInvoke={() => {
-                          invoke(action);
-                        }}
-                        afterInvoke={() => {
-                          setOpenId(null);
-                        }}
-                        onSelect={(value) => {
-                          invoke(action, value);
-                        }}
-                      />
-                    )}
-                    invoke={(action, choice) => {
-                      invoke(action, choice);
-                    }}
-                    onDone={() => {
-                      setOpenId(null);
-                    }}
-                  />
+                  {/* The bar's dropdown is the MENU copy of these actions — nested, so it cannot
+                      share a surface key with anything the bar renders inline beside it. */}
+                  <DropdownSurfaceNested suffix="menu">
+                    <MenuNodes
+                      nodes={entry.nodes}
+                      // The bar carries only the app context — no selection, no row — so a guard reading
+                      // `selection` fails closed rather than guessing, exactly as the flat strip did.
+                      enabledOf={() => true}
+                      renderControl={(action, enabled) => (
+                        <ActionControl
+                          name={action.id}
+                          size="small"
+                          labelStyle={labelStyle}
+                          action={action}
+                          ctx={settings?.ctx ?? {}}
+                          enabled={enabled}
+                          {...(settings === undefined ? {} : { settings })}
+                          {...(bound === undefined ? {} : { bound })}
+                          onInvoke={() => {
+                            invoke(action);
+                          }}
+                          afterInvoke={() => {
+                            setOpenId(null);
+                          }}
+                          onSelect={(value) => {
+                            invoke(action, value);
+                          }}
+                        />
+                      )}
+                      invoke={(action, choice) => {
+                        invoke(action, choice);
+                      }}
+                      onDone={() => {
+                        setOpenId(null);
+                      }}
+                    />
+                  </DropdownSurfaceNested>
                 </div>
               )}
             </div>

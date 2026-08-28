@@ -54,6 +54,10 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
       // keyboard user's way back in. Without it they are left on `document.body`.
       anchor.focus();
     }
+    // EVERY exit path tells the owner, including the ones the popup handles itself — Escape, Tab, an
+    // outside mousedown. Without this a server-backed list (ADR-0029 §7, #152) kept its request in
+    // flight after the user closed it, and a late reply was rebuilt into a list that is gone.
+    choice.onClose?.();
   };
 
   const focusAt = (index: number): void => {

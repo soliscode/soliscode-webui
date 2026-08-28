@@ -187,7 +187,13 @@ function Submenu({
     }
     const onKey = (e: globalThis.KeyboardEvent): void => {
       if (e.key === 'Escape') {
-        e.stopPropagation();
+        // `stopImmediatePropagation`, not `stopPropagation`. The hosts listen on `document` in the
+        // capture phase too, and `stopPropagation` only stops the event reaching OTHER nodes — every
+        // listener already registered on the same node still runs. So the previous version closed
+        // the submenu and the host menu closed right behind it, which is the behaviour §7's "cancel"
+        // exists to avoid. This wins because it is registered later on the same target, and only
+        // while the submenu is open.
+        e.stopImmediatePropagation();
         e.preventDefault();
         setOpen(false);
         onClose?.();

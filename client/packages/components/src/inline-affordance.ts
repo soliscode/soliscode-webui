@@ -60,14 +60,15 @@ export function createInlineAffordance(): InlineAffordance {
       if (closePopup) {
         closePopup();
         closePopup = undefined;
-        choice.onClose?.(); // cancel: a reply landing on a closed list never clears its busy state
+        // No `onClose` here: `closePopup` routes through the popup's own `close`, which notifies.
+        // Calling it again would be harmless (cancel is idempotent) and misleading about who owns it.
         return;
       }
       const current = choice;
-      // Opening is what ASKS, when the values come from the server (ADR-0029 §7, #152). The popup is
-      // built from the model as it is NOW; a reply arriving later re-renders the affordance, which
-      // rebuilds this popup with the resolved values.
-      current.onOpen?.();
+      // OPEN first, then ask (ADR-0029 §7, #152). `onOpen` redraws synchronously so the busy row can
+      // appear, and that redraw rebuilds an open popup — but only if it can see one. Asking first
+      // left `closePopup` unset when the redraw ran, so the rebuild was skipped and the
+      // declared-value list opened right after it: the exact defect this issue is.
       closePopup = openChoicePopup(el, {
         ...current,
         onSelect: (value) => {
@@ -75,6 +76,7 @@ export function createInlineAffordance(): InlineAffordance {
           current.onSelect(value);
         },
       });
+      current.onOpen?.();
       return;
     }
     onInvoke?.();
@@ -185,13 +187,13 @@ export function createInlineAffordance(): InlineAffordance {
       }
     },
     closePopup() {
-      closePopup?.();
+      closePopup?.(); // routes through `close`, which notifies `onClose` — see choice-popup.ts
       closePopup = undefined;
     },
     dispose() {
       // An open list outlives its cell otherwise: the popup is on `document.body`, so nothing else
       // would ever remove it, and it would keep pointing at a recycled anchor.
-      closePopup?.();
+      closePopup?.(); // routes through `close`, which notifies `onClose` — see choice-popup.ts
       closePopup = undefined;
       el.removeEventListener('click', handleClick);
       el.remove();
