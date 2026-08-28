@@ -14,6 +14,7 @@ import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import type { ActionModel } from './interpreter.js';
 import type { BarEntry } from './menu-bar-model.js';
 import { MenuNodes } from './menu-nodes.js';
+import { claimEscape } from './escape-layers.js';
 import { DropdownSurfaceNested, DropdownSurfaceProvider } from './dropdown-options.js';
 
 const BAR_STYLE = {
@@ -66,7 +67,7 @@ export function MenuBarMenus({
       }
     };
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !claimEscape()) {
         setOpenId(null);
       }
     };

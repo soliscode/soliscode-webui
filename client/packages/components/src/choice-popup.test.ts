@@ -177,3 +177,48 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
     offWin.mockRestore();
   });
 });
+
+describe('onClose — who is told when the list goes away (ADR-0029 §7, #152)', () => {
+  const choiceWith = (onClose: () => void) => ({
+    values: ['A', 'B'],
+    onSelect: () => undefined,
+    onClose,
+  });
+
+  it('tells the owner when the USER dismisses with Escape', () => {
+    // A server-backed list keeps a request in flight; dismissing it has to cancel, or a late reply
+    // is rebuilt into a list that is gone.
+    const onClose = vi.fn();
+    openChoicePopup(anchor(), choiceWith(onClose));
+    (list() as HTMLElement).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the owner on an outside mousedown', () => {
+    const onClose = vi.fn();
+    openChoicePopup(anchor(), choiceWith(onClose));
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('does NOT tell the owner on a silent close — a rebuild is not a dismissal', () => {
+    // The caller closes and immediately reopens the same list with resolved values. Notifying would
+    // cancel the very request whose arrival caused the rebuild: `onOpen` asks, the redraw sees
+    // `busy` change, this closes, the owner cancels, the answer is dropped. Two fixes, each right
+    // alone, wrong together.
+    const onClose = vi.fn();
+    const close = openChoicePopup(anchor(), choiceWith(onClose));
+    close(true);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(list()).toBeNull(); // it really did close
+  });
+
+  it('tells the owner on an ordinary programmatic close', () => {
+    const onClose = vi.fn();
+    const close = openChoicePopup(anchor(), choiceWith(onClose));
+    close();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

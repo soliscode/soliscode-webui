@@ -109,7 +109,11 @@ export function createInlineAffordance(): InlineAffordance {
           before.busy !== choice.busy;
         if (changed) {
           const opened = choice;
-          closePopup();
+          // SILENT: a rebuild is not a dismissal. Notifying here cancelled the very request whose
+          // reply caused the rebuild — `onOpen` asks, the synchronous redraw sees `busy` change,
+          // this closes, `close` notifies, the owner cancels, and the answer is dropped. Two
+          // separate fixes, each right alone, wrong together.
+          closePopup(true);
           closePopup = openChoicePopup(el, {
             ...opened,
             onSelect: (value) => {

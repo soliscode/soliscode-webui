@@ -26,6 +26,7 @@ import { resolveIcon } from '@soliscode/components';
 import type { ActionModel } from './interpreter.js';
 import type { MenuNode } from './menu-model.js';
 import { useMenuOptionsOf } from './dropdown-options.js';
+import { pushEscapeLayer } from './escape-layers.js';
 
 export interface MenuNodesProps {
   nodes: readonly MenuNode[];
@@ -177,32 +178,20 @@ function Submenu({
     first?.focus();
   }, [open]);
 
-  // Escape closes THIS submenu, not the menu around it (§7's "cancel" is the value list). Every host
-  // listens in the CAPTURE phase, so the React `onKeyDown` on the item below can never stop them — it
-  // runs long after they have closed the whole menu. This listener is capture-phase too and is bound
-  // only while the submenu is open, so it is nearer in registration order and wins.
+  // Escape closes THIS submenu, not the menu around it (§7's "cancel" is the value list) — by
+  // CLAIMING the key rather than by racing for it. Two earlier attempts listened on `document` and
+  // tried to stop the event: `stopPropagation` does not stop other listeners on the same target, and
+  // `stopImmediatePropagation` only stops ones registered after it — but a host registers when its
+  // menu opens, necessarily before a submenu inside it does. The innermost layer cannot win by
+  // listening harder, so the hosts ask instead (see `escape-layers`).
   useEffect(() => {
     if (!open) {
       return;
     }
-    const onKey = (e: globalThis.KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        // `stopImmediatePropagation`, not `stopPropagation`. The hosts listen on `document` in the
-        // capture phase too, and `stopPropagation` only stops the event reaching OTHER nodes — every
-        // listener already registered on the same node still runs. So the previous version closed
-        // the submenu and the host menu closed right behind it, which is the behaviour §7's "cancel"
-        // exists to avoid. This wins because it is registered later on the same target, and only
-        // while the submenu is open.
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        setOpen(false);
-        onClose?.();
-      }
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-    };
+    return pushEscapeLayer(() => {
+      setOpen(false);
+      onClose?.();
+    });
   }, [open, onClose]);
 
   // A parent that dismisses — an outside click, its own Escape — unmounts this submenu with no close

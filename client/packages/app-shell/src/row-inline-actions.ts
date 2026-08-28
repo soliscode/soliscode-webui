@@ -358,8 +358,29 @@ function createCell(
       // `visible` belongs in this AND, not only on the element. Hiding is a style, and a hidden
       // button still answers a queued or programmatic click — the affordance refuses on the model's
       // `disabled`, so a hidden control that reported itself enabled would invoke.
+      // Resolved BEFORE either notion of enablement, because §7's latch disables the CONTROL — an
+      // error, a timeout or an empty option list makes it inert until the question changes. Two
+      // things read it and both must agree: the model's `disabled`, and the FOCUSABILITY map the
+      // grid uses. Computing it inside the options spread reached neither, so a dropdown the server
+      // had disabled stayed clickable and opened an empty list; computing it for the model alone
+      // left a natively-disabled button the grid still offered to the keyboard.
+      const rowKey = bound?.key;
+      const dropdownDeps =
+        rowKey === undefined
+          ? undefined
+          : dropdownDepsFor(deps.dropdownOptions, action, {
+              container: 'row-inline',
+              instance: `${deps.panelId}/${deps.viewId}/${rowKey}`,
+              // This affordance's subject is the row it sits in, and every visible row hosts its own
+              // copy asking its own question.
+              selectionKeys: () => [rowKey],
+            });
+      const dropdownState =
+        dropdownDeps === undefined ? undefined : currentOptions(action, dropdownDeps);
       const determinate = !isDataToggle(action) || state !== undefined;
-      const actionable = guard.visible && guard.enabled && determinate && !pending;
+      // §7's latch is a hard refusal, not a guard: it survives until the question itself changes.
+      const latched = dropdownState?.disabledReason !== undefined;
+      const actionable = guard.visible && guard.enabled && determinate && !pending && !latched;
       control.el.hidden = !guard.visible;
       // FOCUSABLE, which is not the same thing, and must agree with which form of disabling the
       // renderer applies. A PENDING control is only ARIA-disabled and keeps focus — precisely so the
@@ -367,45 +388,30 @@ function createCell(
       // click — so pending WINS over a guard that flips or a state that goes unreadable while the
       // set is in flight: that is the moment focus should least be yanked away. Everything else
       // unavailable is natively disabled and genuinely unfocusable.
-      enabled.set(action.id, guard.visible && (pending || (guard.enabled && determinate)));
+      enabled.set(
+        action.id,
+        guard.visible && (pending || (guard.enabled && determinate && !latched))
+      );
       control.update(
         presentAction(action, {
           enabled: actionable,
-          ...(() => {
-            // The row this affordance sits in IS its subject, and `ACTION_PARAMS_GET` carries only
-            // selection keys — so that is the channel. The instance carries the row key too, because
-            // every visible row hosts its own copy of this control and they ask different questions.
-            const rowKey = bound?.key;
-            const dd =
-              rowKey === undefined
-                ? undefined
-                : dropdownDepsFor(deps.dropdownOptions, action, {
-                    container: 'row-inline',
-                    instance: `${deps.panelId}/${deps.viewId}/${rowKey}`,
-                    // This affordance's subject is the row it sits in, and every visible row hosts
-                    // its own copy asking its own question.
-                    selectionKeys: () => [rowKey],
-                  });
-            if (dd === undefined) {
-              return {};
-            }
-            const state = currentOptions(action, dd);
-            return {
-              options: {
-                ...state,
-                onOpen: () => {
-                  // Twice: once so §7's busy state shows, once when the answer lands. The affordance
-                  // is imperative, so `render()` is what rebuilds its popup from the new model.
-                  const pending = requestOptions(action, dd);
-                  render();
-                  void pending?.then(render);
+          ...(dropdownDeps === undefined || dropdownState === undefined
+            ? {}
+            : {
+                options: {
+                  ...dropdownState,
+                  onOpen: () => {
+                    // Twice: once so §7's busy state shows, once when the answer lands. The
+                    // affordance is imperative, so `render()` rebuilds its popup from the new model.
+                    const pending = requestOptions(action, dropdownDeps);
+                    render();
+                    void pending?.then(render);
+                  },
+                  onClose: () => {
+                    cancelOptions(action, dropdownDeps);
+                  },
                 },
-                onClose: () => {
-                  cancelOptions(action, dd);
-                },
-              },
-            };
-          })(),
+              }),
           ...(isDataToggle(action) ? { toggle: { state, pending } } : {}),
           onSelect: (value) => {
             // Resolved from `bound` at PICK time, exactly as `onInvoke` is and for the same reason:

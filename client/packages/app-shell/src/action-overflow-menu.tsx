@@ -21,6 +21,7 @@ import { createPortal } from 'react-dom';
 
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { MenuNodes } from './menu-nodes.js';
+import { claimEscape } from './escape-layers.js';
 import { DropdownSurfaceNested } from './dropdown-options.js';
 import type { MenuNode } from './menu-model.js';
 import type { ReactNode } from 'react';
@@ -143,7 +144,7 @@ export function ActionOverflowMenu({
       setOpen(false);
     };
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !claimEscape()) {
         setOpen(false);
       }
     };

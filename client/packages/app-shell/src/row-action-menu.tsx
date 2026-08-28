@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, type ReactElement } from 'react';
 
 import { evaluateAction } from './action-context.js';
 import { MenuNodes } from './menu-nodes.js';
+import { claimEscape } from './escape-layers.js';
 import { DropdownSurfaceProvider } from './dropdown-options.js';
 import { buildMenu } from './menu-model.js';
 import type { ScopedAction } from './action-toolbar.js';
@@ -123,7 +124,7 @@ export function RowActionMenu({
       }
     };
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !claimEscape()) {
         onDismiss();
       }
     };

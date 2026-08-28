@@ -17,7 +17,12 @@
 import type { ActionChoice } from './labeled-action.js';
 
 /** An open popup. Calling it closes and cleans up; closing twice is a no-op. */
-export type ClosePopup = () => void;
+/**
+ * Close the popup. `silent` suppresses the owner notification, for a REBUILD — the caller closing and
+ * immediately reopening the same list with new values, which is not a dismissal and must not cancel
+ * the request whose arrival caused it (ADR-0029 §7, #152).
+ */
+export type ClosePopup = (silent?: boolean) => void;
 
 /**
  * Open the list. Returns a closer, so the caller can dismiss it without knowing how it is built —
@@ -39,7 +44,7 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     0
   );
 
-  const close = (restoreFocus: boolean): void => {
+  const close = (restoreFocus: boolean, silent = false): void => {
     if (closed) {
       return; // every exit path routes here, and several can race (select + outside mousedown)
     }
@@ -54,10 +59,16 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
       // keyboard user's way back in. Without it they are left on `document.body`.
       anchor.focus();
     }
-    // EVERY exit path tells the owner, including the ones the popup handles itself — Escape, Tab, an
+    // EVERY DISMISSAL tells the owner — including the ones the popup handles itself: Escape, Tab, an
     // outside mousedown. Without this a server-backed list (ADR-0029 §7, #152) kept its request in
     // flight after the user closed it, and a late reply was rebuilt into a list that is gone.
-    choice.onClose?.();
+    //
+    // A REBUILD is not a dismissal, and must not notify: the caller closes and immediately reopens
+    // the same list with resolved values, and telling the owner would cancel the very request whose
+    // arrival caused the rebuild. That is not hypothetical — it is what the first version did.
+    if (!silent) {
+      choice.onClose?.();
+    }
   };
 
   const focusAt = (index: number): void => {
@@ -155,7 +166,7 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   window.addEventListener('resize', onReposition, true);
   window.addEventListener('scroll', onReposition, true);
   focusAt(current);
-  return () => {
-    close(false);
+  return (silent = false) => {
+    close(false, silent);
   };
 }
