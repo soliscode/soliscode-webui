@@ -98,7 +98,10 @@ test('every row carries the row-inline Kill affordance', async ({ page }) => {
   // the action. Verified by mutation — the monolith will not boot. What this test covers is the other
   // half: that a document which publishes cleanly actually renders the affordance.
   await boot(page);
-  const affordance = row(page, 1).locator('.sc-inline-affordance');
+  // `:visible`, because during the first render pass a pooled cell can momentarily hold a hidden
+  // leftover button as well. `.first()` would have hidden that from the assertion; this pins the
+  // stronger claim — exactly one affordance is PRESENTED, and it is the declared action.
+  const affordance = row(page, 1).locator('.sc-inline-affordance:visible');
   await expect(affordance).toHaveCount(1);
   await expect(affordance).toHaveAttribute('aria-label', 'Kill');
 });
@@ -107,26 +110,47 @@ test('Force Kill asks first, names the count, and Cancel submits nothing', async
   // §9b's confirm gating a bulk fan-out. The count comes from `{selection.count}`, resolved by
   // LOOKUP at invoke time — a placeholder that silently resolved to nothing would put a question the
   // author never wrote in front of an irreversible action.
-  await boot(page);
-  await row(page, 1).click();
-  await page.locator(`${TOOLBAR} [data-action="force-kill-process"]`).click();
+  // On our own process, for the same reason as the test below: if the confirm ever regressed, this
+  // spec would submit rather than gate, and it must not be pointed at a stranger's process when it
+  // does.
+  const { child } = spawnVictim();
+  try {
+    await boot(page);
+    await revealNewest(page);
+    const victimRow = page.locator(`${PANEL} .sc-row[data-key="${String(child.pid)}"]`);
+    await expect(victimRow).toHaveCount(1, { timeout: 20_000 });
+    await victimRow.click();
+    await page.locator(`${TOOLBAR} [data-action="force-kill-process"]`).click();
 
-  const dialog = page.locator('.sc-confirm-action');
-  await expect(dialog).toBeVisible();
-  await expect(dialog.locator('.sc-confirm-action-message')).toContainText('1 process(es)');
+    const dialog = page.locator('.sc-confirm-action');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.sc-confirm-action-message')).toContainText('1 process(es)');
 
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog).toBeHidden();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+  } finally {
+    child.kill('SIGKILL');
+  }
 });
 
 test('plain Kill does NOT ask — only the irreversible one gates', async ({ page }) => {
-  // The other direction, and it needs its own test: a confirm on BOTH would pass the test above
-  // while quietly making the survivable signal cost two clicks, and a confirm on NEITHER would lose
-  // the gate without failing anything here.
-  await boot(page);
-  await row(page, 1).click();
+  // The other direction, and it needs its own test: a confirm on BOTH would pass the confirm test
+  // above while quietly making the survivable signal cost two clicks, and a confirm on NEITHER would
+  // lose the gate without failing anything there.
+  //
+  // It acts on OUR OWN spawned process, not on visual row 1. An earlier version selected row 1 and
+  // clicked Kill — which, since the grid defaults to cpuPercent descending, sent SIGTERM to whatever
+  // the developer's busiest process happened to be, every time the suite ran. A test that is
+  // destructive by accident is worse than no test: it passes.
+  test.skip(process.platform === 'win32', 'POSIX signal semantics');
   const { child } = spawnVictim();
   try {
+    await boot(page);
+    await revealNewest(page);
+    const victimRow = page.locator(`${PANEL} .sc-row[data-key="${String(child.pid)}"]`);
+    await expect(victimRow).toHaveCount(1, { timeout: 20_000 });
+    await victimRow.click();
+
     await page.locator(`${TOOLBAR} [data-action="kill-process"]`).click();
     await expect(page.locator('.sc-confirm-action')).toHaveCount(0);
   } finally {

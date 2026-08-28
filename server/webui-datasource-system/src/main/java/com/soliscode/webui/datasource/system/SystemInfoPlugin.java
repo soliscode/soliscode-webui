@@ -162,15 +162,6 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     /** used/total × 100 (float64), {@code 0} when {@code totalBytes ≤ 0} — the gauge feed (#123). */
     public static final String COL_USED_PERCENT = "usedPercent";
 
-    /**
-     * How long a process listing may be reused to answer a kill (millis).
-     *
-     * A bulk kill fans out one command per selected row, so a 25-row selection would otherwise run 25
-     * full OSHI sweeps in a few milliseconds. This is deliberately far below any plausible pid-reuse
-     * window: it bounds the identity check's staleness at a fraction of a second, against a sampler
-     * interval measured in seconds.
-     */
-    private static final long KILL_LISTING_TTL_MS = 200;
 
     private static final String PLUGIN_ID = "soliscode.system";
     private static final int DEFAULT_SAMPLE_INTERVAL_MS = 2000;
@@ -198,11 +189,6 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     private volatile int historyWindowMs = DEFAULT_HISTORY_WINDOW_MS;
     private volatile int processLimit;
     /** The tenure's monotonic {@code sampleTime} origin: wall-clock micros and nanos at start(). */
-    /** The last process listing used to answer a kill, and when it was taken. Guarded by `killLock`. */
-    private final Object killLock = new Object();
-    private List<ProcessSample> killListing;
-    private long killListingAtMs;
-
     private volatile long baseSampleMicros;
     private volatile long baseSampleNanos;
 
@@ -260,6 +246,10 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             subscription.close();
         }
         active.clear();
+        // The COMMAND path must stop too, not just the subscriptions. A kill arriving after `stop()`
+        // would otherwise still find a live sampler and signal a process on behalf of a source the
+        // host has shut down.
+        sampler = null;
         lifecycle = HealthStatus.down("stopped");
     }
 
@@ -332,6 +322,11 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             callback.reject("REFUSED", "refusing to kill the server process", List.of());
             return;
         }
+        if (lifecycle.state() == HealthStatus.State.DOWN) {
+            // Not merely "nothing is alive": a stopped source must not act at all.
+            callback.reject("UNAVAILABLE", "the system source is not running", List.of());
+            return;
+        }
         final Optional<ProcessSample> live = liveProcess(pid);
         if (live.isEmpty()) {
             callback.reject("GONE", "process " + pid + " is no longer running", List.of());
@@ -345,15 +340,27 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                     List.of());
             return;
         }
-        final String owner = System.getProperty("user.name", "");
-        if (!owner.isEmpty() && !owner.equals(sample.user())) {
-            callback.reject("REFUSED",
-                    "process " + pid + " belongs to " + sample.user() + ", not to you", List.of());
-            return;
-        }
         final Optional<ProcessHandle> handle = ProcessHandle.of(pid);
         if (handle.isEmpty()) {
             callback.reject("GONE", "process " + pid + " is no longer running", List.of());
+            return;
+        }
+        // OWNERSHIP is asked of `ProcessHandle` on BOTH sides, not of OSHI — the opposite of the
+        // identity check above, and for the same underlying reason. Identity compares against this
+        // plugin's own sample because only that shares a clock with the `startTime` column. Ownership
+        // compares two answers from one API, because OSHI's user string is formatted per platform
+        // (a name here, a domain-qualified name or a numeric uid elsewhere) and comparing it to
+        // `user.name` would refuse every kill on the platforms where they disagree.
+        //
+        // FAIL CLOSED. An earlier version skipped the check when it could not determine the current
+        // user, which is exactly backwards: not knowing who you are is a reason to refuse, and it is
+        // the privileged JVM that is most likely to be unable to say.
+        final Optional<String> owner = handle.get().info().user();
+        final Optional<String> me = ProcessHandle.current().info().user();
+        if (!ownedByMe(owner, me)) {
+            callback.reject("REFUSED", owner.isEmpty() || me.isEmpty()
+                    ? "cannot establish the owner of process " + pid + "; refusing"
+                    : "process " + pid + " belongs to " + owner.get() + ", not to you", List.of());
             return;
         }
         final boolean forced = FORCE_KILL_COMMAND_ID.equals(commandId);
@@ -374,26 +381,32 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     }
 
     /**
-     * The current sample for one pid, from a listing at most {@link #KILL_LISTING_TTL_MS} old.
+     * Whether a process is ours to signal — FAIL CLOSED on either side being unknown.
      *
-     * The TTL exists for the bulk fan-out: N commands arrive within a few milliseconds and would
-     * otherwise each run a full sweep.
+     * Extracted so the unknown-owner case can be tested at all: on a developer's machine
+     * {@code ProcessHandle.info().user()} is always present, so the branch that matters most is the
+     * one no end-to-end test on that machine can reach. Not knowing who you are is a reason to
+     * refuse, and a privileged JVM is the most likely one to be unable to say.
+     */
+    static boolean ownedByMe(final Optional<String> owner, final Optional<String> me) {
+        return owner.isPresent() && me.isPresent() && owner.get().equals(me.get());
+    }
+
+    /**
+     * The current sample for one pid, from a listing taken NOW.
+     *
+     * A first version cached the listing for 200ms so a 25-row fan-out ran one sweep instead of 25.
+     * That is the wrong trade for a destructive command and it quietly broke the guarantee this
+     * command is built on: the identity check would be up to 200ms stale while the signal went to a
+     * freshly resolved handle, so a pid that was reused inside that window would be signalled on the
+     * strength of the previous process's sample. A kill pays for its own sweep.
      */
     private Optional<ProcessSample> liveProcess(final long pid) {
-        final List<ProcessSample> listing;
-        synchronized (killLock) {
-            final long now = System.currentTimeMillis();
-            if (killListing == null || now - killListingAtMs > KILL_LISTING_TTL_MS) {
-                final SystemSampler current = sampler;
-                if (current == null) {
-                    return Optional.empty(); // the source is not started; nothing is known to be alive
-                }
-                killListing = current.processes();
-                killListingAtMs = now;
-            }
-            listing = killListing;
+        final SystemSampler current = sampler;
+        if (current == null) {
+            return Optional.empty(); // not started; nothing is known to be alive
         }
-        return listing.stream().filter(p -> p.pid() == pid).findFirst();
+        return current.processes().stream().filter(p -> p.pid() == pid).findFirst();
     }
 
     @Override

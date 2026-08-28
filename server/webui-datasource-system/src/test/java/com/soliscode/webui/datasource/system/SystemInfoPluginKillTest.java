@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -86,12 +87,38 @@ class SystemInfoPluginKillTest {
     }
 
     @Test
-    @DisplayName("refuses a process owned by someone else")
-    void refusesOtherUser() {
+    @DisplayName("refuses a process owned by someone else — asked of ProcessHandle, not of the sample")
+    void refusesOtherUser() throws Exception {
+        assumeTrue(!isWindows(), "POSIX ownership");
+        // pid 1 (init/launchd) is owned by root and this suite is not. The SAMPLE claims our own user,
+        // so the only thing that can refuse is the real ownership check — which is the point: a guard
+        // that trusted the sample would be trusting the same source that told us the process exists.
+        assumeTrue(ProcessHandle.of(1).isPresent(), "pid 1 must be visible");
+        assumeTrue(!currentUser().equals(ProcessHandle.of(1).get().info().user().orElse("")),
+                "this suite must not be running as the owner of pid 1");
         final CapturingCallback cb = new CapturingCallback();
-        plugin(sampler(process(4242, "somebody-else"))).execute(kill(4242, START_MICROS), cb);
+        plugin(sampler(process(1, currentUser()))).execute(kill(1, START_MICROS), cb);
         assertEquals("REFUSED", cb.rejectCode);
-        assertTrue(cb.rejectMessage.contains("somebody-else"), cb.rejectMessage);
+        assertTrue(cb.rejectMessage.contains("not to you"), cb.rejectMessage);
+    }
+
+    @Test
+    @DisplayName("refuses once the source has STOPPED — a shut-down source must not act")
+    void refusesAfterStop() throws Exception {
+        assumeTrue(!isWindows(), "POSIX signal semantics");
+        final Process victim = new ProcessBuilder("sleep", "30").start();
+        try {
+            final SystemInfoPlugin plugin = plugin(sampler(process(victim.pid(), currentUser())));
+            plugin.stop();
+            final CapturingCallback cb = new CapturingCallback();
+            plugin.execute(kill(victim.pid(), START_MICROS), cb);
+            assertEquals("UNAVAILABLE", cb.rejectCode);
+            // And it really did not act: closing the subscriptions is not the same as disarming the
+            // command path, and the process is the only witness that can tell those apart.
+            assertFalse(victim.waitFor(2, TimeUnit.SECONDS), "a stopped source must not signal");
+        } finally {
+            reap(victim);
+        }
     }
 
     @Test
@@ -122,13 +149,14 @@ class SystemInfoPluginKillTest {
     @DisplayName("refuses before the source is started, rather than throwing")
     void refusesBeforeStart() {
         // `execute` reads the sampler from a different thread than `start()` writes it. Unstarted, the
-        // honest answer is that nothing is known to be alive.
+        // source must not act at all — the same answer as after `stop()`, and a stronger one than
+        // "nothing is known to be alive".
         final SystemInfoPlugin plugin = new SystemInfoPlugin(SystemInfoPluginKillTest::unusedSampler,
                 nanos::get, () -> 0L);
         plugin.init(new SimplePluginContext("test", Map.of(), new InertScheduler()));
         final CapturingCallback cb = new CapturingCallback();
         plugin.execute(kill(4242, START_MICROS), cb);
-        assertEquals("GONE", cb.rejectCode);
+        assertEquals("UNAVAILABLE", cb.rejectCode);
     }
 
     @Test
@@ -195,6 +223,19 @@ class SystemInfoPluginKillTest {
         } finally {
             reap(victim);
         }
+    }
+
+    @Test
+    @DisplayName("ownership FAILS CLOSED when either side is unknown")
+    void ownershipFailsClosed() {
+        // The branch no test on a developer's machine can reach through `execute`:
+        // `ProcessHandle.info().user()` is always present there, so an unknown owner cannot be
+        // produced end to end. It is also the branch most likely to matter in a hardened deployment.
+        assertTrue(SystemInfoPlugin.ownedByMe(Optional.of("me"), Optional.of("me")));
+        assertFalse(SystemInfoPlugin.ownedByMe(Optional.of("you"), Optional.of("me")));
+        assertFalse(SystemInfoPlugin.ownedByMe(Optional.empty(), Optional.of("me")));
+        assertFalse(SystemInfoPlugin.ownedByMe(Optional.of("me"), Optional.empty()));
+        assertFalse(SystemInfoPlugin.ownedByMe(Optional.empty(), Optional.empty()));
     }
 
     // ---- harness ----
