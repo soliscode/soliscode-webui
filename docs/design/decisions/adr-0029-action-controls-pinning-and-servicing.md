@@ -1364,3 +1364,42 @@ third — the ordering tie-break — is now stated in §5 where the rule lives, 
 - **Re-firing/dependent defaults** — the §7 frame is one-shot by decision; cascading pickers would need
   debounce, out-of-order handling and a don't-clobber-user-input rule.
 - **Row-scope pinning** — no toolbar exists at row scope.
+
+## Amendment (2026-08-28, #158): the row surface is icon-only, and the panel header is a topbar
+
+Two corrections from running the demo-system app, which is the first bundled app to render these
+surfaces at all (#150).
+
+**A `row-inline` action must declare an `icon`, from `metadataVersion` 1.10.** §2 says the row
+affordance is icon-only — a row is short, and the control carries its label as its accessible name
+and its tooltip. The implementation honoured that in its *sizing* (a synthetic column of one glyph
+per affordance) but not in its *rendering*: with no icon declared, `inline-affordance` falls back to
+text, and the label was clipped ("Kill" as "Ki…").
+
+The failure is invisible from below. The accessible name and tooltip are correct, so a11y assertions
+pass and so does any test that queries by label — which is what the #155 e2e did. Only a screenshot
+shows it.
+
+The fix is at the point of authoring rather than at render, because the alternatives are worse: a
+column sized to fit its text eats the grid width the row exists to show, and a generic fallback glyph
+makes every un-iconed action look identical. It takes a **new minor** because a new requirement is
+not additive — "valid at 1.9" must not change meaning for a document already published against it.
+The built-in icon set gained the transport glyphs it was missing (`stop`, `trash`, `refresh`, `play`,
+`pause`).
+
+**The panel header lays out like the shell topbar, and a one-view panel folds its view toolbar into
+it.** §6 gives `panel-header` and `view-toolbar` separate pin containers, and the implementation gave
+them separate *strips* — so a single-view panel stacked two bars and the settings gear sat mid-row,
+reading as one more action.
+
+The containers are unchanged: `chrome.panel-header.pins` and `chrome.view-toolbar.pins` remain
+separate, with separate editors. Only the rendering merges, and only when the panel has one view — a
+multi-view panel keeps a per-view strip, because those actions act on a specific view and a
+panel-level bar cannot say which. The order within the merged row is fixed rather than emergent
+(surface menu, spacer, panel-header pins, folded view-toolbar pins, gear), because each editor can
+reorder only within its own container and a user seeing one row would otherwise expect one ordering.
+
+The header lends the toolbar a position and nothing else: the toolbar is still mounted by the shell
+with its own selection subscription and its own scope. Re-rendering view actions inside the header
+would have been a second copy of the enablement, dropdown-surface and bound-toggle wiring — which is
+how the two would drift.

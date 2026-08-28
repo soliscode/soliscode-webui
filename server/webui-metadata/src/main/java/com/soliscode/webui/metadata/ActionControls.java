@@ -83,7 +83,12 @@ public final class ActionControls {
      * interpreter already withholds {@code scopedId} in exactly that case, and this is the publish-side
      * half of the same rule.
      */
-    public record Site(Scope scope, String panelId, String viewId, boolean schema19) {
+    /**
+     * @param schema19  the document is metadataVersion 1.9+ (the pin model, required menu path)
+     * @param schema110 the document is 1.10+ (a row-inline action must declare an icon, #158)
+     */
+    public record Site(Scope scope, String panelId, String viewId, boolean schema19,
+            boolean schema110) {
 
         /** GLOBAL 0, PANEL 1, VIEW 2, ROW 3 — compared against a container's depth in {@link #check}. */
         private int depth() {
@@ -784,7 +789,34 @@ public final class ActionControls {
             err.accept(base + "/placement", "unknown placement '" + placement + "' (expected one of "
                     + new TreeSet<>(PLACEMENTS_1_9) + ")");
         }
+        checkRowInlineIcon(action, base, site, placement, err);
         checkToolbars(toolbars, base, site, err);
+    }
+
+    /**
+     * A `row-inline` action must declare an `icon` from metadataVersion 1.10 (#158).
+     *
+     * <p>The row surface is icon-only by design — a row is short, and every affordance carries its
+     * label as its accessible name and its tooltip. But the affordance falls back to TEXT when there
+     * is no icon, into a column sized for a glyph, so the label renders CLIPPED: "Kill" became "Ki…".
+     * Sizing the column to fit was the alternative and it is worse — a row of text buttons eats the
+     * grid width the row exists to show.
+     *
+     * <p>So the constraint is stated where the action is authored rather than resolved at render. It
+     * is gated at 1.10 because a new requirement is not additive: applying it at 1.9 would change what
+     * a document already published against 1.9 means.
+     */
+    private static void checkRowInlineIcon(final JsonNode action, final String base, final Site site,
+            final String placement, final BiConsumer<String, String> err) {
+        if (!site.schema110() || !"row-inline".equals(placement)) {
+            return;
+        }
+        final JsonNode icon = action.path("icon");
+        if (icon.isMissingNode() || icon.isNull() || icon.asText("").isBlank()) {
+            err.accept(base + "/icon", "a 'row-inline' action must declare an 'icon' from "
+                    + "metadataVersion 1.10: the row surface is icon-only, and an action without one "
+                    + "renders its label clipped (#158)");
+        }
     }
 
     /**

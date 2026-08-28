@@ -11597,6 +11597,306 @@
       "client": {
         "actionIds": []
       }
+    },
+    {
+      "name": "#158: a row-inline action with no icon is REJECTED from metadataVersion 1.10",
+      "metadata": {
+        "metadataVersion": "1.10",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "placement": "row-inline",
+                    "target": {
+                      "builtin": "settings"
+                    },
+                    "menuLocation": "Cancel"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must declare an 'icon' from metadataVersion 1.10"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "#158: a row-inline action WITH an icon is accepted at 1.10 — the rule is not always-fail",
+      "metadata": {
+        "metadataVersion": "1.10",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "icon": "close",
+                    "placement": "row-inline",
+                    "target": {
+                      "builtin": "settings"
+                    },
+                    "menuLocation": "Cancel"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "#158: the same icon-less action stays VALID at 1.9 — a new requirement is not backported",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "placement": "row-inline",
+                    "target": {
+                      "builtin": "settings"
+                    },
+                    "menuLocation": "Cancel"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "#158: a BLANK icon is rejected at 1.10 too — declaring the field is not declaring an icon",
+      "metadata": {
+        "metadataVersion": "1.10",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "icon": "   ",
+                    "placement": "row-inline",
+                    "target": {
+                      "builtin": "settings"
+                    },
+                    "menuLocation": "Cancel"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must declare an 'icon' from metadataVersion 1.10"]
+      },
+      "client": {
+        "actionIds": []
+      }
     }
   ]
 }
