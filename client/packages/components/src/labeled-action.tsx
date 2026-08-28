@@ -126,6 +126,39 @@ export function LabeledAction({
   // an uncontrolled AntD `Select` can only be closed by gestures it owns.
   const [selectOpen, setSelectOpen] = useState(false);
   const disposeEscape = useRef<(() => void) | undefined>(undefined);
+  // The owner is told on unmount only if this list was actually open. Notifying unconditionally
+  // would cancel a request a DIFFERENT copy of the same action has in flight — the loader is keyed
+  // by surface, not by component instance.
+  const notifyClose = useRef<(() => void) | undefined>(undefined);
+  // §7's disable CLOSES the list. Controlling `open` made that this component's job: an uncontrolled
+  // `Select` at least had AntD's own behaviour to fall back on, and a list left open over a dead
+  // control is the exact shape this MR removed from the row-inline surface.
+  //
+  // Split deliberately: the STATE moves during render (React's sanctioned "a prop changed, drop the
+  // state derived from it"), and the refs and the notification move in an effect. Doing the whole
+  // thing during render reads refs there, which the compiler lint rejects — correctly, since a ref
+  // touched during render is a mutation it cannot see.
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  const [closedByDisable, setClosedByDisable] = useState(false);
+  if (wasDisabled !== disabled) {
+    setWasDisabled(disabled);
+    if (disabled === true && selectOpen) {
+      setSelectOpen(false);
+      setClosedByDisable(true);
+    } else if (disabled !== true) {
+      setClosedByDisable(false); // re-enabled: the next disable is a fresh one
+    }
+  }
+  useEffect(() => {
+    if (!closedByDisable) {
+      return;
+    }
+    disposeEscape.current?.();
+    disposeEscape.current = undefined;
+    const notify = notifyClose.current;
+    notifyClose.current = undefined;
+    notify?.();
+  }, [closedByDisable]);
   // A control unmounted while its list is open (a menu dismissing around it, a cell recycled) would
   // otherwise leave its claim on the stack — and a layer that never disposes swallows every later
   // Escape, which is worse than the bug the stack fixes.
@@ -133,6 +166,11 @@ export function LabeledAction({
     () => () => {
       disposeEscape.current?.();
       disposeEscape.current = undefined;
+      // Unmounted with the list open — a menu dismissing around this control, a recycled cell — is a
+      // close no gesture reports. Without this the request outlives the control and its reply lands
+      // on nothing, which is the defect the submenu next door already had.
+      notifyClose.current?.();
+      notifyClose.current = undefined;
     },
     []
   );
@@ -186,18 +224,25 @@ export function LabeledAction({
       onOpenChange={(open: boolean) => {
         if (open) {
           choice.onOpen?.();
+          notifyClose.current = choice.onClose;
           // This list can be open INSIDE an open menu — the 1.9 menu bar renders inline action
           // controls in the same `<nav>` its outside-mousedown test treats as "inside", so opening
           // this does not dismiss the bar menu. Without a claim, the bar's document-capture handler
           // takes Escape first and closes the menu along with this list.
           disposeEscape.current?.();
           disposeEscape.current = pushEscapeLayer(() => {
+            // `claimEscape` has already POPPED this layer, so there is nothing stale to remove — but
+            // the handle is now dead, and leaving it set would make the next `onOpenChange(false)`
+            // notify a second time.
+            disposeEscape.current = undefined;
+            notifyClose.current = undefined;
             setSelectOpen(false);
             choice.onClose?.();
           });
         } else {
           disposeEscape.current?.();
           disposeEscape.current = undefined;
+          notifyClose.current = undefined;
           choice.onClose?.();
         }
         setSelectOpen(open);

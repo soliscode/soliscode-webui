@@ -124,7 +124,13 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     list.appendChild(el);
   }
 
-  choice.values.forEach((value, index) => {
+  // While in flight the busy row is the WHOLE list. The resolver already returns no values when it
+  // is busy, but the rule belongs at the sink too: a renderer that trusts a distant producer for
+  // "never the declared values as a placeholder" is one refactor from showing a list that changes
+  // under the user's cursor mid-pick.
+  const renderedValues = choice.busy === true ? [] : choice.values;
+
+  renderedValues.forEach((value, index) => {
     const option = document.createElement('div');
     option.className = 'sc-choice-option';
     option.setAttribute('role', 'option');

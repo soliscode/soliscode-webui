@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { claimEscape } from './escape-layers.js';
 import { resolveIcon } from './icon-registry.js';
 import { LabeledAction, type LabeledActionModel } from './labeled-action.js';
 
@@ -198,5 +199,83 @@ describe('resolveIcon', () => {
       </div>
     );
     expect(screen.getByTestId('host').querySelectorAll('svg').length).toBe(1); // named-unknown only
+  });
+});
+
+describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)', () => {
+  const choiceAction = (over: Partial<LabeledActionModel> = {}): LabeledActionModel =>
+    action({
+      choice: { values: ['BUY', 'SELL'], onSelect: vi.fn(), ...(over.choice ?? {}) },
+      ...over,
+    });
+
+  const openIt = (): void => {
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+  };
+
+  it('closes when the model becomes disabled, rather than staying open over a dead control', () => {
+    // §7: an error, a timeout or an empty answer disables the control and CLOSES its list. The
+    // controlled `open` made that this component's job — an uncontrolled `Select` at least had AntD's
+    // own behaviour to fall back on.
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <LabeledAction
+        action={choiceAction({ choice: { values: ['BUY'], onSelect: vi.fn(), onClose } })}
+        labelStyle="both"
+        size="small"
+        name="side"
+      />
+    );
+    openIt();
+    expect(screen.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
+
+    rerender(
+      <LabeledAction
+        action={choiceAction({
+          disabled: true,
+          choice: { values: [], onSelect: vi.fn(), onClose },
+        })}
+        labelStyle="both"
+        size="small"
+        name="side"
+      />
+    );
+    expect(screen.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
+    // ...and it released its Escape claim, or every later Escape is swallowed.
+    expect(claimEscape()).toBe(false);
+  });
+
+  it('tells its owner when it is unmounted with a request in flight', () => {
+    // A menu dismissing around this control, or a recycled cell, unmounts it with no close event.
+    // Without this the request outlives the control and its reply lands on nothing — the same defect
+    // the submenu had, in the renderer next door.
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <LabeledAction
+        action={choiceAction({ choice: { values: [], busy: true, onSelect: vi.fn(), onClose } })}
+        labelStyle="both"
+        size="small"
+        name="side"
+      />
+    );
+    openIt();
+    unmount();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('does not tell its owner on unmount when its list was never open', () => {
+    // The other direction: notifying unconditionally would cancel a request some OTHER copy of this
+    // action has in flight, since the loader is keyed by surface and not by component instance.
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <LabeledAction
+        action={choiceAction({ choice: { values: ['BUY'], onSelect: vi.fn(), onClose } })}
+        labelStyle="both"
+        size="small"
+        name="side"
+      />
+    );
+    unmount();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

@@ -271,13 +271,26 @@ describe('§7 in-flight and truncation are things the user can SEE (#152)', () =
     // index past the end of `values`.
     openChoicePopup(anchor(), {
       values: ['A', 'B'],
-      busy: true,
       truncatedNote: 'more',
       onSelect: () => undefined,
     });
     expect(options()).toHaveLength(2);
-    expect(status()?.tabIndex).toBe(-1);
     expect(note()?.tabIndex).toBe(-1);
+  });
+
+  it('while BUSY the busy row is the whole list, even if values are handed to it', () => {
+    // §7: in flight is "one non-selectable busy row", never the declared values as a placeholder —
+    // a list that changes under the user's cursor mid-pick is worse than a bare one. The resolver
+    // already returns no values while busy; the rule belongs at the sink as well, because a renderer
+    // that trusts a distant producer for this is one refactor from breaking it.
+    openChoicePopup(anchor(), {
+      values: ['A', 'B'],
+      busy: true,
+      onSelect: () => undefined,
+    });
+    expect(status()).not.toBeNull();
+    expect(status()?.tabIndex).toBe(-1);
+    expect(options()).toHaveLength(0);
   });
 
   it('draws no busy row when nothing is in flight', () => {
