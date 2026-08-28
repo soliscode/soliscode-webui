@@ -24,6 +24,7 @@ import {
   type ActionRegistry,
 } from './interpreter.js';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
+import { dropdownDepsFor, type DropdownOptionsRuntime } from './dropdown-options.js';
 
 const warned = new Set<string>();
 function warnOnce(id: string, reason: string): void {
@@ -105,6 +106,7 @@ export function TopbarPins({
   actionRegistry,
   invokeAction,
   bound,
+  dropdownOptions,
   labelStyle,
   settingsLoaded,
   onCommit,
@@ -124,6 +126,15 @@ export function TopbarPins({
   invokeAction: (action: ActionModel, choice?: string) => void;
   /** What a bound toggle needs, when a pinned action is one (ADR-0029 §2). */
   bound?: BoundToggleRuntime;
+  /**
+   * What a pinned DROPDOWN needs to ask the server for its values (ADR-0029 §7, #152).
+   *
+   * The topbar strip is the fifth surface that renders an `ActionControl`, and the one still unwired
+   * after the other four were fixed — a global dropdown pinned here went on rendering its declared
+   * enum. Every surface that draws a control has to be able to ask, or the feature is "wired" in
+   * exactly the sense this issue exists to disprove.
+   */
+  dropdownOptions?: DropdownOptionsRuntime;
   labelStyle: LabelStyle;
   settingsLoaded: boolean;
   /** Audit hook for a pinned value commit (the shell maps it to ACTION_LOG like a dialog row). */
@@ -181,6 +192,10 @@ export function TopbarPins({
                 // The topbar carries only the app context — no selection, no row — exactly as the menu
                 // bar does, so a guard reading `selection`/`row` fails closed rather than guessing.
                 ctx={{ app: { id: appId } }}
+                options={dropdownDepsFor(dropdownOptions, found.action, {
+                  container: 'topbar',
+                  instance: appId,
+                })}
                 enabled
                 settings={{ service, appId, ctx: { app: { id: appId } } }}
                 {...(bound === undefined ? {} : { bound })}

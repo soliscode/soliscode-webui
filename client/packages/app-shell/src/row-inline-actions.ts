@@ -372,10 +372,23 @@ function createCell(
         presentAction(action, {
           enabled: actionable,
           ...(() => {
-            const dd = dropdownDepsFor(deps.dropdownOptions, action, {
-              container: 'row-inline',
-              instance: `${deps.panelId}/${deps.viewId}`,
-            });
+            // The row this affordance sits in IS its subject, and `ACTION_PARAMS_GET` carries only
+            // selection keys — so that is the channel. The instance carries the row key too, because
+            // every visible row hosts its own copy of this control and they ask different questions.
+            const rowKey = bound?.key;
+            const dd =
+              rowKey === undefined
+                ? undefined
+                : dropdownDepsFor(
+                    deps.dropdownOptions === undefined
+                      ? undefined
+                      : { ...deps.dropdownOptions, selectionKeys: () => [rowKey] },
+                    action,
+                    {
+                      container: 'row-inline',
+                      instance: `${deps.panelId}/${deps.viewId}/${rowKey}`,
+                    }
+                  );
             if (dd === undefined) {
               return {};
             }

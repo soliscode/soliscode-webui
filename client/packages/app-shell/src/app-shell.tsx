@@ -4195,6 +4195,15 @@ function MainShell({
                 declarations={model.settings}
                 actions={settingActions}
                 actionRegistry={model.actions}
+                dropdownOptions={{
+                  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- at boot
+                  loader: () => paramsLoaderRef.current!,
+                  metadataVersion: () => modelRef.current.app.version,
+                  metadataEtag: () => '',
+                  timeoutMsFor: (id) => modelRef.current.commands.get(id)?.timeoutMs,
+                  // The topbar carries the app context only — no selection, as its guards do.
+                  selectionKeys: () => [],
+                }}
                 invokeAction={(action, choice) => {
                   invokeAction(action, buildScopeContext({ appId: model.app.id }), choice);
                 }}
@@ -4390,8 +4399,14 @@ function MainShell({
                 metadataVersion: () => modelRef.current.app.version,
                 metadataEtag: () => '',
                 timeoutMsFor: (id) => modelRef.current.commands.get(id)?.timeoutMs,
-                // A row menu acts on the row it opened over, not on the grid's selection.
-                selectionKeys: () => [],
+                // The row this menu opened over IS its subject. `ACTION_PARAMS_GET` carries only
+                // selection keys, so that is the channel; passing none told the server "nothing is
+                // selected", which is precisely the case its empty answer is for — so every row
+                // dropdown disabled itself, every time.
+                selectionKeys: () => {
+                  const key = (rowMenu.ctx as { row?: { key?: unknown } }).row?.key;
+                  return typeof key === 'string' ? [key] : [];
+                },
               }}
               x={rowMenu.x}
               y={rowMenu.y}

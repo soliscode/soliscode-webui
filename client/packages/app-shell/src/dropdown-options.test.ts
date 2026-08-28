@@ -246,6 +246,16 @@ describe('the disabled reason is SHOWN, not just used to disable', () => {
     expect(model.description).toBe('took too long');
   });
 
+  it('WINS over the action’s own description — the reason is the thing to explain', async () => {
+    const { presentAction } = await import('./action-presentation.js');
+    const model = presentAction(action({ description: 'Pick a side' }), {
+      enabled: false,
+      onInvoke: () => undefined,
+      options: { values: [], busy: false, disabledReason: 'took too long' },
+    });
+    expect(model.description).toBe('took too long');
+  });
+
   it('leaves the action’s own description alone when there is no reason', async () => {
     const { presentAction } = await import('./action-presentation.js');
     const model = presentAction(action({ description: 'Pick a side' }), {

@@ -198,17 +198,18 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
         };
   return {
     label: action.label,
-    // §7 disables the control "with the error in its tooltip". Gating `enabled` alone leaves the user
-    // with a dead control and no reason, which is the half of that sentence that matters.
-    ...(opts.options?.disabledReason === undefined
-      ? {}
-      : { description: opts.options.disabledReason }),
     // A toggle's glyph IS its state, so it comes from `icons`; a button's from `icon`. The interpreter
     // has already dropped any action that declared the wrong one for its control type, so there is no
     // fallback to pick here — an absent glyph means the action declared none, and `LabeledAction`
     // shows text.
     icon: pressed === undefined ? action.icon : pressed ? action.icons?.on : action.icons?.off,
     ...(action.description !== undefined ? { description: action.description } : {}),
+    // AFTER the action's own description, so it WINS. §7 disables the control "with the error in its
+    // tooltip"; spread before it, the reason was masked by any action that declared a description —
+    // which is most of them, and precisely the ones whose failure a user would want explained.
+    ...(opts.options?.disabledReason === undefined
+      ? {}
+      : { description: opts.options.disabledReason }),
     disabled: !opts.enabled,
     ...(pressed === undefined ? {} : { pressed }),
     ...(opts.toggle?.pending === true ? { pending: true } : {}),

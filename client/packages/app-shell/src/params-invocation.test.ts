@@ -1,3 +1,4 @@
+import { ACTION_PARAMS_STALE_METADATA } from './action-params-loader.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CommandDefinition } from '@soliscode/components';
@@ -157,7 +158,7 @@ describe('resolveParamsDefaults', () => {
     // mid-click into a dead button.
     const loader = loaderOf({
       kind: 'error',
-      code: 'ACTION_PARAMS_STALE_METADATA',
+      code: ACTION_PARAMS_STALE_METADATA,
       message: 'the client resolved against metadata version 2',
     });
 
