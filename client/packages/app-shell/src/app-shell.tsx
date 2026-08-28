@@ -620,11 +620,18 @@ function mountPanel(
   liveAdopt?: LiveAdopt,
   visibility?: PanelVisibility,
   selectionRegistry?: ViewSelectionRegistry,
-  mountPanelHeader?: (panel: PanelModel, host: HTMLElement) => { dispose: () => void },
+  mountPanelHeader?: (
+    panel: PanelModel,
+    host: HTMLElement,
+    /** The folded view-toolbar slot for a one-view panel (#158); absent for a multi-view one. */
+    foldedToolbarHost?: HTMLElement
+  ) => { dispose: () => void },
   mountViewToolbar?: (
     viewKey: string,
     view: ViewModel,
-    host: HTMLElement
+    host: HTMLElement,
+    /** True when the host is the panel header's folded slot (#158): render without own chrome. */
+    folded?: boolean
   ) => { dispose: () => void },
   openRowMenu?: (
     viewKey: string,
@@ -644,7 +651,7 @@ function mountPanel(
   // One link coordinator per panel (ADR-0016): owns the panel's single linkBus.onContext registration
   // and fans context to each view's consume reaction; emit is gated on the panel's channel membership.
   const coordinator = createLinkCoordinator(connection, panel.id, linkMembership);
-  const render = (node: LayoutNode, parent: HTMLElement): void => {
+  const render = (node: LayoutNode, parent: HTMLElement, foldedHost?: HTMLElement): void => {
     if (node.kind === 'split') {
       const split = document.createElement('div');
       split.className = 'sc-panel-split';
@@ -653,7 +660,7 @@ function mountPanel(
         const cell = document.createElement('div');
         cell.style.cssText = `flex:${String(child.size)} 1 0;min-width:0;min-height:0;display:flex;flex-direction:column`;
         split.appendChild(cell);
-        render(child.node, cell);
+        render(child.node, cell, foldedHost);
       }
       parent.appendChild(split);
       return;
@@ -690,7 +697,8 @@ function mountPanel(
         mountViewToolbar,
         openRowMenu,
         regionLabel,
-        rowInline
+        rowInline,
+        foldedHost
       )
     );
   };
@@ -712,8 +720,16 @@ function mountPanel(
   const headerHost = document.createElement('div');
   headerHost.style.flex = 'none';
   container.appendChild(headerHost);
-  const header = mountPanelHeader?.(panel, headerHost);
-  render(panel.layout, container);
+  // A ONE-VIEW panel folds its view toolbar into the panel header (#158): the header renders this
+  // host in its own row and the view mounts its toolbar into it, instead of the view creating a
+  // second strip below. One element, passed to both — so there is exactly one toolbar DOM node and
+  // no question of which surface "owns" it.
+  //
+  // A multi-view panel gets none: those actions act on a specific view, and a panel-level bar cannot
+  // say which. `undefined` therefore means "keep your own strip", which is the pre-#158 behaviour.
+  const folded = countLeaves(panel.layout) === 1 ? document.createElement('div') : undefined;
+  const header = mountPanelHeader?.(panel, headerHost, folded);
+  render(panel.layout, container, folded);
   return () => {
     unregisterBadge?.();
     for (const dispose of disposers) {
@@ -744,7 +760,9 @@ function mountViewContent(
   mountViewToolbar?: (
     viewKey: string,
     view: ViewModel,
-    host: HTMLElement
+    host: HTMLElement,
+    /** True when the host is the panel header's folded slot (#158): render without own chrome. */
+    folded?: boolean
   ) => { dispose: () => void },
   openRowMenu?: (
     viewKey: string,
@@ -759,20 +777,34 @@ function mountViewContent(
    * Inline row affordances (ADR-0029 §2 amendment): a factory, for the same reason `openRowMenu` is
    * one — this function has no action registry, and `@soliscode/components` must not gain one.
    */
-  rowInline?: (viewKey: string, view: ViewModel) => RowActionColumn | undefined
+  rowInline?: (viewKey: string, view: ViewModel) => RowActionColumn | undefined,
+  /**
+   * The panel header's slot for this view's toolbar (#158), when the panel has ONE view.
+   *
+   * Present, the toolbar mounts there and this leaf grows no strip of its own — one bar instead of
+   * two stacked ones. Absent (a multi-view panel), the strip stays here, above this view's content,
+   * because the actions act on THIS view and a panel-level bar cannot say which.
+   */
+  foldedToolbarHost?: HTMLElement
 ): () => void {
   // Split the leaf into a view-toolbar strip (ADR-0019 Phase B) above the view content: the toolbar and
   // the imperatively-mounted grid/form/chart get SEPARATE hosts so they never fight for the same
   // container. The toolbar host stays empty (no strip) until the toolbar renders visible actions.
   container.style.display = 'flex';
   container.style.flexDirection = 'column';
-  const toolbarHost = document.createElement('div');
-  toolbarHost.style.flex = 'none';
+  const toolbarHost = foldedToolbarHost ?? document.createElement('div');
   const contentHost = document.createElement('div');
   contentHost.style.cssText =
     'flex:1 1 0;min-width:0;min-height:0;position:relative;overflow:hidden';
-  container.append(toolbarHost, contentHost);
-  const toolbar = mountViewToolbar?.(viewKey, view, toolbarHost);
+  if (foldedToolbarHost === undefined) {
+    toolbarHost.style.flex = 'none';
+    container.append(toolbarHost, contentHost);
+  } else {
+    // The folded host is owned by the panel header and already in the tree there; appending it here
+    // would MOVE it out of the header, which is how a fold silently becomes a second strip again.
+    container.append(contentHost);
+  }
+  const toolbar = mountViewToolbar?.(viewKey, view, toolbarHost, foldedToolbarHost !== undefined);
 
   // Register a mounted view's readopt (O8) keyed by viewKey when it offers one, and return a disposer
   // that unregisters, tears down its link wiring, disposes the view, then drops the toolbar portal.
@@ -2152,7 +2184,11 @@ function MainShell({
   );
 
   const mountPanelHeader = useCallback(
-    (panel: PanelModel, host: HTMLElement): { dispose: () => void } => {
+    (
+      panel: PanelModel,
+      host: HTMLElement,
+      foldedToolbarHost?: HTMLElement
+    ): { dispose: () => void } => {
       const panelId = panel.id;
       // From the panel this header was MOUNTED with, not `modelRef.current` (ADR-0028 §5): a badged
       // panel keeps running its existing view tree, so its settings must follow the views on screen.
@@ -2172,6 +2208,7 @@ function MainShell({
             hostedViewTypes={viewTypes}
             settingsService={settingsService}
             bound={boundRuntimeFor(panelId)}
+            {...(foldedToolbarHost === undefined ? {} : { foldedToolbarHost })}
             invoke={(action, ctx, choice) => {
               invokeActionRef.current(action, ctx, choice);
             }}
@@ -2200,7 +2237,12 @@ function MainShell({
   // a model change) — reading modelRef so it never captures a stale registry. Stable (refs + stable deps).
 
   const mountViewToolbar = useCallback(
-    (viewKey: string, view: ViewModel, host: HTMLElement): { dispose: () => void } => {
+    (
+      viewKey: string,
+      view: ViewModel,
+      host: HTMLElement,
+      folded?: boolean
+    ): { dispose: () => void } => {
       const viewId = view.id;
       const panelId = viewKey.slice(0, viewKey.length - viewId.length - 1);
       const store = selectionRegistryRef.current.storeFor(viewKey);
@@ -2215,6 +2257,7 @@ function MainShell({
             viewId={viewId}
             selectionStore={store}
             settingsService={settingsService}
+            {...(folded === true ? { folded: true } : {})}
             // A BOUND toggle on a view toolbar is the reach `state.when` gives up (ADR-0029 §2), so
             // this is the surface the bound form exists for. Its pending entries are keyed by
             // (surface, action, SUBJECT) and share the shell's one store with the inline row toggles.
