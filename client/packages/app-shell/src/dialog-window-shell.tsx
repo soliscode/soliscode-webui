@@ -42,7 +42,7 @@ import {
 } from './dialog-window.js';
 import {
   DIALOG_PRESENTATIONS,
-  KNOWN_DIALOGS,
+  dialogTitle,
   type AppModel,
   type DialogPresentation,
 } from './interpreter.js';
@@ -253,8 +253,10 @@ export function DialogWindowShell({
     };
   }, [connection, scope, dialogId]);
 
-  const known = KNOWN_DIALOGS[dialogId];
-  const title = known?.title ?? dialogId;
+  // The SAME resolver the in-page host uses. This path had its own copy of
+  // `KNOWN_DIALOGS[id]?.title ?? id`, so the raw-id fallback would have survived here after being
+  // fixed there — for the detached header AND `document.title`.
+  const title = dialogTitle(dialogId);
   useEffect(() => {
     document.title = `${title} — ${model.app.title}`;
   }, [title, model.app.title]);

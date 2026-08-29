@@ -839,6 +839,47 @@ export const KNOWN_DIALOGS: Record<
   },
 };
 /**
+ * Titles for framework dialogs that are deliberately NOT in {@link KNOWN_DIALOGS} (#156).
+ *
+ * That map does double duty: it names a dialog's header AND emits its `<id>.presentation` setting.
+ * A dialog that must not offer a "present as" choice therefore cannot live in it — a blocking gate
+ * on a command is not a surface the user picks a shape for (ADR-0029 §9b) — but it still has to be
+ * NAMED. Absent both, the header fell back to the raw id and rendered `dialog.sc-confirm-action`
+ * above the question.
+ *
+ * Separate map rather than an optional field on `KNOWN_DIALOGS`, because membership there is what
+ * emits the setting: a `presentation: false` flag would make one map mean two things, and the next
+ * dialog would be added to it for its title and get a switcher nobody wanted.
+ */
+const FRAMEWORK_DIALOG_TITLES: Record<string, string> = {
+  'dialog.sc-confirm-action': 'Confirm',
+};
+
+/**
+ * A dialog's displayed name — the ONE resolver, used by every surface that shows one.
+ *
+ * There were two: `DialogHost` for the in-page header and `dialog-window-shell` for the detached
+ * window's header and `document.title`, each spelling `KNOWN_DIALOGS[id]?.title ?? id`. Fixing the
+ * raw-id fallback in one of them would have left the other showing `dialog.sc-…` for any framework
+ * dialog that becomes window-presentable — the shape where a rule with two writers drifts at the one
+ * nobody re-reads.
+ *
+ * Falling through to the id is a BUG rather than a default, so it warns. The dialog still opens: a
+ * missing title is not a reason to deny the user the dialog.
+ */
+export function dialogTitle(id: string): string {
+  const declared = KNOWN_DIALOGS[id]?.title ?? FRAMEWORK_DIALOG_TITLES[id];
+  if (declared !== undefined) {
+    return declared;
+  }
+  console.warn(
+    `[dialogs] "${id}" has no title — declare one in KNOWN_DIALOGS if it is user-presentable ` +
+      '(that also emits its `presentation` setting), or in FRAMEWORK_DIALOG_TITLES if it is not'
+  );
+  return id;
+}
+
+/**
  * Host-gating (ADR-0022 §Delivery): a presentation joins the emitted enums only once its host
  * exists. All four are hosted from slice 4 (the DialogHost's in-page surfaces + the detached
  * window boot mode); the gate stays as the mechanism for any future presentation.
