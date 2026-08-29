@@ -569,3 +569,74 @@ describe('DialogHost window presentation (ADR-0022 slice 4)', () => {
     expect(openMock).not.toHaveBeenCalled();
   });
 });
+
+describe('every dialog is NAMED (#156)', () => {
+  const hostWith = (ids: string[]) => {
+    const serviceRef: { current: DialogService | null } = { current: null };
+    render(
+      <DialogHost
+        accessor={fakeAccessor({}).accessor}
+        presentationOptions={{}}
+        content={Object.fromEntries(ids.map((id) => [id, () => <div>body</div>]))}
+        serviceRef={serviceRef}
+      >
+        <div>app</div>
+      </DialogHost>
+    );
+    return serviceRef;
+  };
+
+  it('titles a framework dialog that is deliberately outside KNOWN_DIALOGS', async () => {
+    // The confirm gate cannot live in `KNOWN_DIALOGS` — membership there emits a
+    // `<id>.presentation` setting, and a blocking gate on a command is not a surface the user picks
+    // a shape for (ADR-0029 §9b). It still has to be named: the header rendered
+    // `dialog.sc-confirm-action` above the question, which is a developer-facing identifier shown to
+    // a user at the one moment they are being asked to confirm something irreversible.
+    const serviceRef = hostWith(['dialog.sc-confirm-action']);
+    serviceRef.current?.open('dialog.sc-confirm-action');
+    await screen.findByText('body');
+    expect(document.querySelector('.sc-dialog-header')?.textContent).toContain('Confirm');
+    expect(document.querySelector('.sc-dialog-header')?.textContent).not.toContain(
+      'dialog.sc-confirm-action'
+    );
+  });
+
+  it('still titles a KNOWN_DIALOGS entry from that map', async () => {
+    // The other source. Asserting only the new map would pass with the old lookup deleted.
+    const serviceRef = hostWith(['dialog.sc-settings']);
+    serviceRef.current?.open('dialog.sc-settings');
+    await screen.findByText('body');
+    expect(document.querySelector('.sc-dialog-header')?.textContent).toContain('Settings');
+  });
+
+  it('WARNS when a dialog has no title, rather than passing the id off as one', async () => {
+    // An untitled dialog is a bug, and rendering its id makes it look intentional — which is exactly
+    // how this one survived. The fallback stays (a titleless dialog should still open) but it is now
+    // loud.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const serviceRef = hostWith(['dialog.sc-unnamed']);
+      serviceRef.current?.open('dialog.sc-unnamed');
+      await screen.findByText('body');
+      expect(warn.mock.calls.flat().join(' ')).toContain('has no title');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('dialogTitle — the one resolver (#156)', () => {
+  it('answers from either map', async () => {
+    const { dialogTitle } = await import('./interpreter.js');
+    expect(dialogTitle('dialog.sc-confirm-action')).toBe('Confirm'); // FRAMEWORK_DIALOG_TITLES
+    expect(dialogTitle('dialog.sc-settings')).toBe('Settings'); // KNOWN_DIALOGS
+  });
+
+  // SCOPE, stated because the commit changes a second call site this cannot reach.
+  // `dialog-window-shell` also titles a dialog (its header and `document.title`) and had its own
+  // copy of `KNOWN_DIALOGS[id]?.title ?? id`; it now uses this resolver. Reverting that is an
+  // EQUIVALENT mutation and no test here or in e2e can kill it: the detached window only ever
+  // renders window-PRESENTABLE dialogs, and presentable means present in `KNOWN_DIALOGS`, so
+  // `known?.title` is always defined on that path. The change is for the day a framework dialog
+  // becomes window-presentable — correctness in advance, not a fix with hidden coverage.
+});

@@ -29,7 +29,7 @@ import { resolveIcon } from '@soliscode/components';
 import type { SettingsAccessor } from '@soliscode/settings';
 
 import { windowFallback } from './dialog-window.js';
-import { KNOWN_DIALOGS, type DialogPresentation } from './interpreter.js';
+import { dialogTitle, KNOWN_DIALOGS, type DialogPresentation } from './interpreter.js';
 
 interface DialogContentHost {
   presentation: DialogPresentation;
@@ -482,7 +482,7 @@ function DialogSurface({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on nonce + presentation by design
   }, [focusNonce, presentation]);
 
-  const title = KNOWN_DIALOGS[id]?.title ?? id;
+  const title = dialogTitle(id);
   const header = (
     // The floating Modal's close X is absolutely positioned over the title row's right edge —
     // pad the header clear of it so the switcher's last icon (grown to four with `window`)
