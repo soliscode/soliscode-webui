@@ -1,4 +1,5 @@
-import { Alert, Button, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Space, Tabs, Typography } from 'antd';
+import { resolveIcon } from '@soliscode/components';
 import { useEffect, useMemo, useReducer, useState, type ReactElement, type ReactNode } from 'react';
 
 import type { SettingsService } from './settings-service.js';
@@ -179,9 +180,10 @@ export function SettingRow({
   const value = useSetting<unknown>(accessor, decl.id);
   const [error, setError] = useState<string | null>(null);
 
-  // Read fresh each render — the dialog-wide onChange subscription re-renders on every mutation, so these
-  // (source badge, reset-enabled) stay correct even when an edit leaves this row's effective value unchanged.
-  const { source } = service.effective(decl.id, ctx);
+  // Read fresh each render — the dialog-wide onChange subscription re-renders on every mutation, so
+  // Reset's enabled state stays correct even when an edit leaves this row's effective value
+  // unchanged. (It used to feed the source badge too; that went with #160, and `overridden` is now
+  // the whole of what the row derives.)
   const overridden = service.hasOverride(decl.id, scope, ctx);
 
   const run = (op: Promise<void>, audit: () => void): void => {
@@ -213,21 +215,39 @@ export function SettingRow({
 
   return (
     <div data-setting-row={decl.id} style={{ marginBottom: 12 }}>
-      <Space style={{ width: '100%', justifyContent: 'space-between' }} align="start">
-        <Space orientation="vertical" size={0}>
-          <Typography.Text>{decl.title}</Typography.Text>
-          {decl.ui?.help !== undefined ? (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {decl.ui.help}
-            </Typography.Text>
-          ) : null}
-          <SourceTag source={source} scope={scope} />
-        </Space>
+      <Space style={{ width: '100%', justifyContent: 'space-between' }} align="center">
+        {/*
+          The description is a HOVER TIP, not a second line: it is reference material, and a dialog
+          of fifteen rows that each carry two lines is mostly prose.
+
+          The NATIVE `title`, not an AntD `Tooltip`. The first version wrapped every label in one and
+          pushed `app-shell.test.tsx`'s theme round-trip past its 45s budget — a Tooltip mounts
+          rc-trigger machinery per instance, and this dialog has fourteen rows mounted twice in that
+          test. It is also what the icon buttons beside it already use, so the row is consistent.
+
+          No source badge. `set here` / `default` / `inherited from …` all went: the Reset button's
+          enabled state already carries the actionable half — whether this scope overrides — and the
+          rest was three variants of a label nobody acts on.
+        */}
+        <Typography.Text title={decl.ui?.help} data-setting-label={decl.id}>
+          {decl.title}
+        </Typography.Text>
         <Space>
           {renderWidget(decl, value, commit, (next) => accessor.validates(decl.id, next))}
-          <Button size="small" disabled={!overridden} data-reset={decl.id} onClick={resetInherited}>
-            Reset
-          </Button>
+          {/*
+            ICON-ONLY (#160). These two are on every row, so the words were pure repetition. The
+            accessible name is unchanged — `aria-label` carries what the text used to say, which is
+            what a screen reader was reading anyway.
+          */}
+          <Button
+            size="small"
+            disabled={!overridden}
+            data-reset={decl.id}
+            aria-label={`Reset ${decl.title}`}
+            title={`Reset ${decl.title}`}
+            icon={resolveIcon('refresh')}
+            onClick={resetInherited}
+          />
           <PinToggle id={decl.id} scope={scope} pinning={pinning} />
         </Space>
       </Space>
@@ -308,26 +328,10 @@ function PinToggle({
       aria-label={pinned ? 'Unpin from the top bar' : 'Pin to the top bar'}
       title={pinned ? 'Unpin from the top bar' : 'Pin to the top bar'}
       data-pin={id}
+      icon={resolveIcon('pin')}
       onClick={() => {
         pinning.toggle(id, scope);
       }}
-    >
-      {pinned ? 'Unpin' : 'Pin'}
-    </Button>
+    />
   );
-}
-
-/** The scope a setting's effective value comes from: this scope, an inherited broader one, or the default. */
-function SourceTag({ source, scope }: { source: Scope | 'default'; scope: Scope }): ReactElement {
-  if (source === scope) {
-    return (
-      <Tag color="blue" data-source={source}>
-        set here
-      </Tag>
-    );
-  }
-  if (source === 'default') {
-    return <Tag data-source="default">default</Tag>;
-  }
-  return <Tag data-source={source}>inherited from {source}</Tag>;
 }

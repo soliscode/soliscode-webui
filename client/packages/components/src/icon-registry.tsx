@@ -229,6 +229,12 @@ builtin(
 );
 
 builtin('plus', 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5z');
+builtin(
+  // A pushpin — the settings rows' pin toggle (#160). Distinct from the grid's column-pin
+  // affordance, which is a chevron: that pins a column to an edge, this pins a control to a surface.
+  'pin',
+  'M16 9V4h1a1 1 0 000-2H7a1 1 0 000 2h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z'
+);
 // Dialog present-as switcher glyphs (ADR-0022 dialogs.md): a centered pane (floating), a pane
 // docked to either edge (the drawers). `dialog-window` joins in slice 4 with the window host.
 builtin('dialog-floating', 'M5 7h14v10H5V7zm2 2v6h10V9H7z');

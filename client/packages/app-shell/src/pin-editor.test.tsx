@@ -124,8 +124,7 @@ describe('PinEditor', () => {
     // so an unscoped query would find three Reset buttons and silently assert about the wrong one.
     const section = (): HTMLElement =>
       document.querySelector('[data-pin-container="panel-header"]') as HTMLElement;
-    const resetButton = (): HTMLElement =>
-      within(section()).getByText('Reset to inherited').closest('button') as HTMLElement;
+    const resetButton = (): HTMLElement => within(section()).getByLabelText('Reset to inherited');
     expect((resetButton() as HTMLButtonElement).disabled).toBe(true);
     expect(overridden()).toBe(false);
     await click('Unpin Alpha');
@@ -222,5 +221,38 @@ describe("the write-time prune uses the SHELL's pinnable rule for bare settings 
     });
     const raw = service.accessor({ appId: 'a' }).get<string | undefined>(pinsSettingId('topbar'));
     expect(JSON.parse(raw as string)).toEqual([]);
+  });
+});
+
+describe('the pin editor follows the settings rows (#160)', () => {
+  /** Scoped to ONE container: the tab renders an editor per container, so an unscoped query lies. */
+  const section = (): HTMLElement =>
+    document.querySelector('[data-pin-container="panel-header"]') as HTMLElement;
+
+  it('Reset and Unpin are icon-only, and keep their accessible names', () => {
+    // The same three rules the settings rows got. The editor sits INSIDE the settings dialog, so
+    // leaving it with text buttons and a source badge would have put two idioms side by side in one
+    // dialog — which is what a screenshot of the merged change showed.
+    mount();
+    const reset = within(section()).getByLabelText('Reset to inherited');
+    expect(reset.textContent).toBe('');
+    expect(reset.querySelector('svg')).not.toBeNull();
+
+    const unpin = within(section()).getByLabelText('Unpin Alpha');
+    expect(unpin.textContent).toBe('');
+    expect(unpin.querySelector('svg')).not.toBeNull();
+  });
+
+  it('shows no source badge', () => {
+    mount();
+    expect(within(section()).queryByText('default')).toBeNull();
+    expect(within(section()).queryByText(/^set at /)).toBeNull();
+  });
+
+  it('keeps the reorder arrows, which are glyphs already', () => {
+    // Not swept up in "use an icon rather than text": ↑ and ↓ are single characters that read as
+    // direction, and they carry per-entry accessible names. Replacing them would be churn.
+    mount();
+    expect(within(section()).getByLabelText('Move Alpha down').textContent).toBe('↓');
   });
 });
