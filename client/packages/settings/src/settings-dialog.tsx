@@ -44,6 +44,49 @@ export interface SettingsDialogProps {
 }
 
 /**
+ * Off-screen but IN the accessibility tree.
+ *
+ * A `title` is a mouse-hover affordance and nothing more: it is not reliably announced, and a
+ * keyboard or touch user never sees it. The help text is still real information, so it stays
+ * reachable via `aria-describedby` while contributing nothing visible — which is what "a hover tip,
+ * not a line under the label" has to mean if it is not to be a quiet accessibility regression.
+ *
+ * Not `display: none` or `visibility: hidden`: both remove it from the accessibility tree too.
+ */
+const OFFSCREEN = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  // `clipPath`, not the deprecated `clip` — same effect, and the lint is right that `clip` is on
+  // its way out.
+  clipPath: 'inset(50%)',
+  whiteSpace: 'nowrap',
+} as const;
+
+/** The label plus its off-screen description, shared by every row type in this dialog. */
+function RowLabel({ decl }: { decl: SettingDeclaration }): ReactElement {
+  const help = decl.ui?.help;
+  const helpId = `${decl.id}-help`;
+  return (
+    <>
+      <Typography.Text
+        title={help}
+        data-setting-label={decl.id}
+        {...(help === undefined ? {} : { 'aria-describedby': helpId })}
+      >
+        {decl.title}
+      </Typography.Text>
+      {help === undefined ? null : (
+        <span id={helpId} style={OFFSCREEN} data-setting-help={decl.id}>
+          {help}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
  * One declaration as a row: label, help, source badge, widget, Reset and (optionally) a pin toggle.
  *
  * Exported since ADR-0028 so the panel settings popover renders the SAME row rather than a second,
@@ -229,9 +272,7 @@ export function SettingRow({
           enabled state already carries the actionable half — whether this scope overrides — and the
           rest was three variants of a label nobody acts on.
         */}
-        <Typography.Text title={decl.ui?.help} data-setting-label={decl.id}>
-          {decl.title}
-        </Typography.Text>
+        <RowLabel decl={decl} />
         <Space>
           {renderWidget(decl, value, commit, (next) => accessor.validates(decl.id, next))}
           {/*
@@ -279,14 +320,9 @@ function ActionRow({
   return (
     <div data-setting-row={decl.id} style={{ marginBottom: 12 }}>
       <Space style={{ width: '100%', justifyContent: 'space-between' }} align="start">
-        <Space orientation="vertical" size={0}>
-          <Typography.Text>{decl.title}</Typography.Text>
-          {decl.ui?.help !== undefined ? (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {decl.ui.help}
-            </Typography.Text>
-          ) : null}
-        </Space>
+        {/* The SAME label as a value row (#160): an action row that kept the second line would have
+            left one row type in the old idiom, in the same dialog, for no reason anyone could see. */}
+        <RowLabel decl={decl} />
         <Space>
           <Button
             size="small"

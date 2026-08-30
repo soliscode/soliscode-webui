@@ -8,6 +8,8 @@ import type { SettingDeclaration, SettingsStore } from './types.js';
 
 /** The `dark` row's help text — asserted as a tooltip, and asserted NOT to be body text (#160). */
 const HELP_DARK = 'Use the dark colour theme everywhere.';
+/** An ACTION row's help — a separate component that had its own copy of the old idiom. */
+const HELP_ACTION = 'Open the theme editor.';
 
 const DECLS: SettingDeclaration[] = [
   {
@@ -212,14 +214,56 @@ describe('settings rows are decluttered (#160)', () => {
     expect(reset?.getAttribute('aria-label')).toContain('Dark mode');
   });
 
-  it('the description is a hover tip on the label, not a line under it', () => {
+  it('the description is a hover tip on the label, not a visible line under it', () => {
     render(<SettingsDialog service={serviceWith()} appId="demo" />);
     const label = document.querySelector<HTMLElement>('[data-setting-label="dark"]');
     expect(label?.title).toBe(HELP_DARK);
-    // ...and it is NOT rendered as body text. `queryByText` would find it in either place, which is
-    // why this asserts on the row's own text rather than on the document.
-    const row = document.querySelector('[data-setting-row="dark"]');
-    expect(row?.textContent).not.toContain(HELP_DARK);
+    // Not a VISIBLE line: the off-screen copy below is deliberately still in the row's textContent,
+    // so this asserts the rendered line is gone by measuring what is on screen.
+    const helpEl = document.querySelector<HTMLElement>('[data-setting-help="dark"]');
+    expect(helpEl?.style.position).toBe('absolute');
+    expect(helpEl?.style.clipPath).toBe('inset(50%)');
+  });
+
+  it('the description stays in the accessibility tree, not only on hover', () => {
+    // `title` is a mouse affordance: not reliably announced, and invisible to keyboard and touch.
+    // Dropping the visible line without this would have been a quiet accessibility regression —
+    // the review caught it. `aria-describedby` points at an off-screen copy, so the text is
+    // reachable while contributing nothing visible.
+    render(<SettingsDialog service={serviceWith()} appId="demo" />);
+    const label = document.querySelector<HTMLElement>('[data-setting-label="dark"]');
+    const describedBy = label?.getAttribute('aria-describedby');
+    expect(describedBy).toBe('dark-help');
+    expect(document.getElementById(describedBy as string)?.textContent).toBe(HELP_DARK);
+  });
+
+  it('an ACTION row uses the same label — no row type left in the old idiom', () => {
+    // `ActionRow` is a separate component in the same dialog and kept its second line, so the
+    // change looked complete while one row type still rendered help as body text. Removing the
+    // shared label from it survives every other test here, which is why this one exists.
+    const svc = new SettingsService({});
+    svc.register({
+      id: 'chrome.themes',
+      title: 'Themes',
+      type: 'action',
+      default: undefined,
+      scopes: ['global'],
+      ui: { help: HELP_ACTION },
+    });
+    render(<SettingsDialog service={svc} appId="demo" actions={{ 'chrome.themes': vi.fn() }} />);
+    const label = document.querySelector<HTMLElement>('[data-setting-label="chrome.themes"]');
+    expect(label?.title).toBe(HELP_ACTION);
+    expect(label?.getAttribute('aria-describedby')).toBe('chrome.themes-help');
+    const helpEl = document.querySelector<HTMLElement>('[data-setting-help="chrome.themes"]');
+    expect(helpEl?.style.position).toBe('absolute'); // off-screen, not a rendered line
+  });
+
+  it('adds no description wiring to a row that declares none', () => {
+    // The other direction: a dangling `aria-describedby` pointing at nothing is worse than none.
+    render(<SettingsDialog service={serviceWith()} appId="demo" />);
+    const label = document.querySelector<HTMLElement>('[data-setting-label="token"]');
+    expect(label?.getAttribute('aria-describedby')).toBeNull();
+    expect(document.querySelector('[data-setting-help="token"]')).toBeNull();
   });
 
   it('the Pin toggle is icon-only too, and still says what it does', () => {
