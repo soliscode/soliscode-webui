@@ -366,6 +366,7 @@
           "xAxis": {
             "column": "sampleTime",
             "type": "time",
+            "range": "1m",
             "ranges": ["30s", "1m", "5m"]
           },
           "seriesKey": "core",
