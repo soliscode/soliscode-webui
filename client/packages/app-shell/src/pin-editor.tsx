@@ -13,7 +13,8 @@
  * persist, the parent's `service.onChange` subscription (which `SettingRow` documents as a host
  * contract), and the audit hook.
  */
-import { Alert, Button, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Space, Typography } from 'antd';
+import { resolveIcon } from '@soliscode/components';
 import { useReducer, useState, type ReactElement } from 'react';
 import type { Scope, SettingDeclaration, SettingsService } from '@soliscode/settings';
 
@@ -164,7 +165,6 @@ function ContainerPins({
     );
   };
 
-  const source = service.effective(settingId, scope === 'global' ? {} : { appId }).source;
   const overridden = service.hasOverride(settingId, scope, scope === 'global' ? {} : { appId });
   // Offered = pinnable here and not already listed. Asking `ctx.pinnableHere` rather than restating
   // its rule keeps this from becoming a THIRD copy: if the rule ever narrows, a hand-written twin
@@ -184,19 +184,24 @@ function ContainerPins({
         <Typography.Title level={5} style={{ margin: 0 }}>
           {CONTAINER_TITLES[container]} pins
         </Typography.Title>
-        <Tag>{source === 'default' ? 'default' : `set at ${source}`}</Tag>
+        {/* No source badge (#160), for the same reason the settings rows lost theirs: Reset's
+            enabled state carries the actionable half — whether THIS scope overrides — and `default`
+            / `set at app` was a label nobody acts on. */}
         <Button
           size="small"
           // Reset to INHERITED, not to the app default: clearing an App-scope override with a global
           // one present falls back to the user's GLOBAL list, and only then to the emitted default.
           // Disabled without an override so it cannot be pressed to no effect.
           disabled={!overridden}
+          // Icon-only (#160). The accessible name is unchanged, which is what `getByRole(name:)`
+          // and every screen reader were reading in place of the text anyway.
+          aria-label="Reset to inherited"
+          title="Reset to inherited"
+          icon={resolveIcon('refresh')}
           onClick={() => {
             run('setting.reset', resetPins(scope, ctx), {});
           }}
-        >
-          Reset to inherited
-        </Button>
+        />
       </Space>
       {error !== null && <Alert type="error" showIcon title={error} style={{ marginTop: 8 }} />}
       <ol data-pin-list={container} style={{ margin: '8px 0', paddingLeft: 20 }}>
@@ -232,12 +237,12 @@ function ContainerPins({
               <Button
                 size="small"
                 aria-label={`Unpin ${entry.label}`}
+                title={`Unpin ${entry.label}`}
+                icon={resolveIcon('pin')}
                 onClick={() => {
                   run('setting.change', togglePin(entry.id, scope, ctx), { pinned: false });
                 }}
-              >
-                Unpin
-              </Button>
+              />
             </Space>
           </li>
         ))}

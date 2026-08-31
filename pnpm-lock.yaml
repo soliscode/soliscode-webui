@@ -379,6 +379,9 @@ importers:
 
   client/packages/settings:
     dependencies:
+      '@soliscode/components':
+        specifier: workspace:*
+        version: link:../components
       '@soliscode/connection':
         specifier: workspace:*
         version: link:../connection
