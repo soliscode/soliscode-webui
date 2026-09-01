@@ -141,6 +141,30 @@ test('the cpu chart opens seeded with history, not accruing from empty', async (
 // not the instant the suite starts — so this waits for that precondition on the UNRANGED panel
 // rather than assuming it. Without the wait the clip assertion passes vacuously (nothing to clip
 // yet), which is what the first version of this test did.
+/**
+ * Block until the SERVER has accrued more than the widest offered range (65s), so the assertions
+ * below are about clipping rather than about a chart that has not filled yet.
+ *
+ * The cpu panel is used as the clock because a chart reports only what its window admits — a ranged
+ * one can never say "more than a minute has passed". It used to be the clock by accident: it was the
+ * one panel with no declared `range`, so it accrued everything. #161 gave it a default (an unranged
+ * live chart looks frozen), so the barrier now SELECTS All explicitly. Same intent, no longer resting
+ * on an incidental property of the demo document.
+ */
+async function awaitMoreThanAMinuteOfHistory(page: Page): Promise<void> {
+  const cpu = page.locator('[data-sc-panel="panel.cpu"]');
+  await cpu.locator('.sc-chart-range [data-sc-range="all"]').click();
+  await expect
+    .poll(
+      async () => {
+        const s = (await readSeries(page, 'panel.cpu'))?.find((x) => x.name === 'total');
+        return s === undefined ? 0 : s.lastX - s.firstX;
+      },
+      { timeout: 150_000, intervals: [2_000] }
+    )
+    .toBeGreaterThan(65_000);
+}
+
 test('a declared x-axis range clips the chart to its trailing window', async ({ page }) => {
   test.setTimeout(180_000);
   await boot(page);
@@ -153,10 +177,8 @@ test('a declared x-axis range clips the chart to its trailing window', async ({ 
     return s === undefined ? 0 : s.lastX - s.firstX;
   };
 
-  // Precondition: the un-ranged cpu panel has accrued more than the memory panel's declared minute.
-  await expect
-    .poll(async () => spanOf('panel.cpu', 'total'), { timeout: 150_000, intervals: [2_000] })
-    .toBeGreaterThan(65_000);
+  // Precondition: the server has accrued more than the memory panel's declared minute.
+  await awaitMoreThanAMinuteOfHistory(page);
 
   // The memory panel saw at least as much (a 2-pool backfill reaches further back than a 13-core
   // one) and is nonetheless clipped to its declared range.
@@ -190,9 +212,7 @@ test('the range control re-clips the chart, and All restores the full retained s
 
   // Wait until there is more history than the widest offered range, so every step below is a real
   // clip rather than "there isn't much data yet".
-  await expect
-    .poll(async () => spanOf('panel.cpu', 'total'), { timeout: 150_000, intervals: [2_000] })
-    .toBeGreaterThan(65_000);
+  await awaitMoreThanAMinuteOfHistory(page);
 
   await group.locator('[data-sc-range="30000"]').click();
   await expect
@@ -228,9 +248,7 @@ test('widening the range re-reads history from the server, not just the client b
   };
 
   // Precondition: the server holds more than a minute, so a wider window has something to return.
-  await expect
-    .poll(async () => spanOf('panel.cpu', 'total'), { timeout: 150_000, intervals: [2_000] })
-    .toBeGreaterThan(65_000);
+  await awaitMoreThanAMinuteOfHistory(page);
 
   // At the declared 1m default the chart holds only a minute — it never asked for more.
   expect(await spanOf('panel.memory', 'physical')).toBeLessThanOrEqual(65_000);
