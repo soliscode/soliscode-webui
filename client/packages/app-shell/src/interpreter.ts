@@ -996,7 +996,15 @@ function chromeThemesAction(): SettingDeclaration {
     type: 'action',
     default: undefined,
     scopes: ['global'],
-    ui: { group: 'Appearance', icon: 'palette', help: 'Edit and switch themes' },
+    // `satisfies`: this declaration is FRAMEWORK-authored and defaults into the topbar via
+    // FRAMEWORK_PINNABLE_IDS, so it is chrome drawn before the shell connects. `SettingDeclaration`
+    // types `ui.icon` as a plain string — correctly, since an APP's declaration may name anything in
+    // the open set — which leaves the framework's own literal unfenced without this (ADR-0030).
+    ui: {
+      group: 'Appearance',
+      icon: 'palette' satisfies BuiltinIcon,
+      help: 'Edit and switch themes',
+    },
   };
 }
 
