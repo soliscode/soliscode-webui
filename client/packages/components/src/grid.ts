@@ -3052,11 +3052,43 @@ export class SolisGrid {
         // Clear the key so a pooled (hidden) row no longer matches a `[data-key=…]` lookup — otherwise a
         // departed/collapsed row keeps matching by key (it's just display:none) until the slot is reused.
         delete entry.el.dataset['key'];
-        // Drop quick-search + focus marks so a pooled row carries no stale class (derived-state invariant).
+        // ...and its POSITION, for the same reason and with the same consequence (#166). A pooled row
+        // is bound to nothing, so it has no row index; leaving one behind means the grid advertises
+        // `aria-rowindex` 19..50 on rows that hold whatever data they last displayed. It is invisible
+        // (`display:none` also keeps it out of the accessibility tree), which is precisely why it
+        // survived: only a query notices. `aria-rowindex` is the one honest way to ask for a row by
+        // VISUAL position — DOM order is pool-recycle order — so every such query silently mixed live
+        // rows with retired ones. That is what made `processes.spec.ts`'s sort assertion fail a
+        // quarter of the time, on rows the user cannot see.
+        entry.el.removeAttribute('aria-rowindex');
+        // Drop quick-search + focus marks so a pooled row carries no stale class (derived-state invariant)
+        // — and the cell's IDENTITY with them. `cellDomId` mints an id per (rowKey, columnId), so a
+        // retired cell holds the id of the key it last showed. The pool is LIFO, so that key can
+        // re-enter on a DIFFERENT element and the document then contains the id twice: every id lookup
+        // resolves to whichever comes first in DOM order, which may be the hidden one. That matters
+        // because `aria-activedescendant` addresses the focused cell BY ID — the focus ring can end up
+        // naming a cell that is not on screen. `aria-colindex` goes for the same reason `aria-rowindex`
+        // does; both are restored by bind and update whenever keyboard navigation is on.
         for (const cell of entry.cells) {
           cell.classList.remove('sc-qs-match', 'sc-qs-current', 'sc-focus');
+          cell.removeAttribute('id');
+          cell.removeAttribute('aria-colindex');
+          // The rest of the per-cell surface, so "a pooled row exposes no per-row state" is the whole
+          // truth rather than most of it: the pending/rejected marks and their `title` (through the
+          // helper that owns them, so the class names live in one place), and a flash mid-animation.
+          // None of it is lost — `cellStates` is keyed by (rowKey, columnId), NOT by the pooled cell,
+          // precisely so a row can be re-bound and get its state back.
+          cell.classList.remove('sc-flash-up', 'sc-flash-down');
+          this.flashed.delete(cell);
+          this.applyCellState(cell, undefined);
         }
         entry.el.classList.remove('sc-selected'); // row-level selection mark — also derived
+        // ...and its ARIA twin, which the class removal above had been leaving behind. `applySelection`
+        // only ever walks the BOUND rows, so nothing else clears it: a selected row that scrolled out
+        // kept `aria-selected="true"` forever, and `[aria-selected="true"]` matched rows that are no
+        // longer selected, no longer displayed, and no longer that row. Exactly the `aria-rowindex`
+        // defect above, found by looking for its siblings rather than waiting for it to be reported.
+        entry.el.removeAttribute('aria-selected');
         // The same DOM is about to be reused for a DIFFERENT key, so every per-row trace has to go —
         // a control that keeps its old state is the likeliest defect in this design.
         if (this.cellInteraction?.rowKey === key) {

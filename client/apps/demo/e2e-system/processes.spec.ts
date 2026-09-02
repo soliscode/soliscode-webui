@@ -27,10 +27,18 @@ async function boot(page: Page): Promise<void> {
  * The visible cpuPercent values in VISUAL order — one synchronous evaluate() (a true single-frame
  * snapshot), ordered by each row's aria-rowindex rather than DOM order (the pool recycles rows
  * LIFO, so DOM order is arbitrary after any re-sort).
+ *
+ * `[data-key]` is what makes a row LIVE, and it is load-bearing (#166). A pooled row is
+ * `display: none` and bound to nothing, and until #166 it kept the `aria-rowindex` it last held —
+ * so this query returned ~18 real rows followed by ~32 retired ones still showing whatever they
+ * displayed before, and the sort assertion below failed on about a quarter of runs against rows
+ * that were not on screen. The grid now drops the index on recycle, so filtering by `aria-rowindex`
+ * alone would be correct again; this asks for what it actually means instead, because depending on
+ * the ABSENCE of an attribute is how the first version got it wrong.
  */
 async function cpuByVisualOrder(page: Page): Promise<number[]> {
   return page.locator(PANEL).evaluate((panel) =>
-    Array.from(panel.querySelectorAll('.sc-row[aria-rowindex]'))
+    Array.from(panel.querySelectorAll('.sc-row[data-key][aria-rowindex]'))
       .map((row) => ({
         index: Number(row.getAttribute('aria-rowindex')),
         cpu: Number.parseFloat(
@@ -48,13 +56,19 @@ test('the processes grid renders live host rows with the declared columns', asyn
 
   // Real host processes: the grid has rows with numeric pids. The HEADER cell shares the
   // data-col hook and holds the label, not a number — filter, don't fail, on non-numeric cells.
-  await expect(page.locator(`${PANEL} .sc-row`).first()).toBeVisible({ timeout: 15_000 });
-  const pids = (await page.locator(`${PANEL} .sc-cell[data-col="pid"]`).allTextContents())
+  //
+  // Scoped to `.sc-row[data-key]`, i.e. LIVE rows (#166). Retired pool rows keep their cells and
+  // their text; they would only have inflated the pid count below, but the `.first()` after it is a latent
+  // flake without it — the first DOM match can be a retired row, which is `display: none` and so
+  // never becomes visible. Same family as the sort defect, one query away from being the same bug.
+  const LIVE = `${PANEL} .sc-row[data-key]`;
+  await expect(page.locator(LIVE).first()).toBeVisible({ timeout: 15_000 });
+  const pids = (await page.locator(`${LIVE} .sc-cell[data-col="pid"]`).allTextContents())
     .map((text) => Number.parseInt(text, 10))
     .filter((pid) => Number.isFinite(pid));
   expect(pids.length).toBeGreaterThan(0);
   await expect(
-    page.locator(`${PANEL} .sc-cell[data-col="name"]`, { hasText: /./ }).first()
+    page.locator(`${LIVE} .sc-cell[data-col="name"]`, { hasText: /./ }).first()
   ).toBeVisible();
 });
 
@@ -78,13 +92,28 @@ test('the declared default sort (cpuPercent desc) holds within a rendered frame'
 
   const sortedDesc = (values: number[]): boolean =>
     values.every((value, i) => i === 0 || (values[i - 1] ?? 0) >= value);
-  const first = await cpuByVisualOrder(page);
-  expect(first.length).toBeGreaterThan(0);
-  // The evaluate() snapshot is synchronous, but a poll guards the razor's edge where the read
-  // lands between a data apply and its re-sort.
-  if (!sortedDesc(first)) {
-    await expect
-      .poll(async () => sortedDesc(await cpuByVisualOrder(page)), { timeout: 10_000 })
-      .toBe(true);
+
+  // Asserted directly, on every one of several consecutive frames. The earlier version fell back to
+  // a 10-second poll for "the razor's edge where the read lands between a data apply and its
+  // re-sort" — a race that does not exist: the evaluate() snapshot is synchronous, and the live rows
+  // measured sorted in every sample taken. What the poll actually did was give the real defect
+  // (#166: retired pool rows keeping a stale `aria-rowindex`) ten seconds to go away, which it never
+  // did, so the failures took the full timeout and read as flakiness. A guard invented for a
+  // hypothetical race is worse than none — it made the true failure look like a slow one.
+  for (let frame = 0; frame < 5; frame++) {
+    const values = await cpuByVisualOrder(page);
+    expect(values.length).toBeGreaterThan(0);
+    // A window of identical values is sorted in BOTH directions, so it proves nothing — and it is
+    // reachable: pointing `defaultSort` at `cpuPercent asc` fills the top of the window with the
+    // idle processes, all reading 0, and every ordering assertion below passes on it. Requiring two
+    // distinct values is what makes "descending" a claim rather than a coincidence. The top of a
+    // cpu-descending window always varies here: the monolith and its sampler are themselves busy,
+    // which is the same fact `rows update across a sample tick` already relies on.
+    expect(
+      new Set(values).size,
+      `frame ${String(frame)} is degenerate: ${values.join(', ')}`
+    ).toBeGreaterThan(1);
+    expect(sortedDesc(values), `frame ${String(frame)}: ${values.join(', ')}`).toBe(true);
+    await page.waitForTimeout(600); // spans a sampler tick, so each frame is a fresh re-rank
   }
 });

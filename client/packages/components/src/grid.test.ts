@@ -3610,3 +3610,184 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
     container.remove();
   });
 });
+
+describe('a recycled row advertises no position (#166)', () => {
+  // The pool is the grid's central optimisation and its central hazard: a row element outlives the
+  // data it displayed. The recycle path already clears every per-row trace — `data-key`, the
+  // quick-search and focus classes, the selection mark, the action handles — because "a control that
+  // keeps its old state is the likeliest defect in this design". `aria-rowindex` was the one it
+  // missed, and it is the most consequential, because it is the ONLY honest way to ask for a row by
+  // visual position: DOM order is pool-recycle order, not visual order.
+  //
+  // Nobody saw it. `display: none` also removes the row from the accessibility tree, so assistive
+  // technology never encountered the stale index — only queries did, and they read it as real. It
+  // cost `processes.spec.ts` a ~25% failure rate against rows that were not on screen.
+  const rows = (n: number): PanelRow[] =>
+    Array.from({ length: n }, (_, i) => ({
+      index: i,
+      key: `r${String(i)}`,
+      fields: { a: String(i) },
+    }));
+
+  const mount = (
+    all: PanelRow[],
+    extra: Partial<SolisGridOptions> = {}
+  ): { container: HTMLElement; grid: SolisGrid; set: (r: PanelRow[]) => void } => {
+    let current = all;
+    const listeners: (() => void)[] = [];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(
+      container,
+      {
+        rows: () => current,
+        total: () => current.length,
+        onChange: (cb) => {
+          listeners.push(cb);
+          return () => undefined;
+        },
+      },
+      // `aria-rowindex` is a keyboard-navigation affordance: the grid only publishes a row's visual
+      // position when it is navigable, which is also the only configuration in which anything queries it.
+      { columns: [{ id: 'a', title: 'A' }], rowHeight: 24, keyboardNavigation: true, ...extra }
+    );
+    return {
+      container,
+      grid,
+      set: (r) => {
+        current = r;
+        listeners.forEach((cb) => {
+          cb();
+        });
+      },
+    };
+  };
+
+  it('drops aria-rowindex when a row leaves the window, and restores it on rebind', () => {
+    const { container, grid, set } = mount(rows(6));
+    // Sorted numerically, not read in DOM order — DOM order IS pool-recycle order, which is the
+    // whole reason `aria-rowindex` exists and the reason a stale one is so misleading.
+    const indexed = () =>
+      [...container.querySelectorAll('.sc-row[aria-rowindex]')]
+        .map((el) => Number(el.getAttribute('aria-rowindex')))
+        .sort((a, b) => a - b);
+    expect(indexed()).toEqual([1, 2, 3, 4, 5, 6]);
+
+    // Two rows depart. Their elements stay in the DOM, pooled and hidden.
+    set(rows(4));
+    expect(container.querySelectorAll('.sc-row').length).toBeGreaterThanOrEqual(6);
+    // The claim: a query by visual position now sees exactly the live rows — not the retired ones
+    // still holding "5" and "6" and the values that went with them.
+    expect(indexed()).toEqual([1, 2, 3, 4]);
+    expect(container.querySelectorAll('.sc-row[data-key]').length).toBe(4);
+
+    // ...and a pooled element re-bound to real data gets its position back.
+    set(rows(6));
+    expect(indexed()).toEqual([1, 2, 3, 4, 5, 6]);
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('drops cell ids, so a returning row cannot duplicate a DOM id', () => {
+    // `cellDomId` mints an id per (rowKey, columnId). The pool is LIFO, so a key that leaves and
+    // comes back is usually re-bound to a DIFFERENT element — and while its old element kept the id,
+    // the document held it twice. Every id lookup resolves to whichever is first in DOM order, which
+    // may be the hidden one, and `aria-activedescendant` addresses the focused cell BY ID: the focus
+    // ring could name a cell that is not on screen. Raised by review, not by a failure.
+    const { container, grid, set } = mount(rows(6));
+    const ids = () =>
+      [...container.querySelectorAll('.sc-cell[id]')].map((el) => el.id).filter((id) => id !== '');
+    expect(new Set(ids()).size).toBe(ids().length);
+
+    // The sequence matters, and the obvious one does not reproduce it: retire r3..r5 and bring all
+    // three straight back, and every pooled element is reused, so bind overwrites each id and no
+    // duplicate survives. (I wrote that version first; deleting the fix left it green.) The duplicate
+    // needs a key to return while its OLD element stays retired — so retire three and bring back one.
+    set(rows(3)); // r3, r4, r5 retire; the pool holds their elements, ids and all
+    set(rows(4)); // r3 returns — LIFO hands it r5's element, and r3's own stays in the pool
+    // The primary claim, and deliberately the one that does NOT depend on pool ordering: an id
+    // exists only on a cell of a live row. It holds however the pool hands elements back, so a
+    // change to that ordering cannot quietly turn this test into a no-op.
+    for (const el of container.querySelectorAll('.sc-cell[id]')) {
+      expect(el.closest('.sc-row')?.hasAttribute('data-key')).toBe(true);
+    }
+    // The sharper diagnostic, which does depend on LIFO to construct the collision — kept because
+    // it names the actual consequence (two elements, one id) rather than the rule that prevents it.
+    const seen = ids();
+    expect(new Set(seen).size, `duplicate cell ids: ${seen.join(', ')}`).toBe(seen.length);
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('leaves no per-cell presentation state on a pooled row', () => {
+    // The sweep's own claim, asserted rather than asserted-in-a-comment. A retired cell kept its
+    // pending/rejected mark and the `title` explaining it — invisible, since the row is
+    // `display: none`, and queryable, which is the half that has already cost this codebase a
+    // debugging session. Nothing is lost by clearing: `cellStates` is keyed by (rowKey, columnId),
+    // not by the pooled element, so a re-bound row gets its state back from the map.
+    const { container, grid, set } = mount(rows(6));
+    grid.setCellState('r5', 'a', 'rejected', 'nope');
+    const cellOf = (key: string) => container.querySelector(`.sc-row[data-key="${key}"] .sc-cell`);
+    expect(cellOf('r5')?.classList.contains('sc-rejected')).toBe(true);
+    expect(cellOf('r5')?.getAttribute('title')).toBe('nope');
+
+    set(rows(3)); // r5 retires while marked
+    expect(container.querySelectorAll('.sc-cell.sc-rejected').length).toBe(0);
+    expect(container.querySelectorAll('.sc-cell[title]').length).toBe(0);
+
+    set(rows(6)); // ...and gets its state back on rebind, from the data-keyed map
+    expect(cellOf('r5')?.classList.contains('sc-rejected')).toBe(true);
+    expect(cellOf('r5')?.getAttribute('title')).toBe('nope');
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('drops a flash mid-animation, so a pooled row is not queryable as flashing', () => {
+    // The line the previous test does not reach — raised by review, and it was a real gap in a claim
+    // I had already made: deleting the flash removal left every other test here green while a pooled
+    // row stayed matchable as `.sc-flash-up`. The flash is cleared by a timer, so a row retiring
+    // mid-animation is exactly the window where it survives into the pool.
+    const flashCols = [{ id: 'a', title: 'A', flashOnChange: true }];
+    const at = (n: number, last: string): PanelRow[] =>
+      Array.from({ length: n }, (_, i) => ({
+        index: i,
+        key: `r${String(i)}`,
+        fields: { a: i === n - 1 ? last : String(i) },
+      }));
+    const { container, grid, set } = mount(at(6, '5'), { columns: flashCols });
+    set(at(6, '99')); // r5's value jumps → flash up
+    expect(container.querySelectorAll('.sc-cell.sc-flash-up').length).toBe(1);
+
+    set(rows(3)); // r5 retires while still flashing
+    expect(container.querySelectorAll('.sc-cell.sc-flash-up, .sc-cell.sc-flash-down').length).toBe(
+      0
+    );
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('drops aria-selected too, so no retired row reports itself as selected', () => {
+    // The sibling defect, found by sweeping the recycle path rather than waiting for a report.
+    // `applySelection` only ever walks the BOUND rows, so nothing else can clear this: a selected row
+    // that scrolls out keeps `aria-selected="true"` indefinitely, and the recycle path removed only
+    // the `sc-selected` CLASS — leaving the attribute that queries and assistive tech actually read.
+    const { container, grid, set } = mount(rows(6), { selectionMode: 'multiple' });
+    // Selection is driven from `mousedown` on a CELL, as the grid's own selection suite does.
+    container
+      .querySelector('.sc-row[data-key="r5"] [data-col="a"]')
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(container.querySelector('.sc-row[data-key="r5"]')?.getAttribute('aria-selected')).toBe(
+      'true'
+    );
+
+    set(rows(4)); // r5 leaves the window while still selected
+    expect(container.querySelectorAll('.sc-row[aria-selected="true"]').length).toBe(0);
+
+    grid.destroy();
+    container.remove();
+  });
+});
