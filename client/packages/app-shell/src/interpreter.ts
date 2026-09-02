@@ -22,7 +22,7 @@ import type {
   TableColumnConfig,
   TableViewConfig,
 } from '@soliscode/components';
-import { isSafeAssetRef, loadIconSet } from '@soliscode/components';
+import { isSafeAssetRef, loadIconSet, type BuiltinIcon } from '@soliscode/components';
 import { formatActionId } from '@soliscode/protocol';
 import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
 import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
@@ -1571,9 +1571,12 @@ const LEGACY_MENU_PREFIX = 'legacy-menu:';
 // **supported** builtin set (chrome owns the matching dispatch) plus each one's default label + icon, so a
 // lowered `builtin` menu item renders sensibly. A `builtin` target naming anything else fails closed (the
 // action is dropped) rather than rendering a dead no-op button.
+// `BuiltinIcon`, not `IconRef`. These are framework-authored glyphs on the topbar — chrome the shell
+// draws before it connects — so naming one that lives only in the lazy chunk would paint the unknown
+// placeholder until it landed (ADR-0030). `IconRef` is `string | {asset}` and would accept it.
 const BUILTIN_ACTION_DEFAULTS: Record<
   string,
-  { label: string; icon: IconRef; description?: string }
+  { label: string; icon: BuiltinIcon; description?: string }
 > = {
   notifications: { label: 'Notifications', icon: 'bell' },
   settings: { label: 'Settings', icon: 'settings' },

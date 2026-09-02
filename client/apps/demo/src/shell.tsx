@@ -98,6 +98,8 @@ if (logoutBtn) {
 
 let root: Root | undefined;
 let booting = false;
+/** Bumped whenever a session ends, so an in-flight boot can tell that its own session is gone. */
+let authEpoch = 0;
 client.onAuth((auth) => {
   if (authEl) {
     authEl.textContent = auth.state;
@@ -114,6 +116,11 @@ client.onAuth((auth) => {
       void bootShell();
     }
   } else if (auth.state === 'unauthenticated' || auth.state === 'expired') {
+    // The session is over, so anything `bootShell` has in flight belongs to a session that no
+    // longer exists. Bumping the epoch is what tells it so: `authState()` alone cannot, because by
+    // the time an in-flight boot resumes a NEW session may already have authenticated and it reads
+    // exactly the same as never having lost one.
+    authEpoch += 1;
     teardownShell();
   }
 });
@@ -123,17 +130,21 @@ async function bootShell(): Promise<void> {
     return;
   }
   booting = true;
+  // The session this boot belongs to. Checked after every suspension point, because a boot must
+  // mount the model it fetched into the session it fetched it FOR — mounting session A's definition
+  // into session B is a different principal's application, and it looks like a successful boot.
+  const epoch = authEpoch;
+  const superseded = (): boolean => authEpoch !== epoch || client.authState() !== 'authenticated';
   try {
     const metadata = await client.getMetadata();
-    if (client.authState() !== 'authenticated') {
+    if (superseded()) {
       return;
     }
     const model = await interpret(metadata.definition);
-    // Check again. `interpret` awaits the icon-set chunk (ADR-0030), so this is a SECOND suspension
-    // point after the one the check above was written for — and a logout or expiry landing in it
-    // runs `teardownShell()` while `root` is still unset, so teardown finds nothing to unmount and
-    // this continuation then mounts the shell for a dead session, `data-ready` and all.
-    if (client.authState() !== 'authenticated') {
+    // And again, for the same reason at a second suspension point: `interpret` awaits the icon-set
+    // chunk (ADR-0030). A session ending here runs `teardownShell()` while `root` is still unset, so
+    // teardown finds nothing to unmount and this continuation is free to mount on top of it.
+    if (superseded()) {
       return;
     }
     root = createRoot(rootEl);
@@ -150,6 +161,13 @@ async function bootShell(): Promise<void> {
     rootEl.textContent = `Failed to load application definition: ${String(error)}`;
   } finally {
     booting = false;
+    // A boot that bailed as superseded leaves nothing mounted — and the `!booting` guard in
+    // `onAuth` means the new session's own boot was skipped while this one was in flight, so
+    // without this the shell would simply never appear. Only on the superseded path: retrying
+    // after a genuine failure would loop on the error message.
+    if (!root && authEpoch !== epoch && client.authState() === 'authenticated') {
+      void bootShell();
+    }
   }
 }
 

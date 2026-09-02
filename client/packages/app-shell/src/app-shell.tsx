@@ -22,6 +22,7 @@ import {
   createAudioContextPlayer,
   createNotificationRuntime,
   isSafeAssetRef,
+  type BuiltinIcon,
   type LabelStyle,
   type NotificationRuntime,
   type SoundPlayer,
@@ -4317,7 +4318,9 @@ function MainShell({
                   labelStyle={topbarLabelStyle}
                   action={{
                     label: 'Add Panel',
-                    icon: 'plus',
+                    // `satisfies`: framework chrome, drawn before connect, so it must be a built-in
+                    // and not merely a valid `IconRef` (ADR-0030).
+                    icon: 'plus' satisfies BuiltinIcon,
                     description: 'Add a panel to the layout',
                     onInvoke: () => {
                       dialogServiceRef.current?.open('dialog.sc-panel-catalog');
@@ -4330,7 +4333,9 @@ function MainShell({
                   labelStyle={topbarLabelStyle}
                   action={{
                     label: 'Settings',
-                    icon: 'settings',
+                    // `satisfies`: framework chrome, drawn before connect, so it must be a built-in
+                    // and not merely a valid `IconRef` (ADR-0030).
+                    icon: 'settings' satisfies BuiltinIcon,
                     description: 'Application settings',
                     onInvoke: () => {
                       dialogServiceRef.current?.open('dialog.sc-settings');
