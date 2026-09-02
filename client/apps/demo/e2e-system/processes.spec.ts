@@ -58,7 +58,7 @@ test('the processes grid renders live host rows with the declared columns', asyn
   // data-col hook and holds the label, not a number — filter, don't fail, on non-numeric cells.
   //
   // Scoped to `.sc-row[data-key]`, i.e. LIVE rows (#166). Retired pool rows keep their cells and
-  // their text; they would only have inflated the count above, but the `.first()` below is a latent
+  // their text; they would only have inflated the pid count below, but the `.first()` after it is a latent
   // flake without it — the first DOM match can be a retired row, which is `display: none` and so
   // never becomes visible. Same family as the sort defect, one query away from being the same bug.
   const LIVE = `${PANEL} .sc-row[data-key]`;

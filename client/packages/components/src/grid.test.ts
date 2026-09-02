@@ -3745,6 +3745,31 @@ describe('a recycled row advertises no position (#166)', () => {
     container.remove();
   });
 
+  it('drops a flash mid-animation, so a pooled row is not queryable as flashing', () => {
+    // The line the previous test does not reach — raised by review, and it was a real gap in a claim
+    // I had already made: deleting the flash removal left every other test here green while a pooled
+    // row stayed matchable as `.sc-flash-up`. The flash is cleared by a timer, so a row retiring
+    // mid-animation is exactly the window where it survives into the pool.
+    const flashCols = [{ id: 'a', title: 'A', flashOnChange: true }];
+    const at = (n: number, last: string): PanelRow[] =>
+      Array.from({ length: n }, (_, i) => ({
+        index: i,
+        key: `r${String(i)}`,
+        fields: { a: i === n - 1 ? last : String(i) },
+      }));
+    const { container, grid, set } = mount(at(6, '5'), { columns: flashCols });
+    set(at(6, '99')); // r5's value jumps → flash up
+    expect(container.querySelectorAll('.sc-cell.sc-flash-up').length).toBe(1);
+
+    set(rows(3)); // r5 retires while still flashing
+    expect(container.querySelectorAll('.sc-cell.sc-flash-up, .sc-cell.sc-flash-down').length).toBe(
+      0
+    );
+
+    grid.destroy();
+    container.remove();
+  });
+
   it('drops aria-selected too, so no retired row reports itself as selected', () => {
     // The sibling defect, found by sweeping the recycle path rather than waiting for a report.
     // `applySelection` only ever walks the BOUND rows, so nothing else can clear this: a selected row

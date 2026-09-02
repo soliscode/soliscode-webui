@@ -3087,7 +3087,7 @@ export class SolisGrid {
         // only ever walks the BOUND rows, so nothing else clears it: a selected row that scrolled out
         // kept `aria-selected="true"` forever, and `[aria-selected="true"]` matched rows that are no
         // longer selected, no longer displayed, and no longer that row. Exactly the `aria-rowindex`
-        // defect below, found by looking for its siblings rather than waiting for it to be reported.
+        // defect above, found by looking for its siblings rather than waiting for it to be reported.
         entry.el.removeAttribute('aria-selected');
         // The same DOM is about to be reused for a DIFFERENT key, so every per-row trace has to go —
         // a control that keeps its old state is the likeliest defect in this design.
