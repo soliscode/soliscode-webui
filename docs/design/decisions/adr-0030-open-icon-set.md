@@ -221,3 +221,84 @@ the alias map.
    registration has no obvious remaining user either, and an unused extension point is a liability —
    but removing both leaves `{ asset }` as the only extension, which is a narrower story than the one
    this codebase has today.
+
+## Amendment (2026-09-02): the measurement, and what it changed
+
+The contingency above said: if the generated registry exceeds ~150 KB compressed, switch to the
+sprite. **The trigger fires and the premise is wrong**, so the amendment is not the switch.
+
+Measured against `@phosphor-icons/core@2.1.1` regular — 1,512 icons — built into the demo shell:
+
+| | baseline | with the full set | delta |
+| --- | ---: | ---: | ---: |
+| `shell.js` gzip | 1,009 K | 1,196 K | **+186 K** (+18.5%) |
+| `shell.js` brotli | 636 K | 784 K | **+148 K** (+23.3%) |
+| compile + eval of the registry | — | — | **~4.5 ms** (median of 7) |
+
+And the alternative it was supposed to fall back to:
+
+| sprite, as a separate file | 704 K raw | **189 K gzip** | **149 K brotli** |
+| --- | --- | --- | --- |
+
+**The sprite saves nothing.** Within 2% of the registry on both codecs, because the bytes are the
+icon paths, not the container. Switching would buy an extra request, an injection-ordering problem,
+and the obligation to rebuild unknown-name detection — for zero bytes. The threshold was written as
+though the sprite were cheaper; it is not, and a trigger whose premise is false should not be
+obeyed mechanically.
+
+The second trigger — a measurable hit to L7's < 3 s interactive budget — **does not fire**. ~4.5 ms
+is noise.
+
+### Two structural results, both favourable
+
+- **Every one of the 1,512 regular icons is a single `<path>`** — no multi-path icons, no `circle`,
+  `rect`, `line` or `polygon`. The existing `name -> path` registry shape fits exactly, so `glyph()`
+  and `domGlyph()` need no change beyond their source of data. This was the largest unknown.
+- **The viewBox is `0 0 256 256`**, where `glyph()` hardcodes `0 0 24 24`. One constant, and nothing
+  else depends on it — `registerIconPath` has no production caller, so no external path is stranded
+  at the old scale.
+
+### What actually changes
+
+Neither container is the lever. The lever is whether the whole set sits in the **initial** payload,
+and it does not have to:
+
+**The built-in glyphs stay in the main bundle; the complete Phosphor set becomes a separate chunk,
+awaited once during metadata interpretation.**
+
+This is still runtime-complete — no build-time selection, and `METADATA_UPDATE` may name anything —
+while the initial bundle is unchanged. It is safe against the seam the sprite was rejected for,
+because the ordering is known rather than hoped for: the shell renders its own chrome before
+connecting (L7), and those icons are the built-ins; metadata-named icons cannot render before the
+metadata arrives, which is exactly when the chunk is awaited. Nothing renders an icon it has to wait
+for.
+
+Unknown-name detection stays inherent — it is the same interrogable registry, loaded later.
+
+**The ordering is an invariant, not an observation, and implementation must enforce it:** every route
+into metadata-backed UI awaits *interpreted* metadata, and interpretation awaits the chunk. It is not
+enough that the happy path happens to order correctly. The gate named the ways it breaks, and one of
+them is live here — **metadata is ETag-cached**, so a restored copy can be interpreted at boot with
+no network wait at all, which is exactly the path most likely to render before a chunk resolves. A
+speculative render path, or any synchronous `resolveIcon` call outside the interpreted-metadata flow,
+breaks it the same way.
+
+So the chunk is awaited **inside** interpretation, on every route into it including the cached one —
+and that is the property to test, not to assume. An icon that renders as the `unknown` placeholder
+for one frame and then corrects itself is the failure this must not ship, because it looks exactly
+like a mistyped name.
+
+### One measurement still owed
+
+The figures above are for the set **embedded** in the shell bundle. The lazy chunk is a different
+artifact — its own module wrapper, and compressed on its own rather than inside a 3.9 MB stream. The
+standalone generated file measured 185 K gzip against the +186 K in-bundle delta, so they are
+expected to be close, but *expected* is what the contingency above was, too. **Measure the emitted
+chunk before the implementation lands.**
+
+### Status
+
+The measurement resolves the contingency: **not the sprite**. The lazy-chunk shape above replaces it
+as the delivery decision, through the design gate (2026-09-02: two findings — the ordering invariant
+must be enforced and tested rather than observed, and the emitted chunk must be measured — both
+folded in above).
