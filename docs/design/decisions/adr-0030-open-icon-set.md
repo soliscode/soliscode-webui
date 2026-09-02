@@ -1,0 +1,223 @@
+# ADR-0030: Icons are an OPEN Phosphor set, generated whole rather than drawn by hand
+
+- **Status**: Proposed — **chosen pending measurement**. If the generated registry exceeds the budget
+  in *The measurement that could overturn this*, the choice becomes the **sprite, with explicit
+  unknown-name detection**, without re-opening this ADR; the font is third and would re-open it.
+  Design gate: **cleared round 4**. Round 1 — the central claim was too broad and a third option was
+  missing (which changed the decision from a webfont to this). Round 2 — the sprite's unknown-name
+  behaviour was over-claimed. Round 3 — a leftover sentence contradicted that correction. All folded in.
+- **Issue**: #162
+- **Reverses**: the "deliberately **no** icon-library dependency — named icons are small inline SVGs"
+  decision recorded in `client/packages/components/src/icon-registry.tsx`
+- **Relates**: ADR-0026 / #141 (`{asset}` refs — the custom-icon escape hatch this keeps),
+  ADR-0025 / #140 (the CSP this must not need to change), #157 / #158
+  (`metadataVersion` 1.10 requires an `icon` on a `row-inline` action — an icon-only affordance with
+  no glyph has no identity), ADR-0019 / ADR-0029 (the actions framework that names icons)
+- **Date**: 2026-09-02
+
+## Context
+
+`IconRef` is `string | { asset: string }`. A string resolves through a **closed** registry of 20
+hand-authored named glyphs, plus an `unknown` fallback path; `{ asset }` is a same-origin URL
+rendered as an `<img>` (ADR-0026).
+
+Twenty is the whole vocabulary, for the framework's own chrome and for every application it will ever
+serve. **Six of those twenty were drawn in the last week**, each because a feature needed a glyph that
+did not exist — #158 added `stop`, `trash`, `refresh`, `play` and `pause` for row affordances, #160
+added `pin` for the settings rows. The four bundled applications between them name four
+(`close`, `settings`, `stop`, `table`).
+
+That is the shape of the problem, and the counts are only illustrative of it: **every new affordance
+is blocked on someone drawing an SVG path**, and an application author cannot name an icon at all
+unless the framework has already drawn it.
+
+The MR review of this ADR turned up a live instance while checking its claims. The dialog
+presentation switcher maps `window -> 'dialog-window'`, and **`dialog-window` was never registered**
+— the registry's own comment says it "joins in slice 4 with the window host", and slice 4 shipped
+without it. That button therefore renders the `unknown` placeholder today (#163). A closed registry
+does not merely block authors; it lets the framework reference a glyph nobody has drawn, and only a
+placeholder on screen says so.
+
+### The requirement
+
+An app author should be able to write `"icon": "rocket"` in metadata and have it render, for any icon
+in a large, visually consistent set, **without pre-registration and without a client release**.
+
+Stated precisely, because "open set" invites a stronger reading than is on offer: the guarantee is
+**any icon in the shipped Phosphor set**, chosen freely by the author at publish time. An icon
+*Phosphor itself adds upstream later* still arrives with a client release, as any dependency bump
+does. What ends is the framework curating a 20-icon subset and an author being blocked on us drawing
+one.
+
+### The constraint that decides the mechanism
+
+**Metadata is served at runtime and changes through `METADATA_UPDATE` without rebuilding the
+client.** The client is built independently of the applications it will serve.
+
+What that rules out is build-time **selection** — deciding *which* icons ship by looking at something
+known only at build time:
+
+- per-icon tree-shaken imports (`import { Rocket } from '@phosphor-icons/react'`) — the import list is
+  fixed when the client is built;
+- a build step that scans bundled app definitions — it cannot see an application published later, or
+  a `METADATA_UPDATE` that names a new icon.
+
+It does **not** rule out build-time **generation**. A generated artifact containing the *whole* set is
+runtime-complete and satisfies the requirement perfectly well. The distinction matters, and an earlier
+draft of this ADR collapsed the two and jumped straight to a font; the design gate caught it.
+
+**The requirement is a runtime-COMPLETE artifact.** Three candidates satisfy that, and they are
+compared in *Choosing the deliverable* below: a webfont, a generated complete SVG registry, and a
+single complete SVG sprite.
+
+## Choosing the deliverable
+
+All three are runtime-complete. They differ in where the bytes live, what fails when something is
+missing, and how many shapes the two renderers have to build.
+
+| | Webfont (`ph ph-x` classes) | **Generated complete SVG registry** | Single complete SVG sprite (`<use>`) |
+|---|---|---|---|
+| Unknown name | **Renders nothing.** Needs a shipped name list to detect | **Inherent** — the registry holds the set, so it knows | **Renders nothing.** `<use href="#missing">` fails silent; needs a name index, or a synchronous lookup against the injected sprite |
+| Renderer seams | One shape (`<i class>`) | Two, but **both already exist** and are built from path data | One shape (`<svg><use>`) |
+| Failure mode | Font blocked/uncached → invisible glyph | None beyond a JS bundle that already had to load | Sprite not yet injected → icons pop in |
+| a11y | PUA/pseudo-content hazard, managed by `aria-hidden` | None | None |
+| Rendering | Text: subject to font smoothing | Vector | Vector |
+| Cost | one woff2 + a name list | whole set as JS strings, **in the main bundle, parsed as JS** | whole set as XML, cached separately from JS |
+| Licence | MIT | MIT | MIT |
+
+## Decision
+
+1. **Standardize on Phosphor**, regular weight, MIT.
+2. **Deliver it as a generated complete SVG registry** — the same `name -> path` shape the registry
+   already has, generated from `@phosphor-icons/core` at build time rather than hand-drawn.
+3. The 20 existing names become **permanent aliases** onto their Phosphor equivalents, so no
+   published document has to change.
+4. **`{ asset }` (ADR-0026) remains the custom-icon escape hatch**, unchanged.
+
+### Why the SVG registry over the font
+
+It changes the least. `glyph()` and `domGlyph()` already build from path data and keep working
+untouched; the `unknown` fallback stays *inherent* rather than needing a 1,500-entry name list
+shipped to reconstruct a property we already have; and none of the font failure modes arrive — no
+tofu on a blocked font, no private-use codepoints near assistive tech, no font smoothing on a
+16px glyph. It is the option that adds a capability without adding a mechanism.
+
+### The measurement that could overturn this
+
+The one place the font wins is bytes: a woff2 plus a name list, against ~1,500 path strings **in the
+main JS bundle**, parsed as JavaScript on a shell that already loads AntD and ECharts. Estimates put
+these within the same order of magnitude, which is exactly the range where estimating is not good
+enough.
+
+**So this decision is contingent on a measurement, taken before the implementation slice:** the
+compressed transfer size and the parse cost of the complete registry. If the registry adds more than
+~150 KB compressed to the initial bundle, or measurably delays interactive (L7's < 3 s budget), the
+fallback is the **sprite**, not the font — it keeps the vector properties while moving the bytes out
+of the JS bundle, at the cost of one boot-time injection **and of restoring unknown-name detection
+explicitly**: `<use href="#missing">` fails silent exactly as the font does, so a sprite build must
+also emit a name index, or look the symbol up in the injected sprite before rendering. That cost is
+part of the sprite, not a free property of it — the round-2 gate caught this ADR claiming otherwise.
+The font is third, and only if both prove unworkable.
+
+Recording it this way rather than picking on instinct: the sizes are guessable and the guess is the
+part most likely to be wrong.
+
+## Why the unknown-name signal is load-bearing
+
+The current registry **knows** whether a name exists and renders a deliberate `unknown` placeholder
+when it does not — the documented "you referenced an icon that doesn't exist" signal. **The generated
+registry keeps that for free, because it holds the set.**
+
+It is a property of holding the set in a form you can interrogate, not of being vector. The sprite
+renders nothing for an absent symbol just as the font does, and would have to reconstruct the signal
+— a name index, or a synchronous lookup in the injected sprite (see the table). Only the registry
+gets it for nothing.
+
+It is worth stating why it is not negotiable. A row-inline affordance is icon-only by design, and
+`metadataVersion` 1.10 (#158) *requires* an icon on one precisely because an affordance whose label
+is clipped has no identity. An affordance whose glyph silently renders **nothing** is the same defect
+in a worse form: present, focusable and blank. A CSS-class font has no notion of an unknown name —
+`.ph-nonexistent` matches no rule — so the font option would have had to ship a ~1,500-entry name
+list purely to reconstruct a property the registry has inherently. That cost, and the fact that it
+is reconstructing something we already own, is part of why the font is not the choice.
+
+## Consequences
+
+**The two renderers are unchanged.** `glyph()` (React) and `domGlyph()` (imperative DOM) already
+build from path data; only the source of the paths changes. That is the whole reason this option is
+cheap — it adds a capability without adding a mechanism.
+
+**Accessibility is already handled, and must stay handled.** The glyph carries `aria-hidden="true"`
+and the *control* carries the accessible name — the invariant everywhere, with tests asserting it for
+the settings Reset and Pin buttons since #160. Any new icon surface must keep it.
+
+**Bundle.** The whole set replaces 20 inline paths, in the main JS bundle. This is the one real cost
+and the subject of *The measurement that could overturn this*.
+
+**A name is a lookup key, never markup.** Metadata-derived strings are used to *look up* a path in a
+`Map` and nothing else. This is worth stating because the font option would have interpolated the
+same untrusted string into `class="ph ph-${name}"`, where a name containing whitespace injects
+arbitrary classes — the design gate flagged it, and it is the same class of defect ADR-0026 exists to
+prevent for `{asset}`. Choosing the registry removes the sink rather than guarding it; **if the
+measurement ever forces the font, validating against the name set before constructing the class is
+mandatory, not advisory.**
+
+**`registerIcon` does not survive as a public extension point.** It registers a React element with no
+path, so it has no DOM twin and already degrades to the fallback in the grid — a React-only escape
+hatch that reproduces, in the extension API, exactly the split this ADR removes from the built-ins.
+The renderer-pair form it should have been, `registerIconPath`, **already exists beside it**.
+
+Retiring it costs little: both functions are exported from `@soliscode/components` and **neither has
+a production caller**; the only callers are the registry's own tests, which exercise the
+two-renderer parity contract. (An earlier draft claimed "no caller anywhere", asserted as checked —
+the grep that "checked" it excluded paths matching `icon-registry`, which is the file the tests are
+named after. The MR review caught it.) Applications extend the set through `{ asset }` (ADR-0026),
+which works in both renderers; anything internal supplies a path.
+
+**Server validation is unchanged.** `MetadataValidator` checks that `icon` is *present and
+well-shaped*, never that the name exists — so widening the set is not a validation regression, and
+1.10's row-inline requirement continues to work. Publish-time validation of icon *names* is
+deliberately not adopted: it would put the Phosphor name list in the server too, creating a second
+writer of a rule that has exactly one authority. A bad name is caught at render, by the `unknown`
+placeholder.
+
+**CSP.** No change under the chosen option — no font, no new origin. (`font-src 'self'` already
+existed, which is why the font looked cheaper than it was.)
+
+**No `metadataVersion` bump.** The contract — `icon` is a name or an asset ref — does not change;
+only the set of accepted names widens, and widening is additive. Existing documents stay valid via
+the alias map.
+
+## Alternatives considered
+
+| | Why not |
+|---|---|
+| Per-icon tree-shaken imports (Lucide, Phosphor React) | Cannot satisfy an open set: the import list is fixed at build time and metadata is served at runtime |
+| Build-time scan of app definitions | Same, plus it cannot see an app published after the client, or a `METADATA_UPDATE` |
+| Font Awesome 4 | Unmaintained since 2016; smallest modern FA (~600–700) — worst fit for "large selection" |
+| Font Awesome 6 Free | Good set, but icons are CC-BY-4.0: not on the license allowlist |
+| Per-icon SVG fetch | Asynchronous inside pooled, recycled grid cells on a hot path: an affordance paints empty and fills in later |
+| Single complete SVG sprite (`<use>`) | Genuinely viable, and the **named fallback** if the bundle measurement goes against the registry. One boot-time injection rather than per-icon async — the earlier draft wrongly rejected all sprite designs on the per-icon argument |
+| Self-hosted webfont | Viable, and third. Needs a name list shipped to reconstruct the unknown-icon signal, interpolates untrusted names into a class attribute, and adds font-specific failure modes (blocked font → invisible glyph, PUA codepoints near assistive tech, smoothing at 16px) |
+| Keep drawing paths by hand | The status quo that produced six new glyphs in a week and still cannot serve an author |
+
+## Settled by the round-1 gate
+
+1. **The unknown-icon signal** — moot under the chosen option: the registry holds the set, so it knows.
+   The name list was only ever a way to buy back what the font took away.
+2. **`registerIcon`** — retired as a public extension point (see *Consequences*). `{ asset }` is the
+   author-facing extension, and it works in both renderers.
+3. **One weight** is the starting point. `icons: { on, off }` needs no second weight: a toggle names
+   two distinct icons, which is what that field is for. Weight stays unexposed until the metadata
+   contract deliberately gains it.
+
+## Open questions for round 2
+
+1. **Is the contingent decision recorded acceptably**, or should the measurement be taken first and the
+   ADR state a single unconditional choice? The measurement is cheap; the reason for deciding now is
+   that the direction (generated, whole-set, vector) is stable across all three deliverables and only
+   the packaging is in doubt.
+2. **Should `registerIconPath` be retired too?** With the whole set generated, a runtime path
+   registration has no obvious remaining user either, and an unused extension point is a liability —
+   but removing both leaves `{ asset }` as the only extension, which is a narrower story than the one
+   this codebase has today.
