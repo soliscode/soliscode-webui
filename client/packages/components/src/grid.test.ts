@@ -3706,12 +3706,40 @@ describe('a recycled row advertises no position (#166)', () => {
     // needs a key to return while its OLD element stays retired — so retire three and bring back one.
     set(rows(3)); // r3, r4, r5 retire; the pool holds their elements, ids and all
     set(rows(4)); // r3 returns — LIFO hands it r5's element, and r3's own stays in the pool
-    const seen = ids();
-    expect(new Set(seen).size, `duplicate cell ids: ${seen.join(', ')}`).toBe(seen.length);
-    // Every id that exists belongs to a live row.
+    // The primary claim, and deliberately the one that does NOT depend on pool ordering: an id
+    // exists only on a cell of a live row. It holds however the pool hands elements back, so a
+    // change to that ordering cannot quietly turn this test into a no-op.
     for (const el of container.querySelectorAll('.sc-cell[id]')) {
       expect(el.closest('.sc-row')?.hasAttribute('data-key')).toBe(true);
     }
+    // The sharper diagnostic, which does depend on LIFO to construct the collision — kept because
+    // it names the actual consequence (two elements, one id) rather than the rule that prevents it.
+    const seen = ids();
+    expect(new Set(seen).size, `duplicate cell ids: ${seen.join(', ')}`).toBe(seen.length);
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('leaves no per-cell presentation state on a pooled row', () => {
+    // The sweep's own claim, asserted rather than asserted-in-a-comment. A retired cell kept its
+    // pending/rejected mark and the `title` explaining it — invisible, since the row is
+    // `display: none`, and queryable, which is the half that has already cost this codebase a
+    // debugging session. Nothing is lost by clearing: `cellStates` is keyed by (rowKey, columnId),
+    // not by the pooled element, so a re-bound row gets its state back from the map.
+    const { container, grid, set } = mount(rows(6));
+    grid.setCellState('r5', 'a', 'rejected', 'nope');
+    const cellOf = (key: string) => container.querySelector(`.sc-row[data-key="${key}"] .sc-cell`);
+    expect(cellOf('r5')?.classList.contains('sc-rejected')).toBe(true);
+    expect(cellOf('r5')?.getAttribute('title')).toBe('nope');
+
+    set(rows(3)); // r5 retires while marked
+    expect(container.querySelectorAll('.sc-cell.sc-rejected').length).toBe(0);
+    expect(container.querySelectorAll('.sc-cell[title]').length).toBe(0);
+
+    set(rows(6)); // ...and gets its state back on rebind, from the data-keyed map
+    expect(cellOf('r5')?.classList.contains('sc-rejected')).toBe(true);
+    expect(cellOf('r5')?.getAttribute('title')).toBe('nope');
 
     grid.destroy();
     container.remove();

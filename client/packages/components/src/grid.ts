@@ -3073,6 +3073,14 @@ export class SolisGrid {
           cell.classList.remove('sc-qs-match', 'sc-qs-current', 'sc-focus');
           cell.removeAttribute('id');
           cell.removeAttribute('aria-colindex');
+          // The rest of the per-cell surface, so "a pooled row exposes no per-row state" is the whole
+          // truth rather than most of it: the pending/rejected marks and their `title` (through the
+          // helper that owns them, so the class names live in one place), and a flash mid-animation.
+          // None of it is lost — `cellStates` is keyed by (rowKey, columnId), NOT by the pooled cell,
+          // precisely so a row can be re-bound and get its state back.
+          cell.classList.remove('sc-flash-up', 'sc-flash-down');
+          this.flashed.delete(cell);
+          this.applyCellState(cell, undefined);
         }
         entry.el.classList.remove('sc-selected'); // row-level selection mark — also derived
         // ...and its ARIA twin, which the class removal above had been leaving behind. `applySelection`
