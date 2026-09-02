@@ -3610,3 +3610,103 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
     container.remove();
   });
 });
+
+describe('a recycled row advertises no position (#166)', () => {
+  // The pool is the grid's central optimisation and its central hazard: a row element outlives the
+  // data it displayed. The recycle path already clears every per-row trace — `data-key`, the
+  // quick-search and focus classes, the selection mark, the action handles — because "a control that
+  // keeps its old state is the likeliest defect in this design". `aria-rowindex` was the one it
+  // missed, and it is the most consequential, because it is the ONLY honest way to ask for a row by
+  // visual position: DOM order is pool-recycle order, not visual order.
+  //
+  // Nobody saw it. `display: none` also removes the row from the accessibility tree, so assistive
+  // technology never encountered the stale index — only queries did, and they read it as real. It
+  // cost `processes.spec.ts` a ~25% failure rate against rows that were not on screen.
+  const rows = (n: number): PanelRow[] =>
+    Array.from({ length: n }, (_, i) => ({
+      index: i,
+      key: `r${String(i)}`,
+      fields: { a: String(i) },
+    }));
+
+  const mount = (
+    all: PanelRow[],
+    extra: Partial<SolisGridOptions> = {}
+  ): { container: HTMLElement; grid: SolisGrid; set: (r: PanelRow[]) => void } => {
+    let current = all;
+    const listeners: (() => void)[] = [];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(
+      container,
+      {
+        rows: () => current,
+        total: () => current.length,
+        onChange: (cb) => {
+          listeners.push(cb);
+          return () => undefined;
+        },
+      },
+      // `aria-rowindex` is a keyboard-navigation affordance: the grid only publishes a row's visual
+      // position when it is navigable, which is also the only configuration in which anything queries it.
+      { columns: [{ id: 'a', title: 'A' }], rowHeight: 24, keyboardNavigation: true, ...extra }
+    );
+    return {
+      container,
+      grid,
+      set: (r) => {
+        current = r;
+        listeners.forEach((cb) => {
+          cb();
+        });
+      },
+    };
+  };
+
+  it('drops aria-rowindex when a row leaves the window, and restores it on rebind', () => {
+    const { container, grid, set } = mount(rows(6));
+    // Sorted numerically, not read in DOM order — DOM order IS pool-recycle order, which is the
+    // whole reason `aria-rowindex` exists and the reason a stale one is so misleading.
+    const indexed = () =>
+      [...container.querySelectorAll('.sc-row[aria-rowindex]')]
+        .map((el) => Number(el.getAttribute('aria-rowindex')))
+        .sort((a, b) => a - b);
+    expect(indexed()).toEqual([1, 2, 3, 4, 5, 6]);
+
+    // Two rows depart. Their elements stay in the DOM, pooled and hidden.
+    set(rows(4));
+    expect(container.querySelectorAll('.sc-row').length).toBeGreaterThanOrEqual(6);
+    // The claim: a query by visual position now sees exactly the live rows — not the retired ones
+    // still holding "5" and "6" and the values that went with them.
+    expect(indexed()).toEqual([1, 2, 3, 4]);
+    expect(container.querySelectorAll('.sc-row[data-key]').length).toBe(4);
+
+    // ...and a pooled element re-bound to real data gets its position back.
+    set(rows(6));
+    expect(indexed()).toEqual([1, 2, 3, 4, 5, 6]);
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('drops aria-selected too, so no retired row reports itself as selected', () => {
+    // The sibling defect, found by sweeping the recycle path rather than waiting for a report.
+    // `applySelection` only ever walks the BOUND rows, so nothing else can clear this: a selected row
+    // that scrolls out keeps `aria-selected="true"` indefinitely, and the recycle path removed only
+    // the `sc-selected` CLASS — leaving the attribute that queries and assistive tech actually read.
+    const { container, grid, set } = mount(rows(6), { selectionMode: 'multiple' });
+    // Selection is driven from `mousedown` on a CELL, as the grid's own selection suite does.
+    container
+      .querySelector('.sc-row[data-key="r5"] [data-col="a"]')
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(container.querySelector('.sc-row[data-key="r5"]')?.getAttribute('aria-selected')).toBe(
+      'true'
+    );
+
+    set(rows(4)); // r5 leaves the window while still selected
+    expect(container.querySelectorAll('.sc-row[aria-selected="true"]').length).toBe(0);
+
+    grid.destroy();
+    container.remove();
+  });
+});
