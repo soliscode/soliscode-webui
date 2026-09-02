@@ -143,21 +143,37 @@ describe('precedence and idempotence', () => {
     expect(pathOf(reg.resolveIcon('rocket'))).toBe('M0 0h1v1H0z');
   });
 
-  it('concurrent callers load the chunk once, and repeat calls are free', async () => {
+  it('concurrent callers all observe a fully loaded set', async () => {
+    // What is deliberately NOT asserted here: that the chunk is imported exactly once.
+    //
+    // The review asked for it, and it turns out not to be observable from outside the module. I
+    // tried — counting reads of the imported namespace — and then mutated `loading ??=` to
+    // `loading =` to check the assertion was live. It stayed green: duplicate dynamic imports of one
+    // specifier resolve through the module cache, and the merge is idempotent, so the latch has no
+    // effect any caller can see. An assertion that survives the mutation of the line it exists to
+    // protect is worse than no assertion, because it reads like coverage.
+    //
+    // So this pins the contract that IS observable, and the `??=` stands on being the clearer way to
+    // write a latch rather than on a test.
     const reg = await fresh();
-    await Promise.all([reg.loadIconSet(), reg.loadIconSet(), reg.loadIconSet()]);
+    const results = await Promise.all([reg.loadIconSet(), reg.loadIconSet(), reg.loadIconSet()]);
+    expect(results).toHaveLength(3);
     expect(reg.iconSetLoaded()).toBe(true);
     await reg.loadIconSet();
     expect(pathOf(reg.resolveIcon('rocket'))).toBeTruthy();
   });
 });
 
-describe('a failed chunk load is recoverable', () => {
+describe('a chunk load that resolves but cannot be read is recoverable', () => {
   it('clears its latch so a later attempt can retry', async () => {
-    // Without this, one transient failure is permanent: the rejected promise stays latched and every
-    // later call rejects from cache, leaving a session with the built-ins and nothing else. The
-    // failure is injected while READING the loaded module, not on the import, because that is the
-    // case `.then(onOk, onErr)` silently misses — onErr never sees onOk throw.
+    // Scoped deliberately, because the broader claim would be false. A **fetch** failure is recorded
+    // in the browser's module map against this specifier: re-importing returns the same error, and
+    // clearing the latch recovers nothing. What is recoverable is the narrower case injected here —
+    // the module resolved and reading it threw — which is also the case `.then(onOk, onErr)` misses
+    // entirely, since onErr never sees onOk throw.
+    //
+    // The fetch case is handled by being loud instead of by retrying: `interpret` awaits this, so a
+    // rejection fails boot visibly rather than yielding an app with only the built-in icons.
     vi.resetModules();
     let fail = true;
     vi.doMock('./gen/icons-all.js', async () => {
@@ -167,7 +183,7 @@ describe('a failed chunk load is recoverable', () => {
         get ALL_ICONS(): typeof actual.ALL_ICONS {
           if (fail) {
             fail = false;
-            throw new Error('chunk failed');
+            throw new Error('chunk unreadable');
           }
           return actual.ALL_ICONS;
         },
@@ -175,7 +191,7 @@ describe('a failed chunk load is recoverable', () => {
     });
     try {
       const reg = await import('./icon-registry.js');
-      await expect(reg.loadIconSet()).rejects.toThrow('chunk failed');
+      await expect(reg.loadIconSet()).rejects.toThrow('chunk unreadable');
       expect(reg.iconSetLoaded()).toBe(false);
       await reg.loadIconSet();
       expect(reg.iconSetLoaded()).toBe(true);

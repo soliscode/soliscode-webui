@@ -9,7 +9,7 @@ import type {
   SubscribedInfo,
   SubscriptionChannel,
 } from '@soliscode/connection';
-import type { ToastNotifier, ToastView } from '@soliscode/components';
+import { loadIconSet, type ToastNotifier, type ToastView } from '@soliscode/components';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './app-shell.js';
@@ -888,6 +888,40 @@ describe('AppShell', () => {
     conn.resolveMetadataAt(0, METADATA);
     await flushMicrotasks();
     expect(screen.getAllByText('Top Movers')).toHaveLength(1);
+  });
+
+  it('ignores a refresh that goes stale WHILE it is interpreting (ADR-0030)', async () => {
+    // The other half of out-of-order, and it only exists because `interpret` became async: a refresh
+    // can now pass the pre-fetch guard and be superseded *during* the icon-set await, in a window
+    // that did not exist when the guard was written. The test above cannot reach it — there the
+    // stale response arrives last, so it fails the guard before the await and never gets near the
+    // re-check. Deleting the post-await `stale()` call leaves that test green and this one red.
+    //
+    // No mocking and no timing guesswork. `interpret` is `async`, so after exactly one microtask
+    // turn the refresh callback has certainly STARTED (it was queued ahead of us) and has certainly
+    // NOT finished (it is suspended on an await). That is the whole window, held open on purpose.
+    await loadIconSet(); // so the await below is a plain microtask, not a real chunk fetch
+    const conn = makeConnection(undefined, true); // deferred getMetadata
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+
+    conn.emitMetadataUpdate();
+    await waitFor(() => {
+      expect(conn.pendingMetadata()).toBe(1);
+    });
+
+    // gen1 resolves with the definition that ADDS Top Movers...
+    conn.resolveMetadataAt(0, METADATA_V2);
+    await Promise.resolve(); // gen1 is now inside `await interpret(...)`
+    // ...and is superseded right there.
+    conn.emitMetadataUpdate();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    // So its definition must never land. Observed through the catalog, the same surface the test
+    // above uses: if the re-check were gone, Top Movers would be in this list.
+    fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
+    await screen.findByRole('list', { name: 'Panel catalog' });
+    expect(screen.queryByText('Top Movers')).toBeNull();
   });
 
   it('autosaves the layout after a view is opened, and restores it on a fresh shell', async () => {

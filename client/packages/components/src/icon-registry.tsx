@@ -41,12 +41,20 @@ let loading: Promise<void> | undefined;
 /**
  * Load the complete icon set (ADR-0030). Idempotent, and safe to call concurrently.
  *
- * **This must be awaited before anything renders a metadata-named icon**, and the place that
- * guarantees it is `interpret()` in `@soliscode/app-shell`: an `AppModel` cannot be obtained without
- * having awaited this, so no route into metadata-backed UI — including the ETag-cached one, which
- * reaches interpretation with no network wait at all — can outrun the chunk. An icon that renders as
+ * **This must be awaited before anything renders a metadata-named icon.** An icon that renders as
  * the `unknown` placeholder for one frame and then corrects itself is indistinguishable from a
- * mistyped name, which is the whole reason this is an ordering invariant and not a preload hint.
+ * mistyped name, which is why this is an ordering invariant and not a preload hint.
+ *
+ * For **metadata-driven** rendering the guarantee is structural, and it lives in `interpret()` in
+ * `@soliscode/app-shell`: an `AppModel` cannot be obtained without having awaited this, so no route
+ * into metadata-backed UI — including the ETag-cached one, which reaches interpretation with no
+ * network wait at all — can outrun the chunk.
+ *
+ * That is the *only* thing enforced, and the scope is worth stating precisely because the shorter
+ * claim is false. {@link resolveIcon} and {@link iconElement} are public and synchronous: a consumer
+ * of this package that renders a named icon **outside** the shell's metadata flow can reach one
+ * before the chunk lands, and it is that caller's job to await this first. The framework itself
+ * never does, because every name it draws unprompted is a {@link builtinIcon}.
  */
 export async function loadIconSet(): Promise<void> {
   if (loaded) {
@@ -64,9 +72,18 @@ export async function loadIconSet(): Promise<void> {
       loaded = true;
     })
     // `.catch` rather than `.then`'s second argument, which would see a rejected import but not a
-    // handler that threw while reading it. Clearing the latch lets a later attempt retry: holding
-    // the rejected promise would turn one transient chunk failure into a session that has no icons
-    // but the built-ins, permanently, with every retry rejecting from cache.
+    // handler that threw while reading the module it resolved to.
+    //
+    // Clearing the latch makes a later call retry rather than reject from a held promise. Be exact
+    // about what that buys, because it is less than it looks: a **fetch** failure is recorded in the
+    // browser's module map against this specifier, so re-importing it returns the same error and no
+    // amount of latch-clearing recovers within the page. What retries is the narrower case where the
+    // module resolved and reading it threw.
+    //
+    // The network case is handled by being loud instead. The only moment this load matters is boot —
+    // `interpret` awaits it, so a rejection fails `bootShell`, which shows "Failed to load
+    // application definition" instead of an app with no icons. By the time a `METADATA_UPDATE`
+    // refresh can call this, boot has already succeeded and it is a no-op.
     .catch((error: unknown) => {
       loading = undefined;
       throw error;

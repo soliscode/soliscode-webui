@@ -129,6 +129,13 @@ async function bootShell(): Promise<void> {
       return;
     }
     const model = await interpret(metadata.definition);
+    // Check again. `interpret` awaits the icon-set chunk (ADR-0030), so this is a SECOND suspension
+    // point after the one the check above was written for — and a logout or expiry landing in it
+    // runs `teardownShell()` while `root` is still unset, so teardown finds nothing to unmount and
+    // this continuation then mounts the shell for a dead session, `data-ready` and all.
+    if (client.authState() !== 'authenticated') {
+      return;
+    }
     root = createRoot(rootEl);
     root.render(
       <AppShell
