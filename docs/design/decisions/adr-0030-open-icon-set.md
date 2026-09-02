@@ -1,11 +1,15 @@
 # ADR-0030: Icons are an OPEN Phosphor set, generated whole rather than drawn by hand
 
-- **Status**: Proposed — **chosen pending measurement**. If the generated registry exceeds the budget
-  in *The measurement that could overturn this*, the choice becomes the **sprite, with explicit
-  unknown-name detection**, without re-opening this ADR; the font is third and would re-open it.
-  Design gate: **cleared round 4**. Round 1 — the central claim was too broad and a third option was
-  missing (which changed the decision from a webfont to this). Round 2 — the sprite's unknown-name
-  behaviour was over-claimed. Round 3 — a leftover sentence contradicted that correction. All folded in.
+- **Status**: **Accepted** — the contingency below was resolved by measurement (see the amendment),
+  and the decision is implemented in #162. The measured trigger *fired* and its premise turned out to
+  be **false** — the sprite it named as the fallback saves nothing — so the outcome is not the sprite
+  but a lazy chunk, and *The measurement that could overturn this* is kept below as the record of a
+  contingency that was written on a wrong assumption rather than as live guidance.
+  Design gate: **cleared round 4**, plus a fifth pass on the amendment. Round 1 — the central claim
+  was too broad and a third option was missing (which changed the decision from a webfont to this).
+  Round 2 — the sprite's unknown-name behaviour was over-claimed. Round 3 — a leftover sentence
+  contradicted that correction. Amendment — the ordering invariant had to be enforced and tested
+  rather than observed, and the emitted chunk measured. All folded in.
 - **Issue**: #162
 - **Reverses**: the "deliberately **no** icon-library dependency — named icons are small inline SVGs"
   decision recorded in `client/packages/components/src/icon-registry.tsx`
@@ -151,8 +155,9 @@ cheap — it adds a capability without adding a mechanism.
 and the *control* carries the accessible name — the invariant everywhere, with tests asserting it for
 the settings Reset and Pin buttons since #160. Any new icon surface must keep it.
 
-**Bundle.** The whole set replaces 20 inline paths, in the main JS bundle. This is the one real cost
-and the subject of *The measurement that could overturn this*.
+**Bundle.** The whole set replaces 20 inline paths. This is the one real cost and the subject of
+*The measurement that could overturn this* — and the amendment below changes where those bytes
+land: **not** in the main JS bundle, but in a chunk awaited during interpretation.
 
 **A name is a lookup key, never markup.** Metadata-derived strings are used to *look up* a path in a
 `Map` and nothing else. This is worth stating because the font option would have interpolated the
@@ -222,6 +227,15 @@ the alias map.
    but removing both leaves `{ asset }` as the only extension, which is a narrower story than the one
    this codebase has today.
 
+   **Resolved in implementation: kept.** The liability argument applied to `registerIcon` because it
+   was *broken*, not merely unused — it worked on one renderer out of two. `registerIconPath` works
+   on both, is one function, and is the only in-process way to add a glyph without serving a file.
+   It also acquired a real meaning under the lazy chunk that it did not have before: a registered
+   path **outranks** the generated set for the same name, which is the one live precedence rule the
+   loader has (and the only one its don't-overwrite guard can be caught failing by — the alias
+   precedence it appears to protect is unfalsifiable, since the generator refuses to build a
+   shadowing alias).
+
 ## Amendment (2026-09-02): the measurement, and what it changed
 
 The contingency above said: if the generated registry exceeds ~150 KB compressed, switch to the
@@ -288,13 +302,34 @@ and that is the property to test, not to assume. An icon that renders as the `un
 for one frame and then corrects itself is the failure this must not ship, because it looks exactly
 like a mistyped name.
 
-### One measurement still owed
+### The emitted chunk, measured (2026-09-02)
 
 The figures above are for the set **embedded** in the shell bundle. The lazy chunk is a different
-artifact — its own module wrapper, and compressed on its own rather than inside a 3.9 MB stream. The
-standalone generated file measured 185 K gzip against the +186 K in-bundle delta, so they are
-expected to be close, but *expected* is what the contingency above was, too. **Measure the emitted
-chunk before the implementation lands.**
+artifact — its own module wrapper, compressed on its own rather than inside a 3.3 MB stream — so it
+was measured for real before the implementation landed, as required.
+
+Demo shell, production build, against `main` at the same commit:
+
+| `client/apps/demo/dist/assets/` | raw | gzip | brotli |
+| --- | ---: | ---: | ---: |
+| `shell.js`, baseline (`main`) | 3,308,931 | 1,031,118 | 651,140 |
+| `shell.js`, with the open set | 3,321,918 | 1,035,394 | 652,749 |
+| **delta to the initial payload** | **+12,987** | **+4,276** | **+1,609** |
+| `icons-all-*.js` (deferred) | 641,838 | 187,663 | 151,202 |
+
+Two things to read off it.
+
+**The chunk is what the amendment predicted**: 187.7 K gzip against the +186 K in-bundle delta, and
+151.2 K brotli against +148 K — within ~1% on both. The bytes are the icon paths; the container
+never mattered, which is the same result the sprite comparison gave.
+
+**The initial payload is effectively unchanged**: +4.3 K gzip, and none of it is the icon set. It is
+the 22 built-in aliases now carrying Phosphor's paths, which are longer than the hand-drawn 24×24
+ones they replace, plus the loader. The whole 187 K moved off the boot path.
+
+(The baseline here is 1,031 K, where the amendment's table above says 1,009 K. `main` moved between
+the two measurements. The **deltas** are the comparable quantity, not the absolutes — which is why
+each measurement is taken against the `main` it is actually being merged into.)
 
 ### Status
 
@@ -302,3 +337,12 @@ The measurement resolves the contingency: **not the sprite**. The lazy-chunk sha
 as the delivery decision, through the design gate (2026-09-02: two findings — the ordering invariant
 must be enforced and tested rather than observed, and the emitted chunk must be measured — both
 folded in above).
+
+Both gate findings are discharged by the implementation:
+
+- **The chunk is measured**, immediately above.
+- **The ordering is enforced by shape rather than observed.** `interpret` is `async` and awaits the
+  chunk; the pure parser it wraps, `parseAppModel`, is not exported from `@soliscode/app-shell`. No
+  application can obtain an `AppModel` — and therefore render any icon named in one — without having
+  awaited the load, on **every** route into interpretation including the ETag-cached one. Pinned by
+  `client/packages/app-shell/src/icon-ordering.test.ts`, which fails if the await is removed.
