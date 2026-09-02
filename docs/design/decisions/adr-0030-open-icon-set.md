@@ -18,15 +18,25 @@
 ## Context
 
 `IconRef` is `string | { asset: string }`. A string resolves through a **closed** registry of 20
-hand-authored inline SVG paths; `{ asset }` is a same-origin URL rendered as an `<img>` (ADR-0026).
+hand-authored named glyphs, plus an `unknown` fallback path; `{ asset }` is a same-origin URL
+rendered as an `<img>` (ADR-0026).
 
-The registry is small and hand-drawn, and the framework itself uses only eight of its entries
-(`custom-mark`, `eye`, `more`, `nope`, `pin`, `refresh`, `settings`, `table`); the four bundled apps
-use four (`close`, `settings`, `stop`, `table`). Three of those glyphs were added in the last week,
-each because a feature needed one that did not exist (#158 added `stop`/`trash`/`refresh`/`play`/
-`pause`; #160 added `pin`). That is the shape of the problem: **every new affordance is blocked on
-someone drawing an SVG path**, and an application author cannot name an icon at all unless the
-framework has already drawn it.
+Twenty is the whole vocabulary, for the framework's own chrome and for every application it will ever
+serve. **Six of those twenty were drawn in the last week**, each because a feature needed a glyph that
+did not exist — #158 added `stop`, `trash`, `refresh`, `play` and `pause` for row affordances, #160
+added `pin` for the settings rows. The four bundled applications between them name four
+(`close`, `settings`, `stop`, `table`).
+
+That is the shape of the problem, and the counts are only illustrative of it: **every new affordance
+is blocked on someone drawing an SVG path**, and an application author cannot name an icon at all
+unless the framework has already drawn it.
+
+The MR review of this ADR turned up a live instance while checking its claims. The dialog
+presentation switcher maps `window -> 'dialog-window'`, and **`dialog-window` was never registered**
+— the registry's own comment says it "joins in slice 4 with the window host", and slice 4 shipped
+without it. That button therefore renders the `unknown` placeholder today (#163). A closed registry
+does not merely block authors; it lets the framework reference a glyph nobody has drawn, and only a
+placeholder on screen says so.
 
 ### The requirement
 
@@ -157,9 +167,12 @@ path, so it has no DOM twin and already degrades to the fallback in the grid —
 hatch that reproduces, in the extension API, exactly the split this ADR removes from the built-ins.
 The renderer-pair form it should have been, `registerIconPath`, **already exists beside it**.
 
-Retiring it costs nothing: both functions are exported from `@soliscode/components` and **neither has
-a caller anywhere in the workspace** — checked, not assumed. Applications extend the set through
-`{ asset }` (ADR-0026), which works in both renderers; anything internal supplies a path.
+Retiring it costs little: both functions are exported from `@soliscode/components` and **neither has
+a production caller**; the only callers are the registry's own tests, which exercise the
+two-renderer parity contract. (An earlier draft claimed "no caller anywhere", asserted as checked —
+the grep that "checked" it excluded paths matching `icon-registry`, which is the file the tests are
+named after. The MR review caught it.) Applications extend the set through `{ asset }` (ADR-0026),
+which works in both renderers; anything internal supplies a path.
 
 **Server validation is unchanged.** `MetadataValidator` checks that `icon` is *present and
 well-shaped*, never that the name exists — so widening the set is not a validation regression, and
