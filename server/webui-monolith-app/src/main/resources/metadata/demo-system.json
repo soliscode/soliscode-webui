@@ -281,7 +281,7 @@
             {
               "name": "kill-row",
               "label": "Kill",
-              "icon": "stop",
+              "icon": "prohibit",
               "description": "Send SIGTERM to this process",
               "placement": "row-inline",
               "target": {
@@ -302,7 +302,7 @@
           {
             "name": "kill-process",
             "label": "Kill",
-            "icon": "stop",
+            "icon": "prohibit",
             "description": "Send SIGTERM to the selected processes, asking them to shut down (on Windows this is the same as Force Kill)",
             "selection": {
               "mode": "multi",
@@ -328,7 +328,7 @@
           {
             "name": "force-kill-process",
             "label": "Force Kill",
-            "icon": "close",
+            "icon": "skull",
             "description": "Send SIGKILL to the selected processes — they are terminated immediately and cannot clean up (on Windows this is the same as Kill)",
             "selection": {
               "mode": "multi",
