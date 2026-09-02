@@ -3689,6 +3689,34 @@ describe('a recycled row advertises no position (#166)', () => {
     container.remove();
   });
 
+  it('drops cell ids, so a returning row cannot duplicate a DOM id', () => {
+    // `cellDomId` mints an id per (rowKey, columnId). The pool is LIFO, so a key that leaves and
+    // comes back is usually re-bound to a DIFFERENT element — and while its old element kept the id,
+    // the document held it twice. Every id lookup resolves to whichever is first in DOM order, which
+    // may be the hidden one, and `aria-activedescendant` addresses the focused cell BY ID: the focus
+    // ring could name a cell that is not on screen. Raised by review, not by a failure.
+    const { container, grid, set } = mount(rows(6));
+    const ids = () =>
+      [...container.querySelectorAll('.sc-cell[id]')].map((el) => el.id).filter((id) => id !== '');
+    expect(new Set(ids()).size).toBe(ids().length);
+
+    // The sequence matters, and the obvious one does not reproduce it: retire r3..r5 and bring all
+    // three straight back, and every pooled element is reused, so bind overwrites each id and no
+    // duplicate survives. (I wrote that version first; deleting the fix left it green.) The duplicate
+    // needs a key to return while its OLD element stays retired — so retire three and bring back one.
+    set(rows(3)); // r3, r4, r5 retire; the pool holds their elements, ids and all
+    set(rows(4)); // r3 returns — LIFO hands it r5's element, and r3's own stays in the pool
+    const seen = ids();
+    expect(new Set(seen).size, `duplicate cell ids: ${seen.join(', ')}`).toBe(seen.length);
+    // Every id that exists belongs to a live row.
+    for (const el of container.querySelectorAll('.sc-cell[id]')) {
+      expect(el.closest('.sc-row')?.hasAttribute('data-key')).toBe(true);
+    }
+
+    grid.destroy();
+    container.remove();
+  });
+
   it('drops aria-selected too, so no retired row reports itself as selected', () => {
     // The sibling defect, found by sweeping the recycle path rather than waiting for a report.
     // `applySelection` only ever walks the BOUND rows, so nothing else can clear this: a selected row

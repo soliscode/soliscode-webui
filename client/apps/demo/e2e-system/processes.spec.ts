@@ -56,13 +56,19 @@ test('the processes grid renders live host rows with the declared columns', asyn
 
   // Real host processes: the grid has rows with numeric pids. The HEADER cell shares the
   // data-col hook and holds the label, not a number — filter, don't fail, on non-numeric cells.
-  await expect(page.locator(`${PANEL} .sc-row`).first()).toBeVisible({ timeout: 15_000 });
-  const pids = (await page.locator(`${PANEL} .sc-cell[data-col="pid"]`).allTextContents())
+  //
+  // Scoped to `.sc-row[data-key]`, i.e. LIVE rows (#166). Retired pool rows keep their cells and
+  // their text; they would only have inflated the count above, but the `.first()` below is a latent
+  // flake without it — the first DOM match can be a retired row, which is `display: none` and so
+  // never becomes visible. Same family as the sort defect, one query away from being the same bug.
+  const LIVE = `${PANEL} .sc-row[data-key]`;
+  await expect(page.locator(LIVE).first()).toBeVisible({ timeout: 15_000 });
+  const pids = (await page.locator(`${LIVE} .sc-cell[data-col="pid"]`).allTextContents())
     .map((text) => Number.parseInt(text, 10))
     .filter((pid) => Number.isFinite(pid));
   expect(pids.length).toBeGreaterThan(0);
   await expect(
-    page.locator(`${PANEL} .sc-cell[data-col="name"]`, { hasText: /./ }).first()
+    page.locator(`${LIVE} .sc-cell[data-col="name"]`, { hasText: /./ }).first()
   ).toBeVisible();
 });
 

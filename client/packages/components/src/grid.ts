@@ -3061,9 +3061,18 @@ export class SolisGrid {
         // rows with retired ones. That is what made `processes.spec.ts`'s sort assertion fail a
         // quarter of the time, on rows the user cannot see.
         entry.el.removeAttribute('aria-rowindex');
-        // Drop quick-search + focus marks so a pooled row carries no stale class (derived-state invariant).
+        // Drop quick-search + focus marks so a pooled row carries no stale class (derived-state invariant)
+        // — and the cell's IDENTITY with them. `cellDomId` mints an id per (rowKey, columnId), so a
+        // retired cell holds the id of the key it last showed. The pool is LIFO, so that key can
+        // re-enter on a DIFFERENT element and the document then contains the id twice: every id lookup
+        // resolves to whichever comes first in DOM order, which may be the hidden one. That matters
+        // because `aria-activedescendant` addresses the focused cell BY ID — the focus ring can end up
+        // naming a cell that is not on screen. `aria-colindex` goes for the same reason `aria-rowindex`
+        // does; both are restored by bind and update whenever keyboard navigation is on.
         for (const cell of entry.cells) {
           cell.classList.remove('sc-qs-match', 'sc-qs-current', 'sc-focus');
+          cell.removeAttribute('id');
+          cell.removeAttribute('aria-colindex');
         }
         entry.el.classList.remove('sc-selected'); // row-level selection mark — also derived
         // ...and its ARIA twin, which the class removal above had been leaving behind. `applySelection`
