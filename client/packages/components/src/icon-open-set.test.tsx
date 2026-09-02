@@ -185,3 +185,26 @@ describe('a failed chunk load is recoverable', () => {
     }
   });
 });
+
+describe('the framework’s own chrome never waits', () => {
+  it('every name in BuiltinIcon draws a real glyph with no chunk loaded', async () => {
+    // The runtime half of the `BuiltinIcon` union. The type stops the framework from NAMING a
+    // non-built-in — that half is a compile error, verified by mutation — and this stops the set
+    // from being named-but-empty. Both matter, and they fail differently: a bad name is caught at
+    // build, an absent glyph only at the moment the shell paints its chrome before connecting.
+    const reg = await fresh();
+    const { ICON_ALIASES } = await import('./gen/icons-builtin.js');
+    expect(reg.iconSetLoaded()).toBe(false);
+    const unknown = pathOf(reg.resolveIcon('unknown'));
+    const drawn = new Map<string, string | undefined>();
+    for (const name of ICON_ALIASES.keys()) {
+      const path = pathOf(reg.builtinIcon(name));
+      expect(path, name).toBeTruthy();
+      if (name !== 'unknown') {
+        expect(path, name).not.toBe(unknown);
+      }
+      drawn.set(name, path);
+    }
+    expect(drawn.size).toBe(ICON_ALIASES.size);
+  });
+});

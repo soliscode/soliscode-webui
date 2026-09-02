@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 
 import { isSafeAssetRef } from './asset-ref.js';
-import { BUILTIN_ICONS, UNKNOWN_ICON } from './gen/icons-builtin.js';
+import { BUILTIN_ICONS, UNKNOWN_ICON, type BuiltinIcon } from './gen/icons-builtin.js';
 
 /**
  * An icon reference (actions-framework.md): a **named** token resolved through the inline-SVG
@@ -165,6 +165,21 @@ function domGlyph(path: string): Element {
 export function registerIconPath(name: string, path: string): void {
   paths.set(name, path);
   elements.delete(name);
+}
+
+/**
+ * Resolve an icon the **framework itself** names, rather than one metadata named.
+ *
+ * The type is the point. Chrome renders before the shell connects (L7), and only the built-ins are
+ * in the main bundle — so a framework icon named outside {@link BuiltinIcon} would live in the lazy
+ * chunk and paint the unknown placeholder until it landed. That is `dialog-window` (#163) in its
+ * subtler form: the switcher's map was typed `string`, which let it name a glyph that did not exist,
+ * and would equally let one name a glyph that has not arrived yet.
+ *
+ * It also returns a non-optional element: a built-in is present by construction.
+ */
+export function builtinIcon(name: BuiltinIcon): ReactElement {
+  return elementFor(name) ?? glyph(UNKNOWN_ICON);
 }
 
 /**

@@ -14,7 +14,7 @@
  */
 import { useCallback } from 'react';
 import { Button, Popover } from 'antd';
-import { resolveIcon, type LabelStyle } from '@soliscode/components';
+import { builtinIcon, type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import {
   PanelSettings,
@@ -227,7 +227,7 @@ export function PanelHeaderBar({
           size="small"
           data-panel-settings-trigger={panelId}
           aria-label="Panel settings"
-          icon={resolveIcon('settings')}
+          icon={builtinIcon('settings')}
         />
       </Popover>
     );

@@ -123,14 +123,27 @@ writeFileSync(
   join(OUT, 'icons-builtin.ts'),
   `${header('The chrome-critical subset, in the main bundle (ADR-0030).')}
 /** Framework name -> Phosphor name, for the aliases the built-ins are published under. */
-export const ICON_ALIASES: ReadonlyMap<string, string> = new Map([
+export const ICON_ALIASES: ReadonlyMap<BuiltinIcon, string> = new Map([
 ${lines(Object.entries(ALIASES))}
 ]);
 
 /** Framework name -> path data. Drawn before metadata arrives, so it cannot be lazy. */
-export const BUILTIN_ICONS: ReadonlyMap<string, string> = new Map([
+export const BUILTIN_ICONS: ReadonlyMap<BuiltinIcon, string> = new Map([
 ${lines(Object.entries(ALIASES).map(([ours, theirs]) => [ours, byName.get(theirs)]))}
 ]);
+
+/**
+ * The names the FRAMEWORK'S OWN chrome may draw.
+ *
+ * A union, not a doc comment, because this is the one rule with teeth: chrome renders before the
+ * shell connects, so a framework icon that is NOT a built-in lives only in the lazy chunk and paints
+ * the unknown placeholder until it lands. \`dialog-window\` (#163) was that bug in its worse form ---
+ * a name nothing ever registered --- and it survived because its map was typed \`string\`.
+ */
+export type BuiltinIcon =
+${Object.keys(ALIASES)
+  .map((n) => `  | '${n}'`)
+  .join('\n')};
 
 /**
  * The "you named an icon that does not exist" glyph, as a plain constant.
