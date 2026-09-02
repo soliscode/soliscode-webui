@@ -1,38 +1,89 @@
 import type { ReactElement } from 'react';
 
 import { isSafeAssetRef } from './asset-ref.js';
+import { BUILTIN_ICONS, UNKNOWN_ICON } from './gen/icons-builtin.js';
 
 /**
- * An icon reference (actions-framework.md): a **named** token resolved through the built-in inline-SVG
- * registry (or one added via {@link registerIcon}), or a `{ asset }` URL rendered as an image. There is
- * deliberately **no `@ant-design/icons` dependency** — named icons are small inline SVGs. A named token
- * that isn't registered falls back to a placeholder glyph (the "you referenced an icon that doesn't
- * exist" signal); an **absent** ref resolves to nothing, so its affordance shows text instead of a
- * placeholder ({@link resolveIcon}).
+ * An icon reference (actions-framework.md): a **named** token resolved through the inline-SVG
+ * registry, or a `{ asset }` URL rendered as an image.
+ *
+ * The named set is **open** (ADR-0030 / #162): any icon in the shipped Phosphor regular set can be
+ * named in metadata with no pre-registration and no client release. A name that is in no set falls
+ * back to a placeholder glyph (the "you referenced an icon that doesn't exist" signal); an **absent**
+ * ref resolves to nothing, so its affordance shows text instead of a placeholder ({@link resolveIcon}).
  */
 export type IconRef = string | { asset: string };
 
-/** The name of the fallback glyph used for an unknown/absent icon. */
+/** The name of the fallback glyph used for an unknown icon. */
 const FALLBACK = 'unknown';
 
-const registry = new Map<string, ReactElement>();
+/** Phosphor's coordinate space. The framework's own hand-drawn 24x24 glyphs are gone (ADR-0030). */
+const VIEW_BOX = '0 0 256 256';
 
 /**
- * The built-ins' raw path data, so the SAME glyph can be built as DOM as well as React.
+ * `name -> path`, the single source of truth for both renderers.
  *
- * The grid renders inline row affordances imperatively (grid.md) — it is not a React tree — and
- * `resolveIcon` returns a `ReactElement`, which is unusable there. Rather than draw the built-in set
- * twice, the path is the source of truth and each renderer builds from it. A custom icon registered
- * through {@link registerIcon} supplies a React element and no path, so it degrades to the fallback
- * glyph in a DOM context; stated rather than silently rendered blank.
+ * Seeded with the built-ins — the glyphs the shell's own chrome draws **before it has connected**
+ * (L7), which is why those cannot be lazy — and extended to the complete set by {@link loadIconSet}.
+ *
+ * The grid renders inline row affordances imperatively (grid.md), not as a React tree, so
+ * `resolveIcon`'s `ReactElement` is unusable there. Rather than draw the set twice, the path is the
+ * source of truth and each renderer builds from it.
  */
-const paths = new Map<string, string>();
+const paths = new Map<string, string>(BUILTIN_ICONS);
 
-/** A 1em, currentColor inline SVG from a single path — the shape all built-in icons take. */
+/** Built React elements, memoized — 1,512 icons must not be constructed to look one up. */
+const elements = new Map<string, ReactElement>();
+
+let loaded = false;
+let loading: Promise<void> | undefined;
+
+/**
+ * Load the complete icon set (ADR-0030). Idempotent, and safe to call concurrently.
+ *
+ * **This must be awaited before anything renders a metadata-named icon**, and the place that
+ * guarantees it is `interpret()` in `@soliscode/app-shell`: an `AppModel` cannot be obtained without
+ * having awaited this, so no route into metadata-backed UI — including the ETag-cached one, which
+ * reaches interpretation with no network wait at all — can outrun the chunk. An icon that renders as
+ * the `unknown` placeholder for one frame and then corrects itself is indistinguishable from a
+ * mistyped name, which is the whole reason this is an ordering invariant and not a preload hint.
+ */
+export async function loadIconSet(): Promise<void> {
+  if (loaded) {
+    return;
+  }
+  loading ??= import('./gen/icons-all.js')
+    .then(({ ALL_ICONS }) => {
+      for (const [name, path] of ALL_ICONS) {
+        // Never overwrite: the built-in aliases and anything registered through
+        // `registerIconPath` outrank the generated set, and both were established first.
+        if (!paths.has(name)) {
+          paths.set(name, path);
+        }
+      }
+      loaded = true;
+    })
+    // `.catch` rather than `.then`'s second argument, which would see a rejected import but not a
+    // handler that threw while reading it. Clearing the latch lets a later attempt retry: holding
+    // the rejected promise would turn one transient chunk failure into a session that has no icons
+    // but the built-ins, permanently, with every retry rejecting from cache.
+    .catch((error: unknown) => {
+      loading = undefined;
+      throw error;
+    });
+  await loading;
+}
+
+/** Whether the complete set has loaded. Exposed so the ordering invariant can be **tested**. */
+export function iconSetLoaded(): boolean {
+  return loaded;
+}
+
+/** A 1em, currentColor inline SVG from a single path — the shape every icon takes. */
 function glyph(path: string): ReactElement {
   return (
     <svg
-      viewBox="0 0 24 24"
+      viewBox={VIEW_BOX}
       width="1em"
       height="1em"
       fill="currentColor"
@@ -44,10 +95,19 @@ function glyph(path: string): ReactElement {
   );
 }
 
-/** Seed a built-in: one path, registered for both renderers. */
-function builtin(name: string, path: string): void {
-  paths.set(name, path);
-  registry.set(name, glyph(path));
+/** The memoized React element for a name, or `undefined` when the name is in no set. */
+function elementFor(name: string): ReactElement | undefined {
+  const cached = elements.get(name);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const path = paths.get(name);
+  if (path === undefined) {
+    return undefined;
+  }
+  const built = glyph(path);
+  elements.set(name, built);
+  return built;
 }
 
 /**
@@ -62,7 +122,7 @@ export function iconElement(ref: IconRef | undefined): Element | undefined {
   }
   if (typeof ref === 'object') {
     if (!isSafeAssetRef(ref.asset)) {
-      return domGlyph(FALLBACK_PATH);
+      return domGlyph(UNKNOWN_ICON);
     }
     const img = document.createElement('img');
     // nosemgrep: swp-unvalidated-url-sink
@@ -72,14 +132,14 @@ export function iconElement(ref: IconRef | undefined): Element | undefined {
     img.style.cssText = 'width:1em;height:1em;display:inline-block;object-fit:contain';
     return img;
   }
-  return domGlyph(paths.get(ref) ?? FALLBACK_PATH);
+  return domGlyph(paths.get(ref) ?? UNKNOWN_ICON);
 }
 
 /** A 1em, currentColor inline SVG from a single path — the DOM twin of {@link glyph}. */
 function domGlyph(path: string): Element {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('viewBox', VIEW_BOX);
   svg.setAttribute('width', '1em');
   svg.setAttribute('height', '1em');
   svg.setAttribute('fill', 'currentColor');
@@ -92,36 +152,31 @@ function domGlyph(path: string): Element {
 }
 
 /**
- * Register (or override) a named icon. The framework seeds a small built-in set below; apps/custom views
- * extend it. Registering over a built-in name replaces it.
- */
-export function registerIcon(name: string, icon: ReactElement): void {
-  registry.set(name, icon);
-  // Drop any path this name had. Overriding a built-in with a React element leaves DOM hosts (the
-  // grid's inline row affordances) unable to draw it — and continuing to draw the OLD built-in there
-  // would be worse than the fallback glyph, because two surfaces would show different icons for the
-  // same token with nothing to indicate it. The fallback is this registry's existing "you referenced
-  // an icon that isn't available" signal; see `registerIconPath` for one that works in both.
-  paths.delete(name);
-}
-
-/**
- * Register a named icon by its SVG path — available to both renderers.
+ * Register (or override) a named icon by its SVG path, in Phosphor's `0 0 256 256` space.
  *
- * The path-based form is what an app should use for an icon that may appear in a grid row:
- * {@link registerIcon} takes a React element, which a DOM host cannot render.
+ * Available to **both** renderers, which is the whole contract: the React-element form that used to
+ * sit beside this (`registerIcon`) had no DOM twin, so a registered icon silently became the fallback
+ * glyph in a grid row. ADR-0030 retired it rather than keep an extension point that works on one
+ * surface out of two.
+ *
+ * Applications extend the set through `{ asset }` (ADR-0026); this is for the framework's own use,
+ * and it outranks the generated set for the same name (see {@link loadIconSet}).
  */
 export function registerIconPath(name: string, path: string): void {
-  builtin(name, path);
+  paths.set(name, path);
+  elements.delete(name);
 }
 
 /**
  * Resolve an icon ref to a renderable element, or `undefined` when there is nothing to render:
- *  - a named built-in/registered SVG; an **unregistered** name resolves to the fallback glyph (a metadata
+ *  - a named icon from the open set; a name in **no** set resolves to the fallback glyph (a metadata
  *    typo signal — the token was asked for but doesn't exist);
  *  - a `{ asset }` rendered as an `<img>` (the browser fetches it — metadata is **never** injected as raw
  *    HTML);
  *  - `undefined` for an **absent** ref, so the caller shows text rather than a placeholder glyph.
+ *
+ * A name is a **lookup key, never markup** (ADR-0030): a metadata-derived string only ever indexes a
+ * `Map`, so there is no sink for it to escape into.
  */
 export function resolveIcon(ref: IconRef | undefined): ReactElement | undefined {
   if (ref === undefined) {
@@ -137,7 +192,7 @@ export function resolveIcon(ref: IconRef | undefined): ReactElement | undefined 
     // glyph is already this registry's "you referenced an icon that doesn't exist" signal. Returning
     // undefined would show text instead, silently, which is the harder failure to notice.
     if (!isSafeAssetRef(ref.asset)) {
-      return registry.get(FALLBACK) ?? glyph(FALLBACK_PATH);
+      return elementFor(FALLBACK) ?? glyph(UNKNOWN_ICON);
     }
     // Still suppressed, and the reason has changed: `swp-unvalidated-url-sink` is an exact-shape
     // matcher with no taint analysis (it says so itself), so it cannot see the guard above — it flags
@@ -153,90 +208,5 @@ export function resolveIcon(ref: IconRef | undefined): ReactElement | undefined 
       />
     );
   }
-  return registry.get(ref) ?? registry.get(FALLBACK) ?? glyph(FALLBACK_PATH);
+  return elementFor(ref) ?? elementFor(FALLBACK) ?? glyph(UNKNOWN_ICON);
 }
-
-// A curated built-in set (Material-style 24x24 paths) covering the chrome + common actions. Extend via
-// registerIcon; unknown names degrade to the fallback.
-const FALLBACK_PATH =
-  'M12 2a10 10 0 100 20 10 10 0 000-20zm0 3a2 2 0 110 4 2 2 0 010-4zm0 6a1 1 0 011 1v5a1 1 0 01-2 0v-5a1 1 0 011-1z';
-
-registry.set(FALLBACK, glyph(FALLBACK_PATH));
-builtin(
-  'settings',
-  'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.5.5 0 00.12-.61l-1.92-3.32a.5.5 0 ' +
-    '00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.49.49 0 00-.48-.41h-3.84a.49.49 0 00-.47.41l' +
-    '-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 00-.59.22L2.74 8.87a.5.5 0 00.12.61l2.03 1.58c-.05.3' +
-    '-.07.62-.07.94 0 .32.02.64.07.94l-2.03 1.58a.5.5 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38' +
-    ' 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l' +
-    '2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.5.5 0 00-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1112 8.4a3.6 3.6 0 ' +
-    '010 7.2z'
-);
-builtin(
-  'palette',
-  'M12 2C6.49 2 2 6.49 2 12s4.49 10 10 10c1.38 0 2.5-1.12 2.5-2.5 0-.61-.23-1.2-.64-1.67a.51.51 0 01-.13-.33c' +
-    '0-.28.22-.5.5-.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9zM6.5 13a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm3-4a1.5 ' +
-    '1.5 0 110-3 1.5 1.5 0 010 3zm5 0a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm3 4a1.5 1.5 0 110-3 1.5 1.5 0 010 3z'
-);
-builtin(
-  'bell',
-  'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 00-3 0v.68C7.63 5.36 6 ' +
-    '7.92 6 11v5l-2 2v1h16v-1l-2-2z'
-);
-builtin(
-  // A filled square: "stop this", the conventional transport glyph. Distinct from `close` (an X,
-  // "dismiss this") — a row affordance that terminates something is not a dismissal.
-  'stop',
-  'M6 6h12v12H6z'
-);
-builtin('trash', 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z');
-builtin(
-  'refresh',
-  'M17.65 6.35A7.96 7.96 0 0012 4a8 8 0 108 8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z'
-);
-builtin('play', 'M8 5v14l11-7z');
-builtin('pause', 'M6 5h4v14H6zm8 0h4v14h-4z');
-builtin(
-  'table',
-  'M3 3h18v18H3V3zm2 2v4h6V5H5zm8 0v4h6V5h-6zM5 11v4h6v-4H5zm8 0v4h6v-4h-6zM5 17v2h6v-2H5zm8 0v2h6v-2h-6z'
-);
-builtin(
-  'save',
-  'M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16a3 3 0 110-6 3 3 0 010 6zm3-10H5V5h10v4z'
-);
-builtin(
-  'close',
-  'M18.3 5.71L12 12.01 5.71 5.71 4.29 7.13 10.59 13.43l-6.3 6.29 1.42 1.42L12 14.84l6.29 6.3 1.42-1.42-6.3-6.29 6.3-6.29z'
-);
-// `more` — a horizontal ellipsis (⋯), the overflow-menu affordance (ADR-0019 panel-header/view-toolbar
-// overflow, #70): three dots so it reads as "more actions" rather than any specific verb.
-builtin(
-  'more',
-  'M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z'
-);
-// `plus` — the add affordance (ADR-0022 `add-panel` builtin: the topbar's Add Panel control).
-// Toggle-idiom glyphs (ADR-0029 §1): a toggle declares `icons: { on, off }`, and until these existed
-// the built-in set had no pair that reads as a state — every toggle would have needed an asset ref, which
-// is the "declared but not usable out of the box" shape this framework keeps tripping over.
-builtin('check', 'M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z');
-builtin(
-  'eye',
-  'M12 5c-5 0-9 4.5-9 7s4 7 9 7 9-4.5 9-7-4-7-9-7zm0 12a5 5 0 110-10 5 5 0 010 10zm0-8a3 3 0 100 6 3 3 0 000-6z'
-);
-builtin(
-  'eye-off',
-  'M2.1 3.5L3.5 2.1l18.4 18.4-1.4 1.4-3.3-3.3A10.6 10.6 0 0112 19c-5 0-9-4.5-9-7 0-1.5 1.4-3.6 3.6-5.3L2.1 3.5zm6 6A5 5 0 0012 17c1 0 2-.3 2.8-.9l-1.5-1.5a3 3 0 01-4-4L8.1 9.5zM12 5c5 0 9 4.5 9 7 0 1.1-.8 2.6-2.2 4L15.9 13A5 5 0 0011 8.1L8.9 6c1-.6 2-1 3.1-1z'
-);
-
-builtin('plus', 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5z');
-builtin(
-  // A pushpin — the settings rows' pin toggle (#160). Distinct from the grid's column-pin
-  // affordance, which is a chevron: that pins a column to an edge, this pins a control to a surface.
-  'pin',
-  'M16 9V4h1a1 1 0 000-2H7a1 1 0 000 2h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z'
-);
-// Dialog present-as switcher glyphs (ADR-0022 dialogs.md): a centered pane (floating), a pane
-// docked to either edge (the drawers). `dialog-window` joins in slice 4 with the window host.
-builtin('dialog-floating', 'M5 7h14v10H5V7zm2 2v6h10V9H7z');
-builtin('dialog-drawer-right', 'M4 5h16v14H4V5zm2 2v10h7V7H6zm9 0v10h3V7h-3z');
-builtin('dialog-drawer-left', 'M4 5h16v14H4V5zm2 2v10h3V7H6zm5 0v10h7V7h-7z');

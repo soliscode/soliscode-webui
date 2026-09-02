@@ -6,7 +6,7 @@ import type { Scope, SettingsAccessor } from '@soliscode/settings';
 import { SettingsService } from '@soliscode/settings';
 
 import { DialogHost, type DialogService, type DialogWindowOpener } from './dialog-host.js';
-import { interpret } from './interpreter.js';
+import { parseAppModel } from './interpreter.js';
 
 /** A fake accessor: in-memory values + watches; `set` records the scope it was written at. */
 function fakeAccessor(initial: Record<string, unknown> = {}): {
@@ -177,7 +177,7 @@ describe('DialogHost (ADR-0022)', () => {
     // default — this pins the production path (and that the app-scope write is legal).
     const svc = new SettingsService({});
     svc.setMetadataDeclarations(
-      interpret(JSON.stringify({ app: { id: 'a' }, metadataVersion: '1.1' })).settings
+      parseAppModel(JSON.stringify({ app: { id: 'a' }, metadataVersion: '1.1' })).settings
     );
     const accessor = svc.accessor({ appId: 'a' });
     const serviceRef: { current: DialogService | null } = { current: null };

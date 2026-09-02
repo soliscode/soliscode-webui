@@ -2,7 +2,7 @@
   "$schema": "https://turborepo.com/schema.json",
   "tasks": {
     "codegen": {
-      "inputs": ["../../../protocol/swp/**", "../../../buf.gen.yaml"],
+      "inputs": ["../../../protocol/swp/**", "../../../buf.gen.yaml", "scripts/**"],
       "outputs": ["src/gen/**"]
     },
     "build": {

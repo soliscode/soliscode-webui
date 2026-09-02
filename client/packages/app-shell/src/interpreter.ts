@@ -22,7 +22,7 @@ import type {
   TableColumnConfig,
   TableViewConfig,
 } from '@soliscode/components';
-import { isSafeAssetRef } from '@soliscode/components';
+import { isSafeAssetRef, loadIconSet } from '@soliscode/components';
 import { formatActionId } from '@soliscode/protocol';
 import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
 import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
@@ -1283,8 +1283,33 @@ function rangeSpansOf(raw: unknown, axisType: ChartXAxis['type']): { rangeSpans?
   return spans.length > 0 ? { rangeSpans: spans } : {};
 }
 
-/** Parses the Application Definition JSON into the shell's {@link AppModel}. */
-export function interpret(json: string): AppModel {
+/**
+ * The one route from a served Application Definition to a live {@link AppModel}.
+ *
+ * It awaits the complete icon set (ADR-0030 / #162) before parsing. That ordering is an **invariant,
+ * not a hint**: the built-in glyphs ship in the main bundle and the rest of Phosphor is a separate
+ * chunk, so a metadata-named icon resolved before the chunk lands would render the `unknown`
+ * placeholder for a frame and then correct itself — indistinguishable, on screen, from a mistyped
+ * name.
+ *
+ * The invariant is enforced by the shape rather than by discipline. {@link parseAppModel} — the pure
+ * parser, which knows nothing about icons — is **not exported from the package**, so no application
+ * can reach an `AppModel` without having awaited this, including through the ETag-cached path that
+ * arrives at interpretation with no network wait at all.
+ */
+export async function interpret(json: string): Promise<AppModel> {
+  await loadIconSet();
+  return parseAppModel(json);
+}
+
+/**
+ * Parses the Application Definition JSON into the shell's {@link AppModel}.
+ *
+ * Package-internal on purpose — see {@link interpret}, which is the exported route and the one that
+ * carries the icon-set ordering guarantee. Exported from this module only so the interpreter's own
+ * tests can exercise parsing without the chunk.
+ */
+export function parseAppModel(json: string): AppModel {
   const root = obj(JSON.parse(json));
   // Schema-version gate (doc 07 §Versioning, ADR-0022 extending ADR-0015): tolerate an unknown
   // MINOR within a known major (interpret with the rules we know — additive metadata is inert);

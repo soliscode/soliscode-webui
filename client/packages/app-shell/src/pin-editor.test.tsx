@@ -7,7 +7,7 @@ import { SettingsService } from '@soliscode/settings';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { interpret } from './interpreter.js';
+import { parseAppModel } from './interpreter.js';
 import { PinEditor } from './pin-editor.js';
 import { pinsSettingId } from './pin-policy.js';
 
@@ -44,7 +44,7 @@ const DOC = JSON.stringify({
 });
 
 function mount(): { service: SettingsService; stored: () => string[] } {
-  const model = interpret(DOC);
+  const model = parseAppModel(DOC);
   const service = new SettingsService();
   service.setMetadataDeclarations(model.settings);
   render(
@@ -145,7 +145,7 @@ describe('PinEditor', () => {
   });
 
   it('the two action-only lists are not offered on the GLOBAL tab', () => {
-    const model = interpret(DOC);
+    const model = parseAppModel(DOC);
     const service = new SettingsService();
     service.setMetadataDeclarations(model.settings);
     render(
@@ -195,7 +195,7 @@ describe("the write-time prune uses the SHELL's pinnable rule for bare settings 
     // it (it reads/writes the GLOBAL value, which an app-only setting cannot honor), so a write that
     // preserves it stores an entry nothing will ever render — the weaker rule silently accumulates
     // exactly the entries the surface throws away.
-    const model = interpret(DOC_TOPBAR);
+    const model = parseAppModel(DOC_TOPBAR);
     const service = new SettingsService();
     service.setMetadataDeclarations(model.settings);
     await service

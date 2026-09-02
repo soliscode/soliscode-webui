@@ -11,7 +11,7 @@ import { SettingsService } from '@soliscode/settings';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { interpret } from './interpreter.js';
+import { parseAppModel } from './interpreter.js';
 import { MAX_PINS } from './pin-policy.js';
 import { TopbarPins } from './topbar-pins.js';
 
@@ -29,7 +29,7 @@ const DOC = JSON.stringify({
 });
 
 function mount(doc = DOC): { invoked: string[] } {
-  const model = interpret(doc);
+  const model = parseAppModel(doc);
   const service = new SettingsService();
   service.setMetadataDeclarations(model.settings);
   const invoked: string[] = [];
@@ -58,7 +58,7 @@ describe('TopbarPins and action entries', () => {
 
   it('an entry naming an action this app does not declare is skipped, not thrown', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const model = interpret(DOC);
+    const model = parseAppModel(DOC);
     const service = new SettingsService();
     service.setMetadataDeclarations(model.settings);
     void service
@@ -98,7 +98,7 @@ describe('TopbarPins and action entries', () => {
       app: { id: 'a', version: '1' },
       actions: many,
     });
-    const model = interpret(doc);
+    const model = parseAppModel(doc);
     const service = new SettingsService();
     service.setMetadataDeclarations(model.settings);
     void service
@@ -128,7 +128,7 @@ describe('TopbarPins and action entries', () => {
 
 describe('the topbar enforces pinnability, and caps what it DRAWS', () => {
   function mountWith(doc: string, stored: string[]): SettingsService {
-    const model = interpret(doc);
+    const model = parseAppModel(doc);
     const service = new SettingsService();
     service.setMetadataDeclarations(model.settings);
     void service.accessor({ appId: 'a' }).set('chrome.topbar.pins', JSON.stringify(stored), 'app');
@@ -238,7 +238,7 @@ describe('a pinned setting with no compact rendition (ADR-0029 §6)', () => {
         },
       ],
     });
-    const model = interpret(doc);
+    const model = parseAppModel(doc);
     const service = new SettingsService();
     service.setMetadataDeclarations(model.settings);
     void service
@@ -284,7 +284,7 @@ describe('=<1.8: an `action:`-shaped SETTINGS id still behaves exactly as it did
     // The `action:` namespace is reserved only from 1.9. Below it an app may legally declare a
     // setting spelled this way, and branching on the PREFIX first stopped rendering a pin that
     // worked before this slice — a regression one version down from the blocker itself.
-    const model = interpret(DOC_18);
+    const model = parseAppModel(DOC_18);
     const service = new SettingsService();
     service.setMetadataDeclarations(model.settings);
     render(

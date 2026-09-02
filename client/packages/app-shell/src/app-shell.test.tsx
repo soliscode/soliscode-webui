@@ -13,7 +13,7 @@ import type { ToastNotifier, ToastView } from '@soliscode/components';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './app-shell.js';
-import { interpret } from './interpreter.js';
+import { parseAppModel } from './interpreter.js';
 import { DROP_FALLBACK_MS } from './window-drag.js';
 
 // The dev-harness application definition (the shape the server serves via METADATA): a prices table,
@@ -461,7 +461,7 @@ describe('AppShell', () => {
 
   it('renders the menu bar and view catalog from the model', async () => {
     const { client } = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
 
     expect(screen.getByRole('navigation', { name: 'Application menu' })).toBeInTheDocument();
     expect(screen.getByText('Market')).toBeInTheDocument();
@@ -477,7 +477,7 @@ describe('AppShell', () => {
   it('boots the theme engine and writes the active theme tokens to :root', () => {
     const { client } = makeConnection();
     document.documentElement.removeAttribute('style'); // clean slate
-    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
     const root = document.documentElement.style;
     // Default built-in light theme (ADR-0020): literal semantic anchor + a component alias var() chain.
     expect(root.getPropertyValue('--sc-color-bg-base')).toBe('#f5f5f5');
@@ -505,7 +505,7 @@ describe('AppShell', () => {
 
   it('renders the color + density switcher DROPDOWNS in the top bar (built-in themes)', () => {
     const { client } = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
     // Dropdowns (#110): the closed selects show the ACTIVE value per axis; the option lists
     // live in the (unopened) popups.
     expect(screen.getByLabelText('Color theme')).toBeInTheDocument();
@@ -530,7 +530,7 @@ describe('AppShell', () => {
   it('switches the theme through the persisted setting: a switcher pick applies to :root (#89)', async () => {
     const { client } = makeConnection();
     document.documentElement.removeAttribute('style');
-    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
     await themeReady();
     expect(bgBase()).toBe('#f5f5f5'); // default light after boot
     // The switcher no longer mutates the engine directly (#89) — it writes theme.color and a shell
@@ -544,7 +544,7 @@ describe('AppShell', () => {
   it('applies a theme.color committed by ANOTHER window live, without reload (#99)', async () => {
     const { client, emitResourceChange } = makeConnection();
     document.documentElement.removeAttribute('style');
-    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
     await themeReady(); // settingsLoaded ⇒ the theme apply-effects are active
     expect(bgBase()).toBe('#f5f5f5'); // default light after boot
 
@@ -561,7 +561,7 @@ describe('AppShell', () => {
   it('restores the theme from the SERVER setting across a reload, not just the localStorage cache (#89)', async () => {
     const { client } = makeConnection();
     document.documentElement.removeAttribute('style');
-    const first = render(<AppShell model={interpret(METADATA)} connection={client} />);
+    const first = render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
     await themeReady();
     await pickThemeOption('Color theme', 'dark');
     await waitFor(() => {
@@ -576,7 +576,7 @@ describe('AppShell', () => {
     // SERVER setting alone — proving durability, not just the per-device cache.
     localStorage.clear();
     document.documentElement.removeAttribute('style');
-    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
     await waitFor(() => {
       expect(bgBase()).toBe('#141414'); // the global theme.color loaded + applied — survived the reload
     });
@@ -590,7 +590,7 @@ describe('AppShell', () => {
     async () => {
       const { client } = makeConnection();
       document.documentElement.removeAttribute('style');
-      const first = render(<AppShell model={interpret(METADATA)} connection={client} />);
+      const first = render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
       await themeReady(); // ensure settingsLoaded so the editor reconcile write isn't clobbered by load
 
       // Open the theme editor, copy the built-in DARK theme, and save it. saveTheme switches the engine to
@@ -614,7 +614,7 @@ describe('AppShell', () => {
       // the editor reconcile persisted — re-selects it, so the editor pick survives the reload too.
       localStorage.clear();
       document.documentElement.removeAttribute('style');
-      render(<AppShell model={interpret(METADATA)} connection={client} />);
+      render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
       await waitFor(() => {
         expect(bgBase()).toBe('#141414');
       });
@@ -623,7 +623,7 @@ describe('AppShell', () => {
 
   it('opens a table view: subscribes with the view spec and builds the grid from its columns', async () => {
     const { client, subscribeSpecs, emitSubscribed } = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
 
     // Open via the catalog dialog immediately — potentially before Dockview's onReady has wired
     // the controller. The shell queues the request and flushes it on ready, so an eager add still
@@ -663,7 +663,7 @@ describe('AppShell', () => {
 
   it('attempts to restore the saved workspace once the layout is ready', async () => {
     const { client, loadCount } = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={client} />);
     await waitFor(() => {
       expect(loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
@@ -672,7 +672,11 @@ describe('AppShell', () => {
   it('opens defaultViews on a fresh session (no saved workspace)', async () => {
     const { client, subscribeSpecs } = makeConnection(); // no savedDocument ⇒ load resolves undefined
     render(
-      <AppShell model={interpret(METADATA)} connection={client} defaultPanels={['panel.prices']} />
+      <AppShell
+        model={parseAppModel(METADATA)}
+        connection={client}
+        defaultPanels={['panel.prices']}
+      />
     );
     // The prices view opens automatically (no click) once the load settles with no saved workspace.
     await waitFor(() => {
@@ -684,7 +688,7 @@ describe('AppShell', () => {
     const conn = makeConnection(); // fresh session
     render(
       <AppShell
-        model={interpret(METADATA)}
+        model={parseAppModel(METADATA)}
         connection={conn.client}
         defaultPanels={['panel.prices']}
         // 'panel.prices' opens (seeded to red); 'panel.notopen' never opens (missing metadata → skipped);
@@ -715,7 +719,11 @@ describe('AppShell', () => {
       '{"version":1,"layout":{},"viewState":{}}'
     );
     render(
-      <AppShell model={interpret(METADATA)} connection={client} defaultPanels={['panel.prices']} />
+      <AppShell
+        model={parseAppModel(METADATA)}
+        connection={client}
+        defaultPanels={['panel.prices']}
+      />
     );
     await waitFor(() => {
       expect(loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
@@ -726,7 +734,7 @@ describe('AppShell', () => {
 
   it('adopts a metadata update live: a newly-published view appears in the menu without reload', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
 
     // The catalog dialog is the panel surface now: open it and check the initial inventory.
     fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
@@ -751,7 +759,7 @@ describe('AppShell', () => {
     conn.setDefinition(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]));
     render(
       <AppShell
-        model={interpret(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
+        model={parseAppModel(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
         connection={conn.client}
       />
     );
@@ -787,7 +795,7 @@ describe('AppShell', () => {
     conn.setDefinition(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]));
     render(
       <AppShell
-        model={interpret(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
+        model={parseAppModel(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
         connection={conn.client}
       />
     );
@@ -827,7 +835,7 @@ describe('AppShell', () => {
     conn.setDefinition(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]));
     render(
       <AppShell
-        model={interpret(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
+        model={parseAppModel(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
         connection={conn.client}
       />
     );
@@ -858,7 +866,7 @@ describe('AppShell', () => {
 
   it('ignores a stale (out-of-order) metadata refresh response', async () => {
     const conn = makeConnection(undefined, true); // deferred getMetadata
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
 
     // Two updates → two overlapping refreshes (gen1, gen2).
     conn.emitMetadataUpdate();
@@ -885,7 +893,7 @@ describe('AppShell', () => {
   it('autosaves the layout after a view is opened, and restores it on a fresh shell', async () => {
     // Phase 1: open a view and capture the autosaved workspace document.
     const first = makeConnection();
-    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
     await waitFor(() => {
       expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
@@ -906,7 +914,7 @@ describe('AppShell', () => {
 
     // Phase 2: a fresh shell handed that saved document restores the view — no click needed.
     const second = makeConnection(savedDocument);
-    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
     await waitFor(
       () => {
         expect(second.subscribeSpecs.map((s) => s.tableRef)).toContain('prices');
@@ -918,7 +926,7 @@ describe('AppShell', () => {
   it('restores a panel link channel: re-joins the bus and round-trips panelFramework (ADR-0016)', async () => {
     // Phase 1: open a panel and capture its autosaved workspace (carries the real dock tree).
     const first = makeConnection();
-    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
     await waitFor(() => {
       expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
@@ -944,7 +952,7 @@ describe('AppShell', () => {
 
     // Phase 2: a fresh shell restores → re-joins the bus on the restored channel.
     const second = makeConnection(JSON.stringify(doc));
-    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
     await waitFor(
       () => {
         expect(second.linkJoins).toContainEqual(['panel.prices', 'red']);
@@ -956,7 +964,7 @@ describe('AppShell', () => {
   it("restores a panel's persisted sort before subscribing (restore-before-subscribe)", async () => {
     // Phase 1: open the view and capture the autosaved envelope (it carries the dock tree).
     const first = makeConnection();
-    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
     await waitFor(() => {
       expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
@@ -982,7 +990,7 @@ describe('AppShell', () => {
 
     // Phase 2: a fresh shell restores → the first SUBSCRIBE carries the persisted sort, not the default.
     const second = makeConnection(JSON.stringify(envelope));
-    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
     await waitFor(
       () => {
         expect(second.subscribeSpecs.length).toBeGreaterThan(0);
@@ -1004,7 +1012,7 @@ describe('AppShell', () => {
     };
     render(
       <AppShell
-        model={interpret(METADATA)}
+        model={parseAppModel(METADATA)}
         connection={conn.client}
         notificationBackends={{ notifier, player: { play: () => undefined } }}
       />
@@ -1034,7 +1042,7 @@ describe('AppShell', () => {
     };
     render(
       <AppShell
-        model={interpret(METADATA)}
+        model={parseAppModel(METADATA)}
         connection={conn.client}
         notificationBackends={{ notifier, player: { play: () => undefined } }}
       />
@@ -1054,7 +1062,7 @@ describe('AppShell', () => {
     const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const conn = makeConnection();
     const played: string[] = [];
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         sounds: [{ event: 'notification.fill', default: 'fill.ogg' }],
@@ -1090,7 +1098,7 @@ describe('AppShell', () => {
 
   it('records a panel.open audit action on a user-initiated open', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await openViaCatalog('Prices');
     await waitFor(() => {
       expect(conn.subscribeSpecs.length).toBeGreaterThan(0);
@@ -1106,7 +1114,7 @@ describe('AppShell', () => {
     const conn = makeConnection(); // no saved workspace → defaultPanels open via openWith, not openView
     render(
       <AppShell
-        model={interpret(METADATA)}
+        model={parseAppModel(METADATA)}
         connection={conn.client}
         defaultPanels={['panel.prices']}
       />
@@ -1119,7 +1127,7 @@ describe('AppShell', () => {
 
   it('records a workspace.save action when a layout change autosaves', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await waitFor(() => {
       expect(conn.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
@@ -1141,7 +1149,7 @@ describe('AppShell', () => {
   it('records a workspace.load action when a saved workspace is restored', async () => {
     // Phase 1: capture a real saved envelope.
     const first = makeConnection();
-    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
     await waitFor(() => {
       expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
@@ -1154,7 +1162,7 @@ describe('AppShell', () => {
 
     // Phase 2: a fresh shell restores that document → records workspace.load.
     const second = makeConnection(first.saves.at(-1)?.document ?? '');
-    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
     await waitFor(() => {
       expect(second.recordedActions.some((a) => a.action === 'workspace.load')).toBe(true);
     });
@@ -1162,7 +1170,7 @@ describe('AppShell', () => {
 
   it('records a theme.select action when the user switches the color theme', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await themeReady(); // the switcher is disabled until settings load (#89 race guard)
     // The audit lands AFTER the (debounced, ~500 ms) persistence resolves — a rejected save
     // must leave no "changed" event (ADR-0023 audit-on-success, the dialog-row rule).
@@ -1181,7 +1189,7 @@ describe('AppShell', () => {
 
   it('opens the theme editor from the Themes button', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     fireEvent.click(screen.getByRole('button', { name: 'Themes' }));
     // The editor (rendered in the modal portal) shows its New theme action.
     expect(await screen.findByText('New theme')).toBeInTheDocument();
@@ -1189,7 +1197,7 @@ describe('AppShell', () => {
 
   it('records theme.* audit actions when a theme is created + saved in the editor', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     fireEvent.click(screen.getByRole('button', { name: 'Themes' }));
     fireEvent.click(await screen.findByText('New theme'));
     fireEvent.click(screen.getByText('Save'));
@@ -1212,7 +1220,7 @@ describe('AppShell — intent resolver (#69)', () => {
   it('resolves a single-handler intent: opens the handler panel and audits it resolved', async () => {
     const conn = makeConnection();
     const { container } = render(
-      <AppShell model={interpret(METADATA_INTENT)} connection={conn.client} />
+      <AppShell model={parseAppModel(METADATA_INTENT)} connection={conn.client} />
     );
     clickAction(container, 'raise-news');
     await waitFor(() => {
@@ -1232,7 +1240,7 @@ describe('AppShell — intent resolver (#69)', () => {
   it('disambiguates a multi-handler intent through the picker, then opens the chosen panel', async () => {
     const conn = makeConnection();
     const { container } = render(
-      <AppShell model={interpret(METADATA_INTENT)} connection={conn.client} />
+      <AppShell model={parseAppModel(METADATA_INTENT)} connection={conn.client} />
     );
     clickAction(container, 'raise-chart');
     // Two handlers ⇒ the picker (portaled to <body>) lists both; the raise is not yet audited as resolved.
@@ -1256,7 +1264,7 @@ describe('AppShell — intent resolver (#69)', () => {
   it('warns and audits no-handler for an unhandled intent, opening nothing', async () => {
     const conn = makeConnection();
     const { container } = render(
-      <AppShell model={interpret(METADATA_INTENT)} connection={conn.client} />
+      <AppShell model={parseAppModel(METADATA_INTENT)} connection={conn.client} />
     );
     clickAction(container, 'raise-nope');
     await waitFor(() => {
@@ -1272,7 +1280,7 @@ describe('AppShell — intent resolver (#69)', () => {
   it('closes an open disambiguation picker on a live metadata refresh (#69, Codex)', async () => {
     const conn = makeConnection();
     const { container } = render(
-      <AppShell model={interpret(METADATA_INTENT)} connection={conn.client} />
+      <AppShell model={parseAppModel(METADATA_INTENT)} connection={conn.client} />
     );
     clickAction(container, 'raise-chart');
     await waitFor(() => {
@@ -1308,7 +1316,7 @@ describe('AppShell — multi-window restore (OQ5)', () => {
     }[];
   }> {
     const first = makeConnection();
-    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
     await waitFor(() => {
       expect(first.loadCount()).toBe(2);
     });
@@ -1344,7 +1352,7 @@ describe('AppShell — multi-window restore (OQ5)', () => {
     });
 
     const second = makeConnection(JSON.stringify(doc));
-    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
     await waitFor(
       () => {
         expect(screen.getByTestId('restore-prompt')).toBeTruthy();
@@ -1389,7 +1397,7 @@ describe('AppShell — multi-window restore (OQ5)', () => {
       const second = makeConnection(JSON.stringify(doc));
       render(
         <AppShell
-          model={interpret(METADATA)}
+          model={parseAppModel(METADATA)}
           connection={second.client}
           defaultPanels={['panel.prices']}
         />
@@ -1421,7 +1429,7 @@ describe('AppShell — cross-window drag source (#102/#104)', () => {
     vi.stubGlobal('DragEvent', class extends Event {});
     try {
       const conn = makeConnection();
-      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
       await openViaCatalog('Prices');
       const tab = await waitFor(() => {
         const el = document.querySelector<HTMLElement>('.dv-tab');
@@ -1485,7 +1493,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     location.hash = '#swpDialog=dialog.sc-settings';
     try {
       const conn = makeConnection();
-      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
       const root = document.querySelector('[data-dialog-window="dialog.sc-settings"]');
       expect(root).not.toBeNull();
       // The settings content renders full-page…
@@ -1510,7 +1518,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
     try {
       const conn = makeConnection();
-      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
       await waitFor(() => {
         expect(document.querySelector('[data-present-as="drawer-right"]')).not.toBeNull();
       });
@@ -1533,7 +1541,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
 
   it('a main shell answers dialog liveness pings with a pong', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await flushMicrotasks();
     conn.emitWindowMessage('w-dialog', { swpDialog: 'ping', scope: SCOPE, id: 'dialog.sc-themes' });
     const broadcasts = (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
@@ -1550,7 +1558,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakeWin as unknown as Window);
     try {
       const conn = makeConnection();
-      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
       // Open Settings (floating default), then switch it to the window presentation.
       fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
       await waitFor(() => {
@@ -1589,7 +1597,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
     try {
       const conn = makeConnection();
-      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
       await waitFor(() => {
         expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
       });
@@ -1632,7 +1640,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakeWin as unknown as Window);
     try {
       const conn = makeConnection();
-      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
       fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
       await waitFor(() => {
         expect(document.querySelector('[data-present-as="window"]')).not.toBeNull();
@@ -1673,7 +1681,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
     try {
       const conn = makeConnection();
-      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
       await waitFor(() => {
         expect(document.querySelector('[data-present-as="drawer-right"]')).not.toBeNull();
       });
@@ -1701,7 +1709,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
 
   it('a represent arriving BEFORE the settings load settles is queued, not written pre-load', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     // Emit IMMEDIATELY — no microtask flush, so settingsService.load() has not resolved. A
     // pre-load app-scope write would start from an unseeded scope document (partial-save risk);
     // the shell must queue the adoption and drain it once loaded.
@@ -1722,7 +1730,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
 
   it('a represent reaching a NON-tracking shell persists the choice without opening the dialog', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await flushMicrotasks();
     // This window never launched/reused the popup; the broadcast fallback still reaches it. It
     // must persist the choice (the detached window's own write dies with the popup) but NOT
@@ -1758,7 +1766,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
       const conn = makeConnection();
       render(
         <AppShell
-          model={interpret(METADATA)}
+          model={parseAppModel(METADATA)}
           connection={conn.client}
           notificationBackends={{ notifier, player: { play: () => undefined } }}
         />
@@ -1791,7 +1799,7 @@ describe('AppShell — topbar pinning (ADR-0023)', () => {
 
   it("renders the default pin strip: theme axes + the Themes action (today's topbar shape)", async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     const strip = document.querySelector('[data-topbar-pins]');
     expect(strip).not.toBeNull();
     await waitFor(() => {
@@ -1802,7 +1810,7 @@ describe('AppShell — topbar pinning (ADR-0023)', () => {
 
   it('the Settings dialog offers pin toggles; toggling persists chrome.topbar.pins', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await flushMicrotasks();
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     await waitFor(() => {
@@ -1829,7 +1837,7 @@ describe('AppShell — topbar pinning (ADR-0023)', () => {
 
   it('a Global-tab toggle edits the GLOBAL list even when an app-scope override shadows it', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await flushMicrotasks();
     // Another window pinned ONLY theme.color at APP scope: the strip (app cascade) shadows.
     act(() => {
@@ -1881,7 +1889,7 @@ describe('AppShell — topbar pinning (ADR-0023)', () => {
       },
     ];
     const conn = makeConnection();
-    render(<AppShell model={interpret(JSON.stringify(withAction))} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(JSON.stringify(withAction))} connection={conn.client} />);
     await flushMicrotasks();
     const strip = (): Element | null => document.querySelector('[data-topbar-pins]');
     await waitFor(() => {
@@ -1917,7 +1925,7 @@ describe('AppShell — topbar pinning (ADR-0023)', () => {
 
   it('the Settings dialog Themes ACTION row opens the themes dialog', async () => {
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await flushMicrotasks();
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     await waitFor(() => {
@@ -2031,9 +2039,9 @@ describe('AppShell — view captions (#131)', () => {
   async function openSplit(definition: string): Promise<ReturnType<typeof makeConnection>> {
     const conn = makeConnection();
     conn.setDefinition(definition);
-    render(<AppShell model={interpret(definition)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(definition)} connection={conn.client} />);
     await openViaCatalog('Split');
-    const layout = interpret(definition).panels.get('panel.split')?.layout;
+    const layout = parseAppModel(definition).panels.get('panel.split')?.layout;
     const leaves = layout?.kind === 'split' ? layout.children.length : 1;
     await waitFor(() => {
       expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(leaves);
@@ -2103,7 +2111,7 @@ describe('AppShell — view captions (#131)', () => {
     const definition = gaugeSplitMetadata(['CPU', 'Memory']);
     const conn = makeConnection();
     conn.setDefinition(definition);
-    render(<AppShell model={interpret(definition)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(definition)} connection={conn.client} />);
     await openViaCatalog('Split');
     await waitFor(() => {
       expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(2);
@@ -2131,7 +2139,7 @@ describe('AppShell — view captions (#131)', () => {
     const definition = gaugeSplitMetadata(['CPU', 'Memory']);
     const conn = makeConnection();
     conn.setDefinition(definition);
-    render(<AppShell model={interpret(definition)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(definition)} connection={conn.client} />);
     await openViaCatalog('Split');
     await waitFor(() => {
       expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(2);
@@ -2167,7 +2175,7 @@ describe('AppShell — view captions (#131)', () => {
     const definition = gaugeSplitMetadata(['CPU', 'Memory'], { dropBinding: true });
     const conn = makeConnection();
     conn.setDefinition(definition);
-    render(<AppShell model={interpret(definition)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(definition)} connection={conn.client} />);
     await openViaCatalog('Split');
     await waitFor(() => {
       expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(2);
@@ -2238,8 +2246,8 @@ describe('sound overrides are applied to the sound map (ADR-0027, #145)', () => 
   // `SoundMap.setOverride` had no callers before #145: a user could set a sound and nothing
   // happened. These are behavioural — set the setting, fire the event, assert WHICH asset played —
   // because the previous state of the world passed every unit test the sound map had.
-  const soundModel = (): ReturnType<typeof interpret> =>
-    interpret(
+  const soundModel = (): ReturnType<typeof parseAppModel> =>
+    parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         sounds: [{ event: 'notification.fill', default: 'fill.ogg' }],
@@ -2533,7 +2541,7 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
     // override is lost on reload. Mutating the shell back to a synchronous sample fails HERE and
     // nowhere else — which is why this exists alongside the pattern test.
     const conn = makeConnection();
-    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await waitFor(() => {
       expect(conn.loadCount()).toBe(2);
     });
@@ -2636,7 +2644,7 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
       // setter had no callers and looked exactly like this from the outside.
       const conn = makeConnection();
       conn.setDefinition(TOGGLE_METADATA);
-      render(<AppShell model={interpret(TOGGLE_METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(TOGGLE_METADATA)} connection={conn.client} />);
       await waitFor(() => {
         expect(conn.loadCount()).toBe(2);
       });
@@ -2668,7 +2676,7 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
     it('clicking again writes it back off (the target is a set, not an inversion of a stale read)', async () => {
       const conn = makeConnection();
       conn.setDefinition(TOGGLE_METADATA);
-      render(<AppShell model={interpret(TOGGLE_METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(TOGGLE_METADATA)} connection={conn.client} />);
       await waitFor(() => {
         expect(conn.loadCount()).toBe(2);
       });
@@ -2762,7 +2770,7 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
     it('offers a grid setting on a TABLE panel and withholds it from a chart panel', async () => {
       const conn = makeConnection();
       conn.setDefinition(APPLICABILITY_METADATA);
-      render(<AppShell model={interpret(APPLICABILITY_METADATA)} connection={conn.client} />);
+      render(<AppShell model={parseAppModel(APPLICABILITY_METADATA)} connection={conn.client} />);
 
       await openViaCatalog('Prices');
       await openGear('panel.prices');
@@ -2789,7 +2797,7 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
       conn.setDefinition(APPLICABILITY_METADATA);
       render(
         <AppShell
-          model={interpret(APPLICABILITY_METADATA)}
+          model={parseAppModel(APPLICABILITY_METADATA)}
           connection={conn.client}
           notificationBackends={{
             notifier: {

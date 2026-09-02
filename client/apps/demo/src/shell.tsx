@@ -128,7 +128,7 @@ async function bootShell(): Promise<void> {
     if (client.authState() !== 'authenticated') {
       return;
     }
-    const model = interpret(metadata.definition);
+    const model = await interpret(metadata.definition);
     root = createRoot(rootEl);
     root.render(
       <AppShell

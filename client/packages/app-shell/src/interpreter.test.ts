@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  interpret,
+  parseAppModel,
   KNOWN_DIALOGS,
   panelCatalog,
   panelViews,
@@ -85,7 +85,7 @@ const DEFINITION = JSON.stringify({
 });
 
 describe('interpret', () => {
-  const model = interpret(DEFINITION);
+  const model = parseAppModel(DEFINITION);
 
   it('reads the app info', () => {
     expect(model.app).toEqual({
@@ -170,7 +170,7 @@ describe('interpret', () => {
   });
 
   it('supports the add-panel builtin with its framework defaults (ADR-0022 slice 3)', () => {
-    const model2 = interpret(
+    const model2 = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         menus: [{ id: 'menu.m', items: [{ type: 'builtin', action: 'add-panel' }] }],
@@ -193,7 +193,7 @@ describe('interpret', () => {
 
   describe('interpret — global actions[] (ADR-0019 Phase A, #65)', () => {
     const withActions = (actions: unknown[]): AppModel =>
-      interpret(JSON.stringify({ app: { id: 'a' }, actions }));
+      parseAppModel(JSON.stringify({ app: { id: 'a' }, actions }));
 
     it('parses openPanel + builtin targets with their presentation, in document order', () => {
       const model2 = withActions([
@@ -457,7 +457,7 @@ describe('interpret', () => {
     });
 
     it('drops a metadata action that squats the reserved legacy-menu: namespace', () => {
-      const model2 = interpret(
+      const model2 = parseAppModel(
         JSON.stringify({
           app: { id: 'a' },
           actions: [{ name: 'legacy-menu:menu.main:0', target: { openPanel: 'evil' } }],
@@ -474,7 +474,7 @@ describe('interpret', () => {
     });
 
     it('leaves a menu item action-less when its lowered id collides (duplicate menu ids)', () => {
-      const model2 = interpret(
+      const model2 = parseAppModel(
         JSON.stringify({
           app: { id: 'a' },
           menus: [
@@ -493,7 +493,7 @@ describe('interpret', () => {
     });
 
     it('omits a menu left without any actionable item (inert-heading guard, #108)', () => {
-      const model2 = interpret(
+      const model2 = parseAppModel(
         JSON.stringify({
           app: { id: 'a' },
           metadataVersion: '1.0',
@@ -512,7 +512,7 @@ describe('interpret', () => {
     it('drops open-panel menu items whole, in documents of any version (ADR-0022)', () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       try {
-        const model2 = interpret(
+        const model2 = parseAppModel(
           JSON.stringify({
             app: { id: 'a' },
             metadataVersion: '1.0',
@@ -540,17 +540,17 @@ describe('interpret', () => {
     });
 
     it('hard-errors on a metadataVersion MAJOR mismatch, tolerates an unknown minor', () => {
-      expect(() => interpret(JSON.stringify({ app: { id: 'a' }, metadataVersion: '2.0' }))).toThrow(
-        /metadataVersion major 2/
-      );
+      expect(() =>
+        parseAppModel(JSON.stringify({ app: { id: 'a' }, metadataVersion: '2.0' }))
+      ).toThrow(/metadataVersion major 2/);
       // An unknown MINOR within major 1 interprets with the rules we know (additive tolerance).
-      expect(interpret(JSON.stringify({ app: { id: 'a' }, metadataVersion: '1.7' })).app.id).toBe(
-        'a'
-      );
+      expect(
+        parseAppModel(JSON.stringify({ app: { id: 'a' }, metadataVersion: '1.7' })).app.id
+      ).toBe('a');
     });
 
     it('drops an unsupported builtin menu item (parity with the old resolveBuiltin skip, #50)', () => {
-      const model2 = interpret(
+      const model2 = parseAppModel(
         JSON.stringify({
           app: { id: 'a' },
           menus: [
@@ -571,7 +571,7 @@ describe('interpret', () => {
   });
 
   it('parses a multi-view panel with a split layout (app-arranged views)', () => {
-    const split = interpret(
+    const split = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         panels: [
@@ -601,7 +601,7 @@ describe('interpret', () => {
   });
 
   it('assigns unique, document-ordered default view ids across nested splits', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         panels: [
@@ -635,7 +635,7 @@ describe('interpret', () => {
   });
 
   it('is lenient — unknown fields are ignored, missing sections default empty', () => {
-    const minimal = interpret(JSON.stringify({ app: { id: 'a' } }));
+    const minimal = parseAppModel(JSON.stringify({ app: { id: 'a' } }));
     expect(minimal.app.id).toBe('a');
     expect(minimal.app.title).toBe('a'); // falls back to id
     expect(minimal.tables.size).toBe(0);
@@ -646,7 +646,7 @@ describe('interpret', () => {
   });
 
   it('parses sounds[] into declarations (event→eventClass, default→asset, userCustomizable)', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         sounds: [
@@ -666,7 +666,7 @@ describe('interpret', () => {
   });
 
   it('parses commands with typed params for the forms engine', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         metadataVersion: '1.0',
         app: { id: 'a', version: '1' },
@@ -705,7 +705,7 @@ describe('interpret', () => {
 });
 
 describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
-  const model = interpret(
+  const model = parseAppModel(
     JSON.stringify({
       app: { id: 'a' },
       actions: [{ name: 'g', target: { openPanel: 'panel.x' } }],
@@ -781,7 +781,7 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
   });
 
   it('nearest-scope wins on a duplicate name across the chain', () => {
-    const scoped = interpret(
+    const scoped = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         actions: [{ name: 'act', label: 'Global', target: { builtin: 'settings' } }],
@@ -800,7 +800,7 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
   });
 
   it('keeps menu-lowered actions out of every panel/view/row surface (menu-only)', () => {
-    const withMenu = interpret(
+    const withMenu = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         panels: [{ id: 'panel.x', title: 'X', view: { type: 'custom' } }],
@@ -814,7 +814,7 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
 });
 
 describe('interpret — table v2 config (grid v2 / M6.21)', () => {
-  const model = interpret(
+  const model = parseAppModel(
     JSON.stringify({
       app: { id: 'a' },
       panels: [
@@ -917,7 +917,7 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
   });
 
   it('defaults a bare table view and omits tableConfig for a form view', () => {
-    const model2 = interpret(
+    const model2 = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         panels: [{ id: 'p', title: 'V', view: { type: 'table', table: 't' } }],
@@ -938,7 +938,7 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
 });
 
 describe('interpret — chart view config (M6.22)', () => {
-  const model = interpret(
+  const model = parseAppModel(
     JSON.stringify({
       app: { id: 'a' },
       panels: [
@@ -1077,7 +1077,7 @@ describe('interpret — chart view config (M6.22)', () => {
 });
 
 describe('interpret — themes (M6.23)', () => {
-  const model = interpret(
+  const model = parseAppModel(
     JSON.stringify({
       app: { id: 'a' },
       themes: [
@@ -1118,7 +1118,7 @@ describe('interpret — themes (M6.23)', () => {
   });
 
   it('defaults to empty themes + undefined defaults when absent', () => {
-    const minimal = interpret(JSON.stringify({ app: { id: 'a' } }));
+    const minimal = parseAppModel(JSON.stringify({ app: { id: 'a' } }));
     expect(minimal.themes).toEqual([]);
     expect(minimal.defaultThemes).toEqual({
       light: undefined,
@@ -1129,7 +1129,7 @@ describe('interpret — themes (M6.23)', () => {
 });
 
 describe('interpret — settings[] (M6.23 #54)', () => {
-  const model = interpret(
+  const model = parseAppModel(
     JSON.stringify({
       app: { id: 'market-app' },
       settings: [
@@ -1205,7 +1205,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   });
 
   it('filters scopes to the valid set and defaults to empty when absent', () => {
-    const withMixedScopes = interpret(
+    const withMixedScopes = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         settings: [
@@ -1222,7 +1222,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
     expect(withMixedScopes.settings[0]?.scopes).toEqual(['global', 'panel']);
     // No app settings[] → only the framework-emitted chrome.*/theme.*/dialog.* settings remain.
     expect(
-      interpret(JSON.stringify({ app: { id: 'a' } })).settings.filter(
+      parseAppModel(JSON.stringify({ app: { id: 'a' } })).settings.filter(
         (d) =>
           !d.id.startsWith('chrome.') && !d.id.startsWith('theme.') && !d.id.startsWith('dialog.')
       )
@@ -1230,7 +1230,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   });
 
   it('emits dialog.<id>.presentation settings from the fixed table, host-gated (ADR-0022)', () => {
-    const model2 = interpret(
+    const model2 = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         dialogs: {
@@ -1301,7 +1301,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
     // Without these a `defaultsFromServer` request cannot be made at all: the server routes on the
     // scoped id, and proves a selection's table against the declaring view's — so an action carrying
     // neither would be refused on every open. `id` stays the bare declared name.
-    const m = interpret(
+    const m = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         tables: [
@@ -1363,7 +1363,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
     // made it disagree — so an action under an id-less view is not addressable there. Inventing a wire
     // id here would send one that resolves to nothing and come back UNKNOWN_ACTION, which is the
     // publish-clean-then-fail-at-runtime shape this framework keeps paying for.
-    const m = interpret(
+    const m = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         panels: [
@@ -1395,7 +1395,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
     // The transitional half of the identifier rule (ADR-0029 §7): until action names are identifiers
     // by schema, one carrying a delimiter would produce an id that parses back as something else.
     // The server index omits it for the same reason, so the two agree about what is addressable.
-    const m = interpret(
+    const m = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         panels: [
@@ -1410,7 +1410,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   });
 
   it('carries defaultsFromServer off the COMMAND, and only when literally true', () => {
-    const m = interpret(
+    const m = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         commands: [
@@ -1441,7 +1441,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   });
 
   it('drops app settings[] squatting the reserved dialog.* namespace', () => {
-    const model2 = interpret(
+    const model2 = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         settings: [
@@ -1453,7 +1453,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   });
 
   it('parses panels[].icon and description for the catalog dialog (ADR-0022)', () => {
-    const model2 = interpret(
+    const model2 = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         panels: [
@@ -1477,7 +1477,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   });
 
   it('emits VISIBLE, global-scoped string theme.color/theme.density settings from defaultThemes (#89, ADR-0023)', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         defaultThemes: { light: 'theme.brand', density: 'density.compact' },
@@ -1504,7 +1504,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   });
 
   it('reserves the theme.* id namespace from app settings[] (#89)', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         settings: [
@@ -1520,7 +1520,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
 
 describe('interpret — chrome label-style (M6.24 #65)', () => {
   it('emits a chrome.topbar.labelStyle enum setting defaulting from the chrome block', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({ app: { id: 'a' }, chrome: { topbar: { labelStyle: 'icon' } } })
     );
     const decl = model.settings.find((d) => d.id === 'chrome.topbar.labelStyle');
@@ -1529,7 +1529,7 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
   });
 
   it('emits a label-style setting for EVERY framework container (exhaustive — pins client/server parity)', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         chrome: {
@@ -1568,19 +1568,19 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
 
   it('falls back to the framework default (both) when chrome omits it or is invalid', () => {
     expect(
-      interpret(JSON.stringify({ app: { id: 'a' } })).settings.find(
+      parseAppModel(JSON.stringify({ app: { id: 'a' } })).settings.find(
         (d) => d.id === 'chrome.topbar.labelStyle'
       )?.default
     ).toBe('both');
     expect(
-      interpret(
+      parseAppModel(
         JSON.stringify({ app: { id: 'a' }, chrome: { topbar: { labelStyle: 'huge' } } })
       ).settings.find((d) => d.id === 'chrome.topbar.labelStyle')?.default
     ).toBe('both');
   });
 
   it('reserves chrome.* setting ids — an app settings[] entry using one is dropped', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         settings: [
@@ -1637,7 +1637,7 @@ describe('interpret — chart time-axis units (#111)', () => {
       ],
     });
   const axisOf = (json: string) => {
-    const model = interpret(json);
+    const model = parseAppModel(json);
     const layout = model.panels.get('panel.c')?.layout;
     return layout?.kind === 'view' ? layout.view.chartConfig?.xAxis : undefined;
   };
@@ -1655,7 +1655,7 @@ describe('interpret — chart time-axis units (#111)', () => {
   });
 
   it('resolves a chart NESTED in a split layout (the demo ships split panels)', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         tables: [
@@ -1706,7 +1706,7 @@ describe('interpret — chart time-axis units (#111)', () => {
   });
 
   it('leaves a table with NO declared columns unresolved (virtual tables — the runtime schema decides)', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         tables: [{ id: 'vt', type: 'virtual', key: ['k'], pipeline: [] }],
@@ -1806,7 +1806,7 @@ describe('interpreter — chart history backfill (#136)', () => {
   it('resolves the backfill from the aggregate the document already declares', () => {
     // No `historySource` field anywhere: `cpu` IS `last()` of `cpu-history`, so the input's rows are
     // its past rows by construction.
-    expect(firstView(interpret(historyDoc()), 'p.cpu')?.chartHistory).toEqual({
+    expect(firstView(parseAppModel(historyDoc()), 'p.cpu')?.chartHistory).toEqual({
       table: 'cpu-history',
       orderColumn: 'sampleTime',
       xColumn: 'sampleTime',
@@ -1825,7 +1825,7 @@ describe('interpreter — chart history backfill (#136)', () => {
       },
       chart: { series: [{ id: 's.load', column: 'load' }] },
     });
-    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory?.columnFor).toEqual({
+    expect(firstView(parseAppModel(doc), 'p.cpu')?.chartHistory?.columnFor).toEqual({
       load: 'percent',
     });
   });
@@ -1839,7 +1839,7 @@ describe('interpreter — chart history backfill (#136)', () => {
         ],
       },
     });
-    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+    expect(firstView(parseAppModel(doc), 'p.cpu')?.chartHistory).toBeUndefined();
   });
 
   it('declines an arrival-ordered `last` — unspecified across a reseed, so not a time series', () => {
@@ -1848,7 +1848,7 @@ describe('interpreter — chart history backfill (#136)', () => {
         aggregates: [{ id: 'percent', fn: 'last', of: 'percent' }],
       },
     });
-    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+    expect(firstView(parseAppModel(doc), 'p.cpu')?.chartHistory).toBeUndefined();
   });
 
   it('declines two different `by` columns — the output row would mix instants', () => {
@@ -1860,7 +1860,7 @@ describe('interpreter — chart history backfill (#136)', () => {
         ],
       },
     });
-    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+    expect(firstView(parseAppModel(doc), 'p.cpu')?.chartHistory).toBeUndefined();
   });
 
   it('declines a multi-stage pipeline — a later stage breaks the row-to-row mapping', () => {
@@ -1878,12 +1878,13 @@ describe('interpreter — chart history backfill (#136)', () => {
         { op: 'filter', expr: 'percent > 0' },
       ],
     });
-    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+    expect(firstView(parseAppModel(doc), 'p.cpu')?.chartHistory).toBeUndefined();
   });
 
   it('declines when the seriesKey is not the group-by column', () => {
     expect(
-      firstView(interpret(historyDoc({ chart: { seriesKey: 'percent' } })), 'p.cpu')?.chartHistory
+      firstView(parseAppModel(historyDoc({ chart: { seriesKey: 'percent' } })), 'p.cpu')
+        ?.chartHistory
     ).toBeUndefined();
   });
 
@@ -1898,15 +1899,16 @@ describe('interpreter — chart history backfill (#136)', () => {
         ],
       },
     });
-    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+    expect(firstView(parseAppModel(doc), 'p.cpu')?.chartHistory).toBeUndefined();
   });
 
   it('declines a chart with no seriesKey, and a source table', () => {
     expect(
-      firstView(interpret(historyDoc({ chart: { seriesKey: undefined } })), 'p.cpu')?.chartHistory
+      firstView(parseAppModel(historyDoc({ chart: { seriesKey: undefined } })), 'p.cpu')
+        ?.chartHistory
     ).toBeUndefined();
     // A plain source-table chart has no aggregate to derive anything from.
-    expect(firstView(interpret(DEFINITION), 'panel.watchlist')?.chartHistory).toBeUndefined();
+    expect(firstView(parseAppModel(DEFINITION), 'panel.watchlist')?.chartHistory).toBeUndefined();
   });
 });
 
@@ -1914,7 +1916,7 @@ describe('interpreter — time-axis units through a `last` aggregate (#136)', ()
   it('resolves microsToMillis statically from the SOURCE column a `last` carries', () => {
     // Without this the runtime SUBSCRIBED-schema fallback would have to do it — which amends the
     // config and re-inits the chart, after a first frame pumped 1000× off.
-    const view = firstView(interpret(historyDoc()), 'p.cpu');
+    const view = firstView(parseAppModel(historyDoc()), 'p.cpu');
     expect(view?.chartConfig?.xAxis.microsToMillis).toBe(true);
   });
 
@@ -1922,13 +1924,15 @@ describe('interpreter — time-axis units through a `last` aggregate (#136)', ()
     const doc = historyDoc({
       aggregate: { aggregates: [{ id: 'percent', fn: 'last', of: 'percent', by: 'sampleTime' }] },
     });
-    expect(firstView(interpret(doc), 'p.cpu')?.chartConfig?.xAxis.microsToMillis).toBeUndefined();
+    expect(
+      firstView(parseAppModel(doc), 'p.cpu')?.chartConfig?.xAxis.microsToMillis
+    ).toBeUndefined();
   });
 });
 
 describe('interpret — soundRef defaults are asset-checked (ADR-0026, #141)', () => {
   const withDefault = (dflt: string): unknown =>
-    interpret(
+    parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         settings: [
@@ -1957,7 +1961,7 @@ describe('interpret — soundRef defaults are asset-checked (ADR-0026, #141)', (
 
   it('leaves the setting itself renderable — only the default is dropped', () => {
     // Dropping the whole declaration would remove a control the user can still legitimately set.
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         settings: [
@@ -1979,7 +1983,7 @@ describe('interpret — soundRef defaults are asset-checked (ADR-0026, #141)', (
 
   it('does not touch defaults of other setting types', () => {
     // The check is scoped to soundRef; a string setting may hold anything.
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         settings: [
@@ -2000,8 +2004,8 @@ describe('interpret — soundRef defaults are asset-checked (ADR-0026, #141)', (
 });
 
 describe('interpret — framework-emitted sound overrides (ADR-0027, #145)', () => {
-  const withSounds = (sounds: unknown[]): ReturnType<typeof interpret> =>
-    interpret(JSON.stringify({ app: { id: 'a' }, sounds }));
+  const withSounds = (sounds: unknown[]): ReturnType<typeof parseAppModel> =>
+    parseAppModel(JSON.stringify({ app: { id: 'a' }, sounds }));
 
   it('emits one sound.<eventClass> setting per customizable declaration', () => {
     const model = withSounds([
@@ -2060,7 +2064,7 @@ describe('interpret — framework-emitted sound overrides (ADR-0027, #145)', () 
   });
 
   it('an app settings[] entry may not squat the sound. namespace', () => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         app: { id: 'a' },
         sounds: [{ event: 'notification.fill', default: 'sounds/fill.mp3' }],
@@ -2091,7 +2095,7 @@ describe('interpret — framework-emitted sound overrides (ADR-0027, #145)', () 
 
   it('emits nothing when the app declares no sounds', () => {
     expect(
-      interpret(JSON.stringify({ app: { id: 'a' } })).settings.filter((d) =>
+      parseAppModel(JSON.stringify({ app: { id: 'a' } })).settings.filter((d) =>
         d.id.startsWith('sound.')
       )
     ).toEqual([]);
@@ -2165,7 +2169,7 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
         },
       },
     ];
-    const model = interpret(JSON.stringify(doc));
+    const model = parseAppModel(JSON.stringify(doc));
     const key =
       scope === 'global'
         ? { kind: 'global' as const }
@@ -2590,7 +2594,7 @@ describe('metadataVersion 1.10 is a HIGHER minor than 1.9 (#158)', () => {
     });
 
   const groupAt = (version: string): string | undefined =>
-    interpret(doc(version)).actions.all()[0]?.action.menuGroup;
+    parseAppModel(doc(version)).actions.all()[0]?.action.menuGroup;
 
   it('reads 1.10 as NEWER than 1.9, not older', () => {
     // The trap is string comparison: "1.10" < "1.9" lexically, so anything comparing versions as
@@ -2603,6 +2607,6 @@ describe('metadataVersion 1.10 is a HIGHER minor than 1.9 (#158)', () => {
   });
 
   it('still refuses a major it does not interpret', () => {
-    expect(() => interpret(doc('2.0'))).toThrow(/metadataVersion major 2/);
+    expect(() => parseAppModel(doc('2.0'))).toThrow(/metadataVersion major 2/);
   });
 });

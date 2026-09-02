@@ -180,9 +180,10 @@ export {
 } from './labeled-action.js';
 export {
   resolveIcon,
-  registerIcon,
   registerIconPath,
   iconElement,
+  iconSetLoaded,
+  loadIconSet,
   type IconRef,
 } from './icon-registry.js';
 export { createInlineAffordance, type InlineAffordance } from './inline-affordance.js';

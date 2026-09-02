@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { ThemeEngine } from '@soliscode/theme';
 import { describe, expect, it } from 'vitest';
 
-import { interpret } from './interpreter.js';
+import { parseAppModel } from './interpreter.js';
 
 // The TS half of the app-theme token-graph cross-language contract (#88), run through the REAL client
-// pipeline the server mirrors: interpret() normalizes the raw themes[] entry (interpretThemes: strRecord
+// pipeline the server mirrors: parseAppModel() normalizes the raw themes[] entry (interpretThemes: strRecord
 // empty-drop, ref.series) and ThemeEngine.registerThemes aliases (alias.ts) + trial-flattens it. A
 // token-reference cycle (color OR density) is fail-closed — the theme is SKIPPED, never registered — while
 // an unresolved reference is TOLERATED (registered; the ref flattens to ''). The SAME cases are asserted
@@ -27,7 +27,7 @@ interface ThemeCase {
 /** Run a raw themes[] entry through the real interpret → register path and report if it was skipped. */
 function register(theme: unknown): { engine: ThemeEngine; skipped: boolean; id: string } {
   const id = (theme as { id: string }).id;
-  const model = interpret(
+  const model = parseAppModel(
     JSON.stringify({ metadataVersion: '1.0', app: { id: 'a', version: '1' }, themes: [theme] })
   );
   const engine = new ThemeEngine();
