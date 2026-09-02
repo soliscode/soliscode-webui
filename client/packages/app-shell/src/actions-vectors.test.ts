@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { buildMenu, describeMenu } from './menu-model.js';
-import { interpret, type ActionScope } from './interpreter.js';
+import { parseAppModel, type ActionScope } from './interpreter.js';
 
 const VECTOR_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -55,7 +55,7 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
   describe(`actions vectors: ${file}`, () => {
     for (const c of doc.cases) {
       it(c.name, () => {
-        const model = interpret(JSON.stringify(c.metadata));
+        const model = parseAppModel(JSON.stringify(c.metadata));
         expect(model.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(
           c.client.actionIds
         );

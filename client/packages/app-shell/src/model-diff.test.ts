@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { interpret, type AppModel, type PanelModel } from './interpreter.js';
+import { parseAppModel, type AppModel, type PanelModel } from './interpreter.js';
 import { changedViewIds, classifyPanelChange } from './model-diff.js';
 
 /** A minimal Application Definition with one source table `t` and one table panel `p` over it. */
@@ -21,7 +21,7 @@ function def(opts: {
     config: { columns: [{ ref: 'symbol' }] },
   };
   const panels = opts.panels ?? [{ id: 'p', title: 'P', view }];
-  return interpret(
+  return parseAppModel(
     JSON.stringify({
       app: { id: 'a', version: '1.0.0', title: 'A' },
       tables: [{ id: 't', type: 'source', columns, key: ['symbol'] }],

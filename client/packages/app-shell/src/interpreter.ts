@@ -22,7 +22,7 @@ import type {
   TableColumnConfig,
   TableViewConfig,
 } from '@soliscode/components';
-import { isSafeAssetRef } from '@soliscode/components';
+import { isSafeAssetRef, loadIconSet, type BuiltinIcon } from '@soliscode/components';
 import { formatActionId } from '@soliscode/protocol';
 import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
 import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
@@ -996,7 +996,15 @@ function chromeThemesAction(): SettingDeclaration {
     type: 'action',
     default: undefined,
     scopes: ['global'],
-    ui: { group: 'Appearance', icon: 'palette', help: 'Edit and switch themes' },
+    // `satisfies`: this declaration is FRAMEWORK-authored and defaults into the topbar via
+    // FRAMEWORK_PINNABLE_IDS, so it is chrome drawn before the shell connects. `SettingDeclaration`
+    // types `ui.icon` as a plain string — correctly, since an APP's declaration may name anything in
+    // the open set — which leaves the framework's own literal unfenced without this (ADR-0030).
+    ui: {
+      group: 'Appearance',
+      icon: 'palette' satisfies BuiltinIcon,
+      help: 'Edit and switch themes',
+    },
   };
 }
 
@@ -1283,8 +1291,33 @@ function rangeSpansOf(raw: unknown, axisType: ChartXAxis['type']): { rangeSpans?
   return spans.length > 0 ? { rangeSpans: spans } : {};
 }
 
-/** Parses the Application Definition JSON into the shell's {@link AppModel}. */
-export function interpret(json: string): AppModel {
+/**
+ * The one route from a served Application Definition to a live {@link AppModel}.
+ *
+ * It awaits the complete icon set (ADR-0030 / #162) before parsing. That ordering is an **invariant,
+ * not a hint**: the built-in glyphs ship in the main bundle and the rest of Phosphor is a separate
+ * chunk, so a metadata-named icon resolved before the chunk lands would render the `unknown`
+ * placeholder for a frame and then correct itself — indistinguishable, on screen, from a mistyped
+ * name.
+ *
+ * The invariant is enforced by the shape rather than by discipline. {@link parseAppModel} — the pure
+ * parser, which knows nothing about icons — is **not exported from the package**, so no application
+ * can reach an `AppModel` without having awaited this, including through the ETag-cached path that
+ * arrives at interpretation with no network wait at all.
+ */
+export async function interpret(json: string): Promise<AppModel> {
+  await loadIconSet();
+  return parseAppModel(json);
+}
+
+/**
+ * Parses the Application Definition JSON into the shell's {@link AppModel}.
+ *
+ * Package-internal on purpose — see {@link interpret}, which is the exported route and the one that
+ * carries the icon-set ordering guarantee. Exported from this module only so the interpreter's own
+ * tests can exercise parsing without the chunk.
+ */
+export function parseAppModel(json: string): AppModel {
   const root = obj(JSON.parse(json));
   // Schema-version gate (doc 07 §Versioning, ADR-0022 extending ADR-0015): tolerate an unknown
   // MINOR within a known major (interpret with the rules we know — additive metadata is inert);
@@ -1546,9 +1579,12 @@ const LEGACY_MENU_PREFIX = 'legacy-menu:';
 // **supported** builtin set (chrome owns the matching dispatch) plus each one's default label + icon, so a
 // lowered `builtin` menu item renders sensibly. A `builtin` target naming anything else fails closed (the
 // action is dropped) rather than rendering a dead no-op button.
+// `BuiltinIcon`, not `IconRef`. These are framework-authored glyphs on the topbar — chrome the shell
+// draws before it connects — so naming one that lives only in the lazy chunk would paint the unknown
+// placeholder until it landed (ADR-0030). `IconRef` is `string | {asset}` and would accept it.
 const BUILTIN_ACTION_DEFAULTS: Record<
   string,
-  { label: string; icon: IconRef; description?: string }
+  { label: string; icon: BuiltinIcon; description?: string }
 > = {
   notifications: { label: 'Notifications', icon: 'bell' },
   settings: { label: 'Settings', icon: 'settings' },

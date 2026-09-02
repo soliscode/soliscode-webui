@@ -8,7 +8,7 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { iconElement, registerIcon, registerIconPath, resolveIcon } from './icon-registry.js';
+import { iconElement, registerIconPath, resolveIcon } from './icon-registry.js';
 
 const imgSrc = (ref: Parameters<typeof resolveIcon>[0]): string | null => {
   const el = resolveIcon(ref);
@@ -94,26 +94,38 @@ describe('iconElement — the DOM twin of resolveIcon (grid.md, inline row affor
   });
 });
 
-describe('registerIcon parity between the two renderers', () => {
-  it('a React-only override does not leave the DOM renderer drawing the OLD built-in', () => {
-    // Two surfaces showing different icons for the same token, with nothing to indicate it, is worse
-    // than the fallback glyph — which is this registry's existing "not available here" signal.
-    const before = iconElement('save')?.querySelector('path')?.getAttribute('d');
-    registerIcon('save', <svg data-custom="1" />);
-    const after = iconElement('save')?.querySelector('path')?.getAttribute('d');
-    expect(after).not.toBe(before);
-    const fallback = iconElement('definitely-not-registered')
-      ?.querySelector('path')
-      ?.getAttribute('d');
-    expect(after).toBe(fallback);
+describe('registerIconPath — the extension point that works on BOTH surfaces', () => {
+  // The React-element form that used to sit beside this (`registerIcon`) is gone (ADR-0030): it had
+  // no DOM twin, so a registered icon silently became the fallback glyph in a grid row. An extension
+  // point that works on one surface out of two is a defect wearing an API's clothes.
+  it('registers for both renderers, from one path', () => {
+    registerIconPath('custom-mark', 'M0 0h256v256H0z');
+    const { container } = render(<div>{resolveIcon('custom-mark')}</div>);
+    expect(container.querySelector('svg path')?.getAttribute('d')).toBe('M0 0h256v256H0z');
+    expect(iconElement('custom-mark')?.querySelector('path')?.getAttribute('d')).toBe(
+      'M0 0h256v256H0z'
+    );
   });
 
-  it('registerIconPath registers for BOTH renderers', () => {
-    registerIconPath('custom-mark', 'M0 0h24v24H0z');
-    const { container } = render(<div>{resolveIcon('custom-mark')}</div>);
-    expect(container.querySelector('svg path')?.getAttribute('d')).toBe('M0 0h24v24H0z');
-    expect(iconElement('custom-mark')?.querySelector('path')?.getAttribute('d')).toBe(
-      'M0 0h24v24H0z'
-    );
+  it('re-registering the same name replaces the memoized element, not just the path', () => {
+    // React elements are built once per name and cached (1,512 icons must not all be constructed to
+    // look one up). A cache that outlives its source is the classic shape of this bug: the DOM
+    // renderer, which has no cache, would show the new glyph while React kept drawing the old one.
+    registerIconPath('remark', 'M0 0h8v8H0z');
+    render(<div>{resolveIcon('remark')}</div>);
+    registerIconPath('remark', 'M0 0h9v9H0z');
+    const { container } = render(<div>{resolveIcon('remark')}</div>);
+    expect(container.querySelector('svg path')?.getAttribute('d')).toBe('M0 0h9v9H0z');
+  });
+});
+
+describe('the coordinate space is Phosphor’s, on both renderers', () => {
+  // One constant, and the one thing that silently ruins every glyph if the two renderers disagree:
+  // a path authored for 0 0 256 256 drawn into a 0 0 24 24 box renders a corner of itself, at a
+  // scale that still looks like an icon.
+  it('is 0 0 256 256 in React and in the DOM', () => {
+    const { container } = render(<div>{resolveIcon('table')}</div>);
+    expect(container.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 256 256');
+    expect(iconElement('table')?.getAttribute('viewBox')).toBe('0 0 256 256');
   });
 });

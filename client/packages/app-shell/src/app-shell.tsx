@@ -22,6 +22,7 @@ import {
   createAudioContextPlayer,
   createNotificationRuntime,
   isSafeAssetRef,
+  type BuiltinIcon,
   type LabelStyle,
   type NotificationRuntime,
   type SoundPlayer,
@@ -4136,12 +4137,26 @@ function MainShell({
     };
     const refresh = (): void => {
       const generation = ++latest;
+      // Read through a CALL, not by testing `active` and `latest` directly. Both are mutable
+      // closure state, but TypeScript narrows them at the first check and does not widen again
+      // across an `await` — so a direct re-test reads as "always falsy" to the type-aware lint,
+      // which is precisely the belief that makes the race invisible.
+      const stale = (): boolean => !active || generation !== latest;
       void connection
         .getMetadata()
-        .then((result) => {
+        .then(async (result) => {
           if (active && generation === latest && result.definition) {
+            const next = await interpret(result.definition);
+            // Re-check what the guard above already checked. `interpret` awaits the icon-set chunk
+            // (ADR-0030), so this continues in a later microtask than the one that passed the guard,
+            // and by then a newer refresh may have superseded this one or the effect may have torn
+            // down. The chunk is normally already resolved, which makes the window a single
+            // microtask — the kind of race that passes every test right up until it doesn't.
+            if (stale()) {
+              return;
+            }
+            // Read AFTER the await, so re-adoption diffs against the model actually on screen.
             const prev = modelRef.current;
-            const next = interpret(result.definition);
             // Set the ref eagerly (the [model] effect lags a render) so re-adoption's fresh accessors —
             // editing.getCommand, the form readopt — resolve against the new catalog.
             modelRef.current = next;
@@ -4173,8 +4188,9 @@ function MainShell({
         .catch((e: unknown) => {
           // A failed re-fetch (e.g. the session dropped) leaves the current model; the next update or
           // reconnect retries. A failed INTERPRET (e.g. a pushed major-2 document, interpreter.ts's
-          // metadataVersion gate) also lands here — surface it rather than swallowing; routing it to
-          // the full incompatibility screen is ADR-0022 follow-up work.
+          // metadataVersion gate, or the icon-set chunk failing to load) also lands here — surface it
+          // rather than swallowing; routing it to the full incompatibility screen is ADR-0022
+          // follow-up work.
           console.error('[metadata] refresh failed; keeping the current model', e);
         });
     };
@@ -4302,7 +4318,9 @@ function MainShell({
                   labelStyle={topbarLabelStyle}
                   action={{
                     label: 'Add Panel',
-                    icon: 'plus',
+                    // `satisfies`: framework chrome, drawn before connect, so it must be a built-in
+                    // and not merely a valid `IconRef` (ADR-0030).
+                    icon: 'plus' satisfies BuiltinIcon,
                     description: 'Add a panel to the layout',
                     onInvoke: () => {
                       dialogServiceRef.current?.open('dialog.sc-panel-catalog');
@@ -4315,7 +4333,9 @@ function MainShell({
                   labelStyle={topbarLabelStyle}
                   action={{
                     label: 'Settings',
-                    icon: 'settings',
+                    // `satisfies`: framework chrome, drawn before connect, so it must be a built-in
+                    // and not merely a valid `IconRef` (ADR-0030).
+                    icon: 'settings' satisfies BuiltinIcon,
                     description: 'Application settings',
                     onInvoke: () => {
                       dialogServiceRef.current?.open('dialog.sc-settings');

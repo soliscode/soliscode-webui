@@ -30,7 +30,7 @@ import {
   ThemeEditor,
 } from '@soliscode/settings';
 import { ThemeEngine } from '@soliscode/theme';
-import { isSafeAssetRef, resolveIcon } from '@soliscode/components';
+import { isSafeAssetRef, resolveIcon, type BuiltinIcon } from '@soliscode/components';
 import type { ConnectionClient } from '@soliscode/connection';
 
 import { deriveAntdTheme } from './antd-theme.js';
@@ -52,7 +52,7 @@ registerThemeWidgets(); // idempotent — the detached root renders the same the
 
 const DEFAULT_WORKSPACE_ID = 'default';
 
-const SWITCHER_ICONS: Record<DialogPresentation, string> = {
+const SWITCHER_ICONS: Record<DialogPresentation, BuiltinIcon> = {
   floating: 'dialog-floating',
   'drawer-right': 'dialog-drawer-right',
   'drawer-left': 'dialog-drawer-left',

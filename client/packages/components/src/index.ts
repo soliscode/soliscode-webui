@@ -179,12 +179,15 @@ export {
   type LabelStyle,
 } from './labeled-action.js';
 export {
+  builtinIcon,
   resolveIcon,
-  registerIcon,
   registerIconPath,
   iconElement,
+  iconSetLoaded,
+  loadIconSet,
   type IconRef,
 } from './icon-registry.js';
+export type { BuiltinIcon } from './gen/icons-builtin.js';
 export { createInlineAffordance, type InlineAffordance } from './inline-affordance.js';
 // The metadata asset-ref rule (ADR-0026). Exported because the app-shell interpreter needs it
 // for `soundRef` defaults, whose sink lives in @soliscode/settings and cannot import it.

@@ -1,5 +1,5 @@
 import { Alert, Button, Space, Tabs, Typography } from 'antd';
-import { resolveIcon } from '@soliscode/components';
+import { builtinIcon } from '@soliscode/components';
 import { useEffect, useMemo, useReducer, useState, type ReactElement, type ReactNode } from 'react';
 
 import type { SettingsService } from './settings-service.js';
@@ -286,7 +286,7 @@ export function SettingRow({
             data-reset={decl.id}
             aria-label={`Reset ${decl.title}`}
             title={`Reset ${decl.title}`}
-            icon={resolveIcon('refresh')}
+            icon={builtinIcon('refresh')}
             onClick={resetInherited}
           />
           <PinToggle id={decl.id} scope={scope} pinning={pinning} />
@@ -364,7 +364,7 @@ function PinToggle({
       aria-label={pinned ? 'Unpin from the top bar' : 'Pin to the top bar'}
       title={pinned ? 'Unpin from the top bar' : 'Pin to the top bar'}
       data-pin={id}
-      icon={resolveIcon('pin')}
+      icon={builtinIcon('pin')}
       onClick={() => {
         pinning.toggle(id, scope);
       }}

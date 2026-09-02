@@ -25,7 +25,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { resolveIcon } from '@soliscode/components';
+import { resolveIcon, type BuiltinIcon } from '@soliscode/components';
 import type { SettingsAccessor } from '@soliscode/settings';
 
 import { windowFallback } from './dialog-window.js';
@@ -91,7 +91,7 @@ export interface DialogHostProps {
   children: ReactNode;
 }
 
-const SWITCHER_ICONS: Record<DialogPresentation, string> = {
+const SWITCHER_ICONS: Record<DialogPresentation, BuiltinIcon> = {
   floating: 'dialog-floating',
   'drawer-right': 'dialog-drawer-right',
   'drawer-left': 'dialog-drawer-left',

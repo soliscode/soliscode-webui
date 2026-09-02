@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ChartViewConfig } from '@soliscode/components';
 
-import { interpret, type LayoutNode } from './interpreter.js';
+import { parseAppModel, type LayoutNode } from './interpreter.js';
 
 const VECTOR_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -80,7 +80,7 @@ describe('charts vectors (cross-language contract, #122/#123)', () => {
     const doc = JSON.parse(readFileSync(join(VECTOR_DIR, file), 'utf8')) as VectorFile;
     for (const vector of doc.cases) {
       it(vector.name, () => {
-        const model = interpret(JSON.stringify(vector.metadata));
+        const model = parseAppModel(JSON.stringify(vector.metadata));
         const panel = [...model.panels.values()][0];
         if (panel === undefined) {
           throw new Error('vector metadata produced no panel');

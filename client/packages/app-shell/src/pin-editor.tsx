@@ -14,7 +14,7 @@
  * contract), and the audit hook.
  */
 import { Alert, Button, Space, Typography } from 'antd';
-import { resolveIcon } from '@soliscode/components';
+import { builtinIcon } from '@soliscode/components';
 import { useReducer, useState, type ReactElement } from 'react';
 import type { Scope, SettingDeclaration, SettingsService } from '@soliscode/settings';
 
@@ -197,7 +197,7 @@ function ContainerPins({
           // and every screen reader were reading in place of the text anyway.
           aria-label="Reset to inherited"
           title="Reset to inherited"
-          icon={resolveIcon('refresh')}
+          icon={builtinIcon('refresh')}
           onClick={() => {
             run('setting.reset', resetPins(scope, ctx), {});
           }}
@@ -238,7 +238,7 @@ function ContainerPins({
                 size="small"
                 aria-label={`Unpin ${entry.label}`}
                 title={`Unpin ${entry.label}`}
-                icon={resolveIcon('pin')}
+                icon={builtinIcon('pin')}
                 onClick={() => {
                   run('setting.change', togglePin(entry.id, scope, ctx), { pinned: false });
                 }}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Scope, SettingsAccessor } from '@soliscode/settings';
 
-import { interpret, type ActionRegistry } from './interpreter.js';
+import { parseAppModel, type ActionRegistry } from './interpreter.js';
 import {
   capSurface,
   MAX_PINS,
@@ -223,7 +223,7 @@ describe('the WRITE predicate is container-aware and instance-AGNOSTIC (ADR-0029
 
 describe('pinnableIn — the ONE write-time predicate both writers share (ADR-0029 §6)', () => {
   const registry = (): ActionRegistry => {
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         metadataVersion: '1.9',
         app: { id: 'a', version: '1' },

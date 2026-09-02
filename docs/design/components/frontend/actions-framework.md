@@ -6,7 +6,7 @@ reuses `@soliscode/data` (`CommandTracker`).
 
 > **Status: Accepted — [ADR-0019](../../decisions/adr-0019-actions-framework.md)** (see the ADR's
 > 2026-07-16 amendment: uniform `{label, icon, description}` presentation, a per-container
-> `labelStyle`, a built-in inline-SVG icon registry with no `@ant-design/icons` dependency, and a
+> `labelStyle`, an inline-SVG icon registry with no `@ant-design/icons` dependency, and a
 > two-phase delivery — **Phase A** = global scope + chrome + presentation + label-style, no expressions;
 > **Phase B** = panel/view/row scopes + the net-new client action-expression evaluator — the bespoke
 > `@soliscode/expr` subset, not spec-CEL). The schema below folds
@@ -28,15 +28,28 @@ interface LabeledActionModel {          // what a surface hands LabeledAction
 }
 ```
 
-- **`label`** is always present (accessible name + text form). **`icon`** resolves through a built-in
-  **icon registry** (named token → inline SVG; extensible via `registerIcon(name, svg)`) or a *safe*
+- **`label`** is always present (accessible name + text form). **`icon`** resolves through the
+  **icon registry** (named token → inline SVG) or a *safe*
   `{ "asset": "icons/x.svg" }` ref (rendered as an image, **never** raw-HTML-injected); a **named-but-
-  unregistered** token falls back to a default glyph (a metadata-typo signal), while an **absent** icon
+  unknown** token falls back to a default glyph (a metadata-typo signal), while an **absent** icon
   resolves to nothing — `LabeledAction` then shows the label text, so an icon-less action is never a
   blank/placeholder button. `labelStyle` is a *preference*: icon iff requested **and** available, text
   if requested **or** there's no icon. **`description`** is the tooltip — it falls back to `label`
   **only when the label text is hidden** (an icon-only affordance, so it stays discoverable); under
   `text`/`both` an absent `description` shows no tooltip.
+
+  The named set is **open** ([ADR-0030](../../decisions/adr-0030-open-icon-set.md), #162): every icon
+  in Phosphor's regular weight (1,512) can be named in metadata with **no pre-registration and no
+  client release**, because the registry is generated whole from `@phosphor-icons/core` at build
+  time rather than hand-drawn. The framework's own twenty names survive as permanent aliases onto
+  their Phosphor equivalents, so no published document changed. There is deliberately no publish-time
+  check that a name *exists*: that would put the name list in the server too, and a bad name is
+  already reported where it can be seen — as the fallback glyph.
+
+  The complete set ships as a **separate chunk**, awaited inside `interpret()`. Nothing renders a
+  metadata-named icon before metadata is interpreted, and the pure parser is not exported from
+  `@soliscode/app-shell`, so no route into metadata-backed UI can outrun the load. The chrome the
+  shell draws *before* it connects uses only the built-in aliases, which stay in the main bundle.
 - **Label-style per container.** A **container** is a UI region that hosts affordances. The framework
   owns the canonical set — Phase A: `topbar`, `menubar`; Phase B: `panel-header`, `view-toolbar`,
   `row`. Each has a `LabelStyle` resolved as **user setting → app-metadata default → framework

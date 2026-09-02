@@ -13,7 +13,7 @@
  * and popup both count as "inside", so a trigger click toggles rather than close-then-reopen), Escape, and
  * after an invoke.
  */
-import { claimEscape, resolveIcon, type LabelStyle } from '@soliscode/components';
+import { builtinIcon, claimEscape, type LabelStyle } from '@soliscode/components';
 import type { SettingsService } from '@soliscode/settings';
 import { Button, Tooltip } from 'antd';
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
@@ -92,7 +92,7 @@ const POPUP_STYLE = {
   zIndex: 1000,
 } as const;
 
-const MORE_ICON = resolveIcon('more');
+const MORE_ICON = builtinIcon('more');
 
 export function ActionOverflowMenu({
   items,

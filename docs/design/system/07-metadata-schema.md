@@ -462,8 +462,14 @@ style; the framework owns the canonical container set — `topbar`, `menubar`, `
 unknown container is ignored, forward-compatibly) — and **emits a
 `chrome.<container>.labelStyle` setting** (enum, `[global, app]` scope) so the value resolves
 **user-setting → this app default → framework default**. `chrome.*` setting ids are reserved (app
-`settings[]` may not declare them). Icons resolve through the built-in inline-SVG registry (no
+`settings[]` may not declare them). Icons resolve through the inline-SVG registry (no
 `@ant-design/icons` dependency) or a safe `{ "asset": "icons/x.svg" }` ref, with a fallback glyph.
+The named set is **open** (ADR-0030, #162): any icon in Phosphor's regular weight may be named, with
+no pre-registration and no client release — the registry is generated whole at build time, so it is
+runtime-complete and a `METADATA_UPDATE` may name anything in it. The set of accepted names only ever
+widens, which is additive, so this needed **no `metadataVersion` bump**. Names are **not** validated
+at publish: doing so would put the icon list in the server as a second authority for a rule that has
+one, and an unknown name already reports itself at render, as the fallback glyph.
 **Safe** means a **same-origin relative path** (ADR-0026): absolute URLs, scheme URLs
 (`javascript:`, `data:`, `blob:`) and protocol-relative `//host` refs are refused at publish, and
 the asset must be served from the origin serving the shell. The same rule governs `sounds[].default`

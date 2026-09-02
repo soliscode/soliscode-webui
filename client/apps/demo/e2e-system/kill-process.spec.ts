@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
 import { type Page } from '@playwright/test';
 
@@ -204,4 +205,56 @@ test('the row-inline Kill terminates that row’s process', async ({ page }) => 
   } finally {
     child.kill('SIGKILL');
   }
+});
+
+/**
+ * The path of the "you named an icon that does not exist" placeholder.
+ *
+ * Read from the generator's own output rather than transcribed: it is a 500-character string that
+ * changes with any Phosphor bump, and a stale copy here would make the assertion below pass for the
+ * wrong reason — comparing a rendered glyph against a path nothing renders can never match.
+ */
+const UNKNOWN_PATH = /export const UNKNOWN_ICON = '([^']+)'/.exec(
+  readFileSync(
+    new URL('../../../packages/components/src/gen/icons-builtin.ts', import.meta.url),
+    'utf8'
+  )
+)?.[1];
+
+test('the kill actions name icons the framework never registered, and they render (ADR-0030)', async ({
+  page,
+}) => {
+  // The open set, at the only altitude that can prove it: a bundled application naming `prohibit`
+  // and `skull` in metadata, with no pre-registration and no client release. Before ADR-0030 these
+  // actions used `stop` and `close` — not because those were right (`close` means "dismiss", not
+  // "terminate irreversibly") but because they were two of the twenty glyphs that existed.
+  //
+  // It also pins the LOAD ORDERING, which is the risk the lazy chunk introduces. These icons live in
+  // a chunk fetched separately from the shell bundle, and the guarantee is that `interpret` awaits it
+  // before any metadata-backed UI exists. If that ever regresses, this is what it looks like from
+  // outside: the affordance is present and focusable, drawn as the placeholder.
+  expect(UNKNOWN_PATH, 'the generated registry should expose its placeholder path').toBeTruthy();
+  await boot(page);
+
+  const glyph = (action: string) =>
+    page.locator(`${TOOLBAR} [data-action="${action}"] svg path`).first();
+  const kill = await glyph('kill-process').getAttribute('d');
+  const force = await glyph('force-kill-process').getAttribute('d');
+
+  expect(kill).toBeTruthy();
+  expect(force).toBeTruthy();
+  // Not the placeholder — the whole claim.
+  expect(kill).not.toBe(UNKNOWN_PATH);
+  expect(force).not.toBe(UNKNOWN_PATH);
+  // ...and two DISTINCT glyphs. Both falling back would leave them equal, and an icon-only row
+  // affordance whose glyph is shared with every other broken name has no identity at all.
+  expect(kill).not.toBe(force);
+
+  // The row-inline copy resolves the same name through the imperative renderer, which has its own
+  // lookup. A lazy set that reached only the React tree would leave every grid row on the placeholder.
+  const rowGlyph = await row(page, 1)
+    .locator('.sc-inline-affordance:visible svg path')
+    .first()
+    .getAttribute('d');
+  expect(rowGlyph).toBe(kill);
 });

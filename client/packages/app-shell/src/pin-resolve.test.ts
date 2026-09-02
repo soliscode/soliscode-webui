@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ScopedAction } from './action-placement.js';
-import { interpret, type ActionModel } from './interpreter.js';
+import { parseAppModel, type ActionModel } from './interpreter.js';
 import { splitByPins, splitToolbar, type ToolbarMember } from './pin-resolve.js';
 import { toolbarSlot } from './action-placement.js';
 import { showsInRowMenu } from './row-action-menu.js';
@@ -112,7 +112,7 @@ describe('the interpreter DROPS what 1.9 retired (ADR-0029 §6)', () => {
       actions: [{ name: 'save', label: 'Save', target: { builtin: 'settings' }, ...action }],
     });
   const saved = (version: string, extra: Record<string, unknown>): ActionModel | undefined =>
-    interpret(doc(version, extra)).actions.get('save');
+    parseAppModel(doc(version, extra)).actions.get('save');
 
   it('=<1.8 keeps `primary` and the two toolbar placements', () => {
     expect(saved('1.8', { primary: true })?.primary).toBe(true);
@@ -168,7 +168,7 @@ describe('what a `toolbars` entry grants an INHERITED action (ADR-0029 §6)', ()
       ],
     });
   const inherited = (toolbars: unknown): ScopedAction => {
-    const model = interpret(doc(toolbars));
+    const model = parseAppModel(doc(toolbars));
     const [first] = model.actions.resolveWithScope({
       kind: 'view',
       panelId: 'panel.x',
@@ -193,7 +193,7 @@ describe('what a `toolbars` entry grants an INHERITED action (ADR-0029 §6)', ()
   });
 
   it('`pinned` grants membership AND seeds the default list', () => {
-    const model = interpret(doc({ 'view-toolbar': 'pinned' }));
+    const model = parseAppModel(doc({ 'view-toolbar': 'pinned' }));
     const decl = model.settings.find((d) => d.id === 'chrome.view-toolbar.pins');
     expect(JSON.parse(decl?.default as string)).toEqual(['action:panel:panel.x#export']);
   });
@@ -236,7 +236,7 @@ describe('a GLOBAL action now carries the §7 wire id (ADR-0029 §6)', () => {
     // Global actions register through `buildActions`, not `registerActions`, and so had never been
     // given a `scopedId`. A global action targeting a `defaultsFromServer` command therefore hit
     // `params-invocation`'s "no wire id" refusal and would not open its form at all. It can now.
-    const model = interpret(
+    const model = parseAppModel(
       JSON.stringify({
         metadataVersion: '1.9',
         app: { id: 'a', version: '1' },
