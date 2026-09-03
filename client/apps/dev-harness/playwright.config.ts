@@ -25,7 +25,11 @@ export default defineConfig({
       // harness has an authenticated session without an IdP (application-dev.yaml).
       command: `${MONOLITH} dev`,
       url: 'http://localhost:8080/',
-      reuseExistingServer: !process.env.CI,
+      // NEVER reuse. The build above only runs when Playwright starts the server, so reusing one it
+      // did not start hands the suite back exactly the stale jar this config exists to rule out —
+      // a guarantee with a hole in it reads, from the failure, like no guarantee at all. A leftover
+      // server is now a fast failure ("port already used"), which is the demo suites' rule too.
+      reuseExistingServer: false,
       // Headroom for the reactor build the script runs before the JVM even starts.
       timeout: 240_000,
     },
@@ -37,7 +41,10 @@ export default defineConfig({
       // unchanged workspace a cache hit in seconds.
       command: 'pnpm -w run build && pnpm preview',
       url: 'http://localhost:4173/',
-      reuseExistingServer: !process.env.CI,
+      // Same rule for the same reason, plus one older trap: `vite preview` reads its config once at
+      // startup, so a reused preview also serves the CSP header of whatever policy was current when
+      // it booted — and turns `csp.spec.ts` green against a policy you have just broken.
+      reuseExistingServer: false,
       timeout: 180_000, // the build shares this budget with the preview server
     },
   ],

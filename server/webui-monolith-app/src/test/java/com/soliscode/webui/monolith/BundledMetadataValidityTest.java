@@ -71,6 +71,12 @@ class BundledMetadataValidityTest {
         final List<String> before = new ArrayList<>();
         baselinePrices.path("view").path("config").path("columns").forEach(c -> before.add(c.path("ref").asText()));
         assertEquals(before, columns.subList(0, before.size()), "existing columns must be untouched");
+        // EXACTLY one added column, and one the baseline did not already have. `contains` above would
+        // stay green if the baseline absorbed `lastUpdate` and the derivation appended a duplicate — a
+        // document that validates, publishes, and renders the column twice.
+        assertFalse(before.contains("lastUpdate"),
+                "the baseline already declares lastUpdate — the derivation would now duplicate it");
+        assertEquals(before.size() + 1, columns.size(), () -> "exactly one added column, got " + columns);
         assertEquals(baselinePrices.path("actions"), prices.path("actions"), "panel actions must be untouched");
         assertEquals(baselinePrices.path("view").path("actions"), prices.path("view").path("actions"),
                 "view actions must be untouched");

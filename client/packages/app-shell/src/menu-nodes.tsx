@@ -181,10 +181,14 @@ function Submenu({
   // Measured from the ITEM's box plus the panel's own width, not from the panel's laid-out rect: that
   // rect is already the overflowing one, so a test of it would confirm the flip it had just performed
   // rather than the geometry that called for it. The placement is written to the node in a LAYOUT
-  // effect — before paint, where a passive effect would show the off-screen position for a frame — and
-  // needs no state to undo: the panel mounts per open, so the next open starts from `SUBMENU_STYLE`
-  // again and re-measures. That matters because the window resizes, and the menu that fitted on the
-  // right last time is the one that will not this time.
+  // effect — before paint, where a passive effect would show the off-screen position for a frame.
+  //
+  // Re-measured whenever the CONTENT changes, not once per open: §7's dropdown opens on a narrow
+  // "Loading…" row and replaces it with the resolved values, which are wider. Measuring only at open
+  // would size the decision on the busy row and let the real list overflow — the same bug, arriving a
+  // few hundred milliseconds later. And each run starts from the declared side, so a re-measure can
+  // UNDO a flip the content no longer needs; a placement that only ever latched would be a second,
+  // quieter way to be wrong about the same geometry.
   const anchorRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
@@ -192,6 +196,8 @@ function Submenu({
     if (!open || anchor === null || panel === null) {
       return;
     }
+    panel.style.left = '100%';
+    panel.style.right = 'auto';
     const box = anchor.getBoundingClientRect();
     const width = panel.offsetWidth;
     // Only flip when the other side actually has room: on a window too narrow for either, the right
@@ -200,7 +206,7 @@ function Submenu({
       panel.style.left = 'auto';
       panel.style.right = '100%';
     }
-  }, [open]);
+  }, [open, busy, children, truncatedNote]);
 
   // Escape closes THIS submenu, not the menu around it (§7's "cancel" is the value list) — by
   // CLAIMING the key rather than by racing for it. Two earlier attempts listened on `document` and

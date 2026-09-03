@@ -37,7 +37,9 @@ export default defineConfig({
       // unchanged workspace a cache hit in seconds.
       command: 'pnpm -w run build && pnpm preview',
       url: 'http://localhost:4174/',
-      reuseExistingServer: !process.env.CI,
+      // Never reused, like the monolith beside it: the build above runs only when Playwright starts
+      // the preview, and a reused one serves whatever `dist/` and CSP header it booted with.
+      reuseExistingServer: false,
       timeout: 180_000, // the build shares this budget with the preview server
     },
   ],
