@@ -1,7 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const MONOLITH_JAR =
-  '../../../server/webui-monolith-app/target/webui-monolith-app-0.1.0-SNAPSHOT.jar';
+// Builds AND starts the monolith; see the script for why the build is not a documented manual step
+// (#164: `mvn -pl … package` bundles siblings from ~/.m2, so the jar can be silently stale).
+const MONOLITH = '../../../tools/e2e-monolith.sh';
 
 // Starts the monolith (SWP server on :8080) and the dev-harness preview (:4173), then runs the
 // browser tests. The monolith serves a static readiness page at "/" for the web-server probe.
@@ -22,16 +23,22 @@ export default defineConfig({
     {
       // The shipped default is fail-closed auth (doc 09); the dev profile enables accept-all so the
       // harness has an authenticated session without an IdP (application-dev.yaml).
-      command: `java -jar ${MONOLITH_JAR} --spring.profiles.active=dev`,
+      command: `${MONOLITH} dev`,
       url: 'http://localhost:8080/',
       reuseExistingServer: !process.env.CI,
-      timeout: 90_000,
+      // Headroom for the reactor build the script runs before the JVM even starts.
+      timeout: 240_000,
     },
     {
-      command: 'pnpm preview',
+      // BUILD, then preview. `vite preview` serves `dist/` with no build step of its own, so without
+      // this the suite tests whatever bundle was last written — the client half of the staleness #164
+      // closed on the server side, and the one that made #142 look like missing chrome. The root build
+      // (not this app's) because a change in `@soliscode/app-shell` is the usual case; Turbo makes an
+      // unchanged workspace a cache hit in seconds.
+      command: 'pnpm -w run build && pnpm preview',
       url: 'http://localhost:4173/',
       reuseExistingServer: !process.env.CI,
-      timeout: 60_000,
+      timeout: 180_000, // the build shares this budget with the preview server
     },
   ],
 });

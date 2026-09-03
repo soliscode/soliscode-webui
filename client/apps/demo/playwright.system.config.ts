@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const MONOLITH_JAR =
-  '../../../server/webui-monolith-app/target/webui-monolith-app-0.1.0-SNAPSHOT.jar';
+// Builds AND starts the monolith (#164) — see tools/e2e-monolith.sh.
+const MONOLITH = '../../../tools/e2e-monolith.sh';
 
 // The demo-system suite (demo-system-app.md): starts the monolith under the `demo-system` profile
 // (SWP server on :8080 serving demo-system.json — the OSHI host-info app; --enable-native-access
@@ -22,17 +22,22 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
     {
-      command: `java --enable-native-access=ALL-UNNAMED -jar ${MONOLITH_JAR} --spring.profiles.active=dev,demo-system`,
+      command: `${MONOLITH} dev,demo-system --enable-native-access=ALL-UNNAMED`,
       url: 'http://localhost:8080/',
       reuseExistingServer: false,
-      // Full Spring context; generous headroom (the OSHI app skips the 10k-instrument simulator).
-      timeout: 180_000,
+      // The script builds the jar first; the OSHI app then skips the 10k-instrument simulator.
+      timeout: 240_000,
     },
     {
-      command: 'pnpm preview',
+      // BUILD, then preview. `vite preview` serves `dist/` with no build step of its own, so without
+      // this the suite tests whatever bundle was last written — the client half of the staleness #164
+      // closed on the server side, and the one that made #142 look like missing chrome. The root build
+      // (not this app's) because a change in `@soliscode/app-shell` is the usual case; Turbo makes an
+      // unchanged workspace a cache hit in seconds.
+      command: 'pnpm -w run build && pnpm preview',
       url: 'http://localhost:4174/',
       reuseExistingServer: !process.env.CI,
-      timeout: 60_000,
+      timeout: 180_000, // the build shares this budget with the preview server
     },
   ],
 });

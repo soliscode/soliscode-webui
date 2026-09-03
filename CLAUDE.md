@@ -61,8 +61,12 @@ Run these before opening or merging an MR; **all must be green.**
   `restrict-template-expressions` (wrap numbers with `String(...)`), `no-floating-promises`, and
   `noUncheckedIndexedAccess` (index access is `T | undefined`).
 - Per-package, filter: `pnpm --filter @soliscode/<pkg> {typecheck,lint,test,build}`.
-- E2E (Playwright): `cd client/apps/dev-harness && pnpm e2e`. Its `webServer` auto-starts the monolith jar
-  (`mvn -pl server/webui-monolith-app package` first) and the Vite preview.
+- E2E (Playwright): `cd client/apps/dev-harness && pnpm e2e` — no manual build step. Its `webServer`
+  builds and starts both ends: `tools/e2e-monolith.sh` packages the monolith **with `-am`** and runs it,
+  and the preview server runs the root `pnpm build` first. Both are deliberate (#164): `mvn -pl
+  server/webui-monolith-app package` bundles sibling modules from `~/.m2`, and `vite preview` serves
+  whatever is in `dist/` — either one silently tests code you did not write. `SC_E2E_SKIP_BUILD=1` skips
+  the server build for a fast inner loop.
 
 ## Conventions
 
