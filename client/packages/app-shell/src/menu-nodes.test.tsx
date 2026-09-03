@@ -5,7 +5,7 @@
  * exists to remove it.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ActionModel } from './interpreter.js';
 import type { MenuNode } from './menu-model.js';
@@ -227,5 +227,84 @@ describe('§7’s error path closes the value list and gives focus back (#152)',
       );
     });
     expect(document.querySelector('[data-dropdown-busy]')).not.toBeNull();
+  });
+});
+
+/**
+ * #164: a submenu is `left: 100%` of its item, and nothing kept that inside the window. A one-view
+ * panel folds its view toolbar into the panel HEADER, which puts that toolbar's overflow trigger hard
+ * against the right edge — and `Order ▸ Side ▸` opened its values entirely off-screen. Nothing above
+ * the pointer could see it: the items were in the DOM, focusable, and reachable by keyboard, so every
+ * DOM query and every unit test read a working menu while a click could not reach it at all.
+ *
+ * jsdom lays nothing out — every rect is 0×0 — so the geometry is stubbed per test. That is the point:
+ * the flip is a decision about numbers, and the numbers are the only thing worth asserting here.
+ */
+describe('MenuNodes submenu placement', () => {
+  const openSideMenu = (
+    anchorRight: number,
+    anchorLeft: number,
+    panelWidth: number
+  ): HTMLElement => {
+    // The item's own box (the `position: relative` wrapper) and the panel's width are the two inputs.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const relative = this.style.position === 'relative';
+      const left = relative ? anchorLeft : 0;
+      const right = relative ? anchorRight : 0;
+      return {
+        x: left,
+        y: 0,
+        left,
+        right,
+        top: 0,
+        bottom: 0,
+        width: right - left,
+        height: 0,
+      } as DOMRect;
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(panelWidth);
+    render(
+      <MenuNodes
+        nodes={[item({ id: 'side', label: 'Side', control: 'dropdown', choiceValues: ['BUY'] })]}
+        enabledOf={() => true}
+        invoke={vi.fn()}
+      />
+    );
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Side/ }));
+    });
+    const panel = screen.getByRole('menuitem', { name: 'BUY' }).closest('div[style]');
+    if (panel === null) {
+      throw new Error('expected the opened submenu panel');
+    }
+    return panel.parentElement as HTMLElement;
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('opens LEFTWARD when the item sits too near the right edge to fit', () => {
+    // 1280-wide window, item ending at 1270, a 160-wide panel: 1270 + 160 = 1430 > 1280.
+    const panel = openSideMenu(1270, 1100, 160);
+    expect(panel.style.right).toBe('100%');
+    expect(panel.style.left).toBe('auto');
+  });
+
+  it('opens rightward when there is room — the flip is not the default', () => {
+    // The same panel with the item at the left of the window: 200 + 160 = 360, comfortably inside.
+    const panel = openSideMenu(200, 40, 160);
+    expect(panel.style.left).toBe('100%');
+    expect(panel.style.right).toBe('');
+  });
+
+  it('keeps the rightward placement when NEITHER side fits, so the labels stay on screen', () => {
+    // A window narrower than the panel: flipping would only move the overflow to the other edge, and
+    // take the labels with it. `left - width >= 0` is what stops the flip becoming unconditional.
+    const panel = openSideMenu(600, 100, 900);
+    expect(panel.style.left).toBe('100%');
+    expect(panel.style.right).toBe('');
   });
 });
