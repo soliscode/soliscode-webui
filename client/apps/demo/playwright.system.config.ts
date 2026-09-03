@@ -7,8 +7,8 @@ const MONOLITH = '../../../tools/e2e-monolith.sh';
 // (SWP server on :8080 serving demo-system.json — the OSHI host-info app; --enable-native-access
 // for JNA, ADR-0024) and the same demo preview (:4174 — one shell binary, the served metadata
 // differs), then asserts the processes panel. Shares ports with playwright.config.ts, so the two
-// suites run sequentially; `reuseExistingServer: false` on the monolith makes a leftover server
-// from the OTHER profile a fast failure instead of silently testing the wrong app.
+// suites run sequentially; `reuseExistingServer: false` on BOTH servers (#164) makes a leftover one a
+// fast failure instead of silently testing the wrong app — or the right app from a stale build.
 export default defineConfig({
   testDir: './e2e-system',
   timeout: 60_000,

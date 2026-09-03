@@ -27,7 +27,7 @@ public final class DevMetadataController {
         return run(MetadataService::publishBundledUpdate);
     }
 
-    /** Re-publishes the baseline definition (removes the added view) — lets the e2e reset between runs. */
+    /** Re-publishes the baseline (dropping the added column and panel) — lets the e2e reset between runs. */
     @PostMapping("/dev/metadata/reset")
     public ResponseEntity<Map<String, String>> reset() {
         return run(MetadataService::publishBundledBaseline);
