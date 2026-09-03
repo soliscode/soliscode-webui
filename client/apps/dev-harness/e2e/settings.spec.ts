@@ -16,11 +16,17 @@ test('settings dialog: edit a metadata-declared setting and persist it across a 
   const flashRow = dialog.locator('[data-setting-row="grid.flashDurationMs"]');
   await expect(flashRow).toBeVisible();
 
-  // Edit the integer setting → optimistic: the value applies, the source badge flips to "set here"
-  // (data-source=global), and Reset enables.
+  // Reset is DISABLED first: nothing overrides the metadata default yet. Asserting the before-state is
+  // what makes the enable below mean something — a Reset that was already enabled would pass either way.
+  await expect(page.locator('[data-reset="grid.flashDurationMs"]')).toBeDisabled();
+
+  // Edit the integer setting → optimistic: the value applies and Reset ENABLES. Reset's enabled state is
+  // the whole signal now: #160 deleted the `data-source` badge ("set here" / "default" / "inherited from
+  // …") because the button already carries the actionable half — whether this scope overrides — and the
+  // badge was three variants of a label nobody acts on. This spec kept asserting the deleted badge, so it
+  // has failed on `main` ever since, on a dialog that works.
   await flashRow.locator('input').fill('1234');
   await flashRow.locator('input').blur();
-  await expect(flashRow.locator('[data-source="global"]')).toBeVisible();
   await expect(page.locator('[data-reset="grid.flashDurationMs"]')).toBeEnabled();
 
   // Let the debounced WS_PUT persist, then reload (a fresh page, same subject).
@@ -32,10 +38,10 @@ test('settings dialog: edit a metadata-declared setting and persist it across a 
   await page.locator('[data-action="settings"]').click();
   await expect(page.locator('[data-setting-row="grid.flashDurationMs"] input')).toHaveValue('1234');
 
-  // Reset the override (leave clean state for re-runs) → back to the metadata default, source "default".
+  // Reset the override (leave clean state for re-runs) → back to the metadata default, and Reset goes
+  // disabled again because this scope no longer overrides anything.
   await page.locator('[data-reset="grid.flashDurationMs"]').click();
-  await expect(
-    page.locator('[data-setting-row="grid.flashDurationMs"] [data-source="default"]')
-  ).toBeVisible();
+  await expect(page.locator('[data-reset="grid.flashDurationMs"]')).toBeDisabled();
+  await expect(page.locator('[data-setting-row="grid.flashDurationMs"] input')).toHaveValue('250');
   await page.waitForTimeout(1200); // let the reset (empty-document PUT) persist before teardown
 });
