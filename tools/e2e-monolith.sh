@@ -18,13 +18,20 @@
 # every suite run. `run-demo.sh` cleans because it is a one-shot launch, not an inner loop.
 #
 # SC_E2E_SKIP_BUILD=1 skips the build — for iterating against a jar you just built yourself.
+#
+# CI skips it too, and not as an optimisation: `integration:monolith` consumes the jar from
+# `build:server`, which is a whole-reactor `mvn verify`, so nothing there can be stale in the way
+# this guards against — and that job's image is fed the buf gencode as an artifact rather than
+# having `buf` on PATH, so re-running the build inside it would fail on codegen.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PROFILES="${1:?usage: e2e-monolith.sh <spring-profiles> [java args…]}"
 shift
 
-if [ "${SC_E2E_SKIP_BUILD:-0}" != "1" ]; then
+if [ "${SC_E2E_SKIP_BUILD:-0}" = "1" ] || [ -n "${CI:-}" ]; then
+  echo "› skipping the monolith build (SC_E2E_SKIP_BUILD / CI)"
+else
   echo "› building the monolith jar (-am: siblings from the reactor, never a stale ~/.m2 copy)…"
   mvn -q -pl server/webui-monolith-app -am package -DskipTests
 fi
