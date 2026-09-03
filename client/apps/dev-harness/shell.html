@@ -9,6 +9,12 @@
       body {
         margin: 0;
         height: 100%;
+        /* The shell is a fixed-viewport app: every scroll region inside it (grids, panels, the
+           detached dialog's body) owns its own overflow, so nothing at page level should ever
+           scroll. Without this, a portal that lands a few pixels past an edge — a tooltip, a
+           dropdown, a toast — makes the whole DOCUMENT scrollable, and in Safari that cascades into
+           scrollbars that take space and move the chrome under the pointer (#169). */
+        overflow: hidden;
       }
       body {
         display: flex;
