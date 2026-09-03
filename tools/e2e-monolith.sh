@@ -46,21 +46,34 @@ else
   # hits the BSR's rate limit ("resource_exhausted: too many requests"), which fails the build, which
   # (having deleted the jar above) leaves the harness with nothing to start. Turbo already applies
   # exactly this rule to the client half through the codegen task's inputs/outputs; this is the same
-  # rule for the Maven half — a freshness CHECK, not a blanket skip. It reads the directory's own
-  # mtime because `clean: true` in buf.gen.yaml recreates it on every generate.
+  # rule for the Maven half — a freshness CHECK, not a blanket skip.
+  #
+  # The stamp is written by THIS script, after a build that actually generated, and only if that build
+  # succeeded. The output directory's own mtime cannot say that: `clean: true` recreates the tree at
+  # the START of a generate, so a generate that then fails leaves a directory newer than every proto
+  # and emptier than the compiler needs — and the next run would skip codegen and package a stale
+  # `target/classes`, which is the exact staleness this script exists to make impossible.
   GENERATED=server/webui-protocol/target/generated-sources/protobuf
+  STAMP=server/webui-protocol/target/.buf-generate-ok
   BUF_ARGS=""
-  if [ -d "${GENERATED}" ] &&
-     [ -z "$(find protocol/swp buf.gen.yaml -newer "${GENERATED}" -print -quit 2>/dev/null)" ]; then
+  if [ -f "${STAMP}" ] && [ -d "${GENERATED}" ] &&
+     [ -z "$(find protocol/swp buf.gen.yaml -newer "${STAMP}" -print -quit 2>/dev/null)" ]; then
     BUF_ARGS="-Dbuf.generate.skip=true"
   fi
   rm -f server/webui-monolith-app/target/webui-monolith-app-*.jar \
         server/webui-monolith-app/target/webui-monolith-app-*.jar.original
   # shellcheck disable=SC2086 -- BUF_ARGS is one optional flag, and must word-split when empty
   mvn -q -pl server/webui-monolith-app -am package -DskipTests ${BUF_ARGS}
+  if [ -z "${BUF_ARGS}" ]; then
+    # Reached only when codegen ran AND the build succeeded — `set -e` exits above otherwise.
+    touch "${STAMP}"
+  fi
 fi
 
-JAR="$(ls server/webui-monolith-app/target/webui-monolith-app-*.jar 2>/dev/null | grep -v sources | head -1)"
+# `|| true`: under `set -o pipefail` a no-match `ls` fails the whole pipeline, and the assignment
+# would exit the script with its status — printing nothing, which is how the message below came to be
+# unreachable in the first place.
+JAR="$(ls server/webui-monolith-app/target/webui-monolith-app-*.jar 2>/dev/null | grep -v sources | head -1 || true)"
 if [ -z "${JAR}" ]; then
   echo "no monolith jar in server/webui-monolith-app/target — run this script without" >&2
   echo "SC_E2E_SKIP_BUILD (a previous build may have failed and removed it)." >&2
