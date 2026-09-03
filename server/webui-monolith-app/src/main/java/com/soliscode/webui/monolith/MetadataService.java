@@ -18,6 +18,8 @@ import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataChangeListener;
@@ -39,8 +41,8 @@ public final class MetadataService {
     private static final Logger log = LoggerFactory.getLogger(MetadataService.class);
     /** The default bundled definition; overridden by `webui.metadata.bundled` (e.g. the `demo` profile). */
     private static final String DEFAULT_BUNDLED = "/metadata/dev-harness.json";
-    /** A second bundled definition (adds a view) used by the dev republish endpoint to exercise live adoption. */
-    private static final String BUNDLED_UPDATE = "/metadata/dev-harness-v2.json";
+    /** The app version the derived dev "v2" definition publishes under (the baseline is 0.1.0). */
+    private static final String UPDATE_VERSION = "0.2.0";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static volatile MetadataService instance;
 
@@ -165,9 +167,9 @@ public final class MetadataService {
         return published;
     }
 
-    /** Dev/diagnostic: republish the bundled "v2" definition (adds a view) to exercise live adoption. */
+    /** Dev/diagnostic: republish the derived "v2" definition (see {@link #bundledUpdateJson}). */
     public AppDefinition publishBundledUpdate() {
-        return publishAndNotify(read(BUNDLED_UPDATE));
+        return publishAndNotify(bundledUpdateJson(read(bundledPath)));
     }
 
     /** Dev/diagnostic: re-publish + re-activate the configured baseline definition (push METADATA_UPDATE). */
@@ -207,5 +209,77 @@ public final class MetadataService {
         } catch (final IOException e) {
             throw new UncheckedIOException("failed to read " + resource, e);
         }
+    }
+
+    /**
+     * The dev "v2" definition: the ACTIVE baseline plus exactly two ADDITIVE deltas — a {@code lastUpdate}
+     * column on the open prices view, and a new {@code panel.top-movers} — republished under a new app
+     * version. Derived here rather than bundled as a second file (#164).
+     *
+     * <p>v2 used to be a hand-maintained copy of the whole document. As the baseline grew — every action,
+     * row action and dropdown of ADR-0019/ADR-0029 — the copy silently did not, so republishing it had
+     * come to REMOVE all of that from the open prices panel. That made the change breaking, which is
+     * exactly what {@code live-readopt.spec} exists to distinguish from an additive one: the acceptance
+     * test for adopting an additive change in place was publishing a breaking change and asserting, for
+     * months, that the shell failed to adopt it. Two deltas expressed AS two deltas cannot drift.
+     *
+     * <p>Every anchor it edits is required: a baseline without them throws rather than silently
+     * publishing an unpatched copy, which is the same failure in a quieter form. That makes the method
+     * specific to the dev-harness baseline — which is what the dev republish endpoint is scoped to.
+     */
+    static String bundledUpdateJson(final String baselineJson) {
+        final JsonNode parsed;
+        try {
+            parsed = MAPPER.readTree(baselineJson);
+        } catch (final JsonProcessingException e) {
+            throw new IllegalStateException("baseline metadata is not valid JSON", e);
+        }
+        if (!(parsed instanceof final ObjectNode root)) {
+            throw new IllegalStateException("baseline metadata is not a JSON object");
+        }
+        object(root.get("app"), "app").put("version", UPDATE_VERSION);
+        final ArrayNode panels = array(root.get("panels"), "panels");
+        final ObjectNode prices = panel(panels, "panel.prices");
+        array(prices.at("/view/config/columns"), "panel.prices view columns")
+                .add(MAPPER.createObjectNode().put("ref", "lastUpdate").put("width", 220));
+        panels.add(topMoversPanel());
+        return root.toString();
+    }
+
+    /** The added panel: a second view over the same table, absent from the baseline. */
+    private static ObjectNode topMoversPanel() {
+        final ObjectNode columns = MAPPER.createObjectNode();
+        final ArrayNode cols = columns.putArray("columns");
+        cols.addObject().put("ref", "symbol");
+        cols.addObject().put("ref", "price").put("flashOnChange", true);
+        columns.putArray("defaultSort").addObject().put("column", "price").put("dir", "desc");
+        final ObjectNode view = MAPPER.createObjectNode();
+        view.put("type", "table").put("table", "prices").set("config", columns);
+        final ObjectNode panel = MAPPER.createObjectNode();
+        panel.put("id", "panel.top-movers").put("title", "Top Movers").set("view", view);
+        return panel;
+    }
+
+    private static ObjectNode object(final JsonNode node, final String what) {
+        if (node instanceof final ObjectNode obj) {
+            return obj;
+        }
+        throw new IllegalStateException("baseline metadata has no object at: " + what);
+    }
+
+    private static ArrayNode array(final JsonNode node, final String what) {
+        if (node instanceof final ArrayNode arr) {
+            return arr;
+        }
+        throw new IllegalStateException("baseline metadata has no array at: " + what);
+    }
+
+    private static ObjectNode panel(final ArrayNode panels, final String id) {
+        for (final JsonNode panel : panels) {
+            if (panel instanceof final ObjectNode obj && id.equals(obj.path("id").asText(null))) {
+                return obj;
+            }
+        }
+        throw new IllegalStateException("baseline metadata has no panel: " + id);
     }
 }
