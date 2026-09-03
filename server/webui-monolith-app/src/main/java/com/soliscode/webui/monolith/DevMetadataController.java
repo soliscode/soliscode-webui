@@ -11,9 +11,12 @@ import com.soliscode.webui.metadata.AppDefinition;
 
 /**
  * Dev-only metadata controls. Exposes a republish trigger so the live-adoption flow (METADATA_UPDATE →
- * client re-fetch, M3 task 14) can be exercised end to end: it publishes a second bundled definition
- * (which adds a view) and pushes METADATA_UPDATE to connected clients. Gated to the {@code dev} Spring
- * profile — a real, RBAC-gated publish API is a later milestone, so this never exists in production.
+ * client re-fetch, M3 task 14) can be exercised end to end: it publishes the baseline plus two additive
+ * deltas — an added column and an added panel, derived by
+ * {@link MetadataService#bundledUpdateJson(String)} — and pushes METADATA_UPDATE to connected clients.
+ * Gated to the {@code dev} Spring profile with the demo baselines excluded, which is also what makes the
+ * derivation's dev-harness-specific anchors safe: a real, RBAC-gated publish API is a later milestone,
+ * so this never exists in production.
  */
 @RestController
 @Profile("dev & !demo & !demo-system")
@@ -24,7 +27,7 @@ public final class DevMetadataController {
         return run(MetadataService::publishBundledUpdate);
     }
 
-    /** Re-publishes the baseline definition (removes the added view) — lets the e2e reset between runs. */
+    /** Re-publishes the baseline (dropping the added column and panel) — lets the e2e reset between runs. */
     @PostMapping("/dev/metadata/reset")
     public ResponseEntity<Map<String, String>> reset() {
         return run(MetadataService::publishBundledBaseline);

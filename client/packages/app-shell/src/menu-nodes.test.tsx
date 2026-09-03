@@ -5,7 +5,7 @@
  * exists to remove it.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ActionModel } from './interpreter.js';
 import type { MenuNode } from './menu-model.js';
@@ -227,5 +227,181 @@ describe('§7’s error path closes the value list and gives focus back (#152)',
       );
     });
     expect(document.querySelector('[data-dropdown-busy]')).not.toBeNull();
+  });
+});
+
+/**
+ * #164: a submenu is `left: 100%` of its item, and nothing kept that inside the window. A one-view
+ * panel folds its view toolbar into the panel HEADER, which puts that toolbar's overflow trigger hard
+ * against the right edge — and `Order ▸ Side ▸` opened its values entirely off-screen. Nothing above
+ * the pointer could see it: the items were in the DOM, focusable, and reachable by keyboard, so every
+ * DOM query and every unit test read a working menu while a click could not reach it at all.
+ *
+ * jsdom lays nothing out — every rect is 0×0 — so the geometry is stubbed per test, window width
+ * included. That is the point: the flip is a decision about numbers, and the numbers are the only
+ * thing worth asserting here.
+ */
+describe('MenuNodes submenu placement', () => {
+  const WINDOW_WIDTH = 1280;
+  let panelWidth = 0;
+
+  /** The two inputs the decision reads: the ITEM's box, and the panel's own width. */
+  const stubGeometry = (anchorLeft: number, anchorRight: number, width: number): void => {
+    panelWidth = width;
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(WINDOW_WIDTH);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const anchor = this.style.position === 'relative';
+      const left = anchor ? anchorLeft : 0;
+      const right = anchor ? anchorRight : 0;
+      return {
+        x: left,
+        y: 0,
+        left,
+        right,
+        top: 0,
+        bottom: 0,
+        width: right - left,
+        height: 0,
+      } as DOMRect;
+    });
+    // A getter, so a test can widen the panel MID-OPEN — which is what §7's busy row does when the
+    // resolved values replace it.
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(() => panelWidth);
+  };
+
+  const dropdown = (): MenuNode =>
+    item({ id: 'side', label: 'Side', control: 'dropdown', choiceValues: ['BUY'] });
+
+  const optionsOf = (over: { values?: string[]; busy?: boolean }) => () => ({
+    values: over.values ?? [],
+    busy: over.busy ?? false,
+    truncated: false,
+    onOpen: () => undefined,
+    onClose: () => undefined,
+  });
+
+  /**
+   * The opened panel: the anchor's last child. Found structurally rather than through a value item,
+   * because the busy state has no value items and this has to read the same node in both.
+   */
+  const openedPanel = (): HTMLElement => {
+    const anchor = document.querySelector<HTMLElement>('div[style*="position: relative"]');
+    const panel = anchor?.lastElementChild;
+    if (!(panel instanceof HTMLElement)) {
+      throw new Error('expected the opened submenu panel');
+    }
+    return panel;
+  };
+
+  const openSideMenu = (values: readonly string[]): void => {
+    render(
+      <MenuNodes
+        nodes={[dropdown()]}
+        enabledOf={() => true}
+        invoke={vi.fn()}
+        optionsOf={optionsOf({ values: [...values] })}
+      />
+    );
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Side/ }));
+    });
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('opens LEFTWARD when the item sits too near the right edge to fit', () => {
+    // An item ending at 1270 in a 1280 window, with a 160-wide panel: 1270 + 160 = 1430 > 1280.
+    stubGeometry(1100, 1270, 160);
+    openSideMenu(['BUY']);
+    expect(openedPanel().style.right).toBe('100%');
+    expect(openedPanel().style.left).toBe('auto');
+  });
+
+  it('opens rightward when there is room — the flip is not the default', () => {
+    // The same panel with the item at the left of the window: 200 + 160 = 360, comfortably inside.
+    stubGeometry(40, 200, 160);
+    openSideMenu(['BUY']);
+    expect(openedPanel().style.left).toBe('100%');
+    expect(openedPanel().style.right).toBe('auto');
+  });
+
+  it('keeps the rightward placement when NEITHER side fits, so the labels stay on screen', () => {
+    // A panel wider than the room on either side: flipping would only move the overflow to the other
+    // edge, and take the labels with it. `left - width >= 0` is what stops the flip becoming
+    // unconditional.
+    stubGeometry(100, 600, 900);
+    openSideMenu(['BUY']);
+    expect(openedPanel().style.left).toBe('100%');
+    expect(openedPanel().style.right).toBe('auto');
+  });
+
+  it('re-measures when the BUSY row is replaced by wider values, and flips then', () => {
+    // §7's round trip: the panel opens on a narrow "Loading…" row that fits (1200 + 60 < 1280) and is
+    // replaced by the resolved values, which do not (1200 + 160 > 1280). Measured once at open, the
+    // decision would be made on the busy row and the real list would hang off the edge — the same
+    // defect, arriving a few hundred milliseconds later.
+    stubGeometry(1100, 1200, 60);
+    const { rerender } = render(
+      <MenuNodes
+        nodes={[dropdown()]}
+        enabledOf={() => true}
+        invoke={vi.fn()}
+        optionsOf={optionsOf({ busy: true })}
+      />
+    );
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Side/ }));
+    });
+    expect(openedPanel().style.left).toBe('100%');
+
+    panelWidth = 160;
+    act(() => {
+      rerender(
+        <MenuNodes
+          nodes={[dropdown()]}
+          enabledOf={() => true}
+          invoke={vi.fn()}
+          optionsOf={optionsOf({ values: ['BUY'] })}
+        />
+      );
+    });
+    expect(openedPanel().style.right).toBe('100%');
+    expect(openedPanel().style.left).toBe('auto');
+  });
+
+  it('UNDOES the flip when the content no longer needs it', () => {
+    // The other direction of the same re-measure: a placement that only ever latched would keep a
+    // panel pinned to the left of its item after the content that justified it is gone.
+    stubGeometry(1100, 1200, 160);
+    const { rerender } = render(
+      <MenuNodes
+        nodes={[dropdown()]}
+        enabledOf={() => true}
+        invoke={vi.fn()}
+        optionsOf={optionsOf({ values: ['BUY'] })}
+      />
+    );
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Side/ }));
+    });
+    expect(openedPanel().style.right).toBe('100%');
+
+    panelWidth = 60;
+    act(() => {
+      rerender(
+        <MenuNodes
+          nodes={[dropdown()]}
+          enabledOf={() => true}
+          invoke={vi.fn()}
+          optionsOf={optionsOf({ busy: true })}
+        />
+      );
+    });
+    expect(openedPanel().style.left).toBe('100%');
+    expect(openedPanel().style.right).toBe('auto');
   });
 });

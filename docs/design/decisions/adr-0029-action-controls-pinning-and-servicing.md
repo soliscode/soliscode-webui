@@ -1279,9 +1279,8 @@ the design, not an operational detail:
 1. **Clients first** — deploy the interpreter that understands the new fields. An older document is
    unaffected, since every new field is optional at ≤1.8.
 2. **Server publish gate second** — enable 1.9 validation once clients can read what it permits.
-3. **Bundled app definitions last** — `dev-harness.json`, `dev-harness-v2.json`, `demo.json` and
-   `demo-system.json` move to 1.9 only after both. They all use `primary`, and most of their actions
-   carry no `menuLocation`.
+3. **Bundled app definitions last** — `dev-harness.json`, `demo.json` and `demo-system.json` move to
+   1.9 only after both. They all use `primary`, and most of their actions carry no `menuLocation`.
 
 Reversed, step 3 before step 1 publishes a document whose toolbar affordances an older client renders
 from fields it ignores — which is precisely a silent, partial UI rather than a clean failure.

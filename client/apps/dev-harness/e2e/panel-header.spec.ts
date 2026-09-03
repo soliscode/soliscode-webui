@@ -20,15 +20,23 @@ test('panel header renders panel-scope actions over a selection-less panel conte
   const header = page.locator('.sc-panel-header[data-panel-header="panel.prices"]');
   await expect(header).toBeVisible();
 
-  // The strip sits above the panel's view layout (and its view toolbar).
+  // The strip sits above the panel's view layout. Measured against the GRID, not against the view
+  // toolbar: since #158 a one-view panel FOLDS its view toolbar into this header, and the folded strip
+  // is `display: contents` — it has no box at all, so `boundingBox()` on it returns null and the y
+  // comparison this spec used to make could not be made. It asserted a placement that no longer exists.
   const headerBox = await header.boundingBox();
-  const toolbarBox = await page
-    .locator('.sc-view-toolbar[data-view-toolbar="panel.prices/view0"]')
-    .boundingBox();
-  if (headerBox === null || toolbarBox === null) {
-    throw new Error('expected both the panel header and the view toolbar to be laid out');
+  const gridBox = await page.locator('.sc-grid').boundingBox();
+  if (headerBox === null || gridBox === null) {
+    throw new Error('expected both the panel header and the grid to be laid out');
   }
-  expect(headerBox.y).toBeLessThan(toolbarBox.y);
+  expect(headerBox.y).toBeLessThan(gridBox.y);
+
+  // And the fold itself: the view's toolbar is INSIDE this header rather than a second strip below it.
+  // Without this the assertion above would also pass on an unfolded layout, which is the state #158
+  // replaced — a spec named for the header should notice if the fold silently comes undone.
+  await expect(
+    header.locator('.sc-view-toolbar[data-view-toolbar="panel.prices/view0"]')
+  ).toHaveCount(1);
 
   // A guard evaluated against the panel context (panel.id) keeps the action visible here.
   await expect(header.locator('[data-action="panel-scoped-guard"]')).toBeVisible();

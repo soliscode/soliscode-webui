@@ -52,17 +52,24 @@ Run these before opening or merging an MR; **all must be green.**
   `pnpm sast` runs Semgrep, `pnpm sast:test` its rule fixtures. Semgrep must be on `PATH`
   (`brew install semgrep`); its first run fetches the registry packs, so it needs network once.
   `pnpm csp:test` covers the CSP builder (`tools/csp`, ADR-0025) — the shell's policy is emitted by
-  the Vite dev/preview servers, so **after changing the policy, kill any running preview**
-  (`lsof -ti:4173 | xargs kill`): `vite preview` reads its config once at startup and
-  `reuseExistingServer` will otherwise serve the old header and turn `csp.spec.ts` green against a
-  policy you just broke.
+  the Vite dev/preview servers, and `vite preview` reads its config once at startup, so a preview left
+  running from before a policy change serves the old header. Since #164 the e2e configs never reuse a
+  server they did not start, so that is a fast failure ("port already used") rather than a `csp.spec.ts`
+  that goes green against a policy you just broke — **kill the leftover** (`lsof -ti:4173 | xargs kill`)
+  and re-run.
 - ESLint uses `typescript-eslint` **strictTypeChecked** (root `eslint.config.mjs`). Common gotchas:
   `no-confusing-void-expression` (brace arrows that call a `void` function), `no-unnecessary-condition`,
   `restrict-template-expressions` (wrap numbers with `String(...)`), `no-floating-promises`, and
   `noUncheckedIndexedAccess` (index access is `T | undefined`).
 - Per-package, filter: `pnpm --filter @soliscode/<pkg> {typecheck,lint,test,build}`.
-- E2E (Playwright): `cd client/apps/dev-harness && pnpm e2e`. Its `webServer` auto-starts the monolith jar
-  (`mvn -pl server/webui-monolith-app package` first) and the Vite preview.
+- E2E (Playwright): `cd client/apps/dev-harness && pnpm e2e` — no manual build step. Its `webServer`
+  builds and starts both ends: `tools/e2e-monolith.sh` packages the monolith **with `-am`** and runs it,
+  and the preview server runs the root `pnpm build` first. Both are deliberate (#164): `mvn -pl
+  server/webui-monolith-app package` bundles sibling modules from `~/.m2`, and `vite preview` serves
+  whatever is in `dist/` — either one silently tests code you did not write. For the same reason no
+  suite reuses a server it did not start: **kill anything on 8080/4173/4174 first**, or the run fails
+  fast rather than testing it. `SC_E2E_SKIP_BUILD=1` skips the server build for a fast inner loop
+  (`pnpm --filter demo e2e` / `e2e:system` are the other two suites).
 
 ## Conventions
 

@@ -14,6 +14,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -169,6 +170,44 @@ function Submenu({
     first?.focus();
   }, [open]);
 
+  // Which side this submenu opens on, decided by MEASUREMENT once the panel is mounted (#164).
+  //
+  // A nested menu is `left: 100%` of its item, and nothing stopped that running past the window: a
+  // one-view panel folds its view toolbar into the panel HEADER, which puts that toolbar's overflow
+  // trigger hard against the right edge of the window, and `Order ▸ Side ▸` opened its values entirely
+  // off-screen. The items were in the DOM, focusable and reachable by keyboard — so every unit test and
+  // every DOM query saw a working menu, while a pointer could not reach it at all.
+  //
+  // Measured from the ITEM's box plus the panel's own width, not from the panel's laid-out rect: that
+  // rect is already the overflowing one, so a test of it would confirm the flip it had just performed
+  // rather than the geometry that called for it. The placement is written to the node in a LAYOUT
+  // effect — before paint, where a passive effect would show the off-screen position for a frame.
+  //
+  // Re-measured whenever the CONTENT changes, not once per open: §7's dropdown opens on a narrow
+  // "Loading…" row and replaces it with the resolved values, which are wider. Measuring only at open
+  // would size the decision on the busy row and let the real list overflow — the same bug, arriving a
+  // few hundred milliseconds later. And each run starts from the declared side, so a re-measure can
+  // UNDO a flip the content no longer needs; a placement that only ever latched would be a second,
+  // quieter way to be wrong about the same geometry.
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current;
+    const panel = ref.current;
+    if (!open || anchor === null || panel === null) {
+      return;
+    }
+    panel.style.left = '100%';
+    panel.style.right = 'auto';
+    const box = anchor.getBoundingClientRect();
+    const width = panel.offsetWidth;
+    // Only flip when the other side actually has room: on a window too narrow for either, the right
+    // placement at least keeps the panel's LEFT edge — its labels — on screen.
+    if (box.right + width > window.innerWidth && box.left - width >= 0) {
+      panel.style.left = 'auto';
+      panel.style.right = '100%';
+    }
+  }, [open, busy, children, truncatedNote]);
+
   // Escape closes THIS submenu, not the menu around it (§7's "cancel" is the value list) — by
   // CLAIMING the key rather than by racing for it. Two earlier attempts listened on `document` and
   // tried to stop the event: `stopPropagation` does not stop other listeners on the same target, and
@@ -242,7 +281,7 @@ function Submenu({
     []
   );
   return (
-    <div style={{ position: 'relative' }}>
+    <div ref={anchorRef} style={{ position: 'relative' }}>
       <button
         ref={triggerRef}
         type="button"

@@ -1,8 +1,9 @@
 import { expect, openCatalog, openPanels, test } from './fixtures';
 
 // Always reset the server's active metadata to the baseline AFTER this test (success OR failure), so a
-// shared-server suite never inherits v2 (which omits the baseline's pinned `symbol` that the pin/column
-// specs assert). The in-test start reset only guards this test against a prior run.
+// shared-server suite never inherits v2 — which is additive since #164 but still carries an added column
+// and an added panel that the pin/column specs do not expect. The in-test start reset only guards this
+// test against a prior run.
 test.afterEach(async ({ request }) => {
   await request.post('http://localhost:8080/dev/metadata/reset');
 });
