@@ -291,7 +291,19 @@ export function LabeledAction({
   // button is disabled (a disabled native button emits no pointer events, and AntD's icon-only affordance
   // relies on its tooltip to stay discoverable).
   return tooltip !== undefined ? (
-    <Tooltip title={tooltip}>
+    <Tooltip
+      title={tooltip}
+      // SHIFT it fully inside the window, don't just flip it (#169). AntD's default adjustment does
+      // act near an edge — on the topbar's last control it flipped top→bottom and slid ~41px left —
+      // and still left the tooltip 3px past the right edge. Three pixels of a decorative popup made
+      // the DOCUMENT horizontally scrollable, and in Safari that cascades: the horizontal scrollbar
+      // takes height, the 100%-height page then overflows vertically, the vertical scrollbar takes
+      // width, and the right-justified topbar cluster moves out from under the pointer reaching for
+      // it. Every icon-only affordance has one of these tooltips, so the last control in ANY
+      // right-aligned strip meets this; it belongs here rather than at the call sites that happen to
+      // sit near an edge today.
+      align={{ overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true } }}
+    >
       <span style={{ display: 'inline-flex' }}>{control}</span>
     </Tooltip>
   ) : (
