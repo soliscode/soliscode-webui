@@ -33,6 +33,15 @@ if [ "${SC_E2E_SKIP_BUILD:-0}" = "1" ] || [ -n "${CI:-}" ]; then
   echo "› skipping the monolith build (SC_E2E_SKIP_BUILD / CI)"
 else
   echo "› building the monolith jar (-am: siblings from the reactor, never a stale ~/.m2 copy)…"
+  # DELETE FIRST. `package` decides whether to rebuild a jar by comparing it against the module's own
+  # `target/classes` — and the boot jar's most interesting content is not there, it is the dependency
+  # jars nested under BOOT-INF/lib. So a sibling can be rebuilt while the monolith's own classes are
+  # untouched, and Maven correctly concludes there is nothing to do: `-am` compiles the fresh sibling,
+  # the reactor holds the fresh artifact, and the jar on disk keeps the old copy inside it. Measured:
+  # the e2e suite failed exactly as it did before this script existed, with the script reporting a
+  # successful build. Removing the artifact is what makes "package" mean package.
+  rm -f server/webui-monolith-app/target/webui-monolith-app-*.jar \
+        server/webui-monolith-app/target/webui-monolith-app-*.jar.original
   mvn -q -pl server/webui-monolith-app -am package -DskipTests
 fi
 
