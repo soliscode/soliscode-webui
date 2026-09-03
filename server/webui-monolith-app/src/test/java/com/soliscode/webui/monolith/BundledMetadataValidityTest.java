@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -55,7 +56,7 @@ class BundledMetadataValidityTest {
         assertTrue(errors.isEmpty(), () -> "derived v2 has validation errors: " + errors);
 
         final JsonNode root = new ObjectMapper().readTree(derived);
-        assertEquals("0.2.0", root.path("app").path("version").asText());
+        assertEquals("0.2.0", root.path("app").path("version").asText(), "0.1.0 baseline → 0.2.0");
         final JsonNode prices = panel(root, "panel.prices");
         final List<String> columns = new ArrayList<>();
         prices.path("view").path("config").path("columns").forEach(c -> columns.add(c.path("ref").asText()));
@@ -82,6 +83,36 @@ class BundledMetadataValidityTest {
     void derivationRefusesABaselineItCannotPatch() {
         assertThrows(IllegalStateException.class,
                 () -> MetadataService.bundledUpdateJson("{\"app\":{\"version\":\"0.1.0\"},\"panels\":[]}"));
+    }
+
+    /**
+     * The derived version is the baseline's minor, BUMPED — not a constant.
+     *
+     * Published versions are immutable, so a constant that a future baseline bump reached would turn the
+     * republish into a no-op (or a conflict) and leave `live-readopt.spec` asserting adoption of nothing.
+     * Two-part versions are covered because the rule reads only `major.minor`.
+     */
+    @ParameterizedTest
+    @CsvSource({"0.1.0, 0.2.0", "1.9.3, 1.10.0", "2.0, 2.1.0", "0.9.0, 0.10.0"})
+    void derivedVersionBumpsTheBaselinesMinor(final String baseline, final String expected)
+            throws IOException {
+        final JsonNode derived = new ObjectMapper()
+                .readTree(MetadataService.bundledUpdateJson(syntheticBaseline(baseline)));
+        assertEquals(expected, derived.path("app").path("version").asText());
+    }
+
+    /** A baseline whose version cannot be read is an anchor failure like any other, not a silent 0.1.0. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "v1.2", "1", "beta"})
+    void derivationRefusesABaselineWithNoReadableVersion(final String version) {
+        assertThrows(IllegalStateException.class,
+                () -> MetadataService.bundledUpdateJson(syntheticBaseline(version)));
+    }
+
+    /** The smallest document the derivation will patch: the anchors it edits, and nothing else. */
+    private static String syntheticBaseline(final String version) {
+        return "{\"app\":{\"id\":\"harness\",\"version\":\"" + version + "\"},"
+                + "\"panels\":[{\"id\":\"panel.prices\",\"view\":{\"config\":{\"columns\":[]}}}]}";
     }
 
     private static JsonNode panel(final JsonNode root, final String id) {

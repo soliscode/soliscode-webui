@@ -7,6 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import jakarta.annotation.PostConstruct;
 
@@ -41,8 +43,8 @@ public final class MetadataService {
     private static final Logger log = LoggerFactory.getLogger(MetadataService.class);
     /** The default bundled definition; overridden by `webui.metadata.bundled` (e.g. the `demo` profile). */
     private static final String DEFAULT_BUNDLED = "/metadata/dev-harness.json";
-    /** The app version the derived dev "v2" definition publishes under (the baseline is 0.1.0). */
-    private static final String UPDATE_VERSION = "0.2.0";
+    /** The leading `major.minor` of an app version — the two parts the derived "v2" version bumps. */
+    private static final Pattern APP_VERSION = Pattern.compile("^(\\d{1,9})\\.(\\d{1,9})");
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static volatile MetadataService instance;
 
@@ -237,13 +239,31 @@ public final class MetadataService {
         if (!(parsed instanceof final ObjectNode root)) {
             throw new IllegalStateException("baseline metadata is not a JSON object");
         }
-        object(root.get("app"), "app").put("version", UPDATE_VERSION);
+        final ObjectNode app = object(root.get("app"), "app");
+        app.put("version", nextMinor(app.path("version").asText(null)));
         final ArrayNode panels = array(root.get("panels"), "panels");
         final ObjectNode prices = panel(panels, "panel.prices");
         array(prices.at("/view/config/columns"), "panel.prices view columns")
                 .add(MAPPER.createObjectNode().put("ref", "lastUpdate").put("width", 220));
         panels.add(topMoversPanel());
         return root.toString();
+    }
+
+    /**
+     * The version the derived document publishes under: the BASELINE's minor, bumped.
+     *
+     * <p>A constant here would be a second copy of the baseline's version, which is the coupling this
+     * whole method exists to remove. Published versions are immutable, so a baseline that ever reached
+     * that constant would make the republish a no-op or a conflict — and `live-readopt.spec` would stop
+     * testing adoption without failing, which is how the file this replaced went wrong in the first
+     * place.
+     */
+    private static String nextMinor(final String version) {
+        final Matcher matched = APP_VERSION.matcher(version == null ? "" : version);
+        if (!matched.find()) {
+            throw new IllegalStateException("baseline metadata has no major.minor app version: " + version);
+        }
+        return matched.group(1) + "." + (Integer.parseInt(matched.group(2)) + 1) + ".0";
     }
 
     /** The added panel: a second view over the same table, absent from the baseline. */
