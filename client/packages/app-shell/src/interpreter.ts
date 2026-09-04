@@ -1008,6 +1008,51 @@ function chromeThemesAction(): SettingDeclaration {
   };
 }
 
+/** The framework's own "move this panel elsewhere" action (#119). Reserved namespace: `chrome.`. */
+export const MOVE_TO_WINDOW_ACTION = 'chrome.move-to-window';
+
+/**
+ * The framework-emitted **Move to window…** control (#119) — the accessible counterpart to the
+ * cross-window tab drag, which until now was the only way to move a panel to an EXISTING window.
+ *
+ * Registered at **global** scope, which is what makes one declaration serve every panel: a container
+ * is addressable from a scope at or below it ({@link containerInScope}), so a global action opting
+ * into `panel-header` inherits into every header, and its pin entry is the single
+ * `action:global:#chrome.move-to-window` rather than one per panel id.
+ *
+ * `menuLocation` is load-bearing rather than decorative: from 1.9 a header whose members carry the
+ * pin model renders its overflow through `buildMenu`, which keeps out any action declaring no menu
+ * path — without one this control would be pinnable and otherwise unreachable, which is the opposite
+ * of what #119 asks for. Its values are resolved locally by the shell (the live windows), so it
+ * declares neither `choiceValues` nor `optionsFromServer`: there is no round trip and none of §7's
+ * busy/deadline/disable-on-empty semantics apply.
+ */
+function moveToWindowAction(schema19: boolean): ActionModel {
+  return {
+    id: MOVE_TO_WINDOW_ACTION,
+    scopedId: formatActionId({ kind: 'global' }, MOVE_TO_WINDOW_ACTION),
+    label: 'Move to window',
+    // `satisfies`: framework chrome drawn before the shell connects, so it must be a built-in and
+    // not merely a valid `IconRef` (ADR-0030).
+    icon: 'window' satisfies BuiltinIcon,
+    description: 'Move this panel to another window',
+    // A framework target, deliberately NOT in `BUILTIN_ACTION_DEFAULTS`: that map is the set an app
+    // may name from `menus[]`, and a "move this panel" item in the MENU BAR would have no panel to
+    // move. The shell dispatches this one from the surface that has a panel.
+    target: { kind: 'builtin', action: 'move-to-window' },
+    control: 'dropdown',
+    menuLocation: 'Move to window',
+    toolbars: { 'panel-header': 'available' },
+    // Only where there IS a panel to move. A global action is visible to every global surface —
+    // the menu bar among them — and "move this panel" in a menu bar has no subject: the control
+    // would render, list the windows, and refuse the pick. A guard says that in the model rather
+    // than in a special case inside one surface, and it fails closed by construction: reading
+    // `panel.id` where no `panel` exists is a runtime type error, which a guard resolves to false.
+    visibleWhen: compile('panel.id'),
+    ...(schema19 ? { pinModel: true } : {}),
+  };
+}
+
 /**
  * The topbar pin list (ADR-0023 §1): one ordered, hidden, JSON-array-in-a-string framework
  * setting. Default = the metadata `chrome.topbar.pins` (honored only at metadataVersion 1.2+,
@@ -1468,6 +1513,10 @@ export function parseAppModel(json: string): AppModel {
   // Global actions register LAST, and each container's default pin list is derived from every
   // registered action — so the registry has to be complete before the settings below are built.
   const menus = buildActions(root, actions, actionDeps);
+  // The framework's own actions join the registry here, after the document's and before the pin
+  // defaults are derived from it — a pin list naming an action the registry does not hold is pruned,
+  // so an emission after this point would be dropped from the very list it belongs in.
+  actions.register({ kind: 'global' }, moveToWindowAction(gates.v19));
 
   // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
   // blank id / the framework-only `action` type) are dropped, and `chrome.*` / `theme.*` / `dialog.*`

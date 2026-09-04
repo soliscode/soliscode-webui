@@ -72,10 +72,16 @@ test('a panel whose view has NO toolbar actions folds nothing — and shows no e
   await expect(header.locator('[data-panel-settings-trigger="panel.memory"]')).toHaveCount(1);
   // EXACT child count, not "nothing visible". The folded slot is `display: contents`, so an
   // unnecessary one has zero width and hides from any measurement that filters on size — the first
-  // version of this assertion did exactly that and could not tell the two apart. Two children: the
-  // spacer and the gear.
+  // version of this assertion did exactly that and could not tell the two apart.
+  //
+  // THREE children since #119: the spacer, the overflow, and the gear. Every panel header now has at
+  // least one action — the framework's "Move to window…", which inherits into every one of them —
+  // so the overflow is present even on a panel whose own view declares nothing. That is the point of
+  // it rather than a side effect: a panel with no affordances of its own is exactly where being
+  // unable to move it without a drag would hurt most.
   const kids = await header.evaluate((el) => el.children.length);
-  expect(kids).toBe(2);
+  expect(kids).toBe(3);
+  await expect(header.locator('[data-action="panel-header-overflow"]')).toHaveCount(1);
 });
 
 test('a MULTI-view panel keeps its per-view strips', async ({ page }) => {

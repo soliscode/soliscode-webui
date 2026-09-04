@@ -226,6 +226,17 @@ export interface DropdownOptionsRuntime {
    * the document asked for — a bound with a comment and no effect.
    */
   timeoutMsFor?: (commandId: string) => number | undefined;
+  /**
+   * The FRAMEWORK's own values for an action, when it has any (#119) — today the live windows behind
+   * "Move to window…", whose labels are names and whose values are window ids.
+   *
+   * A third source beside the declared enum and §7's server round trip, and deliberately not a
+   * variant of the latter: there is no request, so none of §7's machinery applies — no busy row, no
+   * deadline, no retained answer, and above all no disable-on-empty latch, which would leave the
+   * control dead until "the selection, the action or the metadata changes" when the real answer is
+   * that a window closed. Undefined for every app action, which is all of them but one.
+   */
+  localOptionsFor?: (action: ActionModel) => readonly ChoiceOption[] | undefined;
 }
 
 /**
@@ -283,6 +294,15 @@ function menuOptionsOf(
   refresh: () => void
 ) {
   return (action: ActionModel) => {
+    // The framework's own list first: it is resolved, not requested, so it has no open/close round
+    // trip to run. Checked HERE as well as in `ActionControl` because the two surfaces do not share
+    // a renderer — the menu synthesizes its own value items and never touches the control — and a
+    // resolver wired into only one of them would leave the menu, which is this feature's primary
+    // surface, showing nothing.
+    const local = localOptionsState(runtime, action);
+    if (local !== undefined) {
+      return { ...local, onOpen: () => undefined, onClose: () => undefined };
+    }
     const deps = dropdownDepsFor(runtime, action, surface);
     if (deps === undefined) {
       return undefined;
@@ -347,6 +367,25 @@ export function useDropdownDeps(action: ActionModel): DropdownOptionsDeps | unde
   const runtime = useContext(RuntimeContext);
   const surface = useContext(SurfaceContext);
   return surface === undefined ? undefined : dropdownDepsFor(runtime, action, surface);
+}
+
+/**
+ * The framework-resolved state for an action, or undefined when it has none (#119).
+ *
+ * Read on every render rather than requested on open, because that is what the values ARE: a live
+ * mirror of the windows this session has. There is nothing to cancel and nothing to retain.
+ */
+function localOptionsState(
+  runtime: DropdownOptionsRuntime | undefined,
+  action: ActionModel
+): DropdownOptionsState | undefined {
+  const values = runtime?.localOptionsFor?.(action);
+  return values === undefined ? undefined : { values, busy: false, truncated: false };
+}
+
+/** {@link localOptionsState} against the surface's own runtime — the `ActionControl` half. */
+export function useLocalOptions(action: ActionModel): DropdownOptionsState | undefined {
+  return localOptionsState(useContext(RuntimeContext), action);
 }
 
 /**

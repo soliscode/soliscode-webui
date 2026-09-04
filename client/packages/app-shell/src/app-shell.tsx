@@ -62,6 +62,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -85,6 +86,7 @@ import { DialogWindowShell } from './dialog-window-shell.js';
 import { mountFormView } from './form-view.js';
 import {
   interpret,
+  MOVE_TO_WINDOW_ACTION,
   panelCatalog,
   panelViews,
   type ActionModel,
@@ -97,6 +99,7 @@ import {
   type DialogPresentation,
   FRAMEWORK_PINNABLE_IDS,
 } from './interpreter.js';
+import { moveTargetOptions, NEW_WINDOW_VALUE } from './move-window-options.js';
 import { createIntentResolver, type IntentHandler } from './intent-resolver.js';
 import { IntentDisambiguationModal } from './intent-disambiguation.js';
 import { classifyPanelChange, changedViewIds } from './model-diff.js';
@@ -1827,10 +1830,21 @@ function MainShell({
   const targetListenersRef = useRef<Set<() => void>>(new Set());
   /** Direct-move adoptions already applied (idempotency: a re-sent panelOpen only re-acks). */
   const processedAdoptsRef = useRef<Set<string>>(new Set());
+  /**
+   * Redraw the surfaces that RENDER the live window set rather than subscribing to it (#119).
+   *
+   * The tabs' move control subscribes; the framework's "Move to window…" reads its options during
+   * render, like every other dropdown, so a window opening or closing has to bring its surfaces back
+   * or the list keeps offering a window that is gone. The move transaction survives that either way
+   * — an unadopted panel reopens where it was after `MOVE_TIMEOUT_MS` — but a menu that lists a dead
+   * window is a ten-second wait presented as a choice.
+   */
+  const [, redrawMoveTargets] = useReducer((n: number) => n + 1, 0);
   const notifyTargetListeners = useCallback((): void => {
     for (const cb of targetListenersRef.current) {
       cb();
     }
+    redrawMoveTargets();
   }, []);
   // Cross-window tab drag (#102). SOURCE state: the active (or just-ended, within the grace)
   // drag — `lastBeatMs` throttles the heartbeat re-broadcast, `consumed` makes drop acceptance
@@ -2802,7 +2816,13 @@ function MainShell({
   const movePanelToWindow = useCallback(
     (panelId: string, targetWindowId: string): void => {
       const controller = controllerRef.current;
-      if (!controller) {
+      // The panel must still be HERE. The drag path revalidated this in its own executor, because a
+      // drop can land after the panel it names is gone; a menu is no different — it can sit open
+      // across a close, a reload badge, or an adoption by another window, and #119 adds a second
+      // caller that would otherwise have needed to remember. So the guard lives with the transaction
+      // rather than with one of its callers: without it, capture/close/send runs for a panel that is
+      // not there, the target adopts an empty capture, and the panel exists twice or not at all.
+      if (!controller || !controller.panels().some((panel) => panel.id === panelId)) {
         return;
       }
       const adoptId =
@@ -2884,10 +2904,7 @@ function MainShell({
       // the panel is still hosted — the acceptance-time check does not survive the dragend /
       // fallback gap. A close in that gap also cancels the whole drag (below), clearing the
       // recorded drop before it can run, so a same-id reopen is unreachable from a stale drag.
-      const controller = controllerRef.current;
-      if (!controller || !controller.panels().some((p) => p.id === panelId)) {
-        return;
-      }
+      // The check itself now lives inside `movePanelToWindow`, where every caller gets it (#119).
       movePanelToWindow(panelId, targetWindowId);
     };
   }, [movePanelToWindow]);
@@ -3878,6 +3895,25 @@ function MainShell({
             },
           });
         }
+        // The framework's own picked action (#119). Until this branch existed a dropdown pick reached
+        // ONLY a command, so a framework target with a choice fell through here and did nothing —
+        // rendered, opened, listed its windows, and dropped the pick on the floor.
+        //
+        // The panel comes from the invocation CONTEXT, which is what makes one global action serve
+        // every header: the surface says which panel it is, so a control pinned into `panel.prices`'s
+        // header moves that panel and no other. No panel in context (a menu bar, say) means there is
+        // nothing to move, and the pick is refused rather than guessed.
+        if (target.kind === 'builtin' && target.action === 'move-to-window') {
+          const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
+          if (typeof panelId === 'string' && panelId !== '') {
+            if (choice === NEW_WINDOW_VALUE) {
+              // In the user's gesture, so the `window.open` inside stays popup-safe.
+              movePanelToNewWindow(panelId);
+            } else {
+              movePanelToWindow(panelId, choice);
+            }
+          }
+        }
         return;
       }
       if (target.kind === 'setting') {
@@ -4244,6 +4280,20 @@ function MainShell({
         // one. An ETag we cannot source honestly would be a comparison against a value we invented.
         metadataEtag: () => '',
         timeoutMsFor: (id: string) => modelRef.current.commands.get(id)?.timeoutMs,
+        // The framework's own values (#119): the live windows behind "Move to window…". Read from
+        // the registry mirror at render, like every other dropdown reads its list — `notifyTargetListeners`
+        // redraws the surfaces when a window comes or goes.
+        localOptionsFor: (action) =>
+          action.id === MOVE_TO_WINDOW_ACTION
+            ? moveTargetOptions(
+                mirrorRef.current.liveEntries().map((entry) => ({
+                  windowId: entry.runtimeWindowId,
+                  savedKey: entry.fragment.savedKey,
+                  panelIds: entry.fragment.panelIds,
+                })),
+                (panelId) => modelRef.current.panels.get(panelId)?.title
+              )
+            : undefined,
       }}
     >
       <ConfigProvider theme={antdTheme}>

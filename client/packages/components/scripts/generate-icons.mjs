@@ -63,6 +63,10 @@ const ALIASES = Object.freeze({
   stop: 'stop',
   table: 'table',
   trash: 'trash',
+  // #119's "Move to window…" — the same glyph `dialog-window` maps to, under the name the framework
+  // action actually means. Two names for one path is cheaper than an action about WINDOWS drawing an
+  // icon named for dialogs, and the shadowing guard below is what keeps the pair honest.
+  window: 'app-window',
   // The "you referenced an icon that doesn't exist" glyph. It has to be a real icon, in the main
   // bundle, or the signal for a missing icon is itself a missing icon.
   unknown: 'question',

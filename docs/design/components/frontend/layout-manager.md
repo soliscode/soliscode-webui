@@ -547,6 +547,11 @@ OTHER live windows rather than an origin.
   menu can sit open across a close exactly as a drag can; and (b) a dropdown pick currently reaches
   only a `command` target — a framework target with a choice falls through `invokeAction` and does
   nothing — so the framework pick needs its own invocation branch.
+- **Every panel header now renders.** The action inherits into all of them, so a panel whose own view
+  declares nothing gains an overflow it did not have (spacer + overflow + gear, where before there was
+  spacer + gear). That is the intended consequence rather than a side effect: a panel with no
+  affordances of its own is exactly where being unable to move it without a drag hurts most. ADR-0028's
+  rule still holds — the control opens something.
 - **The move is not audited today.** `panel.moveToWindow` and `panel.moveToWindow.adopted` are
   recorded by the client but appear in neither the server allow-list nor the shared
   `metadata/vectors/audit/action-ids-v1.json` fixture, so both bucket as `action.unknown` — a

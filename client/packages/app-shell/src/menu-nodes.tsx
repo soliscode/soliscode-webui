@@ -104,9 +104,24 @@ function useRovingFocus(): {
     if (container === null) {
       return;
     }
+    // ONE level's items. A plain item IS a direct child; a SUBMENU's trigger is one level down,
+    // inside the positioned wrapper the flyout is anchored to — so scanning only direct children
+    // found no submenu trigger at all, and the arrow keys stopped dead at the last plain item
+    // above one. Every menu with a submenu had it: `Order ▸` could be clicked and never reached
+    // (#119, found by the keyboard test for a control that is itself a submenu).
+    //
+    // `:scope >` keeps the descent to exactly that wrapper: an OPEN submenu's own items are deeper
+    // still, and pulling them in here would let one level's arrows walk into another's.
     const items = [...container.children]
       .filter((c): c is HTMLElement => c instanceof HTMLElement)
-      .flatMap((c) => (c.dataset['menuItem'] === undefined ? [] : [c]));
+      .flatMap((c) =>
+        c.dataset['menuItem'] === undefined
+          ? (() => {
+              const trigger = c.querySelector<HTMLElement>(':scope > [data-menu-item]');
+              return trigger === null ? [] : [trigger];
+            })()
+          : [c]
+      );
     if (items.length === 0) {
       return;
     }

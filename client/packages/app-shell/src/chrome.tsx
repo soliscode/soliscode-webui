@@ -10,6 +10,7 @@ import { type LabelStyle } from '@soliscode/components';
 import type { SettingsService } from '@soliscode/settings';
 import { useMemo, type ReactElement } from 'react';
 
+import { evaluateAction } from './action-context.js';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel, ActionRegistry, ActionTarget, MenuModel } from './interpreter.js';
@@ -119,21 +120,36 @@ export function MenuBar({
     [settingsService, appId]
   );
   useSettingsRefresh(settingsService);
+  // A guard decides whether an affordance is SHOWN, on this surface as on every other (ADR-0019).
+  // The bar rendered every global action regardless, which nothing noticed while every guard here
+  // was about data — and became visible the moment the framework emitted an action guarded on
+  // having a PANEL (`chrome.move-to-window`, #119): the menu bar drew a "move this panel" control
+  // with no panel to move, which would refuse the pick it invited.
+  //
+  // The bar's context IS the app — no panel, no view, no selection — so this is the same evaluation
+  // every other surface performs against its own context, not a new rule.
+  const visible = useMemo(
+    () =>
+      globalActions.filter(
+        (action) => evaluateAction(action, { app: { id: appId ?? '' } }).visible
+      ),
+    [globalActions, appId]
+  );
   // Nothing to render (an app with no menus and no global actions, e.g. the demo after #110):
   // omit the nav entirely rather than leaving an empty padded landmark in the topbar.
-  if (menus.length === 0 && globalActions.length === 0) {
+  if (menus.length === 0 && visible.length === 0) {
     return null;
   }
   // From 1.9 the bar is a real menu bar (ADR-0029 §5): `menuLocation` finally places things, `menus[]`
   // and authored actions merge into one vocabulary, and a dropdown is a dropdown. Below 1.9 the flat
   // strip below renders exactly as it did — this whole surface's version gate is one branch.
-  if (globalActions.some((a) => a.pinModel === true)) {
+  if (visible.some((a) => a.pinModel === true)) {
     return (
       <MenuBarMenus
         entries={buildMenuBar(
           menus,
           (id) => actions.get(id),
-          globalActions.map((action) => ({ action, scope: 'global' as const }))
+          visible.map((action) => ({ action, scope: 'global' as const }))
         )}
         labelStyle={labelStyle}
         invoke={invoke}
@@ -185,11 +201,9 @@ export function MenuBar({
             })}
           </div>
         ))}
-        {globalActions.length > 0 && (
+        {visible.length > 0 && (
           <div className="sc-menu" data-menu="__actions__" style={{ display: 'flex', gap: '8px' }}>
-            {globalActions.map((action) =>
-              renderAction(action, labelStyle, invoke, settings, bound)
-            )}
+            {visible.map((action) => renderAction(action, labelStyle, invoke, settings, bound))}
           </div>
         )}
       </nav>

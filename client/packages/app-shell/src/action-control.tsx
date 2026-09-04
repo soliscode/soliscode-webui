@@ -23,6 +23,7 @@ import {
   currentOptions,
   requestOptions,
   useDropdownDeps,
+  useLocalOptions,
 } from './dropdown-options.js';
 import type { ActionModel } from './interpreter.js';
 import { commandTargetOf, submitToggle } from './toggle-invoke.js';
@@ -134,10 +135,14 @@ export function ActionControl({
   // sites is a shape that guarantees the next miss, which is #143's lesson. A surface declares its
   // container once at its root; every control inside it, including ones added later, can ask.
   const options = useDropdownDeps(action);
+  // The framework's own values, when this is one of its actions (#119) — resolved locally, so it
+  // precedes both the declared enum and §7's round trip and brings none of the latter's semantics.
+  const local = useLocalOptions(action);
   const dropdown =
-    options === undefined
+    local ??
+    (options === undefined
       ? { values: plainOptions(action.choiceValues ?? []), busy: false, truncated: false }
-      : currentOptions(action, options);
+      : currentOptions(action, options));
 
   const commandTarget = commandTargetOf(action);
   const actionable =
