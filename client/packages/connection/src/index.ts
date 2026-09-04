@@ -133,3 +133,4 @@ export {
 } from './telemetry.js';
 // CommandTracker moved to @soliscode/data (data-layer.md; Codex M5.19 review, #19) — forms depend on
 // the data layer, not connection directly. The raw command transport stays here (client.submitCommand).
+export { onNextFrame, FRAME_FALLBACK_MS, type Raf as FrameRaf } from './frame-wakeup.js';

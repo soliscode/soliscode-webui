@@ -82,4 +82,13 @@ fi
 echo "› starting the monolith (profiles: ${PROFILES}) on :8080…"
 # exec, so the JVM inherits this PID: Playwright stops a webServer by signalling the process it
 # started, and a wrapper shell in between would leave the monolith holding :8080 after the run.
+#
+# SC_E2E_SERVER_LOG captures the server's own output, which is otherwise thrown away: Playwright
+# pipes a webServer's stderr and IGNORES its stdout, so Spring's log — every WARNING, every DEBUG
+# line a diagnosis needs — never reaches the run's output. Diagnosing anything server-side otherwise
+# means starting the monolith by hand, which the reuse rules deliberately make awkward.
+if [ -n "${SC_E2E_SERVER_LOG:-}" ]; then
+  echo "› server log → ${SC_E2E_SERVER_LOG}"
+  exec java "$@" -jar "${JAR}" --spring.profiles.active="${PROFILES}" > "${SC_E2E_SERVER_LOG}" 2>&1
+fi
 exec java "$@" -jar "${JAR}" --spring.profiles.active="${PROFILES}"

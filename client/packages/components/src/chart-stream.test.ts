@@ -1,6 +1,6 @@
-import { PanelStore } from '@soliscode/connection';
+import { FRAME_FALLBACK_MS, PanelStore } from '@soliscode/connection';
 import type { DecodedDelta, DecodedRow, PanelRow } from '@soliscode/connection';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChartViewConfig } from './chart-config.js';
 import { buildChartOption, volumeSeriesId } from './chart-options.js';
@@ -1286,5 +1286,52 @@ describe('createSeriesKeyController — a re-harvest supersedes the previous one
       [300, 3],
       [400, 4],
     ]);
+  });
+});
+
+describe('a lost frame must not disable the chart (#130, #168)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A feed that is always dirty, so any flush writes something observable. */
+  const alwaysDirty = (id: string): SeriesFeed => ({
+    id,
+    get dirty(): boolean {
+      return true;
+    },
+    renderData: () => [[1, 2]],
+    setWindow: () => undefined,
+    dispose: () => undefined,
+  });
+
+  it('flushes on the fallback when the frame never comes, and stays schedulable', () => {
+    // The measured failure: one armed request, no frame, and every later request dropped on the
+    // latch — twenty seconds of live data written to a chart that had stopped listening.
+    const setOption = vi.fn();
+    const scheduler = createFlushScheduler({ setOption }, [alwaysDirty('s1')], () => undefined);
+
+    scheduler.request();
+    expect(setOption).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(FRAME_FALLBACK_MS);
+    expect(setOption).toHaveBeenCalledTimes(1);
+
+    // And the latch cleared: the NEXT request is not swallowed, which is the half that turned a
+    // dropped frame into a permanent freeze rather than a stutter.
+    scheduler.request();
+    vi.advanceTimersByTime(FRAME_FALLBACK_MS);
+    expect(setOption).toHaveBeenCalledTimes(2);
+  });
+
+  it('a disposed scheduler is not woken by the pending timer', () => {
+    const setOption = vi.fn();
+    const scheduler = createFlushScheduler({ setOption }, [alwaysDirty('s1')], () => undefined);
+    scheduler.request();
+    scheduler.dispose();
+    vi.advanceTimersByTime(FRAME_FALLBACK_MS * 4);
+    expect(setOption).not.toHaveBeenCalled();
   });
 });

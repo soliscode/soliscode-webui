@@ -4,6 +4,7 @@
  * index — the client never sorts) and coalesces updates onto a single animation frame so a burst of
  * deltas yields one render (L3 main-thread budget). Pure and host-agnostic; the rAF is injectable.
  */
+import { onNextFrame } from './frame-wakeup.js';
 import type { Raf } from './frame-scheduler.js';
 import { SeriesBuffer } from './series-buffer.js';
 import type { DecodedDelta, DecodedRow, FieldVal } from './status.js';
@@ -80,6 +81,8 @@ export class PanelStore {
   private readonly raf: Raf;
   private rowTotal = 0;
   private scheduled = false;
+  /** Cancels the pending frame/timer pair, so a disposed or re-armed store has exactly one wake-up. */
+  private cancelWake: (() => void) | undefined;
   /** True from a gap re-snapshot being armed until the swap completes (status `gap_recovering`). */
   private recovering = false;
   /** True once the re-snapshot is confirmed (SUBSCRIBED echo): the next flush clears + swaps the epoch. */
@@ -113,6 +116,8 @@ export class PanelStore {
   /** Apply all pending batches now and notify (also the rAF callback). */
   flush(): void {
     this.scheduled = false;
+    this.cancelWake?.();
+    this.cancelWake = undefined;
     // Nothing to do unless there are pending deltas OR a committed re-snapshot swap / repoint clear to
     // perform (the latter two must run even with no new rows — an empty re-snapshot still has to drop the
     // stale epoch, and a repoint clear drops the prior scope even before the new rows arrive).
@@ -357,6 +362,11 @@ export class PanelStore {
     this.listeners.clear();
     this.statusListeners.clear();
     this.buffers.clear();
+    // Cancel BEFORE clearing the latch and re-arming below: an armed wake left alive would fire into
+    // the reused store and cancel whatever `cancelWake` held by then — which is the NEW wake — so the
+    // "exactly one wake-up" invariant would hold in name only (review).
+    this.cancelWake?.();
+    this.cancelWake = undefined;
     this.scheduled = false;
     // keepAlive is left as-is so the re-arm uses the correct cadence (the keep-alive timer while hidden —
     // which fires even in a backgrounded tab — vs the rAF while visible), and so the readopt's own
@@ -388,7 +398,11 @@ export class PanelStore {
         this.flush();
       }, KEEP_ALIVE_MS);
     } else {
-      this.raf(() => {
+      // A frame OR a timer (#130/#168). `scheduled` is cleared by the flush, so a frame that never
+      // arrives leaves this store latched and every later `schedule()` a no-op — the same freeze #79
+      // fixed for the readopt path, arriving by a different door. The keep-alive branch above already
+      // rides a timer, which is why a HIDDEN chart never had this exposure and a visible one did.
+      this.cancelWake = onNextFrame(this.raf, () => {
         this.flush();
       });
     }
