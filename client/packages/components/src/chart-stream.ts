@@ -900,6 +900,12 @@ export function createFlushScheduler(
 
   const flush = (): void => {
     scheduled = false;
+    // The pending frame/timer pair belongs to the flush that is now happening, whoever triggered it:
+    // `flush()` is public (a synchronous caller can flush outside the wake), and leaving the pair armed
+    // lets a stale timer fire after a later `request()` has replaced `cancelWake` — so `dispose()`
+    // would cancel only the newer one (review).
+    cancelWake?.();
+    cancelWake = undefined;
     if (disposed) {
       return;
     }

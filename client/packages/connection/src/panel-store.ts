@@ -362,6 +362,11 @@ export class PanelStore {
     this.listeners.clear();
     this.statusListeners.clear();
     this.buffers.clear();
+    // Cancel BEFORE clearing the latch and re-arming below: an armed wake left alive would fire into
+    // the reused store and cancel whatever `cancelWake` held by then — which is the NEW wake — so the
+    // "exactly one wake-up" invariant would hold in name only (review).
+    this.cancelWake?.();
+    this.cancelWake = undefined;
     this.scheduled = false;
     // keepAlive is left as-is so the re-arm uses the correct cadence (the keep-alive timer while hidden —
     // which fires even in a backgrounded tab — vs the rAF while visible), and so the readopt's own

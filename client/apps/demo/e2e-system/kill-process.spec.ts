@@ -97,6 +97,25 @@ test('selecting a row enables them', async ({ page }) => {
   // ANY row selects does. (#166 taught the same lesson one level down: a pooled row is identified by
   // its key, never by where it sits.)
   await revealNewest(page);
+  // WAIT for the top row to STOP MOVING, which is the property the click actually needs.
+  //
+  // Sorting is a SUBSCRIBE_UPDATE, so clicking the header only asks: until the server's window lands,
+  // the grid still holds the `cpuPercent` order this test sorted away from, and row 1 is the moving
+  // target again (review). Asserting the rendered start times are ordered would test the formatter;
+  // asserting the same row is still row 1 half a second later tests exactly the thing that makes the
+  // click safe — and it is false under `cpuPercent`, which re-orders every sample tick.
+  let previousTop: string | null = null;
+  await expect
+    .poll(
+      async () => {
+        const key = await row(page, 1).getAttribute('data-key');
+        const settled = key !== null && key === previousTop;
+        previousTop = key;
+        return settled;
+      },
+      { timeout: 20_000, intervals: [500] }
+    )
+    .toBe(true);
   await row(page, 1).click();
   await expect(page.locator(`${TOOLBAR} [data-action="kill-process"]`)).toBeEnabled();
   await expect(page.locator(`${TOOLBAR} [data-action="force-kill-process"]`)).toBeEnabled();
