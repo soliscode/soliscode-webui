@@ -1,3 +1,4 @@
+import { onNextFrame } from './frame-wakeup.js';
 /**
  * FrameScheduler: the single shared per-window animation-frame loop (data-layer.md §"rAF flush
  * scheduler", issue #22). Every visible {@link PanelStore} and every chart paint registers as a
@@ -123,6 +124,8 @@ export function createFrameScheduler(opts: FrameSchedulerOptions = {}): FrameSch
   let sinceProbe = 0;
   let scheduled = false;
   let disposed = false;
+  /** Cancels the pending frame/timer pair (dispose must not leave a wake-up armed). */
+  let cancelWake: (() => void) | undefined;
 
   const hasPending = (): boolean => {
     for (const m of members) {
@@ -138,7 +141,10 @@ export function createFrameScheduler(opts: FrameSchedulerOptions = {}): FrameSch
       return;
     }
     scheduled = true;
-    raf(runFrame);
+    // A frame OR a timer (#130/#168). This scheduler is SHARED by every member, so a frame that never
+    // arrives does not stall one panel — it strands all of them at once, which is what a run that
+    // "took down three data-dependent tests" actually was. `runFrame` clears the latch either way.
+    cancelWake = onNextFrame(raf, runFrame);
   };
 
   function runFrame(): void {
@@ -220,6 +226,8 @@ export function createFrameScheduler(opts: FrameSchedulerOptions = {}): FrameSch
     },
     dispose(): void {
       disposed = true;
+      cancelWake?.();
+      cancelWake = undefined;
       members.clear();
       cohortSizes[0] = 0;
       cohortSizes[1] = 0;

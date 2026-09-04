@@ -5,6 +5,7 @@
  * coalesced `setOption` per frame. Kept free of React and the ECharts runtime so it unit-tests with a
  * fake rAF and a stub chart target (charts.md testing notes).
  */
+import { onNextFrame } from '@soliscode/connection';
 import type { PanelRow, PanelStore, SeriesBuffer } from '@soliscode/connection';
 
 import type { ChartSeries, ChartViewConfig } from './chart-config.js';
@@ -894,6 +895,8 @@ export function createFlushScheduler(
 ): FlushScheduler {
   let scheduled = false;
   let disposed = false;
+  /** Cancels the pending frame/timer pair, so a disposed scheduler cannot be woken. */
+  let cancelWake: (() => void) | undefined;
 
   const flush = (): void => {
     scheduled = false;
@@ -917,11 +920,17 @@ export function createFlushScheduler(
         return;
       }
       scheduled = true;
-      raf(flush);
+      // A frame OR a timer, whichever arrives first (#130/#168). `scheduled` is cleared only by the
+      // flush, so a frame that never comes does not delay this chart — it disables it, and every later
+      // request returns here while its feeds go on collecting data nobody draws. Measured: one armed
+      // request, forty-one dropped, twenty seconds, a live server.
+      cancelWake = onNextFrame(raf, flush);
     },
     flush,
     dispose(): void {
       disposed = true;
+      cancelWake?.();
+      cancelWake = undefined;
     },
   };
 }
