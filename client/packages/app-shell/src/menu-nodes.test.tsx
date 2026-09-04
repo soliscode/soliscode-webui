@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActionModel } from './interpreter.js';
 import type { MenuNode } from './menu-model.js';
 import { MenuNodes } from './menu-nodes.js';
+import { plainOptions } from '@soliscode/components';
 
 const item = (action: Partial<ActionModel> & { id: string }): MenuNode => ({
   kind: 'item',
@@ -161,7 +162,7 @@ describe('§7’s error path closes the value list and gives focus back (#152)',
 
   const optionsOf =
     (over: { values?: string[]; disabledReason?: string; busy?: boolean }) => () => ({
-      values: over.values ?? [],
+      values: plainOptions(over.values ?? []),
       busy: over.busy ?? false,
       truncated: false,
       onOpen: () => undefined,
@@ -275,7 +276,7 @@ describe('MenuNodes submenu placement', () => {
     item({ id: 'side', label: 'Side', control: 'dropdown', choiceValues: ['BUY'] });
 
   const optionsOf = (over: { values?: string[]; busy?: boolean }) => () => ({
-    values: over.values ?? [],
+    values: plainOptions(over.values ?? []),
     busy: over.busy ?? false,
     truncated: false,
     onOpen: () => undefined,

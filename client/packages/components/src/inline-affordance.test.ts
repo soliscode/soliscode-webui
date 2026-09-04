@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createInlineAffordance } from './inline-affordance.js';
 import type { LabeledActionModel } from './labeled-action.js';
+import { plainOptions } from './labeled-action.js';
 
 const model = (over: Partial<LabeledActionModel> = {}): LabeledActionModel => ({
   label: 'Cancel',
@@ -151,7 +152,10 @@ describe('a dropdown awaiting its options announces itself (ADR-0029 §7, #152)'
     // `pending` is the bound-toggle's optimistic state and is never set for a dropdown, so reading
     // only it meant the one surface that opens a popup waited on the server with no announcement.
     const a = createInlineAffordance();
-    a.update(model({ choice: { values: ['A'], busy: true, onSelect: vi.fn() } }), 'icon');
+    a.update(
+      model({ choice: { values: plainOptions(['A']), busy: true, onSelect: vi.fn() } }),
+      'icon'
+    );
     expect(a.el.getAttribute('aria-busy')).toBe('true');
     // ...but NOT the toggle's optimistic-state hook, which means something else and styles
     // differently.
@@ -161,8 +165,14 @@ describe('a dropdown awaiting its options announces itself (ADR-0029 §7, #152)'
 
   it('clears the announcement when the answer lands', () => {
     const a = createInlineAffordance();
-    a.update(model({ choice: { values: ['A'], busy: true, onSelect: vi.fn() } }), 'icon');
-    a.update(model({ choice: { values: ['A', 'B'], busy: false, onSelect: vi.fn() } }), 'icon');
+    a.update(
+      model({ choice: { values: plainOptions(['A']), busy: true, onSelect: vi.fn() } }),
+      'icon'
+    );
+    a.update(
+      model({ choice: { values: plainOptions(['A', 'B']), busy: false, onSelect: vi.fn() } }),
+      'icon'
+    );
     expect(a.el.hasAttribute('aria-busy')).toBe(false);
     a.dispose();
   });
@@ -170,7 +180,7 @@ describe('a dropdown awaiting its options announces itself (ADR-0029 §7, #152)'
 
 describe('a control that becomes disabled closes its own list (ADR-0029 §7, #152)', () => {
   const choiceOf = (over: Partial<NonNullable<LabeledActionModel['choice']>> = {}) => ({
-    values: ['A', 'B'],
+    values: plainOptions(['A', 'B']),
     onSelect: vi.fn(),
     ...over,
   });
@@ -188,7 +198,7 @@ describe('a control that becomes disabled closes its own list (ADR-0029 §7, #15
     a.el.click();
     expect(document.querySelector('.sc-choice-popup')).not.toBeNull();
 
-    a.update(model({ disabled: true, choice: choiceOf({ values: [] }) }), 'icon');
+    a.update(model({ disabled: true, choice: choiceOf({ values: plainOptions([]) }) }), 'icon');
     expect(document.querySelector('.sc-choice-popup')).toBeNull();
     expect(document.activeElement).toBe(a.el);
     a.dispose();
@@ -200,9 +210,9 @@ describe('a control that becomes disabled closes its own list (ADR-0029 §7, #15
     // into the answer, which is the whole point of keeping the list open across a reply.
     const a = createInlineAffordance();
     document.body.appendChild(a.el);
-    a.update(model({ choice: choiceOf({ values: [], busy: true }) }), 'icon');
+    a.update(model({ choice: choiceOf({ values: plainOptions([]), busy: true }) }), 'icon');
     a.el.click();
-    a.update(model({ choice: choiceOf({ values: ['A'], busy: false }) }), 'icon');
+    a.update(model({ choice: choiceOf({ values: plainOptions(['A']), busy: false }) }), 'icon');
     expect(document.querySelector('.sc-choice-popup')).not.toBeNull();
     a.dispose();
     document.body.replaceChildren();

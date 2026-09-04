@@ -11,7 +11,8 @@
  * It deliberately does NOT decide enablement or visibility — those are `evaluateAction`'s, per surface
  * and per context.
  */
-import type { ActionChoice, LabeledActionModel } from '@soliscode/components';
+import { plainOptions } from '@soliscode/components';
+import type { ActionChoice, ChoiceOption, LabeledActionModel } from '@soliscode/components';
 import type { Scope, SettingsAccessor, SettingsService } from '@soliscode/settings';
 import { useEffect, useReducer } from 'react';
 
@@ -62,7 +63,7 @@ export interface PresentOptions {
    * fallback for the ones that do when the deployment cannot answer.
    */
   options?: {
-    values: readonly string[];
+    values: readonly ChoiceOption[];
     busy: boolean;
     disabledReason?: string;
     truncated?: boolean;
@@ -179,8 +180,13 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
   // The resolved list wins when there is one. `busy` renders as an EMPTY list (§7: never the declared
   // values as a placeholder, because a list that changes under the user's cursor is worse than one
   // that is briefly bare) — which the surface pairs with its own busy row.
-  const values =
-    action.control === 'dropdown' ? (opts.options?.values ?? action.choiceValues) : undefined;
+  // The DECLARED fallback adapts here: a metadata enum's values are their own labels, and saying so
+  // once at the boundary is what lets every renderer read one shape (#119).
+  const values: readonly ChoiceOption[] | undefined =
+    action.control === 'dropdown'
+      ? (opts.options?.values ??
+        (action.choiceValues === undefined ? undefined : plainOptions(action.choiceValues)))
+      : undefined;
   const choice: ActionChoice | undefined =
     values === undefined
       ? undefined

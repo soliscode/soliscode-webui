@@ -68,9 +68,29 @@ export interface LabeledActionModel {
   onInvoke: () => void;
 }
 
+/**
+ * One selectable value and how it reads.
+ *
+ * Every metadata-declared and server-resolved dropdown has values that ARE their own labels, and
+ * those adapt through {@link plainOptions}. A FRAMEWORK dropdown does not: "Move to window…" picks a
+ * window id and shows the window's name (#119), and selecting by the displayed string instead would
+ * make two windows holding the same panels one entry.
+ */
+export interface ChoiceOption {
+  value: string;
+  label: string;
+  /** Draw a divider above this option — the framework's trailing "New window…" (#119). */
+  separatorBefore?: boolean;
+}
+
+/** The adapter for a list whose values are their own labels, which is every declared or §7 list. */
+export function plainOptions(values: readonly string[]): ChoiceOption[] {
+  return values.map((value) => ({ value, label: value }));
+}
+
 /** A dropdown's declared values and current pick. See {@link LabeledActionModel.choice}. */
 export interface ActionChoice {
-  values: readonly string[];
+  values: readonly ChoiceOption[];
   /** The pick to show, when the surface knows one. A dropdown has no state source in slice 1c. */
   value?: string;
   onSelect: (value: string) => void;
@@ -264,7 +284,13 @@ export function LabeledAction({
       // it does before it says what it holds.
       placeholder={label}
       options={[
-        ...choice.values.map((v) => ({ value: v, label: v })),
+        ...choice.values.map((option) => ({
+          value: option.value,
+          label: option.label,
+          // AntD has no divider in an option list; a disabled, unselectable rule reads as one and
+          // keeps the framework's "New window…" tail visibly apart from the windows above it.
+          ...(option.separatorBefore === true ? { className: 'sc-choice-divider' } : {}),
+        })),
         // A truncation notice has to be an OPTION, not `notFoundContent`: that only renders when the
         // list is empty, and a truncated list is by definition full. Disabled, so it is a statement
         // rather than a choice.

@@ -10,7 +10,7 @@
  * adds the part that is per-surface and stateful — the observer, its subject set, and the pending
  * entries those subjects own.
  */
-import { LabeledAction, type LabelStyle } from '@soliscode/components';
+import { LabeledAction, plainOptions, type LabelStyle } from '@soliscode/components';
 import type { CommandDefinition } from '@soliscode/components';
 import type { ConnectionClient } from '@soliscode/connection';
 import type { CommandTracker } from '@soliscode/data';
@@ -136,7 +136,7 @@ export function ActionControl({
   const options = useDropdownDeps(action);
   const dropdown =
     options === undefined
-      ? { values: action.choiceValues ?? [], busy: false, truncated: false }
+      ? { values: plainOptions(action.choiceValues ?? []), busy: false, truncated: false }
       : currentOptions(action, options);
 
   const commandTarget = commandTargetOf(action);

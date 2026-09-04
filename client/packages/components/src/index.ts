@@ -173,7 +173,9 @@ export { openChoicePopup, type ClosePopup, type ClosePopupOptions } from './choi
 export { claimEscape, pushEscapeLayer } from './escape-layers.js';
 export {
   LabeledAction,
+  plainOptions,
   type ActionChoice,
+  type ChoiceOption,
   type LabeledActionModel,
   type LabeledActionProps,
   type LabelStyle,

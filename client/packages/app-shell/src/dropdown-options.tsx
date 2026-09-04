@@ -12,6 +12,7 @@
  */
 import { createContext, useContext, type ReactElement, type ReactNode } from 'react';
 import type { ActionParamsResult } from '@soliscode/connection';
+import { plainOptions, type ChoiceOption } from '@soliscode/components';
 
 import {
   ACTION_PARAMS_STALE_METADATA,
@@ -62,8 +63,12 @@ export function dropdownSurfaceKey(surface: DropdownSurface, scopedActionId: str
 
 /** What a surface needs in order to draw the control. */
 export interface DropdownOptionsState {
-  /** The values to render. The declared enum until the server answers otherwise. */
-  values: readonly string[];
+  /**
+   * The options to render — value plus label. The declared enum until the server answers otherwise,
+   * and for a FRAMEWORK dropdown a list the shell resolves locally (#119), which is the only kind
+   * whose labels are not its values.
+   */
+  values: readonly ChoiceOption[];
   /** A request is in flight: show one non-selectable busy row, and mark the trigger `aria-busy`. */
   busy: boolean;
   /**
@@ -76,8 +81,8 @@ export interface DropdownOptionsState {
 }
 
 /** The declared values, which are what every fallback falls back TO. */
-function declared(action: ActionModel): readonly string[] {
-  return action.choiceValues ?? [];
+function declared(action: ActionModel): readonly ChoiceOption[] {
+  return plainOptions(action.choiceValues ?? []);
 }
 
 /**
@@ -128,7 +133,9 @@ export function optionsFrom(
     return { values: [], busy: false, disabledReason: 'No choices here', truncated: false };
   }
   return {
-    values: values.slice(0, MAX_RENDERED_OPTIONS),
+    // §7 answers with strings, which ARE their labels — the adapter says so once, here, rather than
+    // leaving each of the three renderings to assume it.
+    values: plainOptions(values.slice(0, MAX_RENDERED_OPTIONS)),
     busy: false,
     truncated: values.length > MAX_RENDERED_OPTIONS,
   };
@@ -255,7 +262,7 @@ export function dropdownDepsFor(
 /** What `MenuNodes.optionsOf` returns for one action — undefined when it does not ask the server. */
 export type MenuOptionsOf = (action: ActionModel) =>
   | {
-      values: readonly string[];
+      values: readonly ChoiceOption[];
       busy: boolean;
       disabledReason?: string;
       truncated: boolean;

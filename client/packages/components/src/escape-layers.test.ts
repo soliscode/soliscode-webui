@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { claimEscape, pushEscapeLayer } from './escape-layers.js';
+import { plainOptions } from './labeled-action.js';
 
 describe('escape layers', () => {
   it('reports no claim when nothing is open, so a host acts normally', () => {
@@ -101,7 +102,7 @@ describe('the dismissables in this package participate (#152)', () => {
     const anchor = document.createElement('button');
     document.body.appendChild(anchor);
     const onClose = vi.fn();
-    openChoicePopup(anchor, { values: ['A'], onSelect: () => undefined, onClose });
+    openChoicePopup(anchor, { values: plainOptions(['A']), onSelect: () => undefined, onClose });
 
     expect(claimEscape()).toBe(true);
     expect(document.body.querySelector('.sc-choice-popup')).toBeNull();
@@ -115,7 +116,10 @@ describe('the dismissables in this package participate (#152)', () => {
     const { openChoicePopup } = await import('./choice-popup.js');
     const anchor = document.createElement('button');
     document.body.appendChild(anchor);
-    const close = openChoicePopup(anchor, { values: ['A'], onSelect: () => undefined });
+    const close = openChoicePopup(anchor, {
+      values: plainOptions(['A']),
+      onSelect: () => undefined,
+    });
     close();
     expect(claimEscape()).toBe(false);
     document.body.replaceChildren();
