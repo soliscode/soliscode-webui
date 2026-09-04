@@ -156,6 +156,12 @@ export function ThemeEditor({
                 <Button
                   key="copy"
                   size="small"
+                  // A stable hook, like `data-theme-editor` and `data-theme-draft` above it. Not
+                  // decoration: a test that reaches this button by ACCESSIBLE NAME pays for a name
+                  // computation over the whole rendered shell, which measured 3.7s inside
+                  // `app-shell.test.tsx` — most of that test's runtime, and most of the reason it
+                  // timed out under suite load (#167).
+                  data-theme-copy={t.id}
                   onClick={() => {
                     beginCopy(t.id);
                   }}
@@ -286,7 +292,7 @@ function DraftEditor({
           <Alert type="warning" showIcon title={validation.warnings.join('; ')} />
         ) : null}
         <Space>
-          <Button type="primary" onClick={onSave}>
+          <Button type="primary" data-theme-save="" onClick={onSave}>
             Save
           </Button>
           <Button onClick={onCancel}>Cancel</Button>
