@@ -1,4 +1,4 @@
-import { expect, test, openPanels } from './fixtures';
+import { expect, test, openPanels, openCatalog, closeCatalog } from './fixtures';
 
 // #102 AC: dragging a panel tab between top-level windows (layout-manager.md §Cross-window tab
 // DRAG). A native tab drag in window A broadcasts intent, window B raises its drop overlay, and a
@@ -55,4 +55,58 @@ test('dragging a linked tab onto another window moves the panel there; a cancell
   await expect(adoptedTab).toBeVisible({ timeout: 15_000 });
   await expect(adoptedTab.locator('.sc-link-select')).toHaveValue('red');
   await expect(page.locator('[data-sc-panel="panel.watchlist"]')).toHaveCount(0);
+});
+
+/**
+ * The same machinery in the OTHER direction — the one a user asks about as "how do I put it back".
+ *
+ * There is no "back": a popped-out window is a window, its panels are peers, and the move is the
+ * same transaction whichever way it runs. That is worth a test rather than an argument, because the
+ * asymmetry is easy to reintroduce: the drop overlay, the registry mirror and the adoption handshake
+ * are all per-window, and a source that only ever drags AWAY from the main window would never
+ * exercise the main window as an adopter. The second panel in the popped-out window is part of the
+ * case, not scenery: it proves the drag moves the panel the user grabbed and leaves the window it
+ * came from standing.
+ */
+test('a panel drags from a popped-out window back into the main one, leaving its neighbour behind', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await openPanels(page, 'panel.prices');
+
+  const popupPromise = context.waitForEvent('page');
+  await page.locator('[data-testid="popout-panel.prices"]').click();
+  const popped = await popupPromise;
+  await popped.waitForLoadState();
+  await expect(popped.locator('.sc-panel-tab', { hasText: 'Prices' })).toBeVisible({
+    timeout: 15_000,
+  });
+
+  // The popped-out window becomes a REAL window: the user adds a second panel to it.
+  const catalog = await openCatalog(popped);
+  await catalog.locator('[data-panel="panel.watchlist"]').first().click();
+  await closeCatalog(popped);
+  await expect(popped.locator('.sc-panel-tab', { hasText: 'Watchlist' })).toBeVisible({
+    timeout: 15_000,
+  });
+
+  // Drag Prices out of the SECONDARY window: the main window raises the drop overlay, and the drop
+  // asks the secondary to run the move transaction toward it.
+  const pricesTab = popped.locator('.dv-tab', { hasText: 'Prices' });
+  const overlayInMain = page.getByTestId('drag-overlay');
+  const dataTransfer = await popped.evaluateHandle(() => new DataTransfer());
+  await pricesTab.dispatchEvent('dragstart', { dataTransfer });
+  await expect(overlayInMain).toBeVisible({ timeout: 15_000 });
+  const mainTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await overlayInMain.dispatchEvent('drop', { dataTransfer: mainTransfer });
+  await pricesTab.dispatchEvent('dragend', { dataTransfer });
+
+  await expect(page.locator('.sc-panel-tab', { hasText: 'Prices' })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(popped.locator('[data-sc-panel="panel.prices"]')).toHaveCount(0);
+  // The neighbour stays where the user put it — the move takes one panel, not the window.
+  await expect(popped.locator('.sc-panel-tab', { hasText: 'Watchlist' })).toBeVisible();
 });

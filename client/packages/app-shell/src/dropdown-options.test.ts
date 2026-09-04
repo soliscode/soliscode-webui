@@ -17,6 +17,7 @@ import {
   requestOptions,
 } from './dropdown-options.js';
 import type { ActionModel } from './interpreter.js';
+import { plainOptions } from '@soliscode/components';
 
 const action = (over: Partial<ActionModel> = {}): ActionModel =>
   ({
@@ -41,7 +42,9 @@ describe('optionsFrom — what a reply means', () => {
   it('falls back to the DECLARED values when the server does not advertise the capability', () => {
     // §7: "a deployment fact, not a failure". Collapsing this into an error would let a deployment
     // without the feature brick every action that declares it.
-    expect(optionsFrom(action(), 'side', { kind: 'unsupported' }).values).toEqual(['BUY', 'SELL']);
+    expect(optionsFrom(action(), 'side', { kind: 'unsupported' }).values).toEqual(
+      plainOptions(['BUY', 'SELL'])
+    );
   });
 
   it('falls back to the declared values on STALE_METADATA, which §7 calls INERT', () => {
@@ -52,7 +55,7 @@ describe('optionsFrom — what a reply means', () => {
       message: 'moved',
     };
     const state = optionsFrom(action(), 'side', stale);
-    expect(state.values).toEqual(['BUY', 'SELL']);
+    expect(state.values).toEqual(plainOptions(['BUY', 'SELL']));
     expect(state.disabledReason).toBeUndefined();
   });
 
@@ -79,7 +82,7 @@ describe('optionsFrom — what a reply means', () => {
         defaults: {},
         options: { side: ['BUY'], other: ['X'] },
       }).values
-    ).toEqual(['BUY']);
+    ).toEqual(plainOptions(['BUY']));
   });
 
   it('FAILS CLOSED when the reply is ok but says nothing about this param', () => {
@@ -120,7 +123,7 @@ describe('optionsFrom — what a reply means', () => {
         defaults: { side: { kind: 'string', v: 'BUY' } as never },
         options: { side: ['SELL'] },
       }).values
-    ).toEqual(['SELL']);
+    ).toEqual(plainOptions(['SELL']));
   });
 });
 
@@ -140,7 +143,7 @@ describe('currentOptions / requestOptions — the §7 latches', () => {
   it('shows the declared values, and asks nothing, when the action does not opt in', () => {
     const loader = loaderWith({ kind: 'ok', defaults: {}, options: { side: ['X'] } });
     const a = action({ optionsFromServer: false });
-    expect(currentOptions(a, deps(loader)).values).toEqual(['BUY', 'SELL']);
+    expect(currentOptions(a, deps(loader)).values).toEqual(plainOptions(['BUY', 'SELL']));
     expect(requestOptions(a, deps(loader))).toBeUndefined();
   });
 
@@ -258,7 +261,7 @@ describe('the disabled reason is SHOWN, not just used to disable', () => {
     const model = presentAction(action(), {
       enabled: false,
       onInvoke: () => undefined,
-      options: { values: [], busy: false, disabledReason: 'took too long' },
+      options: { values: plainOptions([]), busy: false, disabledReason: 'took too long' },
     });
     expect(model.description).toBe('took too long');
   });
@@ -268,7 +271,7 @@ describe('the disabled reason is SHOWN, not just used to disable', () => {
     const model = presentAction(action({ description: 'Pick a side' }), {
       enabled: false,
       onInvoke: () => undefined,
-      options: { values: [], busy: false, disabledReason: 'took too long' },
+      options: { values: plainOptions([]), busy: false, disabledReason: 'took too long' },
     });
     expect(model.description).toBe('took too long');
   });
@@ -278,7 +281,7 @@ describe('the disabled reason is SHOWN, not just used to disable', () => {
     const model = presentAction(action({ description: 'Pick a side' }), {
       enabled: true,
       onInvoke: () => undefined,
-      options: { values: ['BUY'], busy: false },
+      options: { values: plainOptions(['BUY']), busy: false },
     });
     expect(model.description).toBe('Pick a side');
   });

@@ -22,7 +22,8 @@ import {
   type ReactNode,
   type KeyboardEvent,
 } from 'react';
-import { pushEscapeLayer, resolveIcon } from '@soliscode/components';
+import { plainOptions, pushEscapeLayer, resolveIcon } from '@soliscode/components';
+import type { ChoiceOption } from '@soliscode/components';
 
 import type { ActionModel } from './interpreter.js';
 import type { MenuNode } from './menu-model.js';
@@ -103,9 +104,29 @@ function useRovingFocus(): {
     if (container === null) {
       return;
     }
+    // One level's ITEMS AND SUBMENU TRIGGERS. A plain item IS a direct child; a submenu's trigger is one level down,
+    // inside the positioned wrapper the flyout is anchored to — so scanning only direct children
+    // found no submenu trigger at all, and the arrow keys stopped dead at the last plain item
+    // above one. Every menu with a submenu had it: `Order ▸` could be clicked and never reached
+    // (#119, found by the keyboard test for a control that is itself a submenu).
+    //
+    // `:scope >` keeps the descent to exactly that wrapper: an OPEN submenu's own items are deeper
+    // still, and pulling them in here would let one level's arrows walk into another's.
+    //
+    // Still not literally every row: a TOGGLE renders through the surface control into a
+    // `role="none"` wrapper carrying no `data-menu-item`, so it remains arrow-unreachable. That is
+    // pre-existing and left alone here rather than fixed in passing — it wants its own change and its
+    // own test, not a second behaviour riding this one.
     const items = [...container.children]
       .filter((c): c is HTMLElement => c instanceof HTMLElement)
-      .flatMap((c) => (c.dataset['menuItem'] === undefined ? [] : [c]));
+      .flatMap((c) =>
+        c.dataset['menuItem'] === undefined
+          ? (() => {
+              const trigger = c.querySelector<HTMLElement>(':scope > [data-menu-item]');
+              return trigger === null ? [] : [trigger];
+            })()
+          : [c]
+      );
     if (items.length === 0) {
       return;
     }
@@ -432,7 +453,8 @@ export function MenuNodes({
         // property of the action it acts on. They are different questions about different objects.
         if (shown.control === 'dropdown') {
           const resolved = resolveOptions(action);
-          const values = resolved?.values ?? action.choiceValues ?? [];
+          const values: readonly ChoiceOption[] =
+            resolved?.values ?? plainOptions(action.choiceValues ?? []);
           return (
             <Submenu
               key={`${shown.id}.${String(index)}`}
@@ -458,13 +480,29 @@ export function MenuNodes({
               optionsOf={resolveOptions}
               {...(onDone === undefined ? {} : { onDone })}
             >
-              {values.map((value) => ({
-                kind: 'item' as const,
-                action: { ...action, id: `${action.id}:${value}`, label: value, control: 'button' },
-                scope: node.scope,
-                choice: value,
-                of: action,
-              }))}
+              {values.flatMap((option) => [
+                // A framework list may ask for a rule above an option — the "New window…" tail sits
+                // apart from the windows above it (#119). Menus already draw separators, so the
+                // divider is a NODE rather than a style on the item next to it.
+                ...(option.separatorBefore === true
+                  ? [{ kind: 'separator' as const, of: action }]
+                  : []),
+                {
+                  kind: 'item' as const,
+                  // The id carries the VALUE (it is what the pick submits and what e2e selects on);
+                  // the label is what the option reads as. Identical for every declared and §7 list,
+                  // and deliberately different for a framework one.
+                  action: {
+                    ...action,
+                    id: `${action.id}:${option.value}`,
+                    label: option.label,
+                    control: 'button' as const,
+                  },
+                  scope: node.scope,
+                  choice: option.value,
+                  of: action,
+                },
+              ])}
             </Submenu>
           );
         }

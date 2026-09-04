@@ -56,7 +56,7 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   const options: HTMLElement[] = [];
   let closed = false;
   let current = Math.max(
-    choice.values.findIndex((v) => v === choice.value),
+    choice.values.findIndex((option) => option.value === choice.value),
     0
   );
 
@@ -130,13 +130,24 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   // under the user's cursor mid-pick.
   const renderedValues = choice.busy === true ? [] : choice.values;
 
-  renderedValues.forEach((value, index) => {
+  renderedValues.forEach((choiceOption, index) => {
+    const value = choiceOption.value;
     const option = document.createElement('div');
     option.className = 'sc-choice-option';
+    if (choiceOption.separatorBefore === true) {
+      // INLINE, not a class. This popup carries no stylesheet of its own — `sc-choice-*` are hooks
+      // for tests and hosts, not rules — so a class here would have been a divider that draws
+      // nothing. The rule above the framework's "New window…" is the only separator any list has
+      // asked for so far (#119).
+      option.style.borderTop = '1px solid var(--sc-color-border, #ccc)';
+      option.dataset['separatorBefore'] = 'true';
+    }
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', String(value === choice.value));
     option.dataset['value'] = value;
-    option.textContent = value;
+    // The LABEL is what a reader sees; the value is what is picked. They are the same string for
+    // every declared and server-resolved list, and deliberately not for a framework one (#119).
+    option.textContent = choiceOption.label;
     option.tabIndex = index === current ? 0 : -1;
     option.addEventListener('click', () => {
       // Close BEFORE selecting. `onSelect` submits, which re-renders the surface that owns this

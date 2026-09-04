@@ -1,13 +1,16 @@
 {
-  "description": "The canonical framework ACTION_LOG action ids a CLIENT may record via connection.recordAction (#85). The server (AuditGateway.CLIENT_ACTIONS) records these under their own id; any other id — a synthetic one, or a forged server-originated id — is bucketed under action.unknown. Pinned by AuditGatewayTest (Java: every id here is allow-listed) and action-ids.test.ts (TS: the app-shell/settings/link-membership recordAction call sites match this list). When you add a framework recordAction call site, add its id here.",
+  "description": "The canonical framework ACTION_LOG action ids a CLIENT may record via connection.recordAction (#85). The server (AuditGateway.CLIENT_ACTIONS) records these under their own id; any other id \u2014 a synthetic one, or a forged server-originated id \u2014 is bucketed under action.unknown. Pinned by AuditGatewayTest (Java: every id here is allow-listed) and action-ids.test.ts (TS: the app-shell/settings/link-membership recordAction call sites match this list). When you add a framework recordAction call site, add its id here. The TS side SCANS the client for literal `recordAction('...')` ids and requires each to appear here, because the earlier hand-maintained-list-vs-fixture comparison agreed with itself while five recorded ids were in neither (#119).",
   "clientActions": [
     "panel.open",
     "panel.reload",
     "panel.link",
     "panel.unlink",
     "intent.raise",
+    "panel.moveToWindow",
+    "panel.moveToWindow.adopted",
     "workspace.save",
     "workspace.load",
+    "workspace.dismissWindow",
     "theme.select",
     "theme.create",
     "theme.copy",
@@ -15,6 +18,8 @@
     "theme.delete",
     "setting.change",
     "setting.reset",
+    "setting.toggled",
+    "setting.toggle-failed",
     "dialog.present"
   ]
 }

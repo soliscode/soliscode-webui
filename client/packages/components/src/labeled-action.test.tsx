@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { claimEscape } from './escape-layers.js';
 import { resolveIcon } from './icon-registry.js';
-import { LabeledAction, type LabeledActionModel } from './labeled-action.js';
+import { LabeledAction, type LabeledActionModel, plainOptions } from './labeled-action.js';
 
 const action = (over: Partial<LabeledActionModel> = {}): LabeledActionModel => ({
   label: 'Settings',
@@ -205,13 +205,42 @@ describe('resolveIcon', () => {
 describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)', () => {
   const choiceAction = (over: Partial<LabeledActionModel> = {}): LabeledActionModel =>
     action({
-      choice: { values: ['BUY', 'SELL'], onSelect: vi.fn(), ...(over.choice ?? {}) },
+      choice: { values: plainOptions(['BUY', 'SELL']), onSelect: vi.fn(), ...(over.choice ?? {}) },
       ...over,
     });
 
   const openIt = (): void => {
     fireEvent.mouseDown(screen.getByRole('combobox'));
   };
+
+  it('shows each option by its LABEL and reports the VALUE that was picked', () => {
+    // A framework dropdown picks an id and reads as a name (#119: window ids, window names). Every
+    // other list's values are their own labels, which is why this went unnoticed as a distinction —
+    // and why selecting by the displayed string would look right until two windows read alike.
+    const onSelect = vi.fn();
+    render(
+      <LabeledAction
+        action={choiceAction({
+          choice: {
+            values: [
+              { value: 'w1', label: 'Main window — Prices' },
+              { value: 'w2', label: 'Blotter', separatorBefore: true },
+            ],
+            onSelect,
+          },
+        })}
+        labelStyle="both"
+        size="small"
+        name="move"
+      />
+    );
+    openIt();
+    const option = screen.getByTitle('Blotter');
+    expect(option).toBeInTheDocument();
+    expect(screen.queryByTitle('w2')).toBeNull(); // the id is never what a reader sees
+    fireEvent.click(option);
+    expect(onSelect).toHaveBeenCalledWith('w2');
+  });
 
   it('closes when the model becomes disabled, rather than staying open over a dead control', () => {
     // §7: an error, a timeout or an empty answer disables the control and CLOSES its list. The
@@ -220,7 +249,9 @@ describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)
     const onClose = vi.fn();
     const { rerender } = render(
       <LabeledAction
-        action={choiceAction({ choice: { values: ['BUY'], onSelect: vi.fn(), onClose } })}
+        action={choiceAction({
+          choice: { values: plainOptions(['BUY']), onSelect: vi.fn(), onClose },
+        })}
         labelStyle="both"
         size="small"
         name="side"
@@ -233,7 +264,7 @@ describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)
       <LabeledAction
         action={choiceAction({
           disabled: true,
-          choice: { values: [], onSelect: vi.fn(), onClose },
+          choice: { values: plainOptions([]), onSelect: vi.fn(), onClose },
         })}
         labelStyle="both"
         size="small"
@@ -252,7 +283,9 @@ describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)
     const onClose = vi.fn();
     const { unmount } = render(
       <LabeledAction
-        action={choiceAction({ choice: { values: [], busy: true, onSelect: vi.fn(), onClose } })}
+        action={choiceAction({
+          choice: { values: plainOptions([]), busy: true, onSelect: vi.fn(), onClose },
+        })}
         labelStyle="both"
         size="small"
         name="side"
@@ -269,7 +302,9 @@ describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)
     const onClose = vi.fn();
     const { unmount } = render(
       <LabeledAction
-        action={choiceAction({ choice: { values: ['BUY'], onSelect: vi.fn(), onClose } })}
+        action={choiceAction({
+          choice: { values: plainOptions(['BUY']), onSelect: vi.fn(), onClose },
+        })}
         labelStyle="both"
         size="small"
         name="side"
@@ -282,7 +317,7 @@ describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)
 
 describe('the close a list owes is the one it took ON OPEN (Codex round 8)', () => {
   const withChoice = (onClose: () => void, onSelect = vi.fn()): LabeledActionModel =>
-    action({ choice: { values: ['BUY'], onSelect, onClose } });
+    action({ choice: { values: plainOptions(['BUY']), onSelect, onClose } });
 
   it('notifies the callback owed at open, not whichever the current render holds', () => {
     // `onClose` is rebuilt every render (the surface builds it from the loader). Calling the CURRENT

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { openChoicePopup } from './choice-popup.js';
+import { plainOptions } from './labeled-action.js';
 
 /** An anchor in the document, so focus moves are real. */
 function anchor(): HTMLButtonElement {
@@ -25,7 +26,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
     // The grid's action cells are pooled and rewritten per row bind, so anything that must survive an
     // open interaction cannot live in the cell.
     const el = anchor();
-    openChoicePopup(el, { values: ['LSE', 'XETR'], onSelect: vi.fn() });
+    openChoicePopup(el, { values: plainOptions(['LSE', 'XETR']), onSelect: vi.fn() });
     expect(list()?.parentElement).toBe(document.body);
     expect(el.contains(list())).toBe(false);
     expect(options().map((o) => o.textContent)).toEqual(['LSE', 'XETR']);
@@ -33,7 +34,11 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
 
   it('marks the current value selected and opens focus on it', () => {
     const el = anchor();
-    openChoicePopup(el, { values: ['LSE', 'XETR', 'BATS'], value: 'XETR', onSelect: vi.fn() });
+    openChoicePopup(el, {
+      values: plainOptions(['LSE', 'XETR', 'BATS']),
+      value: 'XETR',
+      onSelect: vi.fn(),
+    });
     const [lse, xetr] = options();
     expect(xetr?.getAttribute('aria-selected')).toBe('true');
     expect(lse?.getAttribute('aria-selected')).toBe('false');
@@ -42,7 +47,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
 
   it('says the anchor is expanded, and un-says it on close', () => {
     const el = anchor();
-    const close = openChoicePopup(el, { values: ['LSE'], onSelect: vi.fn() });
+    const close = openChoicePopup(el, { values: plainOptions(['LSE']), onSelect: vi.fn() });
     expect(el.getAttribute('aria-expanded')).toBe('true');
     close();
     expect(el.getAttribute('aria-expanded')).toBe('false');
@@ -56,7 +61,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
     const onSelect = vi.fn(() => {
       expect(list()).toBeNull(); // already closed by the time the caller runs
     });
-    openChoicePopup(el, { values: ['LSE', 'XETR'], onSelect });
+    openChoicePopup(el, { values: plainOptions(['LSE', 'XETR']), onSelect });
     options()[1]?.click();
     expect(onSelect).toHaveBeenCalledWith('XETR');
     expect(document.activeElement).toBe(el);
@@ -64,7 +69,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
 
   it('roves with arrows and wraps at both ends', () => {
     const el = anchor();
-    openChoicePopup(el, { values: ['A', 'B', 'C'], onSelect: vi.fn() });
+    openChoicePopup(el, { values: plainOptions(['A', 'B', 'C']), onSelect: vi.fn() });
     const key = (k: string): void => {
       list()?.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
     };
@@ -81,7 +86,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
 
   it('exactly one option is the tab stop', () => {
     const el = anchor();
-    openChoicePopup(el, { values: ['A', 'B', 'C'], onSelect: vi.fn() });
+    openChoicePopup(el, { values: plainOptions(['A', 'B', 'C']), onSelect: vi.fn() });
     expect(options().filter((o) => o.tabIndex === 0)).toHaveLength(1);
     list()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     expect(options().filter((o) => o.tabIndex === 0)).toHaveLength(1);
@@ -90,7 +95,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
   it('Enter selects the roved option', () => {
     const el = anchor();
     const onSelect = vi.fn();
-    openChoicePopup(el, { values: ['A', 'B'], onSelect });
+    openChoicePopup(el, { values: plainOptions(['A', 'B']), onSelect });
     list()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     list()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(onSelect).toHaveBeenCalledWith('B');
@@ -101,7 +106,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
     // keyboard user's way back in. A path that forgets leaves them on document.body.
     for (const key of ['Escape', 'Tab']) {
       const el = anchor();
-      openChoicePopup(el, { values: ['A'], onSelect: vi.fn() });
+      openChoicePopup(el, { values: plainOptions(['A']), onSelect: vi.fn() });
       list()?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
       expect(list()).toBeNull();
       expect(document.activeElement).toBe(el);
@@ -118,7 +123,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
     const el = anchor();
     const plain = document.createElement('div');
     document.body.appendChild(plain);
-    openChoicePopup(el, { values: ['A'], onSelect: vi.fn() });
+    openChoicePopup(el, { values: plainOptions(['A']), onSelect: vi.fn() });
     plain.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     expect(list()).toBeNull();
     expect(document.activeElement).toBe(el);
@@ -128,7 +133,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
     const el = anchor();
     const elsewhere = document.createElement('input');
     document.body.appendChild(elsewhere);
-    openChoicePopup(el, { values: ['A'], onSelect: vi.fn() });
+    openChoicePopup(el, { values: plainOptions(['A']), onSelect: vi.fn() });
     elsewhere.focus(); // the browser has already moved focus off the list
     elsewhere.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     expect(list()).toBeNull();
@@ -144,14 +149,14 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
       e.stopPropagation();
     });
     document.body.appendChild(shield);
-    openChoicePopup(el, { values: ['A'], onSelect: vi.fn() });
+    openChoicePopup(el, { values: plainOptions(['A']), onSelect: vi.fn() });
     shield.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     expect(list()).toBeNull();
   });
 
   it('closing twice is a no-op, and the select path cannot double-close', () => {
     const el = anchor();
-    const close = openChoicePopup(el, { values: ['A'], onSelect: vi.fn() });
+    const close = openChoicePopup(el, { values: plainOptions(['A']), onSelect: vi.fn() });
     options()[0]?.click(); // closes via select
     expect(() => {
       close();
@@ -168,7 +173,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
     const el = anchor();
     const offDoc = vi.spyOn(document, 'removeEventListener');
     const offWin = vi.spyOn(window, 'removeEventListener');
-    const close = openChoicePopup(el, { values: ['A'], onSelect: vi.fn() });
+    const close = openChoicePopup(el, { values: plainOptions(['A']), onSelect: vi.fn() });
     close();
     expect(offDoc).toHaveBeenCalledWith('mousedown', expect.any(Function), true);
     expect(offWin).toHaveBeenCalledWith('resize', expect.any(Function), true);
@@ -180,7 +185,7 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
 
 describe('onClose — who is told when the list goes away (ADR-0029 §7, #152)', () => {
   const choiceWith = (onClose: () => void) => ({
-    values: ['A', 'B'],
+    values: plainOptions(['A', 'B']),
     onSelect: () => undefined,
     onClose,
   });
@@ -231,7 +236,7 @@ describe('§7 in-flight and truncation are things the user can SEE (#152)', () =
     // §7's own words, already on `ActionChoice.busy`: "one non-selectable busy row". The list opens
     // with the declared values, the reply's BUSY state rebuilds it with none, and this renderer drew
     // nothing at all — a white rectangle, for the whole round trip.
-    openChoicePopup(anchor(), { values: [], busy: true, onSelect: () => undefined });
+    openChoicePopup(anchor(), { values: plainOptions([]), busy: true, onSelect: () => undefined });
     expect(status()).not.toBeNull();
     expect(options()).toHaveLength(0); // a status is not a choice
   });
@@ -242,13 +247,18 @@ describe('§7 in-flight and truncation are things the user can SEE (#152)', () =
     // from the keyboard at all, which is the opposite of §7's "Escape cancels".
     const el = anchor();
     el.focus();
-    openChoicePopup(el, { values: [], busy: true, onSelect: () => undefined });
+    openChoicePopup(el, { values: plainOptions([]), busy: true, onSelect: () => undefined });
     expect(list()?.contains(document.activeElement)).toBe(true);
   });
 
   it('can still be cancelled from the keyboard while busy', () => {
     const onClose = vi.fn();
-    openChoicePopup(anchor(), { values: [], busy: true, onSelect: () => undefined, onClose });
+    openChoicePopup(anchor(), {
+      values: plainOptions([]),
+      busy: true,
+      onSelect: () => undefined,
+      onClose,
+    });
     (list() as HTMLElement).dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
     );
@@ -258,7 +268,7 @@ describe('§7 in-flight and truncation are things the user can SEE (#152)', () =
 
   it('says out loud that the list was truncated', () => {
     openChoicePopup(anchor(), {
-      values: ['A', 'B'],
+      values: plainOptions(['A', 'B']),
       truncatedNote: 'showing the first 500',
       onSelect: () => undefined,
     });
@@ -270,7 +280,7 @@ describe('§7 in-flight and truncation are things the user can SEE (#152)', () =
     // A status or note row that joined the roving focus would be reachable, and Enter on it would
     // index past the end of `values`.
     openChoicePopup(anchor(), {
-      values: ['A', 'B'],
+      values: plainOptions(['A', 'B']),
       truncatedNote: 'more',
       onSelect: () => undefined,
     });
@@ -284,7 +294,7 @@ describe('§7 in-flight and truncation are things the user can SEE (#152)', () =
     // already returns no values while busy; the rule belongs at the sink as well, because a renderer
     // that trusts a distant producer for this is one refactor from breaking it.
     openChoicePopup(anchor(), {
-      values: ['A', 'B'],
+      values: plainOptions(['A', 'B']),
       busy: true,
       onSelect: () => undefined,
     });
@@ -294,7 +304,7 @@ describe('§7 in-flight and truncation are things the user can SEE (#152)', () =
   });
 
   it('draws no busy row when nothing is in flight', () => {
-    openChoicePopup(anchor(), { values: ['A'], onSelect: () => undefined });
+    openChoicePopup(anchor(), { values: plainOptions(['A']), onSelect: () => undefined });
     expect(status()).toBeNull();
     expect(note()).toBeNull();
   });
@@ -303,15 +313,38 @@ describe('§7 in-flight and truncation are things the user can SEE (#152)', () =
 describe('restoreFocus is the caller’s call (§7’s "focus returns to the trigger")', () => {
   it('leaves focus alone by default, so a rebuild does not fight the list it is about to reopen', () => {
     const el = anchor();
-    const close = openChoicePopup(el, { values: ['A'], onSelect: () => undefined });
+    const close = openChoicePopup(el, { values: plainOptions(['A']), onSelect: () => undefined });
     close();
     expect(document.activeElement).not.toBe(el);
   });
 
   it('puts focus back on the trigger when asked — the grid re-enters cell mode from there', () => {
     const el = anchor();
-    const close = openChoicePopup(el, { values: ['A'], onSelect: () => undefined });
+    const close = openChoicePopup(el, { values: plainOptions(['A']), onSelect: () => undefined });
     close({ restoreFocus: true });
     expect(document.activeElement).toBe(el);
+  });
+
+  it('renders the LABEL and selects by the VALUE, which are not always the same string', () => {
+    // The whole point of the option type (#119): a window id reads as a window name. Matching on the
+    // displayed string instead would make two windows holding the same panels one entry.
+    const onSelect = vi.fn();
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    openChoicePopup(el, {
+      values: [
+        { value: 'w1', label: 'Main window — Prices' },
+        { value: 'w2', label: 'Blotter', separatorBefore: true },
+      ],
+      onSelect,
+    });
+    const options = [...document.querySelectorAll('.sc-choice-option')];
+    expect(options.map((o) => o.textContent)).toEqual(['Main window — Prices', 'Blotter']);
+    expect(options.map((o) => (o as HTMLElement).dataset['value'])).toEqual(['w1', 'w2']);
+    // The separator is a real border, not a class hoping for a stylesheet this package does not ship.
+    expect((options[1] as HTMLElement).style.borderTop).not.toBe('');
+    (options[1] as HTMLElement).click();
+    expect(onSelect).toHaveBeenCalledWith('w2');
+    document.body.replaceChildren();
   });
 });

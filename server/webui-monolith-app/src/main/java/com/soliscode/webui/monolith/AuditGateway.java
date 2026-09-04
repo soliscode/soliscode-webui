@@ -89,9 +89,11 @@ public final class AuditGateway implements CommandAudit {
      */
     private static final Set<String> CLIENT_ACTIONS = Set.of(
             "panel.open", "panel.reload", "panel.link", "panel.unlink", "intent.raise",
-            "workspace.save", "workspace.load",
+            "panel.moveToWindow", "panel.moveToWindow.adopted",
+            "workspace.save", "workspace.load", "workspace.dismissWindow",
             "theme.select", "theme.create", "theme.copy", "theme.save", "theme.delete",
-            "setting.change", "setting.reset", "dialog.present");
+            "setting.change", "setting.reset", "setting.toggled", "setting.toggle-failed",
+            "dialog.present");
     /** The bucket a non-allow-listed client action id is recorded under (its claimed id goes to detail). */
     private static final String ACTION_UNKNOWN = "action.unknown";
 

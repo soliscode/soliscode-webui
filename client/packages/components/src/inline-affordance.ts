@@ -113,9 +113,22 @@ export function createInlineAffordance(): InlineAffordance {
         closePopup = undefined;
       } else if (closePopup !== undefined && before !== undefined && choice !== undefined) {
         const values = choice.values;
+        // By CONTENT, not identity. This read as a value comparison while `values` was a list of
+        // strings; an option is an object now (#119), and every producer allocates fresh ones each
+        // render — so identity would report "changed" on every redraw and silently rebuild an OPEN
+        // popup, resetting the roving index under the user's cursor on any streaming delta. The
+        // exact failure the silent-rebuild machinery below exists to keep rare.
         const changed =
           before.values.length !== values.length ||
-          before.values.some((v, i) => v !== values[i]) ||
+          before.values.some((option, i) => {
+            const next = values[i];
+            return (
+              next === undefined ||
+              option.value !== next.value ||
+              option.label !== next.label ||
+              option.separatorBefore !== next.separatorBefore
+            );
+          }) ||
           before.busy !== choice.busy;
         if (changed) {
           const opened = choice;

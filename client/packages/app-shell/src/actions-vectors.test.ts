@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { buildMenu, describeMenu } from './menu-model.js';
-import { parseAppModel, type ActionScope } from './interpreter.js';
+import { FRAMEWORK_ACTION_IDS, parseAppModel, type ActionScope } from './interpreter.js';
 
 const VECTOR_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -49,6 +49,24 @@ interface VectorFile {
   cases: ActionCase[];
 }
 
+/**
+ * The global ids the DOCUMENT declares — the only thing this corpus can be about, because the Java
+ * half runs the same cases and the server has no framework chrome of its own.
+ *
+ * Excludes the `chrome.` namespace for the same reason the corpus already excludes `legacy-menu:`
+ * ids: the framework emits actions of its own into the registry (`chrome.move-to-window`, #119) and
+ * an expectation naming them would be asserting what the CLIENT adds, on a fixture whose whole
+ * purpose is that both sides agree about the document.
+ */
+function declaredGlobalIds(model: {
+  actions: { atScope: (scope: ActionScope) => { id: string }[] };
+}): string[] {
+  return model.actions
+    .atScope({ kind: 'global' })
+    .map((a) => a.id)
+    .filter((id) => !FRAMEWORK_ACTION_IDS.includes(id));
+}
+
 for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
   const doc = JSON.parse(readFileSync(join(VECTOR_DIR, file), 'utf8')) as VectorFile;
 
@@ -56,9 +74,7 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
     for (const c of doc.cases) {
       it(c.name, () => {
         const model = parseAppModel(JSON.stringify(c.metadata));
-        expect(model.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(
-          c.client.actionIds
-        );
+        expect(declaredGlobalIds(model)).toEqual(c.client.actionIds);
         if (c.client.menuActionIds !== undefined) {
           expect(model.actions.atScope({ kind: 'menu' }).map((a) => a.id)).toEqual(
             c.client.menuActionIds
@@ -72,7 +88,16 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
         }
         for (const { scope, nodes } of c.client.resolvedMenus ?? []) {
           expect(
-            describeMenu(buildMenu(model.actions.resolveWithScope(scope))),
+            // Same exclusion as `declaredGlobalIds`, one level along: the framework's own action
+            // declares a `menuLocation` (it has to — 1.9 keeps a member with no menu path out of the
+            // overflow entirely), so it joins every resolved menu. The corpus is about the document's.
+            describeMenu(
+              buildMenu(
+                model.actions
+                  .resolveWithScope(scope)
+                  .filter((m) => !FRAMEWORK_ACTION_IDS.includes(m.action.id))
+              )
+            ),
             `resolved menu at ${scope.kind}`
           ).toEqual(nodes);
         }

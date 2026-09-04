@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { toolbarSlot } from './action-placement.js';
+import { buildMenu, describeMenu } from './menu-model.js';
 import {
+  FRAMEWORK_ACTION_IDS,
   parseAppModel,
   KNOWN_DIALOGS,
   panelCatalog,
@@ -83,6 +86,23 @@ const DEFINITION = JSON.stringify({
   ],
   contextTypes: [{ type: 'org.soliscode.account', fields: { id: 'string' } }],
 });
+
+/**
+ * The global ids the DOCUMENT declares. The framework registers actions of its own at global scope
+ * (`chrome.move-to-window`, #119) — deliberately, so one declaration serves every panel header — and
+ * a test about what a document produces should not have to restate that in every assertion. The
+ * emission itself is pinned by its own test below, so filtering here hides nothing.
+ */
+function declaredIds(actions: readonly { id: string }[]): string[] {
+  return actions.map((a) => a.id).filter((id) => !FRAMEWORK_ACTION_IDS.includes(id));
+}
+
+function declaredGlobalIds(model: AppModel): string[] {
+  return model.actions
+    .atScope({ kind: 'global' })
+    .map((a) => a.id)
+    .filter((id) => !FRAMEWORK_ACTION_IDS.includes(id));
+}
 
 describe('interpret', () => {
   const model = parseAppModel(DEFINITION);
@@ -206,10 +226,7 @@ describe('interpret', () => {
         },
         { name: 'app-settings', label: 'Settings', target: { builtin: 'settings' } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
-        'open-blotter',
-        'app-settings',
-      ]);
+      expect(declaredGlobalIds(model2)).toEqual(['open-blotter', 'app-settings']);
       const blotter = model2.actions.get('open-blotter');
       expect(blotter).toEqual({
         id: 'open-blotter',
@@ -241,11 +258,7 @@ describe('interpret', () => {
         { name: 'go', target: { intent: 'navigate' } },
         { name: 'keep', target: { openPanel: 'p' } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
-        'run-cmd',
-        'go',
-        'keep',
-      ]);
+      expect(declaredGlobalIds(model2)).toEqual(['run-cmd', 'go', 'keep']);
       expect(model2.actions.get('run-cmd')?.target).toEqual({
         kind: 'command',
         mode: 'form',
@@ -266,7 +279,7 @@ describe('interpret', () => {
         { name: 'no-type', target: { intent: 'ViewChart', context: { id: { ticker: 'AAPL' } } } },
         { name: 'ctx-array', target: { intent: 'ViewChart', context: ['not', 'an', 'object'] } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['chart']);
+      expect(declaredGlobalIds(model2)).toEqual(['chart']);
       expect(model2.actions.get('chart')?.target).toEqual({
         kind: 'intent',
         intent: 'ViewChart',
@@ -280,7 +293,7 @@ describe('interpret', () => {
         { name: 'blank-type', target: { intent: 'ViewChart', context: { type: '  ' } } },
         { name: 'ok', target: { intent: 'ViewChart' } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
+      expect(declaredGlobalIds(model2)).toEqual(['ok']);
     });
 
     it('carries requiredRoles on an action as a hide hint, absent when undeclared (#68)', () => {
@@ -329,7 +342,7 @@ describe('interpret', () => {
         { name: 'no-bulk', target: { command: 'cmd.x' } },
       ]);
       // An UNKNOWN bulk mode still drops; a submit-mode target no longer does.
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
+      expect(declaredGlobalIds(model2)).toEqual([
         'bulk-perrow',
         'bulk-array',
         'bulk-array-submit',
@@ -363,7 +376,7 @@ describe('interpret', () => {
         { name: 'confirm-without-submit', target: { command: 'cmd.x', confirm: 'Sure?' } },
         { name: 'ok', target: { command: 'cmd.x' } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
+      expect(declaredGlobalIds(model2)).toEqual(['ok']);
     });
 
     it('normalises `mode` and keeps a submit target with its confirm (ADR-0029 §9b)', () => {
@@ -399,12 +412,7 @@ describe('interpret', () => {
         },
         { name: 'plain', target: { openPanel: 'p' } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
-        'guarded',
-        'hidden',
-        'bound',
-        'plain',
-      ]);
+      expect(declaredGlobalIds(model2)).toEqual(['guarded', 'hidden', 'bound', 'plain']);
       // The guards compile to evaluators; `bound` carries its parsed selection spec.
       expect(model2.actions.get('guarded')?.enabledWhen?.bool({ selection: { count: 2 } })).toBe(
         true
@@ -418,7 +426,7 @@ describe('interpret', () => {
         { name: 'broken', target: { openPanel: 'p' }, enabledWhen: '1 +' },
         { name: 'ok', target: { openPanel: 'p' }, visibleWhen: 'selection.count > 0' },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
+      expect(declaredGlobalIds(model2)).toEqual(['ok']);
     });
 
     it('drops an action with a non-string guard (never renders unguarded)', () => {
@@ -427,7 +435,7 @@ describe('interpret', () => {
         { name: 'obj', target: { openPanel: 'p' }, visibleWhen: {} },
         { name: 'ok', target: { openPanel: 'p' } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
+      expect(declaredGlobalIds(model2)).toEqual(['ok']);
     });
 
     it('drops a duplicate action name (first-wins; the client drop is defensive vs the server validator)', () => {
@@ -435,7 +443,7 @@ describe('interpret', () => {
         { name: 'dup', label: 'First', target: { openPanel: 'p1' } },
         { name: 'dup', label: 'Second', target: { openPanel: 'p2' } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' })).toHaveLength(1);
+      expect(declaredGlobalIds(model2)).toHaveLength(1);
       expect(model2.actions.get('dup')?.label).toBe('First');
     });
 
@@ -445,7 +453,7 @@ describe('interpret', () => {
         { name: 'plain', target: { openPanel: 'p' } },
       ]);
       // `mixed` declares openPanel AND command → ambiguous, dropped (never silently resolves openPanel).
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['plain']);
+      expect(declaredGlobalIds(model2)).toEqual(['plain']);
     });
 
     it('drops a builtin target the framework does not support (no dead no-op button)', () => {
@@ -453,7 +461,7 @@ describe('interpret', () => {
         { name: 'bad', target: { builtin: 'frobnicate' } },
         { name: 'good', target: { builtin: 'notifications' } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['good']);
+      expect(declaredGlobalIds(model2)).toEqual(['good']);
     });
 
     it('drops a metadata action that squats the reserved legacy-menu: namespace', () => {
@@ -742,7 +750,7 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
   );
 
   it('registers panel/view/row actions at their scopes, keyed by panelId(/viewId)', () => {
-    expect(model.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['g']);
+    expect(declaredGlobalIds(model)).toEqual(['g']);
     expect(model.actions.atScope({ kind: 'panel', panelId: 'panel.x' }).map((a) => a.id)).toEqual([
       'p',
     ]);
@@ -757,6 +765,7 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
   it('resolveWithScope() tags each action with its declaring scope, nearest-first', () => {
     const tagged = model.actions
       .resolveWithScope({ kind: 'row', panelId: 'panel.x', viewId: 'grid' })
+      .filter((m) => !FRAMEWORK_ACTION_IDS.includes(m.action.id))
       .map((e) => [e.action.id, e.scope]);
     expect(tagged).toEqual([
       ['r', 'row'],
@@ -769,10 +778,11 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
   it('resolve() unions the inheritance chain nearest-first (row ▷ view ▷ panel ▷ global)', () => {
     const rowChain = model.actions
       .resolve({ kind: 'row', panelId: 'panel.x', viewId: 'grid' })
+      .filter((a) => !FRAMEWORK_ACTION_IDS.includes(a.id))
       .map((a) => a.id);
     expect(rowChain).toEqual(['r', 'v', 'p', 'g']);
     // A panel surface sees only panel + global.
-    expect(model.actions.resolve({ kind: 'panel', panelId: 'panel.x' }).map((a) => a.id)).toEqual([
+    expect(declaredIds(model.actions.resolve({ kind: 'panel', panelId: 'panel.x' }))).toEqual([
       'p',
       'g',
     ]);
@@ -795,7 +805,9 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
         ],
       })
     );
-    const resolved = scoped.actions.resolve({ kind: 'panel', panelId: 'panel.x' });
+    const resolved = scoped.actions
+      .resolve({ kind: 'panel', panelId: 'panel.x' })
+      .filter((a) => !FRAMEWORK_ACTION_IDS.includes(a.id));
     expect(resolved.map((a) => a.label)).toEqual(['Panel']); // panel wins; the global `act` is shadowed
   });
 
@@ -809,7 +821,9 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
     );
     // The lowered action resolves via get() (menu bar) but never appears in a panel surface.
     expect(withMenu.actions.get('legacy-menu:m:0')).toBeDefined();
-    expect(withMenu.actions.resolve({ kind: 'panel', panelId: 'panel.x' })).toEqual([]);
+    expect(declaredIds(withMenu.actions.resolve({ kind: 'panel', panelId: 'panel.x' }))).toEqual(
+      []
+    );
   });
 });
 
@@ -2176,8 +2190,97 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
         : scope === 'panel'
           ? { kind: 'panel' as const, panelId: 'panel.x' }
           : { kind: scope, panelId: 'panel.x', viewId: 'grid' };
-    return model.actions.atScope(key)[0];
+    // The DECLARED action, not merely the first at that scope: the framework registers its own at
+    // global scope (#119), so an `actionAt('global', …)` whose action is correctly DROPPED would
+    // otherwise return `chrome.move-to-window` and read as "kept".
+    return model.actions.atScope(key).filter((a) => !FRAMEWORK_ACTION_IDS.includes(a.id))[0];
   }
+
+  describe("the framework's own actions (#119)", () => {
+    const model = (over: Record<string, unknown> = {}) =>
+      parseAppModel(JSON.stringify({ app: { id: 'a' }, panels: [], ...over }));
+
+    it('emits Move to window at GLOBAL scope, so one declaration serves every panel header', () => {
+      const action = model().actions.atScope({ kind: 'global' })[0];
+      expect(action?.id).toBe('chrome.move-to-window');
+      expect(action?.control).toBe('dropdown');
+      // Its pin id: one app-scope entry covers every header, which is the whole reason for global
+      // scope. `global:#name` is the wire grammar — a colon AND a hash.
+      expect(action?.scopedId).toBe('global:#chrome.move-to-window');
+      expect(action?.toolbars?.['panel-header']).toBe('available');
+    });
+
+    it('declares a menuLocation, without which 1.9 keeps it out of the overflow entirely', () => {
+      // `buildMenu` omits a member with no menu path, and from 1.9 the panel header's overflow IS
+      // that menu — so this field is what makes the control reachable rather than merely pinnable.
+      const action = model().actions.atScope({ kind: 'global' })[0];
+      expect(action?.menuLocation).toBeDefined();
+      expect(
+        describeMenu(buildMenu(model().actions.resolveWithScope({ kind: 'panel', panelId: 'p' })))
+      ).toContain('chrome.move-to-window');
+    });
+
+    it('is HIDDEN where there is no panel to move', () => {
+      // A global action is visible to every global surface, the menu bar among them, where "move this
+      // panel" has no subject. The guard fails closed by construction: reading `panel.id` with no
+      // `panel` in context is a runtime type error, which a guard resolves to false.
+      const action = model().actions.atScope({ kind: 'global' })[0];
+      expect(action).toBeDefined();
+      expect(action?.visibleWhen?.bool({ app: { id: 'a' } })).toBe(false);
+      expect(action?.visibleWhen?.bool({ app: { id: 'a' }, panel: { id: 'panel.x' } })).toBe(true);
+    });
+
+    it('takes the 1.9 pin model, without which it renders on no surface at all', () => {
+      // `pinModel` is the load-bearing line: `toolbarSlot` hides any action that declares a
+      // `menuLocation` and does not carry it, so dropping the gate would remove the control from
+      // every panel header while every other assertion here still passed — the action would be
+      // registered, guarded, menu-placed, and invisible.
+      const at19 = parseAppModel(
+        JSON.stringify({ metadataVersion: '1.9', app: { id: 'a' }, panels: [] })
+      ).actions.atScope({ kind: 'global' })[0];
+      if (at19 === undefined) {
+        throw new Error('expected the framework action at 1.9');
+      }
+      expect(at19.pinModel).toBe(true);
+      expect(toolbarSlot({ action: at19, scope: 'global' }, 'panel')).toBe('overflow');
+
+      // Below 1.9 there is no pin model and no menu-bearing overflow: the action is registered and
+      // surfaces nowhere, which is the documented shape of that version rather than a bug.
+      const below = model().actions.atScope({ kind: 'global' })[0];
+      if (below === undefined) {
+        throw new Error('expected the framework action below 1.9');
+      }
+      expect(below.pinModel).toBeUndefined();
+      expect(toolbarSlot({ action: below, scope: 'global' }, 'panel')).toBe('hidden');
+    });
+
+    it('cannot be shadowed by an app action of the same name', () => {
+      // Nearest-scope-wins: a PANEL-scoped action with this bare name would replace the framework's
+      // on that panel — keeping its place in the header and running the document's target instead.
+      // The server rejects the prefix at publish; this is the mirroring drop.
+      const shadowed = parseAppModel(
+        JSON.stringify({
+          app: { id: 'a' },
+          panels: [
+            {
+              id: 'panel.x',
+              title: 'X',
+              actions: [
+                {
+                  name: 'chrome.move-to-window',
+                  label: 'Nope',
+                  target: { builtin: 'settings' },
+                  menuLocation: 'Nope',
+                },
+              ],
+              view: { type: 'table', table: 't' },
+            },
+          ],
+        })
+      );
+      expect(shadowed.actions.atScope({ kind: 'panel', panelId: 'panel.x' })).toEqual([]);
+    });
+  });
 
   const settingToggle = (over: Record<string, unknown> = {}) => ({
     name: 't',
