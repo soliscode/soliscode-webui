@@ -73,7 +73,8 @@ function renderAction(
   labelStyle: LabelStyle,
   invoke: (action: ActionModel, choice?: string) => void,
   settings: { service: SettingsService; appId: string; ctx: Record<string, unknown> } | undefined,
-  bound: BoundToggleRuntime | undefined
+  bound: BoundToggleRuntime | undefined,
+  enabled: boolean
 ): ReactElement {
   return (
     <ActionControl
@@ -87,7 +88,10 @@ function renderAction(
       // off a literal or an id; one that reads `selection`/`row` resolves no subjects and renders
       // unknown, which is the honest answer for a surface that has neither.
       ctx={settings?.ctx ?? {}}
-      enabled
+      // BOTH halves of the guard, not just `visible`. This was hard-coded `enabled`, so an action
+      // whose `enabledWhen` fails in an app-only context rendered as a live control here while every
+      // other surface disabled it — half a rule applied is how a control comes to lie about itself.
+      enabled={enabled}
       {...(settings === undefined ? {} : { settings })}
       {...(bound === undefined ? {} : { bound })}
       onInvoke={() => {
@@ -130,9 +134,10 @@ export function MenuBar({
   // every other surface performs against its own context, not a new rule.
   const visible = useMemo(
     () =>
-      globalActions.filter(
-        (action) => evaluateAction(action, { app: { id: appId ?? '' } }).visible
-      ),
+      globalActions.flatMap((action) => {
+        const { visible: shown, enabled } = evaluateAction(action, { app: { id: appId ?? '' } });
+        return shown ? [{ action, enabled }] : [];
+      }),
     [globalActions, appId]
   );
   // Nothing to render (an app with no menus and no global actions, e.g. the demo after #110):
@@ -143,13 +148,18 @@ export function MenuBar({
   // From 1.9 the bar is a real menu bar (ADR-0029 §5): `menuLocation` finally places things, `menus[]`
   // and authored actions merge into one vocabulary, and a dropdown is a dropdown. Below 1.9 the flat
   // strip below renders exactly as it did — this whole surface's version gate is one branch.
-  if (visible.some((a) => a.pinModel === true)) {
+  // Off the SCHEMA, not off the visible set: `pinModel` is the 1.9 marker, and every registered
+  // action carries it at 1.9 — including the framework's own, which is registered in every app. Read
+  // from `visible` this branch would flip with a GUARD: a 1.9 app whose global actions are all
+  // guarded (on a selection, say) would fall back to the =<1.8 flat strip and lose `menuLocation`
+  // nesting for its `menus[]`, on a document that never changed.
+  if (globalActions.some((a) => a.pinModel === true)) {
     return (
       <MenuBarMenus
         entries={buildMenuBar(
           menus,
           (id) => actions.get(id),
-          visible.map((action) => ({ action, scope: 'global' as const }))
+          visible.map(({ action }) => ({ action, scope: 'global' as const }))
         )}
         labelStyle={labelStyle}
         invoke={invoke}
@@ -197,13 +207,24 @@ export function MenuBar({
                 return null; // unknown item type — render nothing
               }
               const action = actions.get(item.actionId);
-              return action ? renderAction(action, labelStyle, invoke, settings, bound) : null;
+              return action
+                ? renderAction(
+                    action,
+                    labelStyle,
+                    invoke,
+                    settings,
+                    bound,
+                    evaluateAction(action, { app: { id: appId ?? '' } }).enabled
+                  )
+                : null;
             })}
           </div>
         ))}
         {visible.length > 0 && (
           <div className="sc-menu" data-menu="__actions__" style={{ display: 'flex', gap: '8px' }}>
-            {visible.map((action) => renderAction(action, labelStyle, invoke, settings, bound))}
+            {visible.map(({ action, enabled }) =>
+              renderAction(action, labelStyle, invoke, settings, bound, enabled)
+            )}
           </div>
         )}
       </nav>

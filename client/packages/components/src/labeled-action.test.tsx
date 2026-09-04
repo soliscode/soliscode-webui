@@ -213,6 +213,35 @@ describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)
     fireEvent.mouseDown(screen.getByRole('combobox'));
   };
 
+  it('shows each option by its LABEL and reports the VALUE that was picked', () => {
+    // A framework dropdown picks an id and reads as a name (#119: window ids, window names). Every
+    // other list's values are their own labels, which is why this went unnoticed as a distinction —
+    // and why selecting by the displayed string would look right until two windows read alike.
+    const onSelect = vi.fn();
+    render(
+      <LabeledAction
+        action={choiceAction({
+          choice: {
+            values: [
+              { value: 'w1', label: 'Main window — Prices' },
+              { value: 'w2', label: 'Blotter', separatorBefore: true },
+            ],
+            onSelect,
+          },
+        })}
+        labelStyle="both"
+        size="small"
+        name="move"
+      />
+    );
+    openIt();
+    const option = screen.getByTitle('Blotter');
+    expect(option).toBeInTheDocument();
+    expect(screen.queryByTitle('w2')).toBeNull(); // the id is never what a reader sees
+    fireEvent.click(option);
+    expect(onSelect).toHaveBeenCalledWith('w2');
+  });
+
   it('closes when the model becomes disabled, rather than staying open over a dead control', () => {
     // §7: an error, a timeout or an empty answer disables the control and CLOSES its list. The
     // controlled `open` made that this component's job — an uncontrolled `Select` at least had AntD's

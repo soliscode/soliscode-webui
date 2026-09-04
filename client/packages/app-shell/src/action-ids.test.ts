@@ -43,7 +43,12 @@ const FIXTURE = join(
   '../../../../metadata/vectors/audit/action-ids-v1.json'
 );
 
-/** Every client package's source, minus tests — where a literal `recordAction('...')` may appear. */
+/**
+ * Every client PACKAGE's source, minus tests — where a literal `recordAction('...')` may appear.
+ *
+ * `client/apps/*` is deliberately outside the scan: the apps are consumers of the framework and record
+ * nothing of their own, and a framework id is by definition emitted from a package.
+ */
 function clientSources(): string[] {
   const packages = join(dirname(fileURLToPath(import.meta.url)), '../../..');
   const files: string[] = [];

@@ -73,7 +73,8 @@ describe('moveTargetOptions', () => {
       ],
       titleOf
     );
-    expect(options.map((o) => o.label)).toEqual(['Prices', 'Empty window', 'New window…']);
+    // Sorted by label, so the empty one leads — the point of the case is that neither row shows an id.
+    expect(options.map((o) => o.label)).toEqual(['Empty window', 'Prices', 'New window…']);
   });
 
   it('always offers a new window, and never an empty list', () => {
@@ -93,6 +94,25 @@ describe('moveTargetOptions', () => {
     );
     expect(withWindows.at(-1)?.separatorBefore).toBe(true);
     expect(moveTargetOptions([], titleOf).at(-1)?.separatorBefore).toBe(false);
+  });
+
+  it('orders the list: main window first, then by label', () => {
+    // The mirror hands them over in peer-announcement order, which differs between sessions — a list
+    // that reshuffles between openings is one a user mis-picks from.
+    const options = moveTargetOptions(
+      [
+        { windowId: 'w3', savedKey: 'k-3', panelIds: ['panel.watchlist'] },
+        { windowId: 'w2', savedKey: 'k-2', panelIds: ['panel.blotter'] },
+        { windowId: 'w1', savedKey: MAIN_WINDOW_KEY, panelIds: ['panel.prices'] },
+      ],
+      titleOf
+    );
+    expect(options.map((o) => o.label)).toEqual([
+      'Main window — Prices',
+      'Blotter',
+      'Watchlist',
+      'New window…',
+    ]);
   });
 
   it('uses a sentinel no window id can collide with', () => {

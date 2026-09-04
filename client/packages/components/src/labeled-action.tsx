@@ -287,9 +287,12 @@ export function LabeledAction({
         ...choice.values.map((option) => ({
           value: option.value,
           label: option.label,
-          // AntD has no divider in an option list; a disabled, unselectable rule reads as one and
-          // keeps the framework's "New window…" tail visibly apart from the windows above it.
-          ...(option.separatorBefore === true ? { className: 'sc-choice-divider' } : {}),
+          // AntD has no divider inside an option list, and this package ships no stylesheet a class
+          // could hang a rule on — so the separator is drawn with a real inline style rather than a
+          // hook that would silently draw nothing.
+          ...(option.separatorBefore === true
+            ? { style: { borderTop: '1px solid var(--sc-color-border, #ccc)' } }
+            : {}),
         })),
         // A truncation notice has to be an OPTION, not `notFoundContent`: that only renders when the
         // list is empty, and a truncated list is by definition full. Disabled, so it is a statement

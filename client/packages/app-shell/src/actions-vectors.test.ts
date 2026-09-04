@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { buildMenu, describeMenu } from './menu-model.js';
-import { parseAppModel, type ActionScope } from './interpreter.js';
+import { FRAMEWORK_ACTION_IDS, parseAppModel, type ActionScope } from './interpreter.js';
 
 const VECTOR_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -64,7 +64,7 @@ function declaredGlobalIds(model: {
   return model.actions
     .atScope({ kind: 'global' })
     .map((a) => a.id)
-    .filter((id) => !id.startsWith('chrome.'));
+    .filter((id) => !FRAMEWORK_ACTION_IDS.includes(id));
 }
 
 for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
@@ -95,7 +95,7 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
               buildMenu(
                 model.actions
                   .resolveWithScope(scope)
-                  .filter((m) => !m.action.id.startsWith('chrome.'))
+                  .filter((m) => !FRAMEWORK_ACTION_IDS.includes(m.action.id))
               )
             ),
             `resolved menu at ${scope.kind}`

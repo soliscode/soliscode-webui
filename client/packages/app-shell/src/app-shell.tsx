@@ -2686,7 +2686,15 @@ function MainShell({
   const movePanelToNewWindow = useCallback(
     (panelId: string): void => {
       const controller = controllerRef.current;
-      if (!controller || typeof window === 'undefined') {
+      // The panel must still be here, exactly as the existing-window path requires (#119). The tab's
+      // pop-out button could only ever be clicked on a live tab; the menu's "New window…" can be
+      // picked from a list that has been open across a close or an adoption elsewhere, and reopening
+      // a stale capture in a fresh window is how a panel comes to exist twice.
+      if (
+        !controller ||
+        typeof window === 'undefined' ||
+        !controller.panels().some((panel) => panel.id === panelId)
+      ) {
         return;
       }
       const adoptId = crypto.randomUUID();
@@ -4078,7 +4086,16 @@ function MainShell({
         ...(action.subjectTable !== undefined ? { tableRef: action.subjectTable } : {}),
       });
     },
-    [dispatchAction, openParamsForm, gateOnConfirm]
+    [
+      dispatchAction,
+      openParamsForm,
+      gateOnConfirm,
+      // The framework's picked move (#119) calls these; without them `invokeActionRef` can hold a
+      // stale transaction while `executeDropRef` holds the fresh one — the drag path and the menu
+      // path diverging is the exact failure this slice set out to remove.
+      movePanelToWindow,
+      movePanelToNewWindow,
+    ]
   );
 
   // Metadata-declared global actions (not lowered from a menu); rendered as the menu bar's trailing group.

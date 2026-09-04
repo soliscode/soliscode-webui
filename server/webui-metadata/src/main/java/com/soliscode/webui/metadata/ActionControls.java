@@ -40,14 +40,14 @@ public final class ActionControls {
 
     private static final Pattern CONFIRM_ROW_FIELD = Pattern.compile("^row\\.[A-Za-z0-9_-]+$");
 
+    /** The framework's own action-name namespace, reserved from apps (see {@code checkReservedName}). */
+    private static final String FRAMEWORK_NAME_PREFIX = "chrome.";
+
     /**
      * The namespaced-identifier rule, for an action name that has to survive being spelled as a
      * scope-qualified wire id. The same pattern {@code MetadataValidator.ID} applies to panel and
      * view ids, and the one {@code ActionId} enforces on both sides.
      */
-    /** The framework's own action-name namespace, reserved from apps (see {@code checkReservedName}). */
-    private static final String FRAMEWORK_NAME_PREFIX = "chrome.";
-
     private static final Pattern ACTION_NAME_ID =
             Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
 
@@ -289,16 +289,6 @@ public final class ActionControls {
     }
 
     /**
-     * A `row-inline` affordance may not declare a `selection` requirement (ADR-0029 §2 amendment).
-     *
-     * <p>ADR-0019's schema already says {@code selection} is <strong>view-scope only</strong>. An
-     * inline affordance acts on the row it sits in and its context carries no selection, so the client
-     * would evaluate the requirement against nothing and disable the control forever — and it does not
-     * fall back to the row menu either, because that surface admits only unplaced or {@code context}
-     * actions. Left legal, such an action publishes and then exists on no surface at all. Rejected
-     * here so it cannot be written, rather than discovered missing.
-     */
-    /**
      * The {@code chrome.} namespace is the FRAMEWORK's, for action names as it already is for setting
      * ids (ADR-0023) — checked at every metadataVersion, because the shadowing it prevents does not
      * depend on one.
@@ -320,6 +310,16 @@ public final class ActionControls {
         }
     }
 
+    /**
+     * A `row-inline` affordance may not declare a `selection` requirement (ADR-0029 §2 amendment).
+     *
+     * <p>ADR-0019's schema already says {@code selection} is <strong>view-scope only</strong>. An
+     * inline affordance acts on the row it sits in and its context carries no selection, so the client
+     * would evaluate the requirement against nothing and disable the control forever — and it does not
+     * fall back to the row menu either, because that surface admits only unplaced or {@code context}
+     * actions. Left legal, such an action publishes and then exists on no surface at all. Rejected
+     * here so it cannot be written, rather than discovered missing.
+     */
     private static void checkRowInline(final JsonNode action, final String base,
             final BiConsumer<String, String> err) {
         if (!"row-inline".equals(action.path("placement").asText(null))) {

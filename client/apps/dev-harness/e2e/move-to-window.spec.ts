@@ -94,7 +94,10 @@ test('the same move is reachable by keyboard alone (the point of #119)', async (
   // ArrowRight opens the values and puts focus on the first, which is what a menu owes a submenu.
   await page.keyboard.press('ArrowRight');
   const targets = page.locator('[role="menu"][data-menu-level="1"]');
-  await expect(targets.getByRole('menuitem').first()).toBeFocused();
+  // Named, not "whichever came first": with one peer the list is [that window, New window…], and an
+  // unnamed `.first()` would keep passing while silently asserting something else the day a second
+  // peer exists.
+  await expect(targets.getByRole('menuitem', { name: /^Prices/ })).toBeFocused();
   await page.keyboard.press('Enter');
 
   // The panel left this window for the other one — by keys alone, no pointer past the pop-out.
@@ -104,4 +107,35 @@ test('the same move is reachable by keyboard alone (the point of #119)', async (
   await expect(popped.locator('[data-sc-panel="panel.watchlist"]')).toBeVisible({
     timeout: 15_000,
   });
+});
+
+test('the last entry opens a NEW window and moves the panel into it', async ({ page, context }) => {
+  // The other half of the control, and the branch nothing else covers: "New window…" carries a
+  // sentinel value, and a comparison against it that was inverted or deleted would send `panelOpen`
+  // to a window id of "\u0000new-window" — closing the panel into a ten-second limbo before the
+  // transaction gave up and reopened it. Every other test picks a real window.
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await openPanels(page, 'panel.prices');
+
+  const header = page.locator('.sc-panel-header[data-panel-header="panel.prices"]');
+  await header.locator('[data-action="panel-header-overflow"]').first().click();
+  const menu = page.locator('[data-action-overflow] [role="menu"]').first();
+  await menu.locator('[data-submenu="Move to window"]').click();
+
+  const targets = page.locator('[role="menu"][data-menu-level="1"]');
+  const newWindow = targets.getByRole('menuitem', { name: 'New window…' });
+  await expect(newWindow).toBeVisible({ timeout: 10_000 });
+  // With no other window open this is the WHOLE list — which is why the control offers it: an empty
+  // list is what §7 renders disabled, exactly when a user with one window wants a second.
+  await expect(targets.getByRole('menuitem')).toHaveCount(1);
+
+  const popupPromise = context.waitForEvent('page');
+  await newWindow.click();
+  const opened = await popupPromise;
+  await opened.waitForLoadState();
+  await expect(opened.locator('.sc-panel-tab', { hasText: 'Prices' })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.locator('[data-sc-panel="panel.prices"]')).toHaveCount(0);
 });

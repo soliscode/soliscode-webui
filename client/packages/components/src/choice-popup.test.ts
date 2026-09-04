@@ -324,4 +324,27 @@ describe('restoreFocus is the caller’s call (§7’s "focus returns to the tri
     close({ restoreFocus: true });
     expect(document.activeElement).toBe(el);
   });
+
+  it('renders the LABEL and selects by the VALUE, which are not always the same string', () => {
+    // The whole point of the option type (#119): a window id reads as a window name. Matching on the
+    // displayed string instead would make two windows holding the same panels one entry.
+    const onSelect = vi.fn();
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    openChoicePopup(el, {
+      values: [
+        { value: 'w1', label: 'Main window — Prices' },
+        { value: 'w2', label: 'Blotter', separatorBefore: true },
+      ],
+      onSelect,
+    });
+    const options = [...document.querySelectorAll('.sc-choice-option')];
+    expect(options.map((o) => o.textContent)).toEqual(['Main window — Prices', 'Blotter']);
+    expect(options.map((o) => (o as HTMLElement).dataset['value'])).toEqual(['w1', 'w2']);
+    // The separator is a real border, not a class hoping for a stylesheet this package does not ship.
+    expect((options[1] as HTMLElement).style.borderTop).not.toBe('');
+    (options[1] as HTMLElement).click();
+    expect(onSelect).toHaveBeenCalledWith('w2');
+    document.body.replaceChildren();
+  });
 });

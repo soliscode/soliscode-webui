@@ -156,6 +156,74 @@ describe('a delegated control still dismisses its host', () => {
   });
 });
 
+describe('roving focus reaches every item at its own level (#119)', () => {
+  const nodes = (): MenuNode[] => [
+    item({ id: 'first', label: 'First' }),
+    {
+      kind: 'submenu' as const,
+      title: 'Order',
+      children: [item({ id: 'buy', label: 'Buy' })],
+    },
+    item({ id: 'last', label: 'Last' }),
+  ];
+
+  const render1 = (): void => {
+    render(<MenuNodes nodes={nodes()} enabledOf={() => true} invoke={vi.fn()} />);
+  };
+
+  it('arrows onto a SUBMENU trigger, which sits inside its own positioning wrapper', () => {
+    // The scan looked at direct children only, and a submenu's trigger is one level down inside the
+    // wrapper its flyout is anchored to — so arrows stopped at the last plain item above it and no
+    // submenu in the product could be reached by keyboard at all. Found by a control that IS a
+    // submenu; `Order ▸` had the same defect for as long as it has existed.
+    render1();
+    const container = screen.getByRole('menu');
+    act(() => {
+      container.focus();
+      fireEvent.keyDown(container, { key: 'ArrowDown' });
+    });
+    expect(screen.getByRole('menuitem', { name: /First/ })).toHaveFocus();
+    act(() => {
+      fireEvent.keyDown(container, { key: 'ArrowDown' });
+    });
+    expect(screen.getByRole('menuitem', { name: /Order/ })).toHaveFocus();
+    act(() => {
+      fireEvent.keyDown(container, { key: 'ArrowDown' });
+    });
+    expect(screen.getByRole('menuitem', { name: /Last/ })).toHaveFocus();
+  });
+
+  it('End lands on the last item, counting the submenu trigger as one', () => {
+    render1();
+    const container = screen.getByRole('menu');
+    act(() => {
+      container.focus();
+      fireEvent.keyDown(container, { key: 'End' });
+    });
+    expect(screen.getByRole('menuitem', { name: /Last/ })).toHaveFocus();
+    act(() => {
+      fireEvent.keyDown(container, { key: 'Home' });
+    });
+    expect(screen.getByRole('menuitem', { name: /First/ })).toHaveFocus();
+  });
+
+  it("never walks into an OPEN submenu's own items", () => {
+    // `:scope >` is what keeps the descent to the wrapper: the flyout's items are two levels down,
+    // and pulling them in here would let one level's arrows roam through another's.
+    render1();
+    const container = screen.getByRole('menu');
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Order/ }));
+    });
+    expect(screen.getByRole('menuitem', { name: 'Buy' })).toBeInTheDocument();
+    act(() => {
+      container.focus();
+      fireEvent.keyDown(container, { key: 'End' });
+    });
+    expect(screen.getByRole('menuitem', { name: /Last/ })).toHaveFocus();
+  });
+});
+
 describe('§7’s error path closes the value list and gives focus back (#152)', () => {
   const dropdown = (): MenuNode =>
     item({ id: 'side', label: 'Side', control: 'dropdown', choiceValues: ['BUY', 'SELL'] });

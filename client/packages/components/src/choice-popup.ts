@@ -133,10 +133,15 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   renderedValues.forEach((choiceOption, index) => {
     const value = choiceOption.value;
     const option = document.createElement('div');
-    option.className =
-      choiceOption.separatorBefore === true
-        ? 'sc-choice-option sc-choice-divider'
-        : 'sc-choice-option';
+    option.className = 'sc-choice-option';
+    if (choiceOption.separatorBefore === true) {
+      // INLINE, not a class. This popup carries no stylesheet of its own — `sc-choice-*` are hooks
+      // for tests and hosts, not rules — so a class here would have been a divider that draws
+      // nothing. The rule above the framework's "New window…" is the only separator any list has
+      // asked for so far (#119).
+      option.style.borderTop = '1px solid var(--sc-color-border, #ccc)';
+      option.dataset['separatorBefore'] = 'true';
+    }
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', String(value === choice.value));
     option.dataset['value'] = value;

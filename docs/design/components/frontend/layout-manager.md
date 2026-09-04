@@ -547,6 +547,14 @@ OTHER live windows rather than an origin.
   menu can sit open across a close exactly as a drag can; and (b) a dropdown pick currently reaches
   only a `command` target — a framework target with a choice falls through `invokeAction` and does
   nothing — so the framework pick needs its own invocation branch.
+- **Two limits worth stating.** Below metadataVersion 1.9 the action is registered and reaches no
+  surface at all — the bar hides it by guard and the header by `toolbarSlot`, which keeps out any
+  action with a `menuLocation` and no pin model — so this control is a 1.9 affordance, as the rest of
+  ADR-0029 §5/§6 is. And a window that **crashed** rather than closed stays in the registry mirror
+  (removal rides a graceful `windowClosed` broadcast), so it can still be offered: picking it is not a
+  data risk — the transaction times out and reopens the panel where it was — but it is a ten-second
+  wait presented as a choice, and the mirror gaining an expiry would remove the last case where that
+  happens.
 - **Every panel header now renders.** The action inherits into all of them, so a panel whose own view
   declares nothing gains an overflow it did not have (spacer + overflow + gear, where before there was
   spacer + gear). That is the intended consequence rather than a side effect: a panel with no

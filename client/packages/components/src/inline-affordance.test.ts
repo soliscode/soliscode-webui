@@ -205,6 +205,25 @@ describe('a control that becomes disabled closes its own list (ADR-0029 §7, #15
     document.body.replaceChildren();
   });
 
+  it('leaves an open list UNTOUCHED when nothing about it changed', () => {
+    // The comparison is by CONTENT. It read as one while a value was a string; an option is an object
+    // now (#119) and every producer allocates fresh ones per render, so an identity check reported
+    // "changed" on every redraw — silently closing and rebuilding the popup, which resets the roving
+    // index and re-focuses the selected row. On a streaming grid that is a list moving under the
+    // user's cursor on every delta, which is exactly what the rebuild machinery exists to avoid.
+    const a = createInlineAffordance();
+    document.body.appendChild(a.el);
+    a.update(model({ choice: choiceOf({ values: plainOptions(['A', 'B']) }) }), 'icon');
+    a.el.click();
+    const popup = document.querySelector('.sc-choice-popup');
+    expect(popup).not.toBeNull();
+    // A redraw carrying an equal — but freshly allocated — list, as every render does.
+    a.update(model({ choice: choiceOf({ values: plainOptions(['A', 'B']) }) }), 'icon');
+    expect(document.querySelector('.sc-choice-popup')).toBe(popup);
+    a.dispose();
+    document.body.replaceChildren();
+  });
+
   it('leaves an ENABLED control’s list alone when its values change', () => {
     // The other direction: closing on every update would break the rebuild that turns §7's busy row
     // into the answer, which is the whole point of keeping the list open across a reply.

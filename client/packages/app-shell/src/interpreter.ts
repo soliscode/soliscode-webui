@@ -1012,6 +1012,15 @@ function chromeThemesAction(): SettingDeclaration {
 export const MOVE_TO_WINDOW_ACTION = 'chrome.move-to-window';
 
 /**
+ * Every action the FRAMEWORK registers of its own accord.
+ *
+ * Exported for tests that assert what a DOCUMENT produces: they have to subtract these, and
+ * subtracting the whole `chrome.` prefix instead would also swallow an app-declared `chrome.*` that
+ * leaked past the reserved-namespace drop — hiding the regression the reservation exists to catch.
+ */
+export const FRAMEWORK_ACTION_IDS: readonly string[] = [MOVE_TO_WINDOW_ACTION];
+
+/**
  * The framework-emitted **Move to window…** control (#119) — the accessible counterpart to the
  * cross-window tab drag, which until now was the only way to move a panel to an EXISTING window.
  *

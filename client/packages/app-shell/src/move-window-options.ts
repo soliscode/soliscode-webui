@@ -74,10 +74,18 @@ export function moveTargetOptions(
   windows: readonly MoveTargetWindow[],
   titleOf: (panelId: string) => string | undefined
 ): ChoiceOption[] {
-  const targets = windows.map((window) => ({
-    value: window.windowId,
-    label: labelFor(window, titleOf),
-  }));
+  // ORDERED, because the mirror is not: its entries arrive in peer-announcement order, which differs
+  // between sessions and reshuffles as windows come and go. A destination list whose rows move
+  // between openings invites the mis-pick this control exists to make easy. Main window first — it is
+  // the one every session has and the one most moves are headed for — then by label.
+  const targets = windows
+    .map((window) => ({
+      value: window.windowId,
+      label: labelFor(window, titleOf),
+      main: window.savedKey === MAIN_WINDOW_KEY,
+    }))
+    .sort((a, b) => (a.main === b.main ? a.label.localeCompare(b.label) : a.main ? -1 : 1))
+    .map(({ value, label }) => ({ value, label }));
   return [
     ...targets,
     { value: NEW_WINDOW_VALUE, label: 'New window…', separatorBefore: targets.length > 0 },

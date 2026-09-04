@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { toolbarSlot } from './action-placement.js';
 import { buildMenu, describeMenu } from './menu-model.js';
 import {
+  FRAMEWORK_ACTION_IDS,
   parseAppModel,
   KNOWN_DIALOGS,
   panelCatalog,
@@ -92,14 +94,14 @@ const DEFINITION = JSON.stringify({
  * emission itself is pinned by its own test below, so filtering here hides nothing.
  */
 function declaredIds(actions: readonly { id: string }[]): string[] {
-  return actions.map((a) => a.id).filter((id) => !id.startsWith('chrome.'));
+  return actions.map((a) => a.id).filter((id) => !FRAMEWORK_ACTION_IDS.includes(id));
 }
 
 function declaredGlobalIds(model: AppModel): string[] {
   return model.actions
     .atScope({ kind: 'global' })
     .map((a) => a.id)
-    .filter((id) => !id.startsWith('chrome.'));
+    .filter((id) => !FRAMEWORK_ACTION_IDS.includes(id));
 }
 
 describe('interpret', () => {
@@ -763,7 +765,7 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
   it('resolveWithScope() tags each action with its declaring scope, nearest-first', () => {
     const tagged = model.actions
       .resolveWithScope({ kind: 'row', panelId: 'panel.x', viewId: 'grid' })
-      .filter((m) => !m.action.id.startsWith('chrome.'))
+      .filter((m) => !FRAMEWORK_ACTION_IDS.includes(m.action.id))
       .map((e) => [e.action.id, e.scope]);
     expect(tagged).toEqual([
       ['r', 'row'],
@@ -776,7 +778,7 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
   it('resolve() unions the inheritance chain nearest-first (row ▷ view ▷ panel ▷ global)', () => {
     const rowChain = model.actions
       .resolve({ kind: 'row', panelId: 'panel.x', viewId: 'grid' })
-      .filter((a) => !a.id.startsWith('chrome.'))
+      .filter((a) => !FRAMEWORK_ACTION_IDS.includes(a.id))
       .map((a) => a.id);
     expect(rowChain).toEqual(['r', 'v', 'p', 'g']);
     // A panel surface sees only panel + global.
@@ -805,7 +807,7 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
     );
     const resolved = scoped.actions
       .resolve({ kind: 'panel', panelId: 'panel.x' })
-      .filter((a) => !a.id.startsWith('chrome.'));
+      .filter((a) => !FRAMEWORK_ACTION_IDS.includes(a.id));
     expect(resolved.map((a) => a.label)).toEqual(['Panel']); // panel wins; the global `act` is shadowed
   });
 
@@ -2191,7 +2193,7 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
     // The DECLARED action, not merely the first at that scope: the framework registers its own at
     // global scope (#119), so an `actionAt('global', …)` whose action is correctly DROPPED would
     // otherwise return `chrome.move-to-window` and read as "kept".
-    return model.actions.atScope(key).filter((a) => !a.id.startsWith('chrome.'))[0];
+    return model.actions.atScope(key).filter((a) => !FRAMEWORK_ACTION_IDS.includes(a.id))[0];
   }
 
   describe("the framework's own actions (#119)", () => {
@@ -2226,6 +2228,30 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
       expect(action).toBeDefined();
       expect(action?.visibleWhen?.bool({ app: { id: 'a' } })).toBe(false);
       expect(action?.visibleWhen?.bool({ app: { id: 'a' }, panel: { id: 'panel.x' } })).toBe(true);
+    });
+
+    it('takes the 1.9 pin model, without which it renders on no surface at all', () => {
+      // `pinModel` is the load-bearing line: `toolbarSlot` hides any action that declares a
+      // `menuLocation` and does not carry it, so dropping the gate would remove the control from
+      // every panel header while every other assertion here still passed — the action would be
+      // registered, guarded, menu-placed, and invisible.
+      const at19 = parseAppModel(
+        JSON.stringify({ metadataVersion: '1.9', app: { id: 'a' }, panels: [] })
+      ).actions.atScope({ kind: 'global' })[0];
+      if (at19 === undefined) {
+        throw new Error('expected the framework action at 1.9');
+      }
+      expect(at19.pinModel).toBe(true);
+      expect(toolbarSlot({ action: at19, scope: 'global' }, 'panel')).toBe('overflow');
+
+      // Below 1.9 there is no pin model and no menu-bearing overflow: the action is registered and
+      // surfaces nowhere, which is the documented shape of that version rather than a bug.
+      const below = model().actions.atScope({ kind: 'global' })[0];
+      if (below === undefined) {
+        throw new Error('expected the framework action below 1.9');
+      }
+      expect(below.pinModel).toBeUndefined();
+      expect(toolbarSlot({ action: below, scope: 'global' }, 'panel')).toBe('hidden');
     });
 
     it('cannot be shadowed by an app action of the same name', () => {
