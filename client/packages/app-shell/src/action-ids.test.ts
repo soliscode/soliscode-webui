@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,8 +21,11 @@ const CLIENT_RECORD_ACTION_IDS = [
   'panel.link',
   'panel.unlink',
   'intent.raise',
+  'panel.moveToWindow',
+  'panel.moveToWindow.adopted',
   'workspace.save',
   'workspace.load',
+  'workspace.dismissWindow',
   'theme.select',
   'theme.create',
   'theme.copy',
@@ -30,6 +33,8 @@ const CLIENT_RECORD_ACTION_IDS = [
   'theme.delete',
   'setting.change',
   'setting.reset',
+  'setting.toggled',
+  'setting.toggle-failed',
   'dialog.present',
 ];
 
@@ -38,10 +43,55 @@ const FIXTURE = join(
   '../../../../metadata/vectors/audit/action-ids-v1.json'
 );
 
+/** Every client package's source, minus tests — where a literal `recordAction('...')` may appear. */
+function clientSources(): string[] {
+  const packages = join(dirname(fileURLToPath(import.meta.url)), '../../..');
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && entry.name !== 'dist' && entry.name !== 'gen') {
+          walk(path);
+        }
+      } else if (/\.tsx?$/.test(entry.name) && !entry.name.includes('.test.')) {
+        files.push(path);
+      }
+    }
+  };
+  walk(join(packages, 'packages'));
+  return files;
+}
+
 describe('ACTION_LOG action-id catalog drift (#85)', () => {
+  const fixture = (JSON.parse(readFileSync(FIXTURE, 'utf8')) as { clientActions: string[] })
+    .clientActions;
+
   it('the client recordAction ids match the shared fixture the server allow-list is pinned to', () => {
-    const fixture = (JSON.parse(readFileSync(FIXTURE, 'utf8')) as { clientActions: string[] })
-      .clientActions;
     expect([...fixture].sort()).toEqual([...CLIENT_RECORD_ACTION_IDS].sort());
+  });
+
+  /**
+   * The half that was missing, and the reason five ids could record as `action.unknown` in
+   * production while this file and the fixture agreed with each other (#119).
+   *
+   * A list compared to another list is a closed loop: both can be right about each other and wrong
+   * about the code. This reads the CALL SITES. It can only see literal ids — `recordAction(action,
+   * …)` forwarding a variable (the settings and theme dialogs' `onAction` bridges) stays covered by
+   * the list above — but a literal id is exactly the shape that gets added at a call site and
+   * nowhere else, which is what happened to every one of the five.
+   */
+  it('every literal recordAction id in the client is in the fixture', () => {
+    const found = new Map<string, string>();
+    for (const file of clientSources()) {
+      for (const match of readFileSync(file, 'utf8').matchAll(/recordAction\('([^']+)'/g)) {
+        found.set(match[1] as string, file);
+      }
+    }
+    expect([...found.keys()].length).toBeGreaterThan(0); // the scan itself must not silently find nothing
+    const missing = [...found.entries()]
+      .filter(([id]) => !fixture.includes(id))
+      .map(([id, file]) => `${id} (${file})`);
+    expect(missing).toEqual([]);
   });
 });

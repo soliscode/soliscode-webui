@@ -45,6 +45,9 @@ public final class ActionControls {
      * scope-qualified wire id. The same pattern {@code MetadataValidator.ID} applies to panel and
      * view ids, and the one {@code ActionId} enforces on both sides.
      */
+    /** The framework's own action-name namespace, reserved from apps (see {@code checkReservedName}). */
+    private static final String FRAMEWORK_NAME_PREFIX = "chrome.";
+
     private static final Pattern ACTION_NAME_ID =
             Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
 
@@ -124,6 +127,7 @@ public final class ActionControls {
             final BiConsumer<String, String> err, final JsonNode settings, final JsonNode commands,
             final JsonNode tables) {
         final Scope scope = site.scope();
+        checkReservedName(action, base, err);
         checkRowInline(action, base, err);
         checkPlacement(action, base, site, err);
         final JsonNode controlNode = action.path("control");
@@ -294,6 +298,28 @@ public final class ActionControls {
      * actions. Left legal, such an action publishes and then exists on no surface at all. Rejected
      * here so it cannot be written, rather than discovered missing.
      */
+    /**
+     * The {@code chrome.} namespace is the FRAMEWORK's, for action names as it already is for setting
+     * ids (ADR-0023) — checked at every metadataVersion, because the shadowing it prevents does not
+     * depend on one.
+     *
+     * <p>The framework emits actions of its own now ({@code chrome.move-to-window}, #119), registered
+     * at global scope so one declaration serves every panel header. Surface resolution is
+     * NEAREST-SCOPE-WINS, so an app declaring a panel-scoped action with that same bare name would not
+     * collide with it — it would silently replace it on that panel, keeping the affordance's place in
+     * the header while running the app's target. A user reaching for "move this panel to another
+     * window" would get whatever the document meant instead, which is a worse outcome than either a
+     * publish error or a missing button.
+     */
+    private static void checkReservedName(final JsonNode action, final String base,
+            final BiConsumer<String, String> err) {
+        final String name = action.path("name").asText("");
+        if (name.startsWith(FRAMEWORK_NAME_PREFIX)) {
+            err.accept(base + "/name", "the '" + FRAMEWORK_NAME_PREFIX
+                    + "' action-name namespace is reserved for the framework: " + name);
+        }
+    }
+
     private static void checkRowInline(final JsonNode action, final String base,
             final BiConsumer<String, String> err) {
         if (!"row-inline".equals(action.path("placement").asText(null))) {

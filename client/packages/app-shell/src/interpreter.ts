@@ -2035,8 +2035,17 @@ function interpretAction(
   deps: ActionDeps
 ): ActionModel | null {
   const id = str(raw['name']);
-  if (id === '' || id.startsWith(LEGACY_MENU_PREFIX)) {
-    return null; // unnamed, or squatting the reserved lowered-menu namespace → dropped
+  if (id === '' || id.startsWith(LEGACY_MENU_PREFIX) || id.startsWith(CHROME_SETTING_PREFIX)) {
+    // Unnamed, squatting the reserved lowered-menu namespace, or squatting the framework's own
+    // `chrome.` namespace (#119) → dropped.
+    //
+    // `chrome.` has been reserved for SETTINGS ids since ADR-0023 and is now reserved for action
+    // names too, because the framework emits actions of its own (`chrome.move-to-window`). Surface
+    // resolution is nearest-scope-wins, so without this an app could declare a PANEL-scoped action
+    // with the framework's global id and shadow it outright — its panel headers would keep the
+    // affordance's label and icon while running the app's target instead. The server rejects the
+    // prefix (the authority); this is the mirroring drop.
+    return null;
   }
   const control = actionControl(raw['control']);
   if (control === null) {
