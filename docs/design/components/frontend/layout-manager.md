@@ -489,6 +489,70 @@ direct-adoption target. An existing target receives `panelOpen{adoptId, capture}
 `panelAdopted` ack and timeout-reopen as v1; fragment publishes stay suppressed on the source
 until the ack, as above.
 
+**Move to window control (slice 4, #119).** The accessible counterpart to the drag, and the
+answer to "how do I put it back": there is no back. A popped-out window is a window, its panels are
+peers, and the move is one transaction whichever way it runs (pinned by drag-window.spec's second
+test, which drags a panel out of a secondary window into the main one and leaves its neighbour
+standing). So the control is symmetric — every panel in every window offers it, and it names the
+OTHER live windows rather than an origin.
+
+- **A framework action, not a settings item.** `chrome.move-to-window` is emitted by the framework at
+  **global** scope with `toolbars: {'panel-header': 'available'}` **and a `menuLocation`**. Global
+  scope addresses the panel-header container (`containerInScope`: a container is addressable from a
+  scope at or below it), which buys three things at once: it renders on EVERY panel header without
+  being registered per panel; it is pinnable into the header strip; and its pin id is the single
+  `action:global:#chrome.move-to-window` (the §7 wire grammar spells a global id `global:#name`), so
+  one app-scope entry in `chrome.panel-header.pins` covers every panel rather than one per panel id.
+  The `menuLocation` is **required, not decoration**: from 1.9 a header whose members carry the pin
+  model renders its overflow through `buildMenu`, which keeps out any action that declares no menu
+  path — without one the control would be pinnable and otherwise unreachable, which is the opposite
+  of what #119 asks for.
+- **Why not the gear.** The panel gear renders settings DECLARATIONS (ADR-0027/0028), and a settings
+  item is pinnable in the topbar only — the surface ADR-0023 built the compact rendition for. A
+  topbar pin cannot spell "move **this** panel", because the topbar has no panel; putting the control
+  there would either need a panel-scoped settings pin (an ADR-0023 amendment for one affordance) or a
+  control whose meaning changes with focus. The action namespace already has the scope model this
+  needs.
+- **`chrome.*` becomes a reserved ACTION namespace.** Settings already reserve `chrome.*`/`theme.*`/
+  `dialog.*`; actions reserve only `legacy-menu:`, so today an app could declare a **panel-scoped**
+  action named `chrome.move-to-window` and shadow the framework's global one outright — surface
+  resolution is nearest-scope-wins. The prefix is rejected at publish (the authority) and dropped by
+  the interpreter (the mirroring drop), exactly as the settings namespace is.
+- **The values are live windows, resolved locally.** `ActionControl` today picks between DECLARED
+  values (`choiceValues`) and SERVER-resolved ones (ADR-0029 §7's `optionsFromServer`). This is a
+  third source — a framework resolver reading the registry mirror — and it lives in the shared
+  dropdown-options context, NOT in `ActionControl`: the overflow menu renders its dropdowns through
+  `MenuNodes`, which synthesizes its own value items and never touches `ActionControl`, so a resolver
+  bolted onto the control alone would leave the menu — the primary surface here — empty. It
+  deliberately does not inherit §7's semantics: there is no round trip, so no busy row, no deadline,
+  no request retention, and no disable-on-empty latch.
+- **Values are window ids; the presentation carries names and one separator.** A window is named by
+  the panels it holds — "Main window — Prices, Watchlist", "Blotter, Orders +2", "Empty window" —
+  from the registry fragment's `panelIds` plus the model's panel titles, with the `w-main` saved key
+  naming the main window. Selecting by the displayed string instead is the bug this note exists to
+  avoid: two windows holding the same panels would be one entry. All three renderings assume a flat
+  list of strings today (the AntD `Select`, the row-inline popup, and the menu's synthesized items),
+  so the choice gains a presentation-level option type — value, label, and a separator marker — with
+  server-resolved strings adapted into it. The separator precedes the last item, **New window…**,
+  which carries a sentinel value that cannot collide with a window id; it makes the control
+  self-sufficient and gives the keyboard path to both moves, while the tab's pop-out button remains
+  the pointer shortcut for the same thing.
+- **The mechanism is already there, with two gaps to close.** A pick calls
+  `MoveTargets.moveToWindow(panelId, windowId)` (or `moveToNewWindow` for the sentinel) — the same
+  transaction the drag drop executes, with its `panelAdopted` ack and `MOVE_TIMEOUT_MS`
+  reopen-in-source fallback. The panel id comes from the surface's own scope context, so a control
+  pinned into `panel.prices`'s header moves that panel and no other. Two things the drag path has and
+  this one would not: (a) the drop executor **revalidates that the source still hosts the panel**
+  before moving, a guard that belongs inside `movePanelToWindow` rather than in one caller, since a
+  menu can sit open across a close exactly as a drag can; and (b) a dropdown pick currently reaches
+  only a `command` target — a framework target with a choice falls through `invokeAction` and does
+  nothing — so the framework pick needs its own invocation branch.
+- **The move is not audited today.** `panel.moveToWindow` and `panel.moveToWindow.adopted` are
+  recorded by the client but appear in neither the server allow-list nor the shared
+  `metadata/vectors/audit/action-ids-v1.json` fixture, so both bucket as `action.unknown` — a
+  pre-existing gap this slice closes, since adding a second way to trigger a move that is not
+  auditable would double the blind spot rather than reveal it.
+
 **Window registry.** A Zustand store mirrored in every window, synced through the SharedWorker
 (registration in [connection](connection.md) doubles as registry membership). Tracks window ids,
 titles, bounds (best-effort via `moveend`/`resize`), and panel ids — powering drag-drop
