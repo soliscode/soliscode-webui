@@ -774,8 +774,10 @@ neither.
 4. **The controls.** `chrome.link-panel` (list, disambiguated candidates, capability states) and
    `chrome.unlink-panel` with the cut predicate, its stamp, discharge and expiry. Also the
    at-a-glance cue: the tab dot renders a channel that slice 3 deletes, so the non-colour "follows N
-   panels" indicator is rebuilt here rather than left to nobody. The "Pick on screen…" entry ships
-   **disabled** until slice 5.
+   panels" indicator is rebuilt here rather than left to nobody. The "Pick on screen…" entry is **not**
+   present at all until slice 5, rather than shipping disabled: an entry that never becomes clickable
+   within a slice is a promise the UI cannot keep, and the list is a complete route to a link without
+   it.
 5. **Pick mode.** The lease/nonce protocol, the labelled overlay and `inert`, the six termination
    paths, the intra-window local path; the list entry is enabled.
 6. **Observability and docs.** `client.link.sources` server-first, the old catalog entry and

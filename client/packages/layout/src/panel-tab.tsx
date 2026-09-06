@@ -108,7 +108,7 @@ function LinkIndicator({ sources }: { sources: readonly string[] }): ReactElemen
 
 /**
  * Dockview tab component: the default tab (title/close/drag) preceded by the link control when the host
- * provides a {@link LinkMembership}. Registered as `defaultTabComponent` on the dock tree.
+ * provides a {@link PanelLinkIndicator}. Registered as `defaultTabComponent` on the dock tree.
  */
 export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
   const indicator = useContext(LinkIndicatorContext);

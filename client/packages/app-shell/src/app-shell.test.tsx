@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './app-shell.js';
 import { MOVE_TIMEOUT_MS } from './window-move.js';
+import { MAIN_WINDOW_KEY } from './workspace-document.js';
 import { parseAppModel } from './interpreter.js';
 import { DROP_FALLBACK_MS } from './window-drag.js';
 
@@ -1580,6 +1581,147 @@ describe('AppShell — multi-window restore (OQ5)', () => {
     } finally {
       window.location.hash = '';
     }
+  });
+});
+
+describe("AppShell — the saver's link bookkeeping (ADR-0031)", () => {
+  /**
+   * A v2 document with one retained (saved-but-not-live) window holding an edge.
+   *
+   * Both endpoints live in the RETAINED window, so the edge can never be pruned: its source is in
+   * the document, which is the union pruning measures against. That isolates what these tests are
+   * about — the cut — from the prune, which has its own test above.
+   */
+  function docWithRetainedEdge(): string {
+    return JSON.stringify({
+      version: 2,
+      windows: [
+        { key: MAIN_WINDOW_KEY, layout: {}, viewState: {}, panelFramework: {} },
+        {
+          key: 'w-closed',
+          layout: {},
+          viewState: {},
+          panelFramework: {
+            'panel.prices': { instanceId: 'i-source' },
+            'panel.top-movers': { instanceId: 'i-sink', linkSources: ['i-source'] },
+          },
+        },
+      ],
+    });
+  }
+
+  const savedWindows = (
+    conn: ReturnType<typeof makeConnection>
+  ): { key: string; panelFramework: Record<string, { linkSources?: string[] }> }[] =>
+    (
+      JSON.parse(conn.saves.at(-1)?.document ?? '{"windows":[]}') as {
+        windows: { key: string; panelFramework: Record<string, { linkSources?: string[] }> }[];
+      }
+    ).windows;
+
+  it('does NOT prune an edge on the first merge that cannot see its source', async () => {
+    // The gate that had to exist: the first merge after a boot runs before this window's own panels
+    // are restored, so every edge pointing at them looks orphaned for exactly one merge. Without two
+    // consecutive merges, reopening a saved window came back with its links gone — measured, not
+    // theorised.
+    const conn = makeConnection(
+      JSON.stringify({
+        version: 2,
+        windows: [
+          { key: MAIN_WINDOW_KEY, layout: {}, viewState: {}, panelFramework: {} },
+          {
+            key: 'w-closed',
+            layout: {},
+            viewState: {},
+            // A genuinely dangling edge: nothing in the document holds `i-nowhere`.
+            panelFramework: {
+              'panel.top-movers': { instanceId: 'i-sink', linkSources: ['i-nowhere'] },
+            },
+          },
+        ],
+      })
+    );
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices'); // a change, so a merge runs
+
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    const retained = savedWindows(conn).find((w) => w.key === 'w-closed');
+    expect(retained?.panelFramework['panel.top-movers']?.linkSources).toEqual(['i-nowhere']);
+  });
+
+  it('replays an unlink over a window that is not running', async () => {
+    // The half of the cut protocol with nobody to receive it. A live peer applies a cut as a
+    // message; an edge held by a saved-but-not-live window has no listener, and that window restores
+    // the edge the moment it reopens — so the saver has to rewrite the retained fragment.
+    const conn = makeConnection(docWithRetainedEdge());
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+
+    // Another window cuts the source instance.
+    conn.emitWindowMessage('w-other', {
+      swpLink: 'cut',
+      scope: 'dev-harness:default',
+      cut: { instanceId: 'i-source', by: 'w-other', at: Date.now() },
+    });
+
+    await waitFor(
+      () => {
+        const retained = savedWindows(conn).find((w) => w.key === 'w-closed');
+        expect(retained?.panelFramework['panel.top-movers']?.linkSources).toBeUndefined();
+      },
+      { timeout: 3000 }
+    );
+  });
+
+  it('ignores a cut from another app on the shared bus', async () => {
+    const conn = makeConnection(docWithRetainedEdge());
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+
+    conn.emitWindowMessage('w-other', {
+      swpLink: 'cut',
+      scope: 'someone-else:default', // a different app/workspace sharing the origin
+      cut: { instanceId: 'i-source', by: 'w-other', at: Date.now() },
+    });
+    await openViaCatalog('Notifications'); // force another merge
+
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(1);
+      },
+      { timeout: 3000 }
+    );
+    const retained = savedWindows(conn).find((w) => w.key === 'w-closed');
+    expect(retained?.panelFramework['panel.top-movers']?.linkSources).toEqual(['i-source']);
   });
 });
 

@@ -439,7 +439,7 @@ export function MenuNodes({
         // synthesised id found no member and defaulted to enabled, so a disabled dropdown's values
         // were all clickable and invoked the real action with a choice.
         const action = (node as { of?: ActionModel }).of ?? node.action;
-        const enabled = enabledOf(action);
+        const enabled = enabledOf(action) && (node as { disabled?: boolean }).disabled !== true;
         const shown = node.action; // label/icon of the value item itself, when this is one
         const icon = shown.icon === undefined ? undefined : resolveIcon(shown.icon);
         // A DROPDOWN is a submenu of its values (§5), not an item. Rendered as one it invoked with no
@@ -501,6 +501,10 @@ export function MenuNodes({
                   scope: node.scope,
                   choice: option.value,
                   of: action,
+                  // A shown-but-unpickable option (ADR-0031). Per-OPTION, so it cannot ride
+                  // `enabledOf`, which answers for the whole dropdown: the point is a list where one
+                  // row is inert and the rest are not.
+                  ...(option.disabled === true ? { disabled: true } : {}),
                 },
               ])}
             </Submenu>

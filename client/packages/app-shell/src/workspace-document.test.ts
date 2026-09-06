@@ -222,6 +222,57 @@ describe('panel instance ids in the document (ADR-0031)', () => {
     expect(parsed?.windows[0]?.panelFramework['p2']).toBeUndefined();
   });
 
+  it('drops a legacy `linkChannel` — the one-way migration, not a silent carry', () => {
+    // ADR-0031 chose to lose colour-channel membership rather than convert a channel of n members
+    // into the faithful mesh of n(n-1) directed edges. Panels come back unlinked, which is the
+    // documented outcome; carrying the field forward would leave dead state in every document.
+    const parsed = parseWorkspace(
+      JSON.stringify({
+        version: 2,
+        windows: [
+          {
+            key: 'w-main',
+            layout: {},
+            viewState: {},
+            panelFramework: { p1: { linkChannel: 'red', instanceId: 'i-1' } },
+          },
+        ],
+      })
+    );
+
+    expect(parsed?.windows[0]?.panelFramework['p1']).toEqual({ instanceId: 'i-1' });
+  });
+
+  it('de-dupes and cleans linkSources — a repeat would strand a membership', () => {
+    // The sink joins a source's channel once per edge and leaves once; a duplicate entry would leave
+    // a membership behind that the sink no longer believes it has, fanning context at a panel that
+    // thinks it unlinked.
+    const parsed = parseWorkspace(
+      JSON.stringify({
+        version: 2,
+        windows: [
+          {
+            key: 'w-main',
+            layout: {},
+            viewState: {},
+            panelFramework: {
+              p1: { linkSources: ['i-a', 'i-a', 'i-b'] },
+              p2: { linkSources: ['i-c', 42, '', null] },
+              p3: { linkSources: [] },
+              p4: { linkSources: 'i-a' },
+            },
+          },
+        ],
+      })
+    );
+
+    const framework = parsed?.windows[0]?.panelFramework;
+    expect(framework?.['p1']?.linkSources).toEqual(['i-a', 'i-b']);
+    expect(framework?.['p2']?.linkSources).toEqual(['i-c']); // non-strings and empties dropped
+    expect(framework?.['p3']).toBeUndefined(); // an empty list is no list
+    expect(framework?.['p4']).toBeUndefined(); // not an array at all
+  });
+
   it('lets the SAME instance id appear in two different windows', () => {
     // The de-dupe is per window, deliberately: a moved panel is briefly present in the source's
     // retained fragment and the target's live one, and rejecting that would delete the identity of

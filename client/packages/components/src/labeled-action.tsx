@@ -81,6 +81,15 @@ export interface ChoiceOption {
   label: string;
   /** Draw a divider above this option — the framework's trailing "New window…" (#119). */
   separatorBefore?: boolean;
+  /**
+   * Show the option but refuse the pick (ADR-0031).
+   *
+   * For a choice that is real but would do nothing — a panel offered as a link source that emits no
+   * context. Dropping it instead would make a panel the user can SEE unaccountably absent from the
+   * list; leaving it selectable would let them draw a link that can never fire, and (with only an
+   * unlink-ALL control) make the way out of that mistake cutting every other link on the panel.
+   */
+  disabled?: boolean;
 }
 
 /** The adapter for a list whose values are their own labels, which is every declared or §7 list. */
@@ -287,6 +296,7 @@ export function LabeledAction({
         ...choice.values.map((option) => ({
           value: option.value,
           label: option.label,
+          ...(option.disabled === true ? { disabled: true } : {}),
           // AntD has no divider inside an option list, and this package ships no stylesheet a class
           // could hang a rule on — so the separator is drawn with a real inline style rather than a
           // hook that would silently draw nothing.

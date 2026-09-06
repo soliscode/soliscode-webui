@@ -112,7 +112,7 @@ for (const [ours, theirs] of Object.entries(ALIASES)) {
   // An alias takes precedence over the generated set, so a RENAMING alias whose own name Phosphor
   // also uses would shadow it: an author writing `"icon": "save"` would silently get our floppy-disk
   // instead of Phosphor's `save`, with nothing on screen to say so. Today no alias shadows anything
-  // (the ten that share a name map to themselves). If an upstream bump introduces one, this fails the
+  // (those that share a name map to themselves). If an upstream bump introduces one, this fails the
   // build --- the only moment the choice can still be made deliberately.
   if (ours !== theirs && byName.has(ours)) {
     throw new Error(

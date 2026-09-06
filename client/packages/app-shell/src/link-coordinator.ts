@@ -3,8 +3,10 @@
  * {@link LinkBus} per a view's metadata `linking` block.
  *
  * - **Emit**: a user selection a view `report`s is turned into an FDC3 {@link Context} from the emit
- *   field map (context-path ← column) and broadcast on the panel's channel. Gated on membership: an
- *   unlinked panel broadcasts nothing (and records no metric).
+ *   field map (context-path ← column) and broadcast on the panel's OWN channel — ungated (ADR-0031).
+ *   A panel's memberships are its INBOUND sources, so a panel nobody follows still has something to
+ *   say; the bus retains on its own channel even with no members, so the first panel to link syncs
+ *   at once.
  * - **Consume**: a context arriving on the panel's channel is matched against the view's consume rules
  *   by `type`. The **highlight** reaction maps it to a field match (column ← context value) and pushes
  *   it to the view via {@link PanelSelection.applyLink} (scroll-to + select every matching row, never
@@ -43,10 +45,10 @@ export interface LinkCoordinator {
 }
 
 /**
- * Build a per-panel coordinator over the worker link bus. `membership` gates emit (an unlinked panel
- * broadcasts nothing — no chatter) and drives clear-on-unlink: when the panel leaves its channel (to
- * none or another), every consumer's standing overlay is cleared (the new channel's retained context
- * then re-applies on join).
+ * Build a per-panel coordinator over the worker link bus. `links` supplies the panel's own channel
+ * for emit, and drives recompute-on-change: when the panel's sources change, every consumer
+ * recomputes its standing state from the sources that remain — cutting one link must not blank the
+ * effect of the others.
  */
 export function createLinkCoordinator(
   connection: ConnectionClient,

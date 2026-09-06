@@ -99,6 +99,30 @@ describe('linkCandidates', () => {
     });
   });
 
+  it('suffixes BOTH remote candidates when the collision is between two other windows', () => {
+    const candidates = linkCandidates(
+      [there('w-2', { 'panel.watchlist': 'i-w2' }), there('w-3', { 'panel.watchlist': 'i-w3' })],
+      base
+    );
+    expect(candidates.map((c) => c.label).sort()).toEqual([
+      'Watchlist — Window w-2',
+      'Watchlist — Window w-3',
+    ]);
+  });
+
+  it('leaves two LOCAL panels sharing a title undisambiguated — a known limit', () => {
+    // Two distinct panel ids with the same title in one window render identically. The window
+    // suffix cannot separate them (it is the same window), and the panel has no other name; a
+    // positional hint would be worse than useless in a list the user reads by name. Recorded as a
+    // limit rather than left to be discovered: the alternative is inventing a name.
+    const candidates = linkCandidates(
+      [here({ 'panel.watchlist': 'i-a', 'panel.watchlist-2': 'i-b' })],
+      { ...base, titleOf: () => 'Watchlist' }
+    );
+    expect(candidates.map((c) => c.label)).toEqual(['Watchlist', 'Watchlist']);
+    expect(candidates.map((c) => c.value)).toEqual(['i-a', 'i-b']); // still distinct picks
+  });
+
   it('lists a candidate that emits nothing, DISABLED with the reason', () => {
     // Dropping it would make a panel the user can see unaccountably absent from the list; listing it
     // silently would offer a link that can never do anything.

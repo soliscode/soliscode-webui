@@ -95,8 +95,12 @@ export interface PanelLinks {
   unlinkAll(panelId: string): LinkCut | undefined;
   /** Apply a peer's cut to this window's own panels. Idempotent; ignores an expired one. */
   applyCut(cut: LinkCut, now?: number): void;
-  /** Re-join the bus for every restored panel's sources (after a workspace restore). */
-  rejoinAll(): void;
+  /**
+   * Establish `sources` for a panel WITHOUT auditing — a restored move capture, or a first-run
+   * default. Neither is a user action, so neither records `panel.link`; both must still write, join
+   * and NOTIFY, or the chrome shows a panel following nothing while it demonstrably follows.
+   */
+  seed(panelId: string, sources: readonly string[]): void;
   /**
    * Drop the bus memberships of panels that have closed.
    *
@@ -185,18 +189,23 @@ export function createPanelLinks(
       notify(panelId);
     },
     unlinkAll: (panelId) => {
+      // The panel's OWN sources go first and unconditionally — before the identity check, because an
+      // entry can hold sources without an id (a duplicate id dropped at parse, a link written onto a
+      // panel mid-open). Returning early there would leave the user pressing Unlink on a panel that
+      // goes on following everything, with no signal at all.
+      const existingSources = framework.get(panelId)?.linkSources ?? [];
+      if (existingSources.length > 0) {
+        for (const source of existingSources) {
+          connection.linkBus.leave(panelId, channelForInstance(source));
+        }
+        setSources(panelId, []);
+        notify(panelId);
+      }
       const instanceId = instanceOf(panelId);
       if (instanceId === undefined) {
-        return undefined;
+        return undefined; // nothing others could be following, so nothing to broadcast
       }
       const cut: LinkCut = { instanceId, by: connection.windowId(), at: Date.now() };
-      // Local half first, so the panel is inert the moment the user asks — the broadcast covers the
-      // followers this window cannot see, and the saver covers windows that are not running.
-      for (const source of framework.get(panelId)?.linkSources ?? []) {
-        connection.linkBus.leave(panelId, channelForInstance(source));
-      }
-      setSources(panelId, []);
-      notify(panelId);
       // Followers in THIS window are cut here rather than waiting for our own broadcast to come back:
       // `broadcastToWindows` excludes the sender, so the common intra-window case would otherwise be
       // the one case a cross-window mechanism does not cover.
@@ -213,12 +222,15 @@ export function createPanelLinks(
       }
       applyCutLocally(cut);
     },
-    rejoinAll: () => {
-      for (const [panelId, entry] of framework) {
-        for (const source of entry.linkSources ?? []) {
-          connection.linkBus.join(panelId, channelForInstance(source));
-        }
+    seed: (panelId, sources) => {
+      if (sources.length === 0) {
+        return;
       }
+      setSources(panelId, sources);
+      for (const source of sources) {
+        connection.linkBus.join(panelId, channelForInstance(source));
+      }
+      notify(panelId);
     },
     reconcile: (livePanelIds) => {
       for (const panelId of [...framework.keys()]) {

@@ -51,7 +51,7 @@ function fakeLinks(sources: string[] = ['i-source'], ownInstance: string | null 
     unlink: () => undefined,
     unlinkAll: () => undefined,
     applyCut: () => undefined,
-    rejoinAll: () => undefined,
+    seed: () => undefined,
     reconcile: () => undefined,
     subscribe: (cb) => {
       subs.add(cb);
@@ -318,6 +318,94 @@ describe('link coordinator + wireViewLinking', () => {
       expect(applied.at(-1)).toEqual([{ column: 'symbol', op: 'eq', values: ['AAPL'] }]);
       expect(applied.length).toBeGreaterThanOrEqual(before);
     });
+  });
+
+  it('the overlay UNIONS two types, which single-source behaviour did not', () => {
+    // Under channels each context REPLACED the overlay, so a view consuming two types kept only the
+    // last to arrive. Computing the overlay from a per-(type, source) table changes that on purpose:
+    // both types contribute at once. It is the deliberate behaviour change hiding inside the fan-in
+    // rule, and it is invisible in any single-rule test.
+    const { connection, deliver } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks(['i-a']).links);
+    const overlay = createPanelLinkOverlay();
+    const applied: (GridFilterClause[] | null)[] = [];
+    overlay.onApplyFilter((clauses) => applied.push(clauses));
+    wireViewLinking(
+      {
+        emits: [],
+        consumes: [
+          { type: 'fdc3.instrument', reaction: 'filter', fields: { symbol: 'id.ticker' } },
+          { type: 'fdc3.country', reaction: 'filter', fields: { country: 'id.iso' } },
+        ],
+      },
+      createPanelSelection(),
+      overlay,
+      coordinator
+    );
+
+    deliver({ type: 'fdc3.instrument', id: { ticker: 'AAPL' } }, 'i-a');
+    deliver({ type: 'fdc3.country', id: { iso: 'US' } }, 'i-a');
+
+    expect(applied.at(-1)).toEqual([
+      { column: 'symbol', op: 'eq', values: ['AAPL'] },
+      { column: 'country', op: 'eq', values: ['US'] },
+    ]);
+  });
+
+  it('a highlight-only view never touches the overlay', () => {
+    // `clearsOverlay` guards the recompute. Without it a view that only highlights would push an
+    // empty filter over the user's own — a link silently narrowing a grid nobody asked to filter.
+    const { connection, deliver } = fakeConnection();
+    const { links, setSources } = fakeLinks(['i-a']);
+    const coordinator = createLinkCoordinator(connection, 'p', links);
+    const overlay = createPanelLinkOverlay();
+    const applied: (GridFilterClause[] | null)[] = [];
+    overlay.onApplyFilter((clauses) => applied.push(clauses));
+    wireViewLinking(
+      {
+        emits: [],
+        consumes: [
+          { type: 'fdc3.instrument', reaction: 'highlight', fields: { symbol: 'id.ticker' } },
+        ],
+      },
+      createPanelSelection(),
+      overlay,
+      coordinator
+    );
+
+    deliver({ type: 'fdc3.instrument', id: { ticker: 'AAPL' } }, 'i-a');
+    setSources([], 'p');
+
+    expect(applied).toEqual([]);
+  });
+
+  it('ignores a source change announced for a DIFFERENT panel', () => {
+    // One coordinator per panel, one shared notification stream. Without the panel filter, any other
+    // panel's link change would recompute this one's overlay from a source set that is not its own.
+    const { connection, deliver } = fakeConnection();
+    const { links, setSources } = fakeLinks(['i-a']);
+    const coordinator = createLinkCoordinator(connection, 'panel.blotter', links);
+    const overlay = createPanelLinkOverlay();
+    const applied: (GridFilterClause[] | null)[] = [];
+    overlay.onApplyFilter((clauses) => applied.push(clauses));
+    wireViewLinking(
+      {
+        emits: [],
+        consumes: [
+          { type: 'fdc3.instrument', reaction: 'filter', fields: { symbol: 'id.ticker' } },
+        ],
+      },
+      createPanelSelection(),
+      overlay,
+      coordinator
+    );
+
+    deliver({ type: 'fdc3.instrument', id: { ticker: 'AAPL' } }, 'i-a');
+    const before = applied.length;
+    setSources([], 'panel.someone-else'); // a different panel unlinked everything
+
+    expect(applied).toHaveLength(before); // no recompute here
+    expect(applied.at(-1)).toEqual([{ column: 'symbol', op: 'eq', values: ['AAPL'] }]);
   });
 
   it('consume: ignores a context whose type matches no consume rule', () => {

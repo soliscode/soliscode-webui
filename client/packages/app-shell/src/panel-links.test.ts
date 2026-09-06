@@ -214,21 +214,35 @@ describe('createPanelLinks', () => {
     expect(leave).toHaveBeenCalledWith('panel.gone');
   });
 
-  it('rejoinAll re-takes every restored panel’s source memberships', () => {
-    const { connection, join } = fakeConnection();
-    const links = createPanelLinks(
-      connection,
-      framework({
-        'panel.a': { instanceId: 'i-a', linkSources: ['i-x', 'i-y'] },
-        'panel.b': { instanceId: 'i-b' },
-      })
-    );
+  it('seed writes, joins and NOTIFIES — a restored or defaulted link is not a user action', () => {
+    // Without the notify the chrome shows a panel following nothing while it demonstrably follows:
+    // the tab reads its sources once at mount and only re-reads when told. And without the audit
+    // exemption a first-run default would file `panel.link` events the user never performed.
+    const { connection, join, recordAction } = fakeConnection();
+    const map = framework({ 'panel.chart': { instanceId: 'i-chart' } });
+    const links = createPanelLinks(connection, map);
+    const notified: string[] = [];
+    links.subscribe((panelId) => notified.push(panelId));
 
-    links.rejoinAll();
+    links.seed('panel.chart', ['i-x', 'i-y']);
 
-    expect(join).toHaveBeenCalledWith('panel.a', channelForInstance('i-x'));
-    expect(join).toHaveBeenCalledWith('panel.a', channelForInstance('i-y'));
-    expect(join).toHaveBeenCalledTimes(2);
+    expect(map.get('panel.chart')?.linkSources).toEqual(['i-x', 'i-y']);
+    expect(join).toHaveBeenCalledWith('panel.chart', channelForInstance('i-x'));
+    expect(join).toHaveBeenCalledWith('panel.chart', channelForInstance('i-y'));
+    expect(notified).toEqual(['panel.chart']);
+    expect(recordAction).not.toHaveBeenCalled();
+  });
+
+  it('unlinkAll clears the panel’s OWN sources even with no identity to broadcast', () => {
+    // An entry can hold sources without an id — a duplicate id dropped at parse, say. Returning
+    // early there left the user pressing Unlink on a panel that went on following everything.
+    const { connection, leave } = fakeConnection();
+    const map = framework({ 'panel.chart': { linkSources: ['i-a'] } });
+    const links = createPanelLinks(connection, map);
+
+    expect(links.unlinkAll('panel.chart')).toBeUndefined(); // nothing to broadcast…
+    expect(map.get('panel.chart')?.linkSources).toBeUndefined(); // …but it stopped following
+    expect(leave).toHaveBeenCalledWith('panel.chart', channelForInstance('i-a'));
   });
 });
 
