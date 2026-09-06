@@ -1,14 +1,14 @@
 import type { GridFilterClause } from '@soliscode/components';
 import type { ConnectionClient, Context, PanelRow } from '@soliscode/connection';
-import type { LinkMembership } from '@soliscode/layout';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createLinkCoordinator, wireViewLinking } from './link-coordinator.js';
+import { channelForInstance, type PanelLinks } from './panel-links.js';
 import { createPanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection, type SelectionEvent } from './panel-selection.js';
 
 function fakeConnection() {
-  let contextCb: ((context: Context) => void) | undefined;
+  let contextCb: ((context: Context, cause: string, channel: string) => void) | undefined;
   const broadcast = vi.fn();
   const recordMetric = vi.fn();
   const connection = {
@@ -16,7 +16,10 @@ function fakeConnection() {
       join: vi.fn(),
       leave: vi.fn(),
       broadcast,
-      onContext: (_panelId: string, cb: (context: Context) => void) => {
+      onContext: (
+        _panelId: string,
+        cb: (context: Context, cause: string, channel: string) => void
+      ) => {
         contextCb = cb;
         return () => {
           contextCb = undefined;
@@ -29,29 +32,42 @@ function fakeConnection() {
     connection,
     broadcast,
     recordMetric,
-    deliver: (context: Context) => contextCb?.(context),
+    /** Deliver a context AS a named source, the way the bus stamps the channel it arrived on. */
+    deliver: (context: Context, source = 'i-source') =>
+      contextCb?.(context, 'user', channelForInstance(source)),
   };
 }
 
-/** A controllable LinkMembership: one current channel + subscribers (drives emit-gating + clear). */
-function fakeMembership(initial = 'red') {
-  let current = initial;
-  const subs = new Set<(panelId: string, channel: string) => void>();
-  const membership: LinkMembership = {
-    channels: [],
-    get: () => current,
-    set: (panelId, channel) => {
-      current = channel;
-      for (const cb of subs) {
-        cb(panelId, channel);
-      }
-    },
+/** A controllable {@link PanelLinks}: one own instance + a mutable source list. */
+// `null`, not `undefined`, for "this panel has no identity yet": passing `undefined` to an optional
+// parameter selects its DEFAULT, so the no-identity case would silently become the ordinary one.
+function fakeLinks(sources: string[] = ['i-source'], ownInstance: string | null = 'i-self') {
+  let current = [...sources];
+  const subs = new Set<(panelId: string) => void>();
+  const links: PanelLinks = {
+    ownChannel: () => (ownInstance === null ? undefined : channelForInstance(ownInstance)),
+    sources: () => current,
+    link: () => undefined,
+    unlink: () => undefined,
+    unlinkAll: () => undefined,
+    applyCut: () => undefined,
+    rejoinAll: () => undefined,
+    reconcile: () => undefined,
     subscribe: (cb) => {
       subs.add(cb);
       return () => subs.delete(cb);
     },
   };
-  return membership;
+  return {
+    links,
+    /** Change the source set, as a link/unlink would, and notify. */
+    setSources: (next: string[], panelId: string) => {
+      current = next;
+      for (const cb of subs) {
+        cb(panelId);
+      }
+    },
+  };
 }
 
 const row = (fields: Record<string, PanelRow['fields'][string]>): PanelRow => ({
@@ -68,22 +84,38 @@ const emitInstrument = {
 describe('link coordinator + wireViewLinking', () => {
   it('emit: a reported user selection broadcasts the context and records a metric (when linked)', () => {
     const { connection, broadcast, recordMetric } = fakeConnection();
-    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeMembership('red'));
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
     const selection = createPanelSelection();
     wireViewLinking(emitInstrument, selection, createPanelLinkOverlay(), coordinator);
 
     selection.report({ rowKey: 'AAPL', row: row({ symbol: 'AAPL', price: 100 }) });
 
-    expect(broadcast).toHaveBeenCalledWith('panel.prices', 'red', {
+    expect(broadcast).toHaveBeenCalledWith('panel.prices', channelForInstance('i-self'), {
       type: 'fdc3.instrument',
       id: { ticker: 'AAPL' },
     });
     expect(recordMetric).toHaveBeenCalledWith('client.link.broadcasts', 1);
   });
 
-  it('emit: an UNLINKED panel broadcasts nothing (no wire chatter, no metric)', () => {
+  it('emit: a panel with NO SOURCES still broadcasts — it owns its channel (ADR-0031)', () => {
+    // Under channels this was the "unlinked, so silent" case. Under direct links a panel's
+    // memberships are its INBOUND sources, so the canonical source — a watchlist nobody feeds — has
+    // none, and gating emit on them would make it silent forever. The bus retains on its own channel
+    // even with no members, so the first panel to link syncs immediately.
     const { connection, broadcast, recordMetric } = fakeConnection();
-    const coordinator = createLinkCoordinator(connection, 'p', fakeMembership('none'));
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks([]).links);
+    const selection = createPanelSelection();
+    wireViewLinking(emitInstrument, selection, createPanelLinkOverlay(), coordinator);
+
+    selection.report({ rowKey: 'AAPL', row: row({ symbol: 'AAPL' }) });
+
+    expect(broadcast).toHaveBeenCalledWith('p', channelForInstance('i-self'), expect.anything());
+    expect(recordMetric).toHaveBeenCalledWith('client.link.broadcasts', 1);
+  });
+
+  it('emit: a panel with no IDENTITY yet broadcasts nothing', () => {
+    const { connection, broadcast, recordMetric } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks([], null).links);
     const selection = createPanelSelection();
     wireViewLinking(emitInstrument, selection, createPanelLinkOverlay(), coordinator);
 
@@ -95,7 +127,7 @@ describe('link coordinator + wireViewLinking', () => {
 
   it('emit: no-op for a keyless selection / skips a column absent from the row', () => {
     const { connection, broadcast } = fakeConnection();
-    const coordinator = createLinkCoordinator(connection, 'p', fakeMembership('red'));
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks().links);
     const selection = createPanelSelection();
     wireViewLinking(
       {
@@ -117,7 +149,7 @@ describe('link coordinator + wireViewLinking', () => {
     expect(broadcast).not.toHaveBeenCalled();
 
     selection.report({ rowKey: 'AAPL', row: row({ symbol: 'AAPL' }) }); // no `isin` column
-    expect(broadcast).toHaveBeenCalledWith('p', 'red', {
+    expect(broadcast).toHaveBeenCalledWith('p', channelForInstance('i-self'), {
       type: 'fdc3.instrument',
       id: { ticker: 'AAPL' },
     });
@@ -125,7 +157,7 @@ describe('link coordinator + wireViewLinking', () => {
 
   it('consume highlight: an incoming context selects the matching row via applyLink', () => {
     const { connection, deliver } = fakeConnection();
-    const coordinator = createLinkCoordinator(connection, 'panel.chart', fakeMembership('red'));
+    const coordinator = createLinkCoordinator(connection, 'panel.chart', fakeLinks().links);
     const selection = createPanelSelection();
     const applied: SelectionEvent[] = [];
     selection.onApply((s) => applied.push(s));
@@ -150,7 +182,7 @@ describe('link coordinator + wireViewLinking', () => {
 
   it('consume filter: an incoming context applies a link filter overlay (column = context value)', () => {
     const { connection, deliver } = fakeConnection();
-    const coordinator = createLinkCoordinator(connection, 'panel.blotter', fakeMembership('red'));
+    const coordinator = createLinkCoordinator(connection, 'panel.blotter', fakeLinks().links);
     const overlay = createPanelLinkOverlay();
     const applied: (GridFilterClause[] | null)[] = [];
     overlay.onApplyFilter((clauses) => applied.push(clauses));
@@ -173,7 +205,7 @@ describe('link coordinator + wireViewLinking', () => {
 
   it('consume resubscribe: routes through the overlay too (the chart re-scopes its subscription)', () => {
     const { connection, deliver } = fakeConnection();
-    const coordinator = createLinkCoordinator(connection, 'panel.chart', fakeMembership('red'));
+    const coordinator = createLinkCoordinator(connection, 'panel.chart', fakeLinks().links);
     const overlay = createPanelLinkOverlay();
     const applied: (GridFilterClause[] | null)[] = [];
     overlay.onApplyFilter((clauses) => applied.push(clauses));
@@ -194,10 +226,10 @@ describe('link coordinator + wireViewLinking', () => {
     expect(applied).toEqual([[{ column: 'symbol', op: 'eq', values: ['AAPL'] }]]);
   });
 
-  it('clear-on-unlink: leaving the channel clears a standing filter overlay', () => {
+  it('unlinking the only source clears the standing filter overlay', () => {
     const { connection, deliver } = fakeConnection();
-    const membership = fakeMembership('red');
-    const coordinator = createLinkCoordinator(connection, 'panel.blotter', membership);
+    const { links, setSources } = fakeLinks(['i-source']);
+    const coordinator = createLinkCoordinator(connection, 'panel.blotter', links);
     const overlay = createPanelLinkOverlay();
     const applied: (GridFilterClause[] | null)[] = [];
     overlay.onApplyFilter((clauses) => applied.push(clauses));
@@ -214,14 +246,83 @@ describe('link coordinator + wireViewLinking', () => {
     );
 
     deliver({ type: 'fdc3.instrument', id: { ticker: 'AAPL' } });
-    membership.set('panel.blotter', 'none'); // unlink → coordinator fires onClear
+    setSources([], 'panel.blotter'); // unlink → the coordinator recomputes from what is left
 
     expect(applied).toEqual([[{ column: 'symbol', op: 'eq', values: ['AAPL'] }], null]);
   });
 
+  describe('fan-in: several sources at once (ADR-0031)', () => {
+    function overlayHarness(sources: string[]) {
+      const { connection, deliver } = fakeConnection();
+      const { links, setSources } = fakeLinks(sources);
+      const coordinator = createLinkCoordinator(connection, 'panel.blotter', links);
+      const overlay = createPanelLinkOverlay();
+      const applied: (GridFilterClause[] | null)[] = [];
+      overlay.onApplyFilter((clauses) => applied.push(clauses));
+      wireViewLinking(
+        {
+          emits: [],
+          consumes: [
+            { type: 'fdc3.instrument', reaction: 'filter', fields: { symbol: 'id.ticker' } },
+          ],
+        },
+        createPanelSelection(),
+        overlay,
+        coordinator
+      );
+      return { deliver, setSources, applied };
+    }
+
+    it('most recent arrival wins, whichever source it came from', () => {
+      const { deliver, applied } = overlayHarness(['i-a', 'i-b']);
+
+      deliver({ type: 'fdc3.instrument', id: { ticker: 'AAPL' } }, 'i-a');
+      deliver({ type: 'fdc3.instrument', id: { ticker: 'MSFT' } }, 'i-b');
+
+      expect(applied.at(-1)).toEqual([{ column: 'symbol', op: 'eq', values: ['MSFT'] }]);
+    });
+
+    it('unlinking one source falls back to what the OTHERS said — not to nothing', () => {
+      // The rule that makes fan-in usable, and the one a naive implementation gets wrong: clearing
+      // the overlay and re-joining to trigger the bus replay would arrive in source ADD order rather
+      // than recency, and would leave the overlay empty across an async round trip — during which a
+      // `resubscribe` chart re-subscribes UNFILTERED, i.e. fetches everything.
+      const { deliver, setSources, applied } = overlayHarness(['i-a', 'i-b']);
+
+      deliver({ type: 'fdc3.instrument', id: { ticker: 'AAPL' } }, 'i-a');
+      deliver({ type: 'fdc3.instrument', id: { ticker: 'MSFT' } }, 'i-b');
+      setSources(['i-a'], 'panel.blotter'); // stop following b
+
+      expect(applied.at(-1)).toEqual([{ column: 'symbol', op: 'eq', values: ['AAPL'] }]);
+      // And never blanked on the way: a null in between is the full-history-fetch window.
+      expect(applied).not.toContain(null);
+    });
+
+    it('clears only when the LAST contributing source goes', () => {
+      const { deliver, setSources, applied } = overlayHarness(['i-a']);
+
+      deliver({ type: 'fdc3.instrument', id: { ticker: 'AAPL' } }, 'i-a');
+      setSources([], 'panel.blotter');
+
+      expect(applied.at(-1)).toBeNull();
+    });
+
+    it('a source that never spoke contributes nothing when it leaves', () => {
+      const { deliver, setSources, applied } = overlayHarness(['i-a', 'i-quiet']);
+
+      deliver({ type: 'fdc3.instrument', id: { ticker: 'AAPL' } }, 'i-a');
+      const before = applied.length;
+      setSources(['i-a'], 'panel.blotter');
+
+      // A recompute still runs, but it must land on the same value rather than disturbing the view.
+      expect(applied.at(-1)).toEqual([{ column: 'symbol', op: 'eq', values: ['AAPL'] }]);
+      expect(applied.length).toBeGreaterThanOrEqual(before);
+    });
+  });
+
   it('consume: ignores a context whose type matches no consume rule', () => {
     const { connection, deliver } = fakeConnection();
-    const coordinator = createLinkCoordinator(connection, 'p', fakeMembership('red'));
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks().links);
     const selection = createPanelSelection();
     const applied: SelectionEvent[] = [];
     selection.onApply((s) => applied.push(s));
@@ -244,7 +345,7 @@ describe('link coordinator + wireViewLinking', () => {
 
   it('dispose stops delivering context to consumers', () => {
     const { connection, deliver } = fakeConnection();
-    const coordinator = createLinkCoordinator(connection, 'p', fakeMembership('red'));
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks().links);
     const selection = createPanelSelection();
     const applied: SelectionEvent[] = [];
     selection.onApply((s) => applied.push(s));
@@ -268,7 +369,7 @@ describe('link coordinator + wireViewLinking', () => {
 
   it('wireViewLinking is a no-op for a view with no linking', () => {
     const { connection, broadcast } = fakeConnection();
-    const coordinator = createLinkCoordinator(connection, 'p', fakeMembership('red'));
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks().links);
     const selection = createPanelSelection();
     const dispose = wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator);
     selection.report({ rowKey: 'AAPL', row: row({ symbol: 'AAPL' }) });

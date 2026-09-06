@@ -6,10 +6,8 @@
  * never flows through React (doc 05). Opening a view that is already open focuses its panel.
  */
 import {
-  CHANNEL_NONE,
   LayoutHost,
   type LayoutController,
-  type LinkMembership,
   type MountForContent,
   type OpenPanelSpec,
   type PanelVisibility,
@@ -86,6 +84,7 @@ import { DialogWindowShell } from './dialog-window-shell.js';
 import { mountFormView } from './form-view.js';
 import {
   interpret,
+  LINK_PANEL_ACTION,
   MOVE_TO_WINDOW_ACTION,
   panelCatalog,
   panelViews,
@@ -158,7 +157,15 @@ import {
   wireViewLinking,
   type LinkCoordinator,
 } from './link-coordinator.js';
-import { coalesceReconcile, createLinkMembership } from './link-membership.js';
+
+import { linkCandidates } from './link-candidates.js';
+import {
+  channelForInstance,
+  coalesceReconcile,
+  createPanelLinks,
+  parseLinkCut,
+  type PanelLinks,
+} from './panel-links.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
 import { toggleAccessor } from './action-presentation.js';
 import { rowInlineColumn } from './row-inline-actions.js';
@@ -336,13 +343,16 @@ export interface AppShellProps {
    */
   defaultPanels?: string[];
   /**
-   * First-run link-channel membership (ADR-0016) — `{ panelId: channel }` for {@link defaultPanels} that
-   * should join a link group on a FRESH session, so a showcase app lands with its panels already linked
-   * rather than making the user discover the link control (#92). Seeded alongside the default opens (same
-   * autosave suppression), so it persists with the layout on the first user change. Panels absent here (or
-   * mapped to `'none'`) stay unlinked. A saved workspace's membership takes precedence. Pass a stable ref.
+   * First-run links (ADR-0031) — `{ sinkPanelId: [sourcePanelId, …] }` for {@link defaultPanels} that
+   * should already follow each other on a FRESH session, so a showcase app lands wired rather than
+   * making the user discover the link control (#92, whose colour-channel form this replaces).
+   *
+   * Declared in PANEL ids and resolved to instance ids at seed time; a source that is not among the
+   * opened defaults is skipped. Seeded alongside the default opens (same autosave suppression), so it
+   * persists with the layout on the first user change, and a saved workspace's edges take precedence.
+   * Pass a stable ref.
    */
-  defaultLinkChannels?: Record<string, string>;
+  defaultLinks?: Record<string, string[]>;
 }
 
 /**
@@ -365,6 +375,21 @@ function panelHasChart(panel: PanelModel): boolean {
  * the panel isn't the active tab. Conservative on purpose: an emit-only panel doesn't strictly need it
  * (a hidden panel can't be clicked), but keep-mounting any linked panel is the simple, safe direction.
  */
+/** A framework entry without its link edges — used when the last one is pruned away. */
+function omitSources(entry: PanelFramework): PanelFramework {
+  const rest = { ...entry };
+  delete rest.linkSources;
+  return rest;
+}
+
+function panelEmitsContext(panel: PanelModel): boolean {
+  const has = (node: LayoutNode): boolean =>
+    node.kind === 'view'
+      ? (node.view.linking?.emits.length ?? 0) > 0
+      : node.children.some((child) => has(child.node));
+  return has(panel.layout);
+}
+
 function panelHasLinking(panel: PanelModel): boolean {
   const has = (node: LayoutNode): boolean =>
     node.kind === 'view'
@@ -634,7 +659,7 @@ function mountPanel(
   editing: TableEditingServices,
   theme: ThemeEngine,
   frames: FrameScheduler,
-  linkMembership: LinkMembership,
+  panelLinks: PanelLinks,
   mountPortal: MountPortal,
   liveAdopt?: LiveAdopt,
   visibility?: PanelVisibility,
@@ -674,7 +699,7 @@ function mountPanel(
   const captioned = countLeaves(panel.layout) > 1;
   // One link coordinator per panel (ADR-0016): owns the panel's single linkBus.onContext registration
   // and fans context to each view's consume reaction; emit is gated on the panel's channel membership.
-  const coordinator = createLinkCoordinator(connection, panel.id, linkMembership);
+  const coordinator = createLinkCoordinator(connection, panel.id, panelLinks);
   const render = (node: LayoutNode, parent: HTMLElement, foldedHost?: HTMLElement): void => {
     if (node.kind === 'split') {
       const split = document.createElement('div');
@@ -1012,7 +1037,7 @@ function MainShell({
   connection,
   notificationBackends,
   defaultPanels,
-  defaultLinkChannels,
+  defaultLinks,
 }: AppShellProps): ReactElement {
   // The interpreted model is state, not just a prop: the shell adopts metadata changes live (doc 05)
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
@@ -1207,6 +1232,8 @@ function MainShell({
   const scheduleSaveRef = useRef<() => boolean>(() => false);
   /** Set when a restore minted panel identities while saves were still suppressed (ADR-0031). */
   const mintedIdsUnsavedRef = useRef(false);
+  /** Source instances that had no home at the previous merge — the first half of the prune gate. */
+  const missingLastMergeRef = useRef<ReadonlySet<string>>(new Set());
   const flushMintedIdsRef = useRef<() => void>(() => {});
   const [settingsService] = useState(
     () =>
@@ -1843,6 +1870,13 @@ function MainShell({
    * window is a ten-second wait presented as a choice.
    */
   const [, redrawMoveTargets] = useReducer((n: number) => n + 1, 0);
+  /** Observe registry-mirror changes (a window opened, closed, or republished its fragment). */
+  const subscribeTargetListeners = useCallback((cb: () => void): (() => void) => {
+    targetListenersRef.current.add(cb);
+    return () => {
+      targetListenersRef.current.delete(cb);
+    };
+  }, []);
   const notifyTargetListeners = useCallback((): void => {
     for (const cb of targetListenersRef.current) {
       cb();
@@ -1993,6 +2027,59 @@ function MainShell({
       }),
       ...retained,
     ];
+    // Prune dead edges, HERE and only here (ADR-0031). Pruning needs the union of every instance the
+    // workspace holds — live windows and saved-but-not-live ones alike — and the merge is the one
+    // place that union exists by construction. A live window cannot do it: an adopted or scratch
+    // secondary never loads a document, so its retained set is empty and it would delete every edge
+    // whose source lives in a window that is merely closed.
+    //
+    // A peer that republishes an unpruned map is not an oscillation: its dead edge does nothing, the
+    // next merge prunes it again, and the peer gets the pruned version on its next load.
+    const knownInstances = new Set<string>();
+    for (const window of windows) {
+      for (const entry of Object.values(window.panelFramework)) {
+        if (entry.instanceId !== undefined) {
+          knownInstances.add(entry.instanceId);
+        }
+      }
+    }
+    // Prune only an instance that was ALSO missing at the previous merge, and never while a move is
+    // in flight. Absence is not evidence on its own: a window that has not yet published its
+    // fragment, a restore still in progress, a panel mid-move — each looks exactly like "that source
+    // is gone for good" for one merge, and the cost of believing it is deleting a relation the user
+    // still has. Requiring two consecutive merges costs one save's latency and removes every
+    // transient. (Measured the hard way: without it, reopening a saved window dropped its links,
+    // because the first merge after boot ran before the main window's own panels were restored.)
+    const missingNow = new Set<string>();
+    for (const window of windows) {
+      for (const entry of Object.values(window.panelFramework)) {
+        for (const source of entry.linkSources ?? []) {
+          if (!knownInstances.has(source)) {
+            missingNow.add(source);
+          }
+        }
+      }
+    }
+    const prunable =
+      pendingMovesRef.current.size > 0
+        ? new Set<string>()
+        : new Set([...missingNow].filter((id) => missingLastMergeRef.current.has(id)));
+    missingLastMergeRef.current = missingNow;
+    for (const window of windows) {
+      for (const [panelId, entry] of Object.entries(window.panelFramework)) {
+        const sources = entry.linkSources;
+        if (sources === undefined) {
+          continue;
+        }
+        const kept = sources.filter((id) => !prunable.has(id));
+        if (kept.length !== sources.length) {
+          window.panelFramework = {
+            ...window.panelFramework,
+            [panelId]: kept.length > 0 ? { ...entry, linkSources: kept } : omitSources(entry),
+          };
+        }
+      }
+    }
     // Main first, for stable/readable documents (restore looks the main window up by key anyway).
     windows.sort((a, b) => (a.key === MAIN_WINDOW_KEY ? -1 : b.key === MAIN_WINDOW_KEY ? 1 : 0));
     if (saveInFlightRef.current) {
@@ -2153,9 +2240,118 @@ function MainShell({
   // Panel-linking membership (ADR-0016): the bridge the layout tabs drive — joins/leaves the worker
   // bus, persists the framework-owned panel state, audits, and notifies tabs. Stable across renders;
   // mutates panelFramework in place (the same map the serialize/restore paths read).
-  const linkMembership = useMemo(
-    () => createLinkMembership(connection, panelFramework),
+  const panelLinks = useMemo(
+    () => createPanelLinks(connection, panelFramework),
     [connection, panelFramework]
+  );
+
+  /**
+   * What the tab shows about a panel's links (ADR-0031): the TITLES of the panels it follows.
+   *
+   * Resolving an instance id to a title needs the live registry, because the source may be in
+   * another window — so this lives here rather than in `panel-links.ts`, which knows only ids. A
+   * source whose panel is not currently open resolves to nothing and is simply not named: the edge
+   * is inert until that window comes back, and naming it would promise a relation that is not
+   * currently doing anything.
+   */
+  const linkIndicator = useMemo(
+    () => ({
+      sourcesOf: (panelId: string): readonly string[] => {
+        const byInstance = new Map<string, string>();
+        for (const [id, entry] of panelFramework) {
+          if (entry.instanceId !== undefined) {
+            byInstance.set(entry.instanceId, id);
+          }
+        }
+        for (const entry of mirrorRef.current.live()) {
+          for (const [id, framework] of Object.entries(entry.panelFramework)) {
+            if (framework.instanceId !== undefined) {
+              byInstance.set(framework.instanceId, id);
+            }
+          }
+        }
+        return panelLinks
+          .sources(panelId)
+          .map((instanceId) => byInstance.get(instanceId))
+          .map((sourcePanelId) =>
+            sourcePanelId === undefined
+              ? undefined
+              : modelRef.current.panels.get(sourcePanelId)?.title
+          )
+          .filter((title): title is string => title !== undefined);
+      },
+      subscribe: (cb: (panelId: string) => void) => {
+        // TWO sources of change, and the second is easy to miss: the edges themselves, and the
+        // registry mirror that resolves a source instance to a TITLE. A panel whose source lives in
+        // another window renders before that window's fragment arrives, so an indicator subscribed
+        // only to the edges would draw nothing and never correct itself — which is exactly what a
+        // cross-window move looks like from the moved panel's side.
+        const offLinks = panelLinks.subscribe(cb);
+        const offMirror = subscribeTargetListeners(() => {
+          for (const panelId of panelFramework.keys()) {
+            cb(panelId);
+          }
+        });
+        return () => {
+          offLinks();
+          offMirror();
+        };
+      },
+    }),
+    [panelLinks, panelFramework, subscribeTargetListeners]
+  );
+
+  /**
+   * The panels "Link to…" offers in one panel's header (ADR-0031).
+   *
+   * Read at render from the live registry, like every other framework-resolved list: the answer is
+   * "which panels exist right now", and there is nothing to request and nothing to retain.
+   */
+  const linkCandidatesFor = useCallback(
+    (panelId: string | undefined): { value: string; label: string; separatorBefore: boolean }[] => {
+      if (panelId === undefined) {
+        return [];
+      }
+      const ownKey = savedKeyRef.current ?? MAIN_WINDOW_KEY;
+      const windows = [
+        {
+          savedKey: ownKey,
+          local: true,
+          instances: Object.fromEntries(
+            [...panelFramework].map(([id, entry]) => [id, entry.instanceId])
+          ),
+        },
+        ...mirrorRef.current.live().map((fragment) => ({
+          savedKey: fragment.savedKey,
+          local: false,
+          instances: Object.fromEntries(
+            Object.entries(fragment.panelFramework).map(([id, entry]) => [id, entry.instanceId])
+          ),
+        })),
+      ];
+      return linkCandidates(windows, {
+        ownInstanceId: panelFramework.get(panelId)?.instanceId,
+        existingSources: panelLinks.sources(panelId),
+        titleOf: (id) => modelRef.current.panels.get(id)?.title,
+        // A view that declares no `emits` is a guaranteed-silent source (ADR-0016: "an unmapped view
+        // simply doesn't link"), and capability is the union over the panel's VIEWS — emits are
+        // declared per view, while candidates are panels.
+        emits: (id) => {
+          const panel = modelRef.current.panels.get(id);
+          return panel !== undefined && panelEmitsContext(panel);
+        },
+        windowLabel: (savedKey) =>
+          savedKey === MAIN_WINDOW_KEY ? 'Main window' : `Window ${savedKey.replace(/^w-/, '')}`,
+      }).map((candidate) => ({
+        value: candidate.value,
+        label:
+          candidate.disabledReason === undefined
+            ? candidate.label
+            : `${candidate.label} (${candidate.disabledReason})`,
+        separatorBefore: false,
+      }));
+    },
+    [panelFramework, panelLinks]
   );
 
   // Hand the settings service the panel-scope overrides currently in the framework map (ADR-0028).
@@ -2181,10 +2377,10 @@ function MainShell({
   // the autosave, so subscribe here (deferred — not during render) and schedule the workspace save.
   useEffect(
     () =>
-      linkMembership.subscribe(() => {
+      panelLinks.subscribe(() => {
         scheduleSave();
       }),
-    [linkMembership, scheduleSave]
+    [panelLinks, scheduleSave]
   );
 
   // Low-rate React panels (form, notification) render through THIS tree via a portal into a host element
@@ -2587,7 +2783,7 @@ function MainShell({
             editingServices,
             engine,
             frames,
-            linkMembership,
+            panelLinks,
             mountPortal,
             liveAdopt,
             visibility,
@@ -2609,7 +2805,7 @@ function MainShell({
       editingServices,
       engine,
       frames,
-      linkMembership,
+      panelLinks,
       mountPortal,
       liveAdopt,
       mountPanelHeader,
@@ -2661,7 +2857,7 @@ function MainShell({
               editingServices,
               engine,
               frames,
-              linkMembership,
+              panelLinks,
               mountPortal,
               liveAdopt,
               visibility,
@@ -2683,7 +2879,7 @@ function MainShell({
       editingServices,
       engine,
       frames,
-      linkMembership,
+      panelLinks,
       mountPortal,
       liveAdopt,
       mountPanelHeader,
@@ -2742,9 +2938,16 @@ function MainShell({
         delete rest.instanceId;
         panelFramework.set(capture.panelId, rest);
       }
-      if (capture.linkChannel !== undefined && capture.linkChannel !== CHANNEL_NONE) {
-        // seed (not set): re-establishing state, not a user action — no audit (link-membership.ts).
-        linkMembership.seed(capture.panelId, capture.linkChannel);
+      if (capture.linkSources !== undefined && capture.linkSources.length > 0) {
+        // Re-establishing state, not a user action: written straight into the framework map and
+        // re-joined on the bus, with no `panel.link` audit for each edge (ADR-0031).
+        panelFramework.set(capture.panelId, {
+          ...panelFramework.get(capture.panelId),
+          linkSources: [...capture.linkSources],
+        });
+        for (const source of capture.linkSources) {
+          connection.linkBus.join(capture.panelId, channelForInstance(source));
+        }
       }
       // Panel-scope overrides travel with the panel (ADR-0028). Merged into the entry rather than
       // replacing it, so a seeded channel above survives.
@@ -2757,7 +2960,7 @@ function MainShell({
       }
       openWith(controller, capture.panelId);
     },
-    [linkMembership, openWith, panelFramework]
+    [panelLinks, openWith, panelFramework]
   );
 
   // SOURCE side of a cross-window move (layout-manager.md §Cross-window move v1): in the user's
@@ -2791,10 +2994,11 @@ function MainShell({
         viewState: Object.fromEntries(
           [...viewStateRef.current].filter(([key]) => (key.split('/')[0] ?? key) === panelId)
         ),
-        linkChannel: panelFramework.get(panelId)?.linkChannel,
         // The panel keeps its identity across the move (ADR-0031); without it the target mints a
-        // new one and everything following this panel is orphaned by a drag.
+        // new one and everything following this panel is orphaned by a drag. Its own sources travel
+        // too, or the move would silently unlink it from everything it follows.
         instanceId: panelFramework.get(panelId)?.instanceId,
+        linkSources: panelFramework.get(panelId)?.linkSources,
         panelSettings: panelFramework.get(panelId)?.settings,
       };
       // Pending state exists BEFORE window.open (design gate): the target's adoptReady can never
@@ -2928,10 +3132,11 @@ function MainShell({
         viewState: Object.fromEntries(
           [...viewStateRef.current].filter(([key]) => (key.split('/')[0] ?? key) === panelId)
         ),
-        linkChannel: panelFramework.get(panelId)?.linkChannel,
         // The panel keeps its identity across the move (ADR-0031); without it the target mints a
-        // new one and everything following this panel is orphaned by a drag.
+        // new one and everything following this panel is orphaned by a drag. Its own sources travel
+        // too, or the move would silently unlink it from everything it follows.
         instanceId: panelFramework.get(panelId)?.instanceId,
+        linkSources: panelFramework.get(panelId)?.linkSources,
         panelSettings: panelFramework.get(panelId)?.settings,
       };
       const pending: { capture: MoveCapture; timer?: ReturnType<typeof setTimeout> } = { capture };
@@ -2978,12 +3183,7 @@ function MainShell({
             entry.fragment.panelIds.length === 1 ? 'panel' : 'panels'
           })`,
         })),
-      subscribe: (cb: () => void): (() => void) => {
-        targetListenersRef.current.add(cb);
-        return () => {
-          targetListenersRef.current.delete(cb);
-        };
-      },
+      subscribe: subscribeTargetListeners,
       moveToNewWindow: (panelId: string): void => {
         movePanelToNewWindow(panelId);
       },
@@ -3180,6 +3380,15 @@ function MainShell({
   // Registry traffic (broadcast, #34) is routed FIRST — it is the higher-volume steady state.
   useEffect(() => {
     return connection.onWindowMessage((fromWindowId, payload) => {
+      // An unlink-all from another window (ADR-0031). Structurally validated and scope-checked like
+      // every other cross-window message here, because its effect is DELETING user links: a payload
+      // this window trusted blindly could cut every edge it holds.
+      const cut = parseLinkCut(payload, registryScope);
+      if (cut !== null) {
+        panelLinks.applyCut(cut);
+        scheduleSave();
+        return;
+      }
       const registry = parseRegistryPayload(payload, registryScope);
       if (registry !== null) {
         if (registry.swpRegistry === 'fragment') {
@@ -3478,9 +3687,9 @@ function MainShell({
         viewStateRef.current = new Map(Object.entries(fragment.viewState));
         panelFramework.clear();
         for (const [panelId, framework] of Object.entries(fragment.panelFramework)) {
-          const channel =
-            typeof framework.linkChannel === 'string' && framework.linkChannel !== CHANNEL_NONE
-              ? framework.linkChannel
+          const sources =
+            Array.isArray(framework.linkSources) && framework.linkSources.length > 0
+              ? [...framework.linkSources]
               : undefined;
           const settings = framework.settings;
           const instanceId = framework.instanceId;
@@ -3490,10 +3699,10 @@ function MainShell({
           // named twice: it does not pass entries THROUGH, it rebuilds each one from fields it knows,
           // so a field missing here is dropped on every restore even though the document parser kept
           // it — links that survive a save and vanish on reload.
-          if (channel !== undefined || settings !== undefined || instanceId !== undefined) {
+          if (sources !== undefined || settings !== undefined || instanceId !== undefined) {
             panelFramework.set(panelId, {
               ...(instanceId !== undefined && { instanceId }),
-              ...(channel !== undefined && { linkChannel: channel }),
+              ...(sources !== undefined && { linkSources: sources }),
               ...(settings !== undefined && { settings }),
             });
           }
@@ -3510,14 +3719,15 @@ function MainShell({
           panelFramework,
           controller.panels().map((panel) => panel.id)
         );
-        // Rejoin each restored panel's channel on the worker bus so it re-syncs from retained context.
+        // Rejoin each restored panel's SOURCE channels on the worker bus so it re-syncs from their
+        // retained context.
         // Additive since ADR-0031 — it joins and never leaves, which is safe only because both callers
         // gate on `controller.isEmpty()`, so this cannot run over a populated window. Worth saying:
         // `panelFramework.clear()` a few lines above reads like a full reset of link state, and it no
         // longer resets the bus.
         for (const [panelId, entry] of panelFramework) {
-          if (entry.linkChannel !== undefined) {
-            connection.linkBus.join(panelId, entry.linkChannel);
+          for (const source of entry.linkSources ?? []) {
+            connection.linkBus.join(panelId, channelForInstance(source));
           }
         }
         // Hand the restored panel-scope overrides to the settings service (ADR-0028). NOT part of
@@ -3570,7 +3780,7 @@ function MainShell({
         // and the live service would otherwise disagree within a session: reopen the panel and it
         // still resolves overrides the workspace has already discarded. Clear what was pruned.
         const before = new Set(panelFramework.keys());
-        linkMembership.reconcile(new Set(controller.panels().map((panel) => panel.id)));
+        panelLinks.reconcile(new Set(controller.panels().map((panel) => panel.id)));
         for (const panelId of before) {
           if (!panelFramework.has(panelId)) {
             settingsService.applyExternal('panel', panelId, []);
@@ -3714,6 +3924,12 @@ function MainShell({
                 // Announce this window to the registry NOW (not just on the next change): the
                 // main window clears its prompt entry when the fragment arrives live.
                 publishFragmentRef.current();
+                // …and ASK the others for theirs. Publishing is one-way: without this the mirror
+                // stays empty until some peer happens to change, and anything that resolves a peer's
+                // panel by name reads blank in the meantime — a restored panel that plainly still
+                // follows its source, showing no sign of it (ADR-0031). The main window already does
+                // this when it warms its own mirror; a secondary needs it for the same reason.
+                connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               },
               () => {
                 settleLoad();
@@ -3793,10 +4009,29 @@ function MainShell({
                     // that actually OPENED (openWith skips one with missing metadata — a configured id that never
                     // opened must not ghost-join the bus). Under restoringRef, so it doesn't autosave until the
                     // first genuine user change; the shared panelFramework map is then serialized with the layout.
+                    // First-run default EDGES (ADR-0031, replacing #92's default channels): a
+                    // showcase app can ship "the blotter follows the watchlist" without the user
+                    // drawing it. Resolved to instance ids here — eager minting is what makes that
+                    // possible, since every opened panel already has one — and applied without an
+                    // audit, because a default is not a user action.
                     const opened = new Set(controller.panels().map((panel) => panel.id));
-                    for (const [panelId, channel] of Object.entries(defaultLinkChannels ?? {})) {
-                      if (channel !== CHANNEL_NONE && opened.has(panelId)) {
-                        linkMembership.seed(panelId, channel);
+                    for (const [sinkId, sourceIds] of Object.entries(defaultLinks ?? {})) {
+                      if (!opened.has(sinkId)) {
+                        continue;
+                      }
+                      const sources = sourceIds
+                        .filter((sourceId) => opened.has(sourceId))
+                        .map((sourceId) => panelFramework.get(sourceId)?.instanceId)
+                        .filter((id): id is string => id !== undefined);
+                      if (sources.length === 0) {
+                        continue;
+                      }
+                      panelFramework.set(sinkId, {
+                        ...panelFramework.get(sinkId),
+                        linkSources: sources,
+                      });
+                      for (const source of sources) {
+                        connection.linkBus.join(sinkId, channelForInstance(source));
                       }
                     }
                   } finally {
@@ -3847,8 +4082,8 @@ function MainShell({
       connection,
       scheduleSave,
       defaultPanels,
-      defaultLinkChannels,
-      linkMembership,
+      defaultLinks,
+      panelLinks,
       adoption,
       initialModel.app.id,
       restoreFragment,
@@ -4109,6 +4344,31 @@ function MainShell({
         // every header: the surface says which panel it is, so a control pinned into `panel.prices`'s
         // header moves that panel and no other. No panel in context (a menu bar, say) means there is
         // nothing to move, and the pick is refused rather than guessed.
+        // ADR-0031's two panel controls. Like the move control, the panel comes from the invocation
+        // CONTEXT — that is what lets one global declaration serve every header — and a surface with
+        // no panel (the menu bar) refuses rather than guessing.
+        if (target.kind === 'builtin' && target.action === 'link-panel') {
+          const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
+          if (typeof panelId === 'string' && panelId !== '' && choice !== '') {
+            panelLinks.link(panelId, choice);
+            scheduleSave();
+          }
+          return;
+        }
+        if (target.kind === 'builtin' && target.action === 'unlink-panel') {
+          const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
+          if (typeof panelId === 'string' && panelId !== '') {
+            const cut = panelLinks.unlinkAll(panelId);
+            if (cut) {
+              // The local half is already applied; this reaches the followers in OTHER windows,
+              // which this window may not write directly (the saver takes each peer's framework map
+              // from that peer's own fragment, so a local edit to it is silently overwritten).
+              connection.broadcastToWindows({ swpLink: 'cut', scope: registryScope, cut });
+              scheduleSave();
+            }
+          }
+          return;
+        }
         if (target.kind === 'builtin' && target.action === 'move-to-window') {
           const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
           if (typeof panelId === 'string' && panelId !== '') {
@@ -4498,17 +4758,23 @@ function MainShell({
         // The framework's own values (#119): the live windows behind "Move to window…". Read from
         // the registry mirror at render, like every other dropdown reads its list — `notifyTargetListeners`
         // redraws the surfaces when a window comes or goes.
-        localOptionsFor: (action) =>
-          action.id === MOVE_TO_WINDOW_ACTION
-            ? moveTargetOptions(
-                mirrorRef.current.liveEntries().map((entry) => ({
-                  windowId: entry.runtimeWindowId,
-                  savedKey: entry.fragment.savedKey,
-                  panelIds: entry.fragment.panelIds,
-                })),
-                (panelId) => modelRef.current.panels.get(panelId)?.title
+        localOptionsFor: (action, surface) =>
+          action.id === LINK_PANEL_ACTION
+            ? // The sink is the surface's own panel: `panel-header` sets `instance` to the panel id,
+              // and a surface without one (the menu bar) gets an empty list rather than a guess.
+              linkCandidatesFor(
+                surface?.container === 'panel-header' ? surface.instance : undefined
               )
-            : undefined,
+            : action.id === MOVE_TO_WINDOW_ACTION
+              ? moveTargetOptions(
+                  mirrorRef.current.liveEntries().map((entry) => ({
+                    windowId: entry.runtimeWindowId,
+                    savedKey: entry.fragment.savedKey,
+                    panelIds: entry.fragment.panelIds,
+                  })),
+                  (panelId) => modelRef.current.panels.get(panelId)?.title
+                )
+              : undefined,
       }}
     >
       <ConfigProvider theme={antdTheme}>
@@ -4729,7 +4995,7 @@ function MainShell({
                   <LayoutHost
                     className={dockviewClass}
                     onReady={handleLayoutReady}
-                    linkMembership={linkMembership}
+                    linkIndicator={linkIndicator}
                     moveTargets={moveTargets}
                     externalDragType={CATALOG_DRAG_TYPE}
                     onExternalDrop={openView}

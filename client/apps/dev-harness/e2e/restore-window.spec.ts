@@ -1,4 +1,4 @@
-import { expect, test, openPanels } from './fixtures';
+import { expect, test, linkPanelTo, openPanels } from './fixtures';
 
 // #34 slice 2 (OQ5, the decided default): multi-window workspaces persist and RESTORE. A panel
 // moved to a second window survives closing everything: the reloaded main window offers the
@@ -17,10 +17,8 @@ async function moveLinkedPricesOut(
   context: import('@playwright/test').BrowserContext
 ): Promise<import('@playwright/test').Page> {
   await openPanels(page, 'panel.prices', 'panel.watchlist');
-  await page
-    .locator('.sc-panel-tab', { hasText: 'Prices' })
-    .locator('.sc-link-select')
-    .selectOption('red');
+  // A link, so the restore has framework state worth carrying: the panel FOLLOWS the watchlist.
+  await linkPanelTo(page, 'panel.prices', 'Watchlist');
 
   // Capture the last saved revision BEFORE the move: the commit save (which merges the adopted
   // window's pre-ack fragment) must move it, proving the two-window document reached the server.
@@ -79,7 +77,9 @@ test('a moved-out window survives a full close: prompt → reopen → panel + li
   await expect(restored.getByTestId('state')).toHaveText('connected', { timeout: 15_000 });
   const restoredTab = restored.locator('.sc-panel-tab', { hasText: 'Prices' });
   await expect(restoredTab).toBeVisible({ timeout: 15_000 });
-  await expect(restoredTab.locator('.sc-link-select')).toHaveValue('red');
+  // The edge survived save → close → reopen. Named, not coloured: the indicator says what it
+  // follows, and its accessible name is the assertion because that is the cue a user actually reads.
+  await expect(restoredTab.locator('.sc-link-indicator')).toHaveAccessibleName('Follows Watchlist');
 
   // The prompt entry clears once the restored window's fragment arrives live.
   await expect(fresh.getByTestId('restore-prompt')).toBeHidden({ timeout: 15_000 });

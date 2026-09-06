@@ -1,0 +1,261 @@
+/**
+ * The edge store (ADR-0031). The interesting cases are the ones where an edge lives somewhere other
+ * than the panel you are acting on: a link is stored on the SINK and names the SOURCE, so "unlink
+ * this panel" has to reach state this window may not even be able to write.
+ */
+import type { ConnectionClient } from '@soliscode/connection';
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  channelForInstance,
+  createPanelLinks,
+  LINK_CUT_TTL_MS,
+  parseLinkCut,
+} from './panel-links.js';
+import type { PanelFramework } from './workspace-document.js';
+
+function fakeConnection(windowId = 'w-self') {
+  const join = vi.fn();
+  const leave = vi.fn();
+  const recordAction = vi.fn();
+  const connection = {
+    linkBus: { join, leave, broadcast: vi.fn(), onContext: () => () => undefined },
+    recordAction,
+    windowId: () => windowId,
+  } as unknown as ConnectionClient;
+  return { connection, join, leave, recordAction };
+}
+
+const framework = (entries: Record<string, PanelFramework> = {}): Map<string, PanelFramework> =>
+  new Map(Object.entries(entries));
+
+describe('createPanelLinks', () => {
+  it('links: records the source, joins ITS channel, and audits', () => {
+    const { connection, join, recordAction } = fakeConnection();
+    const map = framework({ 'panel.chart': { instanceId: 'i-chart' } });
+    const links = createPanelLinks(connection, map);
+
+    links.link('panel.chart', 'i-watchlist');
+
+    expect(map.get('panel.chart')?.linkSources).toEqual(['i-watchlist']);
+    // The channel joined is the SOURCE's, not the sink's: a panel listens on the channels of the
+    // panels it follows and broadcasts only on its own, which is what makes a mutual pair unable to
+    // ping-pong at all rather than merely suppressed.
+    expect(join).toHaveBeenCalledWith('panel.chart', channelForInstance('i-watchlist'));
+    expect(recordAction).toHaveBeenCalledWith('panel.link', {
+      panelId: 'panel.chart',
+      detail: { source: 'i-watchlist' },
+    });
+  });
+
+  it('links are a SET, in add order, and re-linking the same source is a no-op', () => {
+    const { connection, join } = fakeConnection();
+    const map = framework({ 'panel.blotter': { instanceId: 'i-blotter' } });
+    const links = createPanelLinks(connection, map);
+
+    links.link('panel.blotter', 'i-a');
+    links.link('panel.blotter', 'i-b');
+    links.link('panel.blotter', 'i-a');
+
+    expect(links.sources('panel.blotter')).toEqual(['i-a', 'i-b']);
+    expect(join).toHaveBeenCalledTimes(2); // the repeat joined nothing a second time
+  });
+
+  it('refuses to make a panel follow itself', () => {
+    // Origin exclusion means such a link would deliver nothing, so it is not a harmless no-op — it
+    // is a link the user drew, that renders as a link, and never does anything.
+    const { connection, join } = fakeConnection();
+    const map = framework({ 'panel.chart': { instanceId: 'i-chart' } });
+    const links = createPanelLinks(connection, map);
+
+    links.link('panel.chart', 'i-chart');
+
+    expect(links.sources('panel.chart')).toEqual([]);
+    expect(join).not.toHaveBeenCalled();
+  });
+
+  it('preserves the rest of the entry — identity and panel-scope settings', () => {
+    const { connection } = fakeConnection();
+    const map = framework({
+      'panel.chart': { instanceId: 'i-chart', settings: { 'grid.density': 'compact' } },
+    });
+    const links = createPanelLinks(connection, map);
+
+    links.link('panel.chart', 'i-w');
+    links.unlink('panel.chart', 'i-w');
+
+    expect(map.get('panel.chart')).toEqual({
+      instanceId: 'i-chart',
+      settings: { 'grid.density': 'compact' },
+    });
+  });
+
+  describe('unlinkAll', () => {
+    it('cuts BOTH directions: what this panel follows, and what follows it', () => {
+      // The half that is easy to miss is the second: those edges are stored on OTHER panels, so an
+      // unlink that only cleared its own sources would leave the panel silently driving them.
+      const { connection, leave } = fakeConnection();
+      const map = framework({
+        'panel.chart': { instanceId: 'i-chart', linkSources: ['i-watchlist'] },
+        'panel.blotter': { instanceId: 'i-blotter', linkSources: ['i-chart', 'i-watchlist'] },
+      });
+      const links = createPanelLinks(connection, map);
+
+      const cut = links.unlinkAll('panel.chart');
+
+      expect(cut?.instanceId).toBe('i-chart');
+      expect(map.get('panel.chart')?.linkSources).toBeUndefined();
+      // The follower kept its OTHER source: unlinking one panel must not blank the rest.
+      expect(map.get('panel.blotter')?.linkSources).toEqual(['i-watchlist']);
+      expect(leave).toHaveBeenCalledWith('panel.chart', channelForInstance('i-watchlist'));
+      expect(leave).toHaveBeenCalledWith('panel.blotter', channelForInstance('i-chart'));
+    });
+
+    it('cuts local followers itself rather than waiting for its own broadcast', () => {
+      // `broadcastToWindows` excludes the sender, so a cut that relied on the round trip would work
+      // across windows and do nothing in the window the user is looking at — which is the common
+      // case for two panels the same person just linked.
+      const { connection } = fakeConnection();
+      const map = framework({
+        'panel.chart': { instanceId: 'i-chart' },
+        'panel.blotter': { instanceId: 'i-blotter', linkSources: ['i-chart'] },
+      });
+      const links = createPanelLinks(connection, map);
+
+      links.unlinkAll('panel.chart');
+
+      expect(map.get('panel.blotter')?.linkSources).toBeUndefined();
+    });
+
+    it('audits each cut edge, attributed to the window that asked', () => {
+      // Whoever APPLIES an edge records it: the initiator cannot enumerate edges held by windows it
+      // cannot see, so auditing there would silently omit exactly the cuts nobody is watching.
+      const { connection, recordAction } = fakeConnection('w-initiator');
+      const map = framework({
+        'panel.chart': { instanceId: 'i-chart' },
+        'panel.blotter': { instanceId: 'i-blotter', linkSources: ['i-chart'] },
+      });
+      const links = createPanelLinks(connection, map);
+
+      links.unlinkAll('panel.chart');
+
+      expect(recordAction).toHaveBeenCalledWith('panel.unlink', {
+        panelId: 'panel.blotter',
+        detail: { source: 'i-chart', by: 'w-initiator' },
+      });
+    });
+
+    it('is undefined for a panel with no identity — there is nothing to cut', () => {
+      const { connection } = fakeConnection();
+      const links = createPanelLinks(connection, framework({ 'panel.x': {} }));
+      expect(links.unlinkAll('panel.x')).toBeUndefined();
+    });
+  });
+
+  describe('applyCut', () => {
+    it("drops this window's edges naming the cut instance", () => {
+      const { connection, leave } = fakeConnection();
+      const map = framework({
+        'panel.blotter': { instanceId: 'i-blotter', linkSources: ['i-remote', 'i-other'] },
+      });
+      const links = createPanelLinks(connection, map);
+
+      links.applyCut({ instanceId: 'i-remote', by: 'w-other', at: Date.now() });
+
+      expect(map.get('panel.blotter')?.linkSources).toEqual(['i-other']);
+      expect(leave).toHaveBeenCalledWith('panel.blotter', channelForInstance('i-remote'));
+    });
+
+    it('ignores an EXPIRED cut', () => {
+      // A predicate with no expiry lives forever in every peer and can undo a re-link made long
+      // afterwards — and it cannot be bounded by the issuer's session, because a killed window
+      // announces nothing (the same reason pick mode will need a lease).
+      const { connection } = fakeConnection();
+      const map = framework({
+        'panel.blotter': { instanceId: 'i-blotter', linkSources: ['i-remote'] },
+      });
+      const links = createPanelLinks(connection, map);
+
+      links.applyCut(
+        { instanceId: 'i-remote', by: 'w-other', at: Date.now() - LINK_CUT_TTL_MS - 1 },
+        Date.now()
+      );
+
+      expect(map.get('panel.blotter')?.linkSources).toEqual(['i-remote']);
+    });
+
+    it('is idempotent — a duplicate delivery changes nothing', () => {
+      const { connection } = fakeConnection();
+      const map = framework({ 'panel.b': { instanceId: 'i-b', linkSources: ['i-x'] } });
+      const links = createPanelLinks(connection, map);
+      const cut = { instanceId: 'i-x', by: 'w', at: Date.now() };
+
+      links.applyCut(cut);
+      links.applyCut(cut);
+
+      expect(map.get('panel.b')?.linkSources).toBeUndefined();
+    });
+  });
+
+  it('reconcile drops a closed panel entirely — bus, edges and identity', () => {
+    // All three, because a reopened panel must be a NEW panel: keeping the identity would let it
+    // inherit followers the user linked to something they closed.
+    const { connection, leave } = fakeConnection();
+    const map = framework({
+      'panel.gone': { instanceId: 'i-gone', linkSources: ['i-a'], settings: { a: 1 } },
+      'panel.here': { instanceId: 'i-here' },
+    });
+    const links = createPanelLinks(connection, map);
+
+    links.reconcile(new Set(['panel.here']));
+
+    expect(map.has('panel.gone')).toBe(false);
+    expect(map.has('panel.here')).toBe(true);
+    expect(leave).toHaveBeenCalledWith('panel.gone');
+  });
+
+  it('rejoinAll re-takes every restored panel’s source memberships', () => {
+    const { connection, join } = fakeConnection();
+    const links = createPanelLinks(
+      connection,
+      framework({
+        'panel.a': { instanceId: 'i-a', linkSources: ['i-x', 'i-y'] },
+        'panel.b': { instanceId: 'i-b' },
+      })
+    );
+
+    links.rejoinAll();
+
+    expect(join).toHaveBeenCalledWith('panel.a', channelForInstance('i-x'));
+    expect(join).toHaveBeenCalledWith('panel.a', channelForInstance('i-y'));
+    expect(join).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('parseLinkCut', () => {
+  const cut = { instanceId: 'i-1', by: 'w-1', at: 1 };
+
+  it('accepts a well-formed cut in the right scope', () => {
+    expect(parseLinkCut({ swpLink: 'cut', scope: 'app:ws', cut }, 'app:ws')).toEqual(cut);
+  });
+
+  it('ignores another app/workspace’s cut on the shared bus', () => {
+    // Same-origin windows of a DIFFERENT app share the broadcast bus; a scope check is the only
+    // thing stopping one app's unlink from deleting another's links.
+    expect(parseLinkCut({ swpLink: 'cut', scope: 'other:ws', cut }, 'app:ws')).toBeNull();
+  });
+
+  it('ignores anything malformed — this message DELETES links', () => {
+    for (const payload of [
+      null,
+      'cut',
+      { swpLink: 'cut', scope: 'app:ws' },
+      { swpLink: 'cut', scope: 'app:ws', cut: { instanceId: '', by: 'w', at: 1 } },
+      { swpLink: 'cut', scope: 'app:ws', cut: { instanceId: 'i', by: 'w', at: 'soon' } },
+      { swpLink: 'cut', scope: 'app:ws', cut: { instanceId: 'i', by: 'w', at: Number.NaN } },
+      { swpRegistry: 'fragment', scope: 'app:ws' },
+    ]) {
+      expect(parseLinkCut(payload, 'app:ws')).toBeNull();
+    }
+  });
+});

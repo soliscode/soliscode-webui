@@ -11,13 +11,11 @@ vi.mock('dockview', () => ({
 import type { IDockviewPanelHeaderProps } from 'dockview';
 
 import {
-  CHANNEL_NONE,
-  DEFAULT_CHANNELS,
-  LinkControlContext,
+  LinkIndicatorContext,
   MoveControlContext,
   PanelTab,
-  type LinkMembership,
   type MoveTargets,
+  type PanelLinkIndicator,
 } from './panel-tab.js';
 
 /** A minimal dockview header-props stand-in (only what DockviewDefaultTab + PanelTab read). */
@@ -36,135 +34,108 @@ function fakeProps(id: string, title: string): IDockviewPanelHeaderProps {
   } as unknown as IDockviewPanelHeaderProps;
 }
 
-interface FakeMembership extends LinkMembership {
-  sets: [string, string][];
-  state: Map<string, string>;
+interface FakeIndicator extends PanelLinkIndicator {
+  state: Map<string, string[]>;
+  /** Push new sources for a panel, as a link/unlink/restore would. */
+  emit(panelId: string, sources: string[]): void;
 }
 
-function fakeMembership(initial: Record<string, string> = {}): FakeMembership {
+function fakeIndicator(initial: Record<string, string[]> = {}): FakeIndicator {
   const state = new Map(Object.entries(initial));
-  const subs = new Set<(p: string, c: string) => void>();
-  const sets: [string, string][] = [];
+  const subs = new Set<(panelId: string) => void>();
   return {
-    channels: DEFAULT_CHANNELS,
-    sets,
     state,
-    get: (p) => state.get(p) ?? CHANNEL_NONE,
-    set: (p, c) => {
-      sets.push([p, c]);
-      state.set(p, c);
-      for (const cb of subs) {
-        cb(p, c);
-      }
-    },
+    sourcesOf: (panelId) => state.get(panelId) ?? [],
     subscribe: (cb) => {
       subs.add(cb);
       return () => subs.delete(cb);
+    },
+    emit: (panelId, sources) => {
+      state.set(panelId, sources);
+      for (const cb of subs) {
+        cb(panelId);
+      }
     },
   };
 }
 
 function renderTab(
-  membership: LinkMembership | undefined,
+  indicator: PanelLinkIndicator | undefined,
   props: IDockviewPanelHeaderProps
 ): ReturnType<typeof render> {
   const tree: ReactElement = (
-    <LinkControlContext.Provider value={membership}>
+    <LinkIndicatorContext.Provider value={indicator}>
       <PanelTab {...props} />
-    </LinkControlContext.Provider>
+    </LinkIndicatorContext.Provider>
   );
   return render(tree);
 }
 
 describe('PanelTab', () => {
-  it('renders the title and a link picker defaulting to Unlinked', () => {
-    renderTab(fakeMembership(), fakeProps('panel.prices', 'Prices'));
+  it('draws no indicator for a panel that follows nothing', () => {
+    // Absence IS the unlinked state. The colour dot needed a hollow-ring glyph to say "unlinked"
+    // without colour; a cue that names what a panel follows has nothing to say when it follows
+    // nothing, and a permanent placeholder would be chrome in every tab for a feature most panels
+    // never use.
+    const { container } = renderTab(fakeIndicator(), fakeProps('panel.prices', 'Prices'));
     expect(screen.getByText('Prices')).toBeInTheDocument();
-    const select = screen.getByRole<HTMLSelectElement>('combobox');
-    expect(select.value).toBe(CHANNEL_NONE);
-    // Every palette channel (incl. Unlinked) is offered.
-    expect(screen.getAllByRole('option')).toHaveLength(DEFAULT_CHANNELS.length);
+    expect(container.querySelector('.sc-link-indicator')).toBeNull();
   });
 
-  it('reflects the panel’s current channel from membership.get', () => {
-    renderTab(fakeMembership({ 'panel.prices': 'blue' }), fakeProps('panel.prices', 'Prices'));
-    expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe('blue');
-  });
-
-  it('joins the chosen channel through membership.set on change', () => {
-    const membership = fakeMembership();
-    renderTab(membership, fakeProps('panel.prices', 'Prices'));
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'red' } });
-    expect(membership.sets).toContainEqual(['panel.prices', 'red']);
-  });
-
-  it('reflects an external membership change (e.g. restore) via subscribe', () => {
-    const membership = fakeMembership();
-    renderTab(membership, fakeProps('panel.prices', 'Prices'));
-    act(() => {
-      membership.set('panel.prices', 'green');
-    });
-    expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe('green');
-  });
-
-  it('the dot face carries the non-color cue and never swallows the click (#120)', () => {
+  it('names what the panel follows, in the accessible name as well as the tooltip', () => {
+    // The tooltip is a hover affordance and invisible to assistive tech — the same pairing #160
+    // landed for the settings rows, and the reason the cue is not colour: it has to be READ.
     const { container } = renderTab(
-      fakeMembership({ 'panel.prices': 'red' }),
-      fakeProps('panel.prices', 'Prices')
+      fakeIndicator({ 'panel.chart': ['Prices'] }),
+      fakeProps('panel.chart', 'Chart')
     );
-    const dot = container.querySelector('.sc-link-dot') as HTMLElement;
-    // pointer-events none is LOAD-BEARING: the select beneath must receive the dot's clicks.
-    expect(dot.style.pointerEvents).toBe('none');
-    // Linked: the channel's initial glyph is the non-color cue (Q5).
-    expect(dot.textContent).toBe('R');
-    // The select face is invisible but the OPTIONS carry explicit colors (the popup must not
-    // inherit the transparent face).
-    const option = container.querySelector('option') as HTMLOptionElement;
-    // Exact, not presence-only: a regression to the inherited face styling must fail here.
-    expect(option.style.color).toBe('var(--sc-color-text, rgba(0, 0, 0, 0.88))');
-    // Static accessible name; AT announce the value separately.
-    expect(screen.getByRole('combobox')).toHaveAccessibleName('Link channel');
+    const indicator = container.querySelector('.sc-link-indicator') as HTMLElement;
+    expect(indicator.title).toBe('Follows Prices');
+    expect(indicator).toHaveAccessibleName('Follows Prices');
   });
 
-  it('every default channel glyph meets 4.5:1 on its fill (the #120 luminance contract)', () => {
-    // Recompute the WCAG ratio independently per channel — pins the CONTRACT (any palette),
-    // not a hardcoded color map (which is exactly what failed review at 3.2–3.9:1).
-    const lum = (hex: string): number => {
-      const chan = (i: number): number => {
-        const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-      };
-      return 0.2126 * chan(1) + 0.7152 * chan(3) + 0.0722 * chan(5);
-    };
-    const ratio = (a: number, b: number): number =>
-      (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    for (const channelOption of DEFAULT_CHANNELS.filter((c) => c.id !== CHANNEL_NONE)) {
-      const { container, unmount } = renderTab(
-        fakeMembership({ 'panel.prices': channelOption.id }),
-        fakeProps('panel.prices', 'Prices')
-      );
-      const dot = container.querySelector('.sc-link-dot') as HTMLElement;
-      const glyphLum = dot.style.color === 'rgb(0, 0, 0)' || dot.style.color === '#000' ? 0 : 1;
-      expect(
-        ratio(glyphLum, lum(channelOption.color)),
-        `${channelOption.id}: glyph ${dot.style.color} on ${channelOption.color}`
-      ).toBeGreaterThanOrEqual(4.5);
-      unmount();
-    }
+  it('names every source when a panel follows several, and shows the count', () => {
+    const { container } = renderTab(
+      fakeIndicator({ 'panel.blotter': ['Prices', 'Watchlist'] }),
+      fakeProps('panel.blotter', 'Blotter')
+    );
+    const indicator = container.querySelector('.sc-link-indicator') as HTMLElement;
+    expect(indicator).toHaveAccessibleName('Follows Prices, Watchlist');
+    expect(indicator.dataset.linkSources).toBe('2');
+    expect(indicator.textContent).toContain('2');
   });
 
-  it('the unlinked dot is a hollow strong-ring — a distinct non-color state (#120)', () => {
-    const { container } = renderTab(fakeMembership(), fakeProps('panel.prices', 'Prices'));
-    const dot = container.querySelector('.sc-link-dot') as HTMLElement;
-    expect(dot.textContent).toBe('');
-    expect(dot.style.background).toBe('transparent');
-    expect(dot.style.border).toContain('2px');
+  it('follows a later change — a link, an unlink, a restore, a move', () => {
+    const indicator = fakeIndicator();
+    const { container } = renderTab(indicator, fakeProps('panel.chart', 'Chart'));
+    expect(container.querySelector('.sc-link-indicator')).toBeNull();
+
+    act(() => {
+      indicator.emit('panel.chart', ['Prices']);
+    });
+    expect(container.querySelector('.sc-link-indicator')).toHaveAccessibleName('Follows Prices');
+
+    act(() => {
+      indicator.emit('panel.chart', []);
+    });
+    expect(container.querySelector('.sc-link-indicator')).toBeNull();
   });
 
-  it('renders the plain tab (no link control) when no membership is provided', () => {
+  it('is not interactive: the controls live in the panel header, not in the tab', () => {
+    // A second interactive surface inside a draggable tab would be a third way to do the same thing
+    // — and the one that is hardest to reach by keyboard, which is what #119 already paid for.
+    const { container } = renderTab(
+      fakeIndicator({ 'panel.chart': ['Prices'] }),
+      fakeProps('panel.chart', 'Chart')
+    );
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(container.querySelector('.sc-link-indicator button')).toBeNull();
+  });
+
+  it('renders the plain tab when no indicator is provided at all', () => {
     renderTab(undefined, fakeProps('panel.prices', 'Prices'));
     expect(screen.getByText('Prices')).toBeInTheDocument();
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(document.querySelector('.sc-link-indicator')).toBeNull();
   });
 });
 

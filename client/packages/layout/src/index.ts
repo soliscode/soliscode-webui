@@ -12,10 +12,4 @@ export {
   type VisibilitySource,
 } from './mounted-panel.js';
 export { PanelRegistry, type PanelSpec } from './panel-registry.js';
-export {
-  CHANNEL_NONE,
-  DEFAULT_CHANNELS,
-  type ChannelOption,
-  type LinkMembership,
-  type MoveTargets,
-} from './panel-tab.js';
+export { type PanelLinkIndicator, type MoveTargets } from './panel-tab.js';

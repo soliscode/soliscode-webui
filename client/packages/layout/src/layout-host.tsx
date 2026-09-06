@@ -28,10 +28,10 @@ import {
   type PanelMount,
 } from './mounted-panel.js';
 import {
-  LinkControlContext,
+  LinkIndicatorContext,
   MoveControlContext,
   PanelTab,
-  type LinkMembership,
+  type PanelLinkIndicator,
   type MoveTargets,
 } from './panel-tab.js';
 
@@ -44,7 +44,7 @@ export interface LayoutHostProps {
    * Panel-linking membership accessor (ADR-0016). When provided, each panel tab renders a colored
    * channel picker wired to it; omit it and tabs render the plain default (no link control).
    */
-  linkMembership?: LinkMembership;
+  linkIndicator?: PanelLinkIndicator;
   /**
    * Cross-window move surface (layout-manager.md §Cross-window move v1 + v2 slice 3). When
    * provided, each panel tab renders an icon-only pop-out button (#118: move to a NEW window;
@@ -84,7 +84,7 @@ const COMPONENTS: Record<string, FunctionComponent<IDockviewPanelProps>> = {
 export function LayoutHost({
   onReady,
   className,
-  linkMembership,
+  linkIndicator,
   moveTargets,
   externalDragType,
   onExternalDrop,
@@ -169,7 +169,7 @@ export function LayoutHost({
 
   return (
     <MountResolverContext.Provider value={resolveMount}>
-      <LinkControlContext.Provider value={linkMembership}>
+      <LinkIndicatorContext.Provider value={linkIndicator}>
         <MoveControlContext.Provider value={moveTargets}>
           <DockviewReact
             className={className ?? 'sc-layout-host'}
@@ -179,7 +179,7 @@ export function LayoutHost({
             onDidDrop={handleDidDrop}
           />
         </MoveControlContext.Provider>
-      </LinkControlContext.Provider>
+      </LinkIndicatorContext.Provider>
     </MountResolverContext.Provider>
   );
 }

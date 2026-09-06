@@ -337,7 +337,12 @@ does not arise.
   edge does nothing, the next merge prunes it again, and the peer receives the pruned version on its
   next load. Live windows never prune.
 
-- **Pruning is gated by a condition that exists.** "Not before the mirror has settled" is not a
+- **Pruning is gated by a condition that exists — and the gate is not optional.** Implementing this
+  without one deleted real links: the first merge after a fresh boot runs before the main window's
+  own panels have been restored, so every edge pointing at them looked orphaned for exactly one
+  merge. Reopening a saved window came back with its links gone.
+
+- **The gate, concretely.** "Not before the mirror has settled" is not a
   signal: `announce` is fire-and-forget, `WindowMirror` has no peer count, no timestamps and no
   completion event, and a merge is scheduled by every arriving fragment. For a rule whose effect is
   deleting user relations, the gate is operational instead: an instance is pruned only when it is
@@ -533,6 +538,23 @@ implementer into a half-migration that works until it doesn't:
     destroy at all. So the bus also drops a channel whose owning port is gone and which has no
     members, independent of retention. Correctness must not depend on a message a crashed window
     cannot send — the same reason pick mode holds a lease rather than trusting a cleanup event.
+
+### Resolving an instance to a NAME needs the registry, and the registry needs asking
+
+An edge names an instance; a header badge and a candidate list need a title. The map from one to the
+other is the live window registry — the source may be in another window — which makes two things
+load-bearing that neither the data model nor the bus implies:
+
+- **Anything displaying a link must redraw when the MIRROR changes**, not only when the edges do. A
+  panel whose source lives elsewhere renders before that window's fragment arrives, so a badge
+  subscribed only to its own edges draws blank and never corrects itself.
+- **A window that joins late must ASK.** Publishing is one-way: a restored secondary that only
+  publishes its own fragment never learns about its peers until one of them happens to change. The
+  main window already announces when it warms its mirror; every window needs to, or a restored panel
+  that demonstrably still follows its source shows no sign of doing so.
+
+Both were found by running it — the link worked and the badge was empty, which is the failure mode
+that looks like the feature is broken while the feature is fine.
 
 ### Metrics — a new name, and the old special case deleted
 

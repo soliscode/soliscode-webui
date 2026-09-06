@@ -15,7 +15,7 @@ describe('workspace-document (multi-window v2; #34)', () => {
     key: MAIN_WINDOW_KEY,
     layout,
     viewState: { 'p1/view.x': { sort: [{ column: 'price', dir: 'desc' }] } },
-    panelFramework: { p1: { linkChannel: 'red' } },
+    panelFramework: { p1: { linkSources: ['i-red'] } },
   };
 
   it('round-trips a multi-window document (per-window layout + view + framework state)', () => {
@@ -36,11 +36,11 @@ describe('workspace-document (multi-window v2; #34)', () => {
       key: 'w-two',
       layout,
       viewState: { 'p1/view.x': { sort: [] } }, // same panel id, different state
-      panelFramework: { p1: { linkChannel: 'blue' } },
+      panelFramework: { p1: { linkSources: ['i-blue'] } },
     };
     const parsed = parseWorkspace(serializeWorkspace([mainWindow, other]));
-    expect(parsed?.windows[0]?.panelFramework['p1']?.linkChannel).toBe('red');
-    expect(parsed?.windows[1]?.panelFramework['p1']?.linkChannel).toBe('blue');
+    expect(parsed?.windows[0]?.panelFramework['p1']?.linkSources).toEqual(['i-red']);
+    expect(parsed?.windows[1]?.panelFramework['p1']?.linkSources).toEqual(['i-blue']);
   });
 
   it('reads a v1 (single-window) envelope as a one-window v2 under w-main', () => {
@@ -48,7 +48,7 @@ describe('workspace-document (multi-window v2; #34)', () => {
       version: 1,
       layout,
       viewState: { 'p1/view.x': { a: 1 } },
-      panelFramework: { p1: { linkChannel: 'red' } },
+      panelFramework: { p1: { linkSources: ['i-red'] } },
     });
     expect(parseWorkspace(v1)).toEqual({
       windows: [
@@ -56,7 +56,7 @@ describe('workspace-document (multi-window v2; #34)', () => {
           key: MAIN_WINDOW_KEY,
           layout,
           viewState: { 'p1/view.x': { a: 1 } },
-          panelFramework: { p1: { linkChannel: 'red' } },
+          panelFramework: { p1: { linkSources: ['i-red'] } },
         },
       ],
     });
@@ -76,12 +76,12 @@ describe('workspace-document (multi-window v2; #34)', () => {
           key: MAIN_WINDOW_KEY,
           layout,
           viewState: {},
-          panelFramework: { good: { linkChannel: 'blue' }, bad: { linkChannel: 5 }, junk: 'x' },
+          panelFramework: { good: { linkSources: ['i-blue'] }, bad: { linkChannel: 5 }, junk: 'x' },
         },
       ],
     });
     expect(parseWorkspace(doc)?.windows[0]?.panelFramework).toEqual({
-      good: { linkChannel: 'blue' },
+      good: { linkSources: ['i-blue'] },
     });
   });
 
@@ -118,8 +118,8 @@ describe('panelFramework carries panel-scope settings (ADR-0028, #146)', () => {
     )?.windows[0]?.panelFramework ?? {};
 
   it('preserves a settings map alongside a channel', () => {
-    expect(round({ 'panel.a': { linkChannel: 'red', settings: { 'x.y': 3 } } })).toEqual({
-      'panel.a': { linkChannel: 'red', settings: { 'x.y': 3 } },
+    expect(round({ 'panel.a': { linkSources: ['i-red'], settings: { 'x.y': 3 } } })).toEqual({
+      'panel.a': { linkSources: ['i-red'], settings: { 'x.y': 3 } },
     });
   });
 
@@ -133,8 +133,8 @@ describe('panelFramework carries panel-scope settings (ADR-0028, #146)', () => {
 
   it('keeps a valid channel when the settings map is malformed, and vice versa', () => {
     // Field-wise, not entry-wise: one bad field must not take the other down with it.
-    expect(round({ 'panel.a': { linkChannel: 'red', settings: 'nope' } })).toEqual({
-      'panel.a': { linkChannel: 'red' },
+    expect(round({ 'panel.a': { linkSources: ['i-red'], settings: 'nope' } })).toEqual({
+      'panel.a': { linkSources: ['i-red'] },
     });
     expect(round({ 'panel.b': { linkChannel: 7, settings: { 'x.y': 1 } } })).toEqual({
       'panel.b': { settings: { 'x.y': 1 } },
@@ -146,8 +146,8 @@ describe('panelFramework carries panel-scope settings (ADR-0028, #146)', () => {
   });
 
   it('drops an empty settings map rather than persisting noise', () => {
-    expect(round({ 'panel.a': { linkChannel: 'red', settings: {} } })).toEqual({
-      'panel.a': { linkChannel: 'red' },
+    expect(round({ 'panel.a': { linkSources: ['i-red'], settings: {} } })).toEqual({
+      'panel.a': { linkSources: ['i-red'] },
     });
   });
 });
@@ -188,7 +188,7 @@ describe('panel instance ids in the document (ADR-0031)', () => {
             layout: {},
             viewState: {},
             panelFramework: {
-              p1: { instanceId: 'i-dup', linkChannel: 'red' },
+              p1: { instanceId: 'i-dup', linkSources: ['i-red'] },
               p2: { instanceId: 'i-dup' },
             },
           },
@@ -199,7 +199,7 @@ describe('panel instance ids in the document (ADR-0031)', () => {
     expect(parsed?.windows[0]?.panelFramework['p1']?.instanceId).toBe('i-dup');
     expect(parsed?.windows[0]?.panelFramework['p2']?.instanceId).toBeUndefined();
     // p1 keeps the rest of its state; p2 had nothing else, so it contributes no entry at all.
-    expect(parsed?.windows[0]?.panelFramework['p1']?.linkChannel).toBe('red');
+    expect(parsed?.windows[0]?.panelFramework['p1']?.linkSources).toEqual(['i-red']);
     expect(parsed?.windows[0]?.panelFramework['p2']).toBeUndefined();
   });
 

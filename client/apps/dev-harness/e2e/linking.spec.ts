@@ -1,11 +1,12 @@
-import { expect, test, openPanels } from './fixtures';
+import { expect, test, linkPanelTo, openPanels } from './fixtures';
 
-// #43 acceptance (ADR-0016): panels joined to the same link channel follow each other's selection.
-// Selecting a symbol in one prices panel broadcasts an fdc3.instrument context; another prices panel on
-// the same channel reacts with the `highlight` consume reaction and selects the same row — proving the
-// full chain (grid selection → emit → worker bus fan-out → consume → applyLink) end-to-end. The panels
-// declare linking, so both stay mounted while hidden (keep-alive) and the consumer reacts off-screen.
-test('linked panels follow selection: select a symbol in one → the other highlights it', async ({
+// #43 acceptance, in its ADR-0031 form: a panel linked DIRECTLY to another follows its selection.
+// Selecting a symbol in the watchlist broadcasts an fdc3.instrument context on the watchlist's OWN
+// channel; the prices panel, which joined that channel when the user linked it, reacts with the
+// `highlight` consume reaction and selects the same row — the full chain (grid selection → emit →
+// worker bus fan-out → consume → applyLink) end-to-end. Both panels declare linking, so they stay
+// mounted while hidden (keep-alive) and the consumer reacts off-screen.
+test('a linked panel follows its source: select a symbol in one → the other highlights it', async ({
   page,
 }) => {
   await page.goto('/shell.html');
@@ -14,26 +15,22 @@ test('linked panels follow selection: select a symbol in one → the other highl
   // Open both prices panels (Watchlist becomes the active tab; Prices stays mounted behind it).
   await openPanels(page, 'panel.prices', 'panel.watchlist');
 
-  // Join BOTH panels to the red channel via each tab's link picker (every tab shows in the bar, even
-  // when its content is the inactive tab).
-  const watchlistTab = page.locator('.sc-panel-tab', { hasText: 'Watchlist' });
+  // Prices FOLLOWS Watchlist — one directed edge drawn from the sink's own header, which is the
+  // whole user-facing change: no colour to remember, and the relation reads off the panel holding it.
   const pricesTab = page.locator('.sc-panel-tab', { hasText: 'Prices' });
+  await linkPanelTo(page, 'panel.prices', 'Watchlist');
 
-  // #120 hit-target pin: the dot face must route clicks to the select beneath it. selectOption
-  // never clicks (it sets the value programmatically), so this is the one REAL guard that
-  // clicking the visible dot opens the channel dropdown: the point at the dot's centre must
-  // resolve to the select element.
-  const dotHitsSelect = await watchlistTab.locator('.sc-link-dot').evaluate((dot) => {
-    const rect = dot.getBoundingClientRect();
-    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-    return hit?.classList.contains('sc-link-select') ?? false;
-  });
-  expect(dotHitsSelect).toBe(true);
+  // The tab says what it follows, in its accessible name rather than in a colour.
+  await expect(pricesTab.locator('.sc-link-indicator')).toHaveAccessibleName('Follows Watchlist');
 
-  await watchlistTab.locator('.sc-link-select').selectOption('red');
-  await pricesTab.locator('.sc-link-select').selectOption('red');
+  // Back to the Watchlist to make the selection: linking brings the SINK's tab forward (its header
+  // is where the control lives), and the source is a sibling tab in the same group.
+  await page
+    .locator('.sc-panel-tab', { hasText: 'Watchlist' })
+    .locator('.dv-default-tab-content')
+    .click();
 
-  // Select the first row in the active Watchlist and capture its symbol (a user selection → emit).
+  // Select the first row in the Watchlist and capture its symbol (a user selection → emit).
   const watchlist = page.locator('[data-sc-panel="panel.watchlist"]');
   await expect
     .poll(() => watchlist.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
@@ -63,11 +60,11 @@ test('linked panels follow selection: select a symbol in one → the other highl
     .toBe(symbol);
 });
 
-// #43 acceptance (the full AC): linking spans top-level windows. Two pages in one browser context share
-// the SharedWorker (and thus the link bus); a user selection in one window's watchlist re-points a
-// prices panel in the OTHER window. Different panel ids per window (watchlist vs prices) so the bus
-// members don't collide on a shared id.
-test('cross-window: join red in two windows, select in one → the other re-points', async ({
+// #43 acceptance (the full AC): linking spans top-level windows. Two pages in one browser context
+// share the SharedWorker (and thus the link bus); a user selection in one window's watchlist
+// re-points a prices panel in the OTHER window. Different panel ids per window so the bus members
+// cannot collide on a shared id — the invariant that makes an edge name an INSTANCE.
+test('cross-window: link across windows, select in one → the other re-points', async ({
   context,
 }) => {
   const win1 = await context.newPage();
@@ -81,15 +78,10 @@ test('cross-window: join red in two windows, select in one → the other re-poin
   await openPanels(win1, 'panel.watchlist');
   await openPanels(win2, 'panel.prices');
 
-  // Join both to the red channel (one per window) via their tab link pickers.
-  await win1
-    .locator('.sc-panel-tab', { hasText: 'Watchlist' })
-    .locator('.sc-link-select')
-    .selectOption('red');
-  await win2
-    .locator('.sc-panel-tab', { hasText: 'Prices' })
-    .locator('.sc-link-select')
-    .selectOption('red');
+  // Link window 2's Prices to window 1's Watchlist. The candidate list is fed by the live window
+  // registry, so a panel in ANOTHER window is offered by name — which is the cross-window half of the
+  // feature, and the reason an edge names an instance rather than a (window, panel) pair.
+  await linkPanelTo(win2, 'panel.prices', 'Watchlist');
 
   // Select a symbol in window 1's Watchlist.
   const watchlist = win1.locator('[data-sc-panel="panel.watchlist"]');

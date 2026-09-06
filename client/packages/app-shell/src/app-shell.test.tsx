@@ -686,33 +686,42 @@ describe('AppShell', () => {
     });
   });
 
-  it('seeds first-run link-channel membership for defaultLinkChannels (#92)', async () => {
+  it('seeds first-run LINKS for defaultLinks, with no audit (ADR-0031, replacing #92)', async () => {
+    // The channel form of this shipped as #92 and would simply have stopped working; the edge form
+    // has to resolve panel ids to INSTANCE ids, which is only possible because every opened panel is
+    // minted one. A source that is not itself among the opened defaults is skipped rather than
+    // recorded as a dangling edge.
     const conn = makeConnection(); // fresh session
     render(
       <AppShell
-        model={parseAppModel(METADATA)}
+        model={parseAppModel(METADATA_V2)}
         connection={conn.client}
-        defaultPanels={['panel.prices']}
-        // 'panel.prices' opens (seeded to red); 'panel.notopen' never opens (missing metadata → skipped);
-        // a 'none' channel is skipped too.
-        defaultLinkChannels={{
-          'panel.prices': 'red',
-          'panel.notopen': 'blue',
-          'panel.prices2': 'none',
+        defaultPanels={['panel.prices', 'panel.top-movers']}
+        defaultLinks={{
+          'panel.top-movers': ['panel.prices', 'panel.never-opened'],
+          'panel.also-not-opened': ['panel.prices'],
         }}
       />
     );
     await waitFor(() => {
       expect(conn.subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(true);
     });
+    // Joined on the bus, so the seeded link works in THIS session rather than only after a reload.
+    // Asserted on the bus rather than on a saved document, because first-run seeding runs under the
+    // same autosave suppression as the default opens — nothing is written until the user's first
+    // real change, which is the behaviour #92 established and this keeps.
     await waitFor(() => {
-      expect(conn.linkJoins).toContainEqual(['panel.prices', 'red']); // the opened panel joins its channel
+      expect(conn.linkJoins.some(([panelId]) => panelId === 'panel.top-movers')).toBe(true);
     });
-    // A panel that never opened (not real metadata), or a 'none' channel, is not seeded onto the bus.
-    expect(conn.linkJoins.some(([id]) => id === 'panel.notopen')).toBe(false);
-    expect(conn.linkJoins.some(([, ch]) => ch === 'none')).toBe(false);
-    // The first-run seed is NOT a user action, so it records NO panel.link audit (#92 Codex — like the
-    // first-run panel.open, which also bypasses audit).
+    const joined = conn.linkJoins.filter(([panelId]) => panelId === 'panel.top-movers');
+    // Exactly ONE source: the panel that never opened resolves to no instance and is skipped rather
+    // than recorded as a dangling edge.
+    expect(joined).toHaveLength(1);
+    expect(joined[0]?.[1]).toMatch(/^panel:i-/);
+    // A sink that never opened is not seeded at all.
+    expect(conn.linkJoins.some(([panelId]) => panelId === 'panel.also-not-opened')).toBe(false);
+    // A default is not a user action, so it records NO panel.link audit — the same rule the
+    // first-run panel.open already follows.
     expect(conn.recordedActions.some((a) => a.action === 'panel.link')).toBe(false);
   });
 
@@ -1072,7 +1081,7 @@ describe('AppShell', () => {
     );
   });
 
-  it('restores a panel link channel: re-joins the bus and round-trips panelFramework (ADR-0016)', async () => {
+  it('restores a panel LINK: re-joins the source channel and round-trips panelFramework (ADR-0031)', async () => {
     // Phase 1: open a panel and capture its autosaved workspace (carries the real dock tree).
     const first = makeConnection();
     const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
@@ -1087,24 +1096,31 @@ describe('AppShell', () => {
       },
       { timeout: 3000 }
     );
-    // Inject a link channel into the saved doc's framework map (the picker UI is covered by the
-    // layout panel-tab tests; here we exercise the shell's restore → re-join glue).
+    // Inject an edge into the saved doc's framework map (the controls are covered separately; this
+    // exercises the shell's restore → re-join glue). The source instance need not correspond to any
+    // open panel: an edge whose source is not here is INERT rather than an error, and the sink must
+    // still take up its membership so the link works the moment that source appears.
     const doc = JSON.parse(first.saves.at(-1)?.document ?? '{}') as {
-      windows: { panelFramework?: Record<string, { linkChannel: string }> }[];
+      windows: {
+        panelFramework?: Record<string, { instanceId?: string; linkSources?: string[] }>;
+      }[];
     };
     // v2: framework state lives inside the window's own fragment (per-window scoping, #34).
     const mainEntry = doc.windows[0];
+    const restoredInstance = mainEntry?.panelFramework?.['panel.prices']?.instanceId;
     if (mainEntry) {
-      mainEntry.panelFramework = { 'panel.prices': { linkChannel: 'red' } };
+      mainEntry.panelFramework = {
+        'panel.prices': { instanceId: restoredInstance, linkSources: ['i-elsewhere'] },
+      };
     }
     view.unmount();
 
-    // Phase 2: a fresh shell restores → re-joins the bus on the restored channel.
+    // Phase 2: a fresh shell restores → re-joins the SOURCE's channel, and keeps its own identity.
     const second = makeConnection(JSON.stringify(doc));
     render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
     await waitFor(
       () => {
-        expect(second.linkJoins).toContainEqual(['panel.prices', 'red']);
+        expect(second.linkJoins).toContainEqual(['panel.prices', 'panel:i-elsewhere']);
       },
       { timeout: 3000 }
     );

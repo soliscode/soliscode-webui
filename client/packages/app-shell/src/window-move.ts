@@ -12,8 +12,12 @@ export interface MoveCapture {
   panelId: string;
   /** The panel's per-view state entries, keyed `${panelId}/${viewId}` (the viewState map slice). */
   viewState: Record<string, unknown>;
-  /** Framework-owned link membership (ADR-0016) — the channel the target re-joins (the #58 AC). */
-  linkChannel?: string;
+  /**
+   * The panels this one follows (ADR-0031) — re-established by the target, so a move does not
+   * silently unlink the panel from its sources (the #58 acceptance criterion, in its post-channel
+   * form). Absent from a capture written by older code, which the target reads as "no sources".
+   */
+  linkSources?: string[];
   /**
    * The panel's link identity (ADR-0031), so a move does not change who the panel IS.
    *
@@ -86,8 +90,10 @@ export function parseMovePayload(payload: unknown): MovePayload | null {
       typeof capture.panelId !== 'string' ||
       typeof viewStateValue !== 'object' ||
       viewStateValue === null ||
-      (capture.linkChannel !== undefined && typeof capture.linkChannel !== 'string') ||
       (capture.instanceId !== undefined && typeof capture.instanceId !== 'string') ||
+      (capture.linkSources !== undefined &&
+        (!Array.isArray(capture.linkSources) ||
+          capture.linkSources.some((id) => typeof id !== 'string'))) ||
       (panelSettingsValue !== undefined &&
         (typeof panelSettingsValue !== 'object' ||
           panelSettingsValue === null ||
@@ -101,8 +107,8 @@ export function parseMovePayload(payload: unknown): MovePayload | null {
       capture: {
         panelId: capture.panelId,
         viewState: viewStateValue as Record<string, unknown>,
-        linkChannel: capture.linkChannel,
         instanceId: capture.instanceId,
+        linkSources: capture.linkSources,
         panelSettings: panelSettingsValue as Record<string, unknown> | undefined,
       },
     };

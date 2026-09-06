@@ -27,7 +27,7 @@ describe('cross-window move protocol (layout-manager.md v1; #58 item 1)', () => 
     const capture = {
       panelId: 'panel.watchlist',
       viewState: { 'panel.watchlist/v1': { sort: 'x' } },
-      linkChannel: 'red',
+      linkSources: ['i-watchlist'],
     };
     expect(parseMovePayload({ swpMove: 'panelOpen', adoptId: 'a-1', capture })).toEqual({
       swpMove: 'panelOpen',
@@ -81,7 +81,7 @@ describe('the panel identity across a move (ADR-0031)', () => {
   });
 
   it('rejects the whole payload when the id is not a string', () => {
-    // Same as a malformed `linkChannel`: the move fails to the source's timeout, where the panel is
+    // Same as a malformed `linkSources`: the move fails to the source's timeout, where the panel is
     // reopened. Silently dropping just the field would instead mint a second identity for a panel
     // that already had one, which is the collision the identity exists to prevent.
     expect(

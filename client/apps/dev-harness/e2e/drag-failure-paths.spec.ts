@@ -1,6 +1,6 @@
 import { type Page } from '@playwright/test';
 
-import { expect, test, openPanels } from './fixtures';
+import { expect, test, linkPanelTo, openPanels } from './fixtures';
 
 // #104: the drag layer's FAILURE-path guarantees (layout-manager.md §Cross-window tab DRAG),
 // none of which the happy-path specs assert: crash cleanup, lease expiry, single-consumer
@@ -117,19 +117,13 @@ test('dropping onto a window already hosting the panel coalesces — the target 
   page,
 }) => {
   await bootShell(page, ['panel.prices', 'panel.watchlist']);
-  // B gets a Watchlist via a normal move and joins it to BLUE — a non-default state distinct
-  // from the source's, so "kept its own state" is distinguishable from "recreated fresh". A
-  // then reopens its OWN Watchlist (ids are catalog ids, not unique workspace-wide) on RED.
+  // B gets a Watchlist via a normal move, and there it FOLLOWS the Prices panel — a non-default
+  // state distinct from the source's, so "kept its own state" is distinguishable from "recreated
+  // fresh". A then reopens its OWN Watchlist (ids are catalog ids, not unique workspace-wide),
+  // following nothing.
   const target = await moveToNewWindow(page, 'panel.watchlist', 'Watchlist');
-  await target
-    .locator('.sc-panel-tab', { hasText: 'Watchlist' })
-    .locator('.sc-link-select')
-    .selectOption('blue');
+  await linkPanelTo(target, 'panel.watchlist', 'Prices');
   await openPanels(page, 'panel.watchlist');
-  await page
-    .locator('.sc-panel-tab', { hasText: 'Watchlist' })
-    .locator('.sc-link-select')
-    .selectOption('red');
 
   const dataTransfer = await startTabDrag(page, 'Watchlist');
   const overlay = target.getByTestId('drag-overlay');
@@ -140,15 +134,15 @@ test('dropping onto a window already hosting the panel coalesces — the target 
     .locator('.dv-tab', { hasText: 'Watchlist' })
     .dispatchEvent('dragend', { dataTransfer });
 
-  // The direct-move rule verbatim: B keeps ITS copy — still BLUE, neither clobbered to the
-  // source's red nor reset to a fresh default — acks, and A's copy closes. One Watchlist
+  // The direct-move rule verbatim: B keeps ITS copy — still following Prices, neither clobbered by
+  // the arriving capture nor reset to a fresh default — acks, and A's copy closes. One Watchlist
   // total, in B.
   await expect(page.locator('[data-sc-panel="panel.watchlist"]')).toHaveCount(0, {
     timeout: 15_000,
   });
   const targetTab = target.locator('.sc-panel-tab', { hasText: 'Watchlist' });
   await expect(targetTab).toHaveCount(1);
-  await expect(targetTab.locator('.sc-link-select')).toHaveValue('blue');
+  await expect(targetTab.locator('.sc-link-indicator')).toHaveAccessibleName('Follows Prices');
 });
 
 test('closing the dragged panel mid-drag cancels the drag — overlays clear with no dragend', async ({

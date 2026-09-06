@@ -67,6 +67,11 @@ const ALIASES = Object.freeze({
   // action actually means. Two names for one path is cheaper than an action about WINDOWS drawing an
   // icon named for dialogs, and the shadowing guard below is what keeps the pair honest.
   window: 'app-window',
+  // ADR-0031's panel-header link controls. Built-ins rather than lazy names because framework chrome
+  // is drawn before the shell connects: a header action naming a non-built-in paints the unknown
+  // placeholder until the icon chunk lands, which is #163's bug in its milder form.
+  link: 'link',
+  'link-break': 'link-break',
   // The "you referenced an icon that doesn't exist" glyph. It has to be a real icon, in the main
   // bundle, or the signal for a missing icon is itself a missing icon.
   unknown: 'question',
