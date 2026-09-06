@@ -15,8 +15,16 @@
  * a new identity on every O8 reload badge, silently orphaning everything that follows it.
  */
 
-/** A panel id that never participates in linking, so it is never given an identity. */
-const UNLINKABLE_PANEL_IDS: ReadonlySet<string> = new Set(['panel.sc-notifications']);
+/**
+ * The builtin notifications panel's id. Defined HERE, and imported by the shell, so the exclusion
+ * below and the shell's own branch for this panel cannot drift apart: two copies of the literal
+ * would keep agreeing with each other — and with the tests that assert against the same string —
+ * while a rename quietly gave the real notifications panel an identity.
+ */
+export const NOTIFICATIONS_PANEL_ID = 'panel.sc-notifications';
+
+/** Panel ids that never participate in linking, so they are never given an identity. */
+const UNLINKABLE_PANEL_IDS: ReadonlySet<string> = new Set([NOTIFICATIONS_PANEL_ID]);
 
 /**
  * Mint a fresh instance id.

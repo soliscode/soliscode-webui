@@ -100,7 +100,7 @@ import {
   FRAMEWORK_PINNABLE_IDS,
 } from './interpreter.js';
 import { moveTargetOptions, NEW_WINDOW_VALUE } from './move-window-options.js';
-import { ensureInstanceId, ensureInstanceIds } from './panel-instance.js';
+import { ensureInstanceId, ensureInstanceIds, NOTIFICATIONS_PANEL_ID } from './panel-instance.js';
 import { createIntentResolver, type IntentHandler } from './intent-resolver.js';
 import { IntentDisambiguationModal } from './intent-disambiguation.js';
 import { classifyPanelChange, changedViewIds } from './model-diff.js';
@@ -177,7 +177,6 @@ import {
 } from './workspace-document.js';
 
 /** The builtin notification panel id (notification-center.md); not part of metadata. */
-const NOTIFICATIONS_PANEL_ID = 'panel.sc-notifications';
 /** The one framework dialog every command parameter form is presented through (ADR-0029 §9). */
 const PARAMS_DIALOG_ID = 'dialog.sc-command-params';
 /**
@@ -2522,11 +2521,6 @@ function MainShell({
 
   const openWith = useCallback(
     (controller: LayoutController, panelId: string, position?: OpenPanelSpec['position']): void => {
-      // Every path that makes a panel live funnels through here, which is why the mint is here and
-      // not at the call sites (ADR-0031). It is mint-IF-ABSENT: `reloadPanel` is close + open on the
-      // same id, and a mint-on-open would hand the panel a new identity on every reload badge. A
-      // caller that has an identity to apply — an adopted move — writes it before calling.
-      ensureInstanceId(panelFramework, panelId);
       if (panelId === NOTIFICATIONS_PANEL_ID) {
         controller.openPanel({
           id: panelId,
@@ -2541,6 +2535,15 @@ function MainShell({
       if (!panel) {
         return;
       }
+      // Every path that makes a panel live funnels through here, which is why the mint is here and
+      // not at the call sites (ADR-0031). It is mint-IF-ABSENT: `reloadPanel` is close + open on the
+      // same id, and a mint-on-open would hand the panel a new identity on every reload badge. A
+      // caller that has an identity to apply — an adopted move — writes it before calling.
+      //
+      // AFTER the two early returns above, both of which open nothing: the notifications panel takes
+      // no part in linking, and an unknown id would otherwise leave an identity behind for a panel
+      // that never existed — briefly falsifying the invariant the source picker will read.
+      ensureInstanceId(panelFramework, panelId);
       controller.openPanel({
         id: panelId,
         title: panel.title,
@@ -2707,12 +2710,29 @@ function MainShell({
       for (const [key, value] of Object.entries(capture.viewState)) {
         viewStateRef.current.set(key, value);
       }
-      if (identity === 'carry' && capture.instanceId !== undefined) {
-        // Before openWith, whose mint-if-absent then finds it present and leaves it alone.
-        panelFramework.set(capture.panelId, {
-          ...panelFramework.get(capture.panelId),
-          instanceId: capture.instanceId,
-        });
+      // Whether this window is ALREADY showing that panel id decides what may be written: the same
+      // rule the adopt path applies to the capture as a whole ("keep ITS state — never clobber").
+      // Without it a refusal that arrives after the user has reopened the panel here would overwrite
+      // the live panel's freshly minted identity with the one it had before the move, dangling every
+      // edge that names the new one.
+      const alreadyLive = controller.panels().some((panel) => panel.id === capture.panelId);
+      if (!alreadyLive) {
+        const existing = panelFramework.get(capture.panelId);
+        if (identity === 'carry' && capture.instanceId !== undefined) {
+          // Before openWith, whose mint-if-absent then finds it present and leaves it alone.
+          panelFramework.set(capture.panelId, { ...existing, instanceId: capture.instanceId });
+        } else if (existing?.instanceId !== undefined) {
+          // `remint` drops any identity still on the entry so openWith mints a fresh one.
+          //
+          // Redundant today, and deliberately kept: by the time a move times out, `reconcile` has
+          // already deleted the whole entry for the closed panel, so this branch does not run and no
+          // test can kill it. That is precisely why it is here — the rule "a timed-out reopen gets a
+          // NEW identity" would otherwise hold only because of another module's microtask
+          // scheduling, and a change there would re-identify nothing while every test stayed green.
+          const rest = { ...existing };
+          delete rest.instanceId;
+          panelFramework.set(capture.panelId, rest);
+        }
       }
       if (capture.linkChannel !== undefined && capture.linkChannel !== CHANNEL_NONE) {
         // seed (not set): re-establishing state, not a user action — no audit (link-membership.ts).
@@ -2729,7 +2749,7 @@ function MainShell({
       }
       openWith(controller, capture.panelId);
     },
-    [linkMembership, openWith]
+    [linkMembership, openWith, panelFramework]
   );
 
   // SOURCE side of a cross-window move (layout-manager.md §Cross-window move v1): in the user's
@@ -2852,6 +2872,7 @@ function MainShell({
         },
         () => {
           saverRef.current = true; // load failed — still the saver; retained set stays as-is
+          flushMintedIdsRef.current(); // and still the only writer, so the mint debt is ours to pay
         }
       );
     });
@@ -3384,6 +3405,22 @@ function MainShell({
         refuse();
         return;
       }
+      const incomingId = message.capture.instanceId;
+      if (
+        incomingId !== undefined &&
+        [...panelFramework].some(
+          ([panelId, entry]) =>
+            entry.instanceId === incomingId && panelId !== message.capture.panelId
+        )
+      ) {
+        // The same invariant as the panel-id collision above, seen from the other side: adopting
+        // would put two panels on one `panel:<I>` channel, which is the whole reason the identity
+        // exists. Unreachable from a healthy state — the lost-ack and cross-move races are covered
+        // by the timeout's re-mint — but a forged or half-merged capture is not a healthy state.
+        processedAdoptsRef.current.add(message.adoptId);
+        refuse();
+        return;
+      }
       if (!processedAdoptsRef.current.has(message.adoptId)) {
         processedAdoptsRef.current.add(message.adoptId);
         const alreadyOpen = controller.panels().some((p) => p.id === message.capture.panelId);
@@ -3468,7 +3505,11 @@ function MainShell({
         hydratePanelSettingsRef.current(panelFramework);
       } catch {
         // Structurally-valid-but-bad layout — restore rolls the dock tree back; roll the state
-        // maps back too so they can't outlive a layout that was never installed.
+        // maps back too so they can't outlive a layout that was never installed. The mint debt goes
+        // with them: a throw AFTER the mints (rejoining the bus, hydrating panel settings) would
+        // otherwise schedule a save of the rolled-back — on a boot restore, empty — framework map,
+        // dropping every panel's channel and overrides for this window.
+        mintedIds = false;
         viewStateRef.current = previousViewState;
         panelFramework.clear();
         for (const [panelId, channel] of previousFramework) {

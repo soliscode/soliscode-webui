@@ -136,9 +136,13 @@ re-mints — and an implementer who reads only the table would otherwise find on
 behaviours.
 
 `MoveCapture` is three named fields plus `panelSettings`, deliberately not the panel's whole
-framework fragment (`window-move.ts`), so it gains `instanceId` **and** `linkSources`: a moved
-*sink* carrying only its id would arrive having lost every inbound edge, which is T4's own
-acceptance criterion. Both are structurally validated by `parseMovePayload` like every other capture
+framework fragment (`window-move.ts`), so it gains `instanceId` **and** — from slice 3, when the
+field exists — `linkSources`: a moved *sink* carrying only its id would arrive having lost every
+source it followed, which is T4's own acceptance criterion. (Slice 1 lands `instanceId` alone.
+`linkSources` is not merely inert before slice 3, it is unrepresentable: `PanelFramework` has no such
+field, so a capture could only ever carry `undefined`. The cost is that both parse guards and the
+capture parser are re-opened in slice 3 — noted here so it is a recorded deferral rather than a
+rediscovered one, and slice 3's checklist carries all four sites.) Both are structurally validated by `parseMovePayload` like every other capture
 field (it validates because the payload crossed a window boundary): `instanceId` a string,
 `linkSources` an array of strings. A capture from a window running older code omits both, and the
 target treats that as a fresh open — mint, no sources. **`linkChannel` stays in the capture until
@@ -699,16 +703,17 @@ half-flip the model**: between two MRs, linking either works the old way or the 
 neither.
 
 1. **Identity.** Mint-if-absent at every path that makes a panel live; both framework-state guards
-   (`asPanelFramework` **and** `restoreFragment`'s reconstruction) carrying the new fields;
-   `instanceId` + `linkSources` added to `MoveCapture` and applied by `openFromCapture`; the
-   `panelRefused` variant with its source handler; the timeout re-mint. `linkChannel` **stays** in
+   (`asPanelFramework` **and** `restoreFragment`'s reconstruction) carrying `instanceId`;
+   `instanceId` added to `MoveCapture` and applied by `openFromCapture`; the `panelRefused` variant
+   with its source handler; the timeout re-mint. (`linkSources` waits for slice 3, where the field
+   first exists — slice 3 must revisit both guards, `MoveCapture` and `parseMovePayload`.) `linkChannel` **stays** in
    the capture — removing it here would drop channel membership across a move while channels are
    still the live model, regressing T4 for two slices. Linking behaviour is otherwise unchanged, so
    this slice is provable on its own, against these criteria: an id survives a **reload**
    (`closePanel` + `openWith` keeps the entry, via the coalesced reconcile); survives a
    **save/restore** round trip through **both** guards; survives a **move**; a **refused** adopt
    reopens at the source with the **same** id and a working save path; a **timed-out** move reopens
-   with a **different** id and its `linkSources` intact; and a **legacy document** mints one for
+   with a **different** id (and, from slice 3, its `linkSources` intact); and a **legacy document** mints one for
    every restored panel and persists them.
 2. **The bus and the proxy, additively.** Set-valued membership in `link-bus.ts` **and** `client.ts`
    (including the leader re-attach replay), the emitter-channel seam across the worker boundary, the

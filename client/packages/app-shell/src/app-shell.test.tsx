@@ -13,6 +13,7 @@ import { loadIconSet, type ToastNotifier, type ToastView } from '@soliscode/comp
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './app-shell.js';
+import { MOVE_TIMEOUT_MS } from './window-move.js';
 import { parseAppModel } from './interpreter.js';
 import { DROP_FALLBACK_MS } from './window-drag.js';
 
@@ -1648,6 +1649,174 @@ describe('AppShell — a move this window cannot take (ADR-0031)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('AppShell — a panel identity across a move (ADR-0031)', () => {
+  /** Open Prices, let it autosave, and return the identity it was minted. */
+  async function openPricesAndReadId(conn: ReturnType<typeof makeConnection>): Promise<string> {
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    const id = idInSave(conn, 'panel.prices');
+    expect(id).toBeDefined();
+    return id as string;
+  }
+
+  function idInSave(conn: ReturnType<typeof makeConnection>, panelId: string): string | undefined {
+    const saved = conn.saves.at(-1)?.document ?? '{"windows":[]}';
+    return (
+      JSON.parse(saved) as {
+        windows: { panelFramework: Record<string, { instanceId?: string }> }[];
+      }
+    ).windows[0]?.panelFramework[panelId]?.instanceId;
+  }
+
+  it('a REFUSED move reopens the panel here with the identity it left with, and saves again', async () => {
+    // The whole point of the refusal: the target said it definitely did not take the panel, so
+    // nothing following this panel needs to be orphaned. The third assertion is the load-bearing
+    // one — a refusal handler that forgets to delete the pending move leaves this window unable to
+    // publish or save for the rest of its session, which looks like nothing at all going wrong.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    const before = await openPricesAndReadId(conn);
+
+    const openStub = vi.fn(() => ({ closed: false }) as unknown as Window);
+    vi.stubGlobal('open', openStub);
+    try {
+      fireEvent.click(screen.getByTestId('popout-panel.prices'));
+      await waitFor(() => {
+        expect(openStub).toHaveBeenCalled();
+      });
+      // A pop-out has not messaged anyone yet — the nonce travels in the new window's URL hash,
+      // which is the only place it exists until that window boots and announces itself.
+      const opened = (openStub.mock.calls as unknown[][])[0]?.[0];
+      const url = typeof opened === 'string' ? opened : '';
+      const adoptId = new URLSearchParams(url.slice(url.indexOf('#') + 1)).get('swpAdopt');
+      expect(adoptId).toBeTruthy();
+
+      conn.emitWindowMessage('w-target', { swpMove: 'panelRefused', adoptId });
+
+      await waitFor(() => {
+        expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+      });
+      // The identity survived the round trip — a re-mint here would orphan every follower.
+      await waitFor(
+        () => {
+          expect(idInSave(conn, 'panel.prices')).toBe(before);
+        },
+        { timeout: 3000 }
+      );
+
+      // And this window can still SAVE. Reading the id back is not enough — an earlier save already
+      // holds it, so that assertion passes even when the refusal leaks its pending move. A pending
+      // move gates publishFragment, saveWorkspace AND scheduleSave, so the way to see the leak is to
+      // change something afterwards and watch for the write that should follow.
+      const savesAfterRefusal = conn.saves.length;
+      await openViaCatalog('Notifications');
+      await waitFor(
+        () => {
+          expect(conn.saves.length).toBeGreaterThan(savesAfterRefusal);
+        },
+        { timeout: 3000 }
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a TIMED-OUT move reopens the panel with a DIFFERENT identity', async () => {
+    // Silence is ambiguous: the target may have adopted the panel and merely lost its ack, so a
+    // second live panel may be carrying that id right now. Two panels on one link channel is the
+    // failure this identity exists to prevent, so the reopened copy takes a fresh one and its
+    // followers are the price.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    const before = await openPricesAndReadId(conn);
+
+    const openStub = vi.fn(() => ({ closed: false }) as unknown as Window);
+    vi.stubGlobal('open', openStub);
+    try {
+      fireEvent.click(screen.getByTestId('popout-panel.prices'));
+      await waitFor(() => {
+        expect(openStub).toHaveBeenCalled();
+      });
+      // No adoption ever arrives; the move times out and the panel comes back here.
+      await waitFor(
+        () => {
+          expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+        },
+        { timeout: MOVE_TIMEOUT_MS + 3000 }
+      );
+      await waitFor(
+        () => {
+          const now = idInSave(conn, 'panel.prices');
+          expect(now).toBeDefined();
+          expect(now).not.toBe(before);
+        },
+        { timeout: 5000 }
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 25_000);
+
+  it('an ADOPTED move carries the identity in the capture, so the panel stays who it was', async () => {
+    // The single line the "a move does not change who the panel is" claim rests on. Without it the
+    // target mints a new identity on arrival and every panel following this one is orphaned by a
+    // drag — with nothing visibly wrong.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+
+    conn.emitWindowMessage('w-source', {
+      swpMove: 'panelOpen',
+      adoptId: 'a-adopt',
+      capture: { panelId: 'panel.prices', viewState: {}, instanceId: 'i-carried' },
+    });
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+    });
+    await waitFor(
+      () => {
+        expect(idInSave(conn, 'panel.prices')).toBe('i-carried');
+      },
+      { timeout: 3000 }
+    );
+  });
+
+  it('refuses a capture whose identity collides with a DIFFERENT panel already here', async () => {
+    // The panel-id collision seen from the other side: adopting would put two panels on one
+    // `panel:<I>` channel, which is exactly what the identity exists to prevent.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA_V2)} connection={conn.client} />);
+    const mine = await openPricesAndReadId(conn);
+
+    conn.emitWindowMessage('w-source', {
+      swpMove: 'panelOpen',
+      adoptId: 'a-dup',
+      capture: { panelId: 'panel.top-movers', viewState: {}, instanceId: mine },
+    });
+
+    await waitFor(() => {
+      const sent = (conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls.map(
+        (c) => c[1] as { swpMove?: string; adoptId?: string }
+      );
+      expect(sent.some((p) => p.swpMove === 'panelRefused' && p.adoptId === 'a-dup')).toBe(true);
+    });
+    expect(document.querySelectorAll('[data-sc-panel="panel.top-movers"]')).toHaveLength(0);
   });
 });
 
