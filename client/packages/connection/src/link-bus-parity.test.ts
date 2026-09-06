@@ -186,19 +186,23 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     // Slice 2 added a leave VARIANT, so without a case here the parity claim would cover strictly
     // less of the surface than the surface has — and `leaveChannel` is the one branch whose failure
     // is invisible under the palette, since a colour switch re-joins immediately afterwards.
+    // The sink lives in the FOLLOWER and the follower issues the leave, so the optional `channel`
+    // crosses the one piece of this path that the leader host does not share with the SharedWorker:
+    // the follower→leader `swp-bus` bridge. A leave issued by the leader would travel its own
+    // in-memory port and prove only what worker-core.test.ts already pins.
     const { win } = windows('A', 'B');
     const seen: Context[] = [];
-    win('A').client.linkBus.join('sink', 'red');
-    win('A').client.linkBus.join('sink', 'blue');
-    win('A').client.linkBus.onContext('sink', (c) => seen.push(c));
-    win('B').client.linkBus.join('src', 'red');
-    win('B').client.linkBus.join('src2', 'blue');
+    win('B').client.linkBus.join('sink', 'red');
+    win('B').client.linkBus.join('sink', 'blue');
+    win('B').client.linkBus.onContext('sink', (c) => seen.push(c));
+    win('A').client.linkBus.join('src', 'red');
+    win('A').client.linkBus.join('src2', 'blue');
 
-    win('A').client.linkBus.leave('sink', 'red');
+    win('B').client.linkBus.leave('sink', 'red');
 
-    win('B').client.linkBus.broadcast('src', 'red', instrument('AAPL'));
+    win('A').client.linkBus.broadcast('src', 'red', instrument('AAPL'));
     expect(seen).toEqual([]); // red is gone
-    win('B').client.linkBus.broadcast('src2', 'blue', instrument('MSFT'));
+    win('A').client.linkBus.broadcast('src2', 'blue', instrument('MSFT'));
     expect(seen).toEqual([instrument('MSFT')]); // blue survives the single-channel leave
   });
 

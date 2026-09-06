@@ -2564,9 +2564,12 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
       context: { ...aapl },
       cause: 'user',
     });
-    expect(linkMsgs(w2.posted)).toHaveLength(1); // w2's OWN sink is still on red — w1 left its own
+    // (w1,'sink') is a DIFFERENT member from (w2,'sink') — w1 had nothing to leave, so this step
+    // re-asserts the (windowId, panelId) keying rather than the dispatch branch.
+    expect(linkMsgs(w2.posted)).toHaveLength(1);
 
-    // Now the sink's own window leaves red: blue must keep delivering.
+    // ↓ This pair is what kills "ignore the channel and always leave everything": the sink's OWN
+    // window leaves red, and blue must keep delivering.
     w2.send({ type: 'linkLeave', panelId: 'sink', channel: 'red' });
     w2.posted.length = 0;
     w1.send({

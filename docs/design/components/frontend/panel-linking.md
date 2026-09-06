@@ -30,7 +30,9 @@ interface Context {                      // FDC3 Context Data shape
   [k: string]: unknown;                  // type-specific fields
 }
 
-// Worker-hosted bus core (in @soliscode/connection); window code uses the proxy below.
+// The window-facing proxy (in @soliscode/connection). The worker-hosted core mirrors it with the
+// calling window's id threaded through, and splits leave into `leave(windowId, panelId)` (all) +
+// `leaveChannel(windowId, panelId, channel)` (one).
 interface LinkBus {
   join(panelId: string, channel: ChannelId): void;     // ADDITIVE since ADR-0031 — see below
   leave(panelId: string, channel?: ChannelId): void;   // one channel, or (omitted) every one

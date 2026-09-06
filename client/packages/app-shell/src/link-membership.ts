@@ -107,8 +107,11 @@ export function createLinkMembership(
    * — the kind of reachability this codebase has decided not to rely on.
    */
   const switchChannel = (panelId: string, channel: string): void => {
+    // No `previous !== CHANNEL_NONE` clause: no writer ever stores the sentinel in `linkChannel`
+    // (`set` routes it to `clearChannel`, restore filters it out), so the check could not fail — and
+    // a guard that cannot fail reads exactly like one that passes.
     const previous = framework.get(panelId)?.linkChannel;
-    if (previous !== undefined && previous !== CHANNEL_NONE && previous !== channel) {
+    if (previous !== undefined && previous !== channel) {
       connection.linkBus.leave(panelId, previous);
     }
     setChannel(framework, panelId, channel);
