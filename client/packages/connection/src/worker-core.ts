@@ -1875,10 +1875,20 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         linkBus.join(windowIdOf(port), request.panelId, request.channel, port);
         return;
       case 'linkLeave':
-        linkBus.leave(windowIdOf(port), request.panelId);
+        if (request.channel === undefined) {
+          linkBus.leave(windowIdOf(port), request.panelId);
+        } else {
+          linkBus.leaveChannel(windowIdOf(port), request.panelId, request.channel);
+        }
         return;
       case 'linkBroadcast':
-        linkBus.broadcast(windowIdOf(port), request.panelId, request.context, request.cause);
+        linkBus.broadcast(
+          windowIdOf(port),
+          request.panelId,
+          request.channel,
+          request.context,
+          request.cause
+        );
         return;
       case 'portClosing':
         // The window is going away (its `pagehide`, non-bfcache — or, in leader-fallback mode, the

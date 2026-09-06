@@ -3511,6 +3511,10 @@ function MainShell({
           controller.panels().map((panel) => panel.id)
         );
         // Rejoin each restored panel's channel on the worker bus so it re-syncs from retained context.
+        // Additive since ADR-0031 — it joins and never leaves, which is safe only because both callers
+        // gate on `controller.isEmpty()`, so this cannot run over a populated window. Worth saying:
+        // `panelFramework.clear()` a few lines above reads like a full reset of link state, and it no
+        // longer resets the bus.
         for (const [panelId, entry] of panelFramework) {
           if (entry.linkChannel !== undefined) {
             connection.linkBus.join(panelId, entry.linkChannel);

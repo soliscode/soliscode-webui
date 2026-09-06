@@ -30,14 +30,25 @@ interface Context {                      // FDC3 Context Data shape
   [k: string]: unknown;                  // type-specific fields
 }
 
-// Worker-hosted bus core (in @soliscode/connection); window code uses the proxy below.
+// The window-facing proxy (in @soliscode/connection). The worker-hosted core mirrors it with the
+// calling window's id threaded through, and splits leave into `leave(windowId, panelId)` (all) +
+// `leaveChannel(windowId, panelId, channel)` (one).
 interface LinkBus {
-  join(panelId: string, channel: ChannelId): void;     // leaves prior channel
-  leave(panelId: string): void;
-  broadcast(panelId: string, ctx: Context, cause?: string): void; // sets channel[ctx.type], fans out
+  join(panelId: string, channel: ChannelId): void;     // ADDITIVE since ADR-0031 — see below
+  leave(panelId: string, channel?: ChannelId): void;   // one channel, or (omitted) every one
+  // The emitter NAMES its channel rather than the bus inferring it from membership: from ADR-0031 a
+  // panel broadcasts on its OWN channel, which it is not a member of. Creates the channel, so a
+  // source with no listeners yet still retains and the first panel to link syncs at once.
+  broadcast(panelId: string, channel: ChannelId, ctx: Context, cause?: string): void;
   current(channel: ChannelId, type: string): Context | undefined; // retained latest PER TYPE
-  onContext(panelId: string, cb: (ctx: Context, cause: string) => void): Unsubscribe; // excludes own
+  // The callback is given the SOURCE channel — how a panel following several sources tells them apart.
+  onContext(panelId: string, cb: (ctx: Context, cause: string, channel: ChannelId) => void): Unsubscribe;
 }
+
+// `join` no longer leaves the panel's prior channel: membership is a SET, because a panel may follow
+// several sources at once (ADR-0031). A caller that means "switch" — the colour palette's picker —
+// leaves first, explicitly. Forgetting that is not an error: the panel keeps receiving from the
+// colour it was moved off, which reads as the picker being ignored.
 
 // Selection contract (defined on PanelHostProps.selection in layout-manager.md):
 //   report(sel)  panel -> host  (user-initiated selection; the host may broadcast)

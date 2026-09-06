@@ -36,6 +36,55 @@ describe('createLinkMembership', () => {
     expect(changed).toHaveBeenCalledWith('panel.prices', 'red');
   });
 
+  it('switching colours LEAVES the old channel first, or the panel ends up on both', () => {
+    // `LinkBus.join` used to leave the prior channel for you. It stopped when membership became a
+    // set (ADR-0031), because a panel may now follow several sources — so the palette's own
+    // "switch" has to say the leave out loud. Forgetting it is not an error anywhere: the panel
+    // simply keeps receiving from a colour the user moved it off, which reads as the framework
+    // ignoring the picker.
+    const { connection, join, leave } = fakeConnection();
+    const framework = new Map<string, PanelFramework>();
+    const membership = createLinkMembership(connection, framework);
+
+    membership.set('panel.prices', 'red');
+    expect(leave).not.toHaveBeenCalled(); // nothing to leave on the first join
+
+    membership.set('panel.prices', 'blue');
+
+    expect(leave).toHaveBeenCalledWith('panel.prices', 'red');
+    expect(join).toHaveBeenLastCalledWith('panel.prices', 'blue');
+    // Order matters only in that both happen; assert the pairing explicitly so a future refactor
+    // cannot drop the leave and still satisfy "join was called with blue".
+    expect(leave.mock.calls).toEqual([['panel.prices', 'red']]);
+    expect(framework.get('panel.prices')?.linkChannel).toBe('blue');
+  });
+
+  it('re-picking the SAME colour does not leave and rejoin', () => {
+    const { connection, leave } = fakeConnection();
+    const framework = new Map<string, PanelFramework>();
+    const membership = createLinkMembership(connection, framework);
+
+    membership.set('panel.prices', 'red');
+    membership.set('panel.prices', 'red');
+
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it('seed follows the same switch rule as set — one implementation, not two', () => {
+    // `seed` is `set` minus the audit, and it lost the same implicit leave. Its stale-entry case is
+    // unreachable today only because of another module's microtask scheduling, which is exactly the
+    // kind of reachability this codebase has decided not to build on.
+    const { connection, join, leave, recordAction } = fakeConnection();
+    const framework = new Map<string, PanelFramework>([['panel.prices', { linkChannel: 'red' }]]);
+    const membership = createLinkMembership(connection, framework);
+
+    membership.seed('panel.prices', 'blue');
+
+    expect(leave).toHaveBeenCalledWith('panel.prices', 'red');
+    expect(join).toHaveBeenCalledWith('panel.prices', 'blue');
+    expect(recordAction).not.toHaveBeenCalled(); // still audit-free: a default is not a user action
+  });
+
   it('set(none) leaves the bus, clears the framework state, and audits unlink', () => {
     const { connection, leave, recordAction } = fakeConnection();
     const framework = new Map([['p', { linkChannel: 'red' }]]);

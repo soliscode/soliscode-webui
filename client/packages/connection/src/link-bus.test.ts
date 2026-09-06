@@ -29,7 +29,7 @@ describe('LinkBusCore', () => {
     bus.join(W1, 'A', 'red', a);
     bus.join(W1, 'B', 'red', b);
 
-    bus.broadcast(W1, 'A', inst('AAPL'), 'c1');
+    bus.broadcast(W1, 'A', 'red', inst('AAPL'), 'c1');
 
     // Both members (including the origin's own port — it may host sibling panels; the window proxy
     // excludes the origin *panel*) receive one push carrying origin 'A' / originWindow 'w1' and no target.
@@ -53,7 +53,7 @@ describe('LinkBusCore', () => {
     bus.join(W1, 'A', 'red', red);
     bus.join(W1, 'B', 'blue', blue);
 
-    bus.broadcast(W1, 'A', inst('AAPL'), 'c1');
+    bus.broadcast(W1, 'A', 'red', inst('AAPL'), 'c1');
 
     expect(red.messages).toHaveLength(1);
     expect(blue.messages).toHaveLength(0); // a blue panel never sees red's context
@@ -63,8 +63,8 @@ describe('LinkBusCore', () => {
     const bus = new LinkBusCore<FakePort>();
     const a = new FakePort();
     bus.join(W1, 'A', 'red', a);
-    bus.broadcast(W1, 'A', inst('AAPL'), 'c1');
-    bus.broadcast(W1, 'A', { type: 'fdc3.timeRange', range: '1D' }, 'c2');
+    bus.broadcast(W1, 'A', 'red', inst('AAPL'), 'c1');
+    bus.broadcast(W1, 'A', 'red', { type: 'fdc3.timeRange', range: '1D' }, 'c2');
 
     const late = new FakePort();
     bus.join(W1, 'LATE', 'red', late);
@@ -87,8 +87,8 @@ describe('LinkBusCore', () => {
   it('retains context per type independently', () => {
     const bus = new LinkBusCore<FakePort>();
     bus.join(W1, 'A', 'red', new FakePort());
-    bus.broadcast(W1, 'A', inst('AAPL'), 'c1');
-    bus.broadcast(W1, 'A', { type: 'fdc3.timeRange', range: '1D' }, 'c2');
+    bus.broadcast(W1, 'A', 'red', inst('AAPL'), 'c1');
+    bus.broadcast(W1, 'A', 'red', { type: 'fdc3.timeRange', range: '1D' }, 'c2');
 
     expect(bus.current('red', 'fdc3.instrument')).toEqual(inst('AAPL'));
     expect(bus.current('red', 'fdc3.timeRange')).toEqual({ type: 'fdc3.timeRange', range: '1D' });
@@ -101,20 +101,21 @@ describe('LinkBusCore', () => {
     bus.join(W1, 'A', 'red', a);
     bus.join(W1, 'B', 'red', b);
 
-    bus.broadcast(W1, 'A', inst('AAPL', { name: 'Apple' }), 'c1');
+    bus.broadcast(W1, 'A', 'red', inst('AAPL', { name: 'Apple' }), 'c1');
     expect(b.messages).toHaveLength(1);
 
     // Same value, different key insertion order ⇒ de-duped (no new fan-out, no retain change).
     bus.broadcast(
       W1,
       'A',
+      'red',
       { id: { ticker: 'AAPL' }, name: 'Apple', type: 'fdc3.instrument' },
       'c2'
     );
     expect(b.messages).toHaveLength(1);
 
     // A genuine change ⇒ fans out.
-    bus.broadcast(W1, 'A', inst('MSFT'), 'c3');
+    bus.broadcast(W1, 'A', 'red', inst('MSFT'), 'c3');
     expect(b.messages).toHaveLength(2);
   });
 
@@ -125,10 +126,18 @@ describe('LinkBusCore', () => {
     bus.join(W1, 'L', 'red', linked);
     bus.join(W1, 'N', CHANNEL_NONE, none); // a no-op leave: N is unlinked
 
-    bus.broadcast(W1, 'N', inst('AAPL'), 'c1'); // unlinked → no-op
+    // An unlinked panel broadcasts on the sentinel, which is not a channel: nothing retains it and
+    // nobody hears it. (The channel is now the caller's to name, so "unlinked" is expressed here
+    // rather than inferred from the broadcaster having no membership.)
+    bus.broadcast(W1, 'N', CHANNEL_NONE, inst('AAPL'), 'c1');
     expect(linked.messages).toHaveLength(0);
     expect(none.messages).toHaveLength(0);
     expect(bus.current('red', 'fdc3.instrument')).toBeUndefined();
+    // And nothing was retained ON the sentinel either. This is the assertion that makes the guard
+    // load-bearing: the three above hold with it deleted, because nobody is a member of 'none' for
+    // the fan-out to reach — but `broadcast` now CREATES its channel, so without the guard 'none'
+    // quietly becomes a real channel accumulating context that any later join would replay.
+    expect(bus.current(CHANNEL_NONE, 'fdc3.instrument')).toBeUndefined();
   });
 
   it('leaving stops delivery; rejoining replays the retained context', () => {
@@ -137,11 +146,11 @@ describe('LinkBusCore', () => {
     const b = new FakePort();
     bus.join(W1, 'A', 'red', a);
     bus.join(W1, 'B', 'red', b);
-    bus.broadcast(W1, 'A', inst('AAPL'), 'c1');
+    bus.broadcast(W1, 'A', 'red', inst('AAPL'), 'c1');
     expect(b.messages).toHaveLength(1);
 
     bus.leave(W1, 'B');
-    bus.broadcast(W1, 'A', inst('MSFT'), 'c2');
+    bus.broadcast(W1, 'A', 'red', inst('MSFT'), 'c2');
     expect(b.messages).toHaveLength(1); // B left → no more deliveries
 
     const b2 = new FakePort();
@@ -152,18 +161,28 @@ describe('LinkBusCore', () => {
     expect(b2.messages[0]?.target).toBe('B');
   });
 
-  it('switching channels clears membership in the old channel', () => {
+  it('switching channels is leave-then-join — the bus no longer does the leave for you', () => {
+    // Until ADR-0031 `join` left the prior channel first, and a colour switch was one call. Membership
+    // is now a SET (a panel may follow several sources), so the leave has to be said: the caller that
+    // means "switch" leaves first, and a caller that does not gets a panel on BOTH channels. Both
+    // halves are asserted here, because the failure mode of forgetting the leave is not an error —
+    // it is a panel quietly receiving from a colour the user moved it off.
     const bus = new LinkBusCore<FakePort>();
     const a = new FakePort();
     const b = new FakePort();
     bus.join(W1, 'A', 'red', a);
     bus.join(W1, 'B', 'red', b);
-    bus.broadcast(W1, 'A', inst('AAPL'), 'c1');
+    bus.broadcast(W1, 'A', 'red', inst('AAPL'), 'c1');
     b.messages.length = 0;
 
-    bus.join(W1, 'B', 'blue', b); // switch — leaves red, joins blue
-    bus.broadcast(W1, 'A', inst('MSFT'), 'c2');
-    expect(b.messages).toHaveLength(0); // B no longer on red
+    bus.join(W1, 'B', 'blue', b); // WITHOUT a leave: B is now on red AND blue
+    bus.broadcast(W1, 'A', 'red', inst('MSFT'), 'c2');
+    expect(b.messages).toHaveLength(1);
+
+    b.messages.length = 0;
+    bus.leaveChannel(W1, 'B', 'red'); // the explicit leave a switch now needs
+    bus.broadcast(W1, 'A', 'red', inst('IBM'), 'c3');
+    expect(b.messages).toHaveLength(0);
   });
 
   it('removePort leaves every panel hosted by a closed window port', () => {
@@ -173,11 +192,11 @@ describe('LinkBusCore', () => {
     bus.join(W1, 'P1', 'red', win);
     bus.join(W1, 'P2', 'red', win);
     bus.join(W2, 'Q', 'red', other);
-    bus.broadcast(W2, 'Q', inst('AAPL'), 'c1');
+    bus.broadcast(W2, 'Q', 'red', inst('AAPL'), 'c1');
     win.messages.length = 0;
 
     bus.removePort(win); // window closed
-    bus.broadcast(W2, 'Q', inst('MSFT'), 'c2');
+    bus.broadcast(W2, 'Q', 'red', inst('MSFT'), 'c2');
     expect(win.messages).toHaveLength(0); // both P1 and P2 are gone
   });
 
@@ -191,7 +210,7 @@ describe('LinkBusCore', () => {
     bus.join(W1, 'P', 'red', w1);
     bus.join(W2, 'P', 'red', w2); // same panel id, different window — must NOT evict W1's member
 
-    bus.broadcast(W1, 'P', inst('AAPL'), 'c1');
+    bus.broadcast(W1, 'P', 'red', inst('AAPL'), 'c1');
     // Both windows' ports receive the push (the origin's own port too — the window proxy excludes the
     // origin panel in the origin window). The pre-fix bus would have dropped W1 on W2's join.
     expect(w1.messages).toHaveLength(1);
@@ -211,7 +230,7 @@ describe('LinkBusCore', () => {
     w1.messages.length = 0;
     w2.messages.length = 0;
 
-    bus.broadcast(W2, 'P', inst('MSFT'), 'c2');
+    bus.broadcast(W2, 'P', 'red', inst('MSFT'), 'c2');
     expect(w1.messages).toHaveLength(0); // W1's P left
     expect(w2.messages).toHaveLength(1); // W2's P survives, still a member
   });
@@ -226,7 +245,7 @@ describe('LinkBusCore', () => {
     bus.removePort(w1); // W1's window closes
     w2.messages.length = 0;
 
-    bus.broadcast(W2, 'P', inst('MSFT'), 'c2');
+    bus.broadcast(W2, 'P', 'red', inst('MSFT'), 'c2');
     expect(w1.messages.filter((m) => m.target === undefined)).toHaveLength(0); // W1 reaped
     expect(w2.messages).toHaveLength(1); // W2 untouched
   });
@@ -239,7 +258,8 @@ describe('LinkBusCore', () => {
 
     bus.join(W1, 'A', 'red', a);
     bus.join(W1, 'B', 'red', b);
-    bus.join(W1, 'B', 'blue', b); // switch: leaves red (→1) then joins blue (→1)
+    bus.leaveChannel(W1, 'B', 'red'); // a switch is now two calls (ADR-0031): red → 1…
+    bus.join(W1, 'B', 'blue', b); //                                  …then blue → 1
     bus.leave(W1, 'A'); // red → 0
 
     expect(members).toEqual([
@@ -280,14 +300,14 @@ describe('LinkBusCore', () => {
           throw new Error('link bus failed to converge (ping-pong)');
         }
         if (msg.origin !== self && msg.target === undefined) {
-          bus.broadcast(W1, self, msg.context, `${self}-echo`); // worst case: re-emit verbatim
+          bus.broadcast(W1, self, 'red', msg.context, `${self}-echo`); // worst case: re-emit verbatim
         }
       };
     a.react = echo('A');
     b.react = echo('B');
 
     expect(() => {
-      bus.broadcast(W1, 'A', inst('AAPL'), 'user');
+      bus.broadcast(W1, 'A', 'red', inst('AAPL'), 'user');
     }).not.toThrow();
     expect(bus.current('red', 'fdc3.instrument')).toEqual(inst('AAPL'));
   });
@@ -312,15 +332,110 @@ describe('LinkBusCore', () => {
         if (msg.origin !== self && msg.target === undefined) {
           const id: Record<string, string> = msg.context.id ?? {};
           const ticker = (id.ticker ?? '').toUpperCase();
-          bus.broadcast(W1, self, inst(ticker), `${self}-norm`);
+          bus.broadcast(W1, self, 'red', inst(ticker), `${self}-norm`);
         }
       };
     a.react = reactNormalize('A');
     b.react = reactNormalize('B');
 
     expect(() => {
-      bus.broadcast(W1, 'A', inst('aapl'), 'user');
+      bus.broadcast(W1, 'A', 'red', inst('aapl'), 'user');
     }).not.toThrow();
     expect(bus.current('red', 'fdc3.instrument')).toEqual(inst('AAPL'));
+  });
+});
+
+describe('LinkBusCore — several channels at once (ADR-0031)', () => {
+  it('joins ADDITIVELY: a second join does not evict the first', () => {
+    // `join` used to leave the prior channel first, which is what made a colour SWITCH work. A panel
+    // that follows several sources is on several channels, so the implicit leave had to go — and the
+    // callers that meant "switch" now say so. This is the property that breaks if it comes back.
+    const bus = new LinkBusCore<FakePort>();
+    const sink = new FakePort();
+    const red = new FakePort();
+    const blue = new FakePort();
+    bus.join(W1, 'sink', 'red', sink);
+    bus.join(W1, 'sink', 'blue', sink);
+    bus.join(W2, 'redSource', 'red', red);
+    bus.join(W2, 'blueSource', 'blue', blue);
+
+    bus.broadcast(W2, 'redSource', 'red', inst('AAPL'), 'c1');
+    bus.broadcast(W2, 'blueSource', 'blue', inst('MSFT'), 'c2');
+
+    expect(sink.messages.map((m) => m.channel)).toEqual(['red', 'blue']);
+  });
+
+  it('leaves ONE channel and keeps the others', () => {
+    const bus = new LinkBusCore<FakePort>();
+    const sink = new FakePort();
+    const source = new FakePort();
+    bus.join(W1, 'sink', 'red', sink);
+    bus.join(W1, 'sink', 'blue', sink);
+    bus.join(W2, 'source', 'red', source);
+
+    bus.leaveChannel(W1, 'sink', 'blue');
+    bus.broadcast(W2, 'source', 'red', inst('AAPL'), 'c1');
+    expect(sink.messages).toHaveLength(1); // still on red
+
+    bus.leaveChannel(W1, 'sink', 'red');
+    bus.broadcast(W2, 'source', 'red', inst('MSFT'), 'c2');
+    expect(sink.messages).toHaveLength(1); // and now on neither
+  });
+
+  it('leaves EVERY channel when no channel is named, and the port reap does the same', () => {
+    // Both are the "this panel is going away" path, and a set-valued membership makes them easy to
+    // get half-right: dropping one membership and leaving the panel fanned-to on the rest.
+    const bus = new LinkBusCore<FakePort>();
+    const sink = new FakePort();
+    const source = new FakePort();
+    bus.join(W1, 'sink', 'red', sink);
+    bus.join(W1, 'sink', 'blue', sink);
+    bus.join(W2, 'source', 'red', source);
+    bus.join(W2, 'source2', 'blue', source);
+
+    bus.leave(W1, 'sink');
+    bus.broadcast(W2, 'source', 'red', inst('AAPL'), 'c1');
+    bus.broadcast(W2, 'source2', 'blue', inst('MSFT'), 'c2');
+    expect(sink.messages).toHaveLength(0);
+
+    const other = new FakePort();
+    bus.join(W1, 'other', 'red', other);
+    bus.join(W1, 'other', 'blue', other);
+    // Joining replays each channel's retained context, so measure from AFTER the joins: what the reap
+    // has to stop is further fan-out, not the replay the panel was entitled to.
+    const afterJoins = other.messages.length;
+    bus.removePort(other);
+    bus.broadcast(W2, 'source', 'red', inst('IBM'), 'c3');
+    bus.broadcast(W2, 'source2', 'blue', inst('GE'), 'c4');
+    expect(other.messages).toHaveLength(afterJoins);
+  });
+
+  it('retains for a channel with NO members yet, so the first panel to link syncs at once', () => {
+    // The headline benefit of retention under ADR-0031: link a chart to a watchlist and it follows
+    // the watchlist's CURRENT selection immediately. `broadcast` used to resolve the channel from the
+    // broadcaster's own membership and bail when it had none, so a source nobody follows yet retained
+    // nothing — and the very first link, the one the user is watching, showed an empty panel.
+    const bus = new LinkBusCore<FakePort>();
+    bus.broadcast(W1, 'source', 'red', inst('AAPL'), 'c1');
+    expect(bus.current('red', 'fdc3.instrument')).toEqual(inst('AAPL'));
+
+    const late = new FakePort();
+    bus.join(W2, 'late', 'red', late);
+    expect(late.messages).toHaveLength(1);
+    expect(late.messages[0]?.context).toEqual(inst('AAPL'));
+    expect(late.messages[0]?.cause).toBe('replay');
+  });
+
+  it('broadcasts on the channel it is TOLD, not one the broadcaster is on', () => {
+    // The seam that makes slice 3 possible: a panel's own channel is one it never joins. If the bus
+    // still inferred the channel from membership, a source that follows nobody could not emit at all.
+    const bus = new LinkBusCore<FakePort>();
+    const listener = new FakePort();
+    bus.join(W2, 'listener', 'red', listener);
+
+    bus.broadcast(W1, 'loner', 'red', inst('AAPL'), 'c1');
+
+    expect(listener.messages).toHaveLength(1);
+    expect(listener.messages[0]?.origin).toBe('loner');
   });
 });

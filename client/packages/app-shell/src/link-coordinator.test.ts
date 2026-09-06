@@ -74,7 +74,7 @@ describe('link coordinator + wireViewLinking', () => {
 
     selection.report({ rowKey: 'AAPL', row: row({ symbol: 'AAPL', price: 100 }) });
 
-    expect(broadcast).toHaveBeenCalledWith('panel.prices', {
+    expect(broadcast).toHaveBeenCalledWith('panel.prices', 'red', {
       type: 'fdc3.instrument',
       id: { ticker: 'AAPL' },
     });
@@ -117,7 +117,7 @@ describe('link coordinator + wireViewLinking', () => {
     expect(broadcast).not.toHaveBeenCalled();
 
     selection.report({ rowKey: 'AAPL', row: row({ symbol: 'AAPL' }) }); // no `isin` column
-    expect(broadcast).toHaveBeenCalledWith('p', {
+    expect(broadcast).toHaveBeenCalledWith('p', 'red', {
       type: 'fdc3.instrument',
       id: { ticker: 'AAPL' },
     });

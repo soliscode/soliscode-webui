@@ -2546,11 +2546,82 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
     );
   const aapl = { type: 'fdc3.instrument', id: { ticker: 'AAPL' } } as const;
 
+  it('leaveChannel drops ONE membership and keeps the rest (ADR-0031)', () => {
+    // The worker's `linkLeave` dispatch is the only thing that reads the new optional `channel`, and
+    // nothing else in the system would notice it being ignored: a colour switch re-joins the new
+    // colour immediately afterwards, so it looks perfect by hand even with leaveChannel deleted.
+    const { w1, w2 } = bootTwoWindows();
+    w2.send({ type: 'linkJoin', panelId: 'sink', channel: 'red' });
+    w2.send({ type: 'linkJoin', panelId: 'sink', channel: 'blue' });
+    w2.posted.length = 0;
+
+    w1.send({ type: 'linkLeave', panelId: 'sink', channel: 'red' });
+
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'src',
+      context: { ...aapl },
+      cause: 'user',
+    });
+    // (w1,'sink') is a DIFFERENT member from (w2,'sink') — w1 had nothing to leave, so this step
+    // re-asserts the (windowId, panelId) keying rather than the dispatch branch.
+    expect(linkMsgs(w2.posted)).toHaveLength(1);
+
+    // ↓ This pair is what kills "ignore the channel and always leave everything": the sink's OWN
+    // window leaves red, and blue must keep delivering.
+    w2.send({ type: 'linkLeave', panelId: 'sink', channel: 'red' });
+    w2.posted.length = 0;
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'src',
+      context: { type: 'fdc3.instrument', id: { ticker: 'MSFT' } },
+      cause: 'user',
+    });
+    expect(linkMsgs(w2.posted)).toHaveLength(0);
+
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'blue',
+      panelId: 'src',
+      context: { type: 'fdc3.instrument', id: { ticker: 'IBM' } },
+      cause: 'user',
+    });
+    expect(linkMsgs(w2.posted)).toHaveLength(1);
+  });
+
+  it('linkLeave with no channel drops EVERY membership (the panel is going away)', () => {
+    const { w1, w2 } = bootTwoWindows();
+    w2.send({ type: 'linkJoin', panelId: 'sink', channel: 'red' });
+    w2.send({ type: 'linkJoin', panelId: 'sink', channel: 'blue' });
+
+    w2.send({ type: 'linkLeave', panelId: 'sink' });
+    w2.posted.length = 0;
+
+    for (const channel of ['red', 'blue']) {
+      w1.send({
+        type: 'linkBroadcast',
+        channel,
+        panelId: 'src',
+        context: { ...aapl },
+        cause: 'user',
+      });
+    }
+    expect(linkMsgs(w2.posted)).toHaveLength(0);
+  });
+
   it('fans a broadcast out to a co-channel panel in another window — with no socket opened', () => {
     const { w1, w2 } = bootTwoWindows();
     w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
     w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
-    w1.send({ type: 'linkBroadcast', panelId: 'A', context: { ...aapl }, cause: 'user' });
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'A',
+      context: { ...aapl },
+      cause: 'user',
+    });
 
     const m2 = linkMsgs(w2.posted);
     expect(m2).toHaveLength(1);
@@ -2563,7 +2634,13 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
   it('replays retained context to a window that joins after the broadcast', () => {
     const { w1, w2 } = bootTwoWindows();
     w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
-    w1.send({ type: 'linkBroadcast', panelId: 'A', context: { ...aapl }, cause: 'user' });
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'A',
+      context: { ...aapl },
+      cause: 'user',
+    });
     w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
 
     const m2 = linkMsgs(w2.posted);
@@ -2583,7 +2660,13 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
     w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
     w2.send({ type: 'linkJoin', panelId: 'A', channel: 'red' }); // SAME id, other window
 
-    w2.send({ type: 'linkBroadcast', panelId: 'A', context: { ...aapl }, cause: 'user' });
+    w2.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'A',
+      context: { ...aapl },
+      cause: 'user',
+    });
     const m1 = linkMsgs(w1.posted);
     expect(m1).toHaveLength(1); // pre-fix: 0 (w1's 'A' had been evicted by w2's join)
     expect(m1[0]?.origin).toBe('A');
@@ -2600,7 +2683,13 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
     w1.send({ type: 'start', url: 'ws://x', windowId: 'win-1' }); // rebind → reap the fallback member
     w2.send({ type: 'start', url: 'ws://x', windowId: 'win-2' });
     w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
-    w2.send({ type: 'linkBroadcast', panelId: 'B', context: { ...aapl }, cause: 'user' });
+    w2.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'B',
+      context: { ...aapl },
+      cause: 'user',
+    });
 
     // The orphaned pre-`start` 'A' member (fallback-keyed, still on red) would have received this had it
     // not been reaped on the real `start`. Reaped ⇒ w1's port gets nothing until it re-joins.
@@ -2613,12 +2702,19 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
     w2.send({ type: 'start', url: 'ws://x', windowId: 'win-2' });
     w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
     w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
-    w2.send({ type: 'linkBroadcast', panelId: 'B', context: { ...aapl }, cause: 'user' });
+    w2.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'B',
+      context: { ...aapl },
+      cause: 'user',
+    });
     expect(linkMsgs(w1.posted)).toHaveLength(1); // w1 received the first broadcast
 
     w1.send({ type: 'portClosing' }); // w1's window unloads (its pagehide)
     w2.send({
       type: 'linkBroadcast',
+      channel: 'red',
       panelId: 'B',
       context: { type: 'fdc3.instrument', id: { ticker: 'MSFT' } },
       cause: 'user',

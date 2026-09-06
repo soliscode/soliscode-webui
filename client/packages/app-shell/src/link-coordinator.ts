@@ -67,10 +67,17 @@ export function createLinkCoordinator(
   });
   return {
     emit: (context) => {
-      if (membership.get(panelId) === CHANNEL_NONE) {
-        return; // unlinked: don't broadcast (the bus would drop it anyway — this avoids the wire chatter)
+      const channel = membership.get(panelId);
+      if (channel === CHANNEL_NONE) {
+        // Unlinked: don't broadcast. The bus would drop it anyway — now because CHANNEL_NONE is
+        // refused as a channel ARGUMENT rather than because the panel resolves to no membership —
+        // but not sending it keeps the chatter off the wire.
+        return;
       }
-      connection.linkBus.broadcast(panelId, context);
+      // The emitter names its own channel (ADR-0031). Today that is the colour the panel is on, which
+      // is also the one it listens to; from slice 3 it is the panel's OWN channel, which it is not a
+      // member of — so the caller has to say, and the bus can no longer infer it from membership.
+      connection.linkBus.broadcast(panelId, channel, context);
       connection.recordMetric('client.link.broadcasts', 1);
     },
     registerConsumer: (consumer) => {

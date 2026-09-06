@@ -94,6 +94,29 @@ export function createLinkMembership(
    */
   framework: Map<string, PanelFramework>
 ): HostLinkMembership {
+  /**
+   * Move a panel onto `channel`, leaving whatever colour it was on first.
+   *
+   * `LinkBus.join` used to do the leave implicitly, and stopped when membership became a set
+   * (ADR-0031) — a panel may now be on several channels at once. For the palette that is not a
+   * feature but a bug waiting: without the explicit leave a colour switch leaves the panel on BOTH
+   * colours, receiving from each, which reads as the picker being ignored rather than as an error.
+   *
+   * One implementation for both writers. `seed` is the same transition as `set` minus the audit, and
+   * its stale-entry case is unreachable today only because of another module's microtask scheduling
+   * — the kind of reachability this codebase has decided not to rely on.
+   */
+  const switchChannel = (panelId: string, channel: string): void => {
+    // No `previous !== CHANNEL_NONE` clause: no writer ever stores the sentinel in `linkChannel`
+    // (`set` routes it to `clearChannel`, restore filters it out), so the check could not fail — and
+    // a guard that cannot fail reads exactly like one that passes.
+    const previous = framework.get(panelId)?.linkChannel;
+    if (previous !== undefined && previous !== channel) {
+      connection.linkBus.leave(panelId, previous);
+    }
+    setChannel(framework, panelId, channel);
+    connection.linkBus.join(panelId, channel);
+  };
   const subscribers = new Set<(panelId: string, channel: string) => void>();
   const notify = (panelId: string, channel: string): void => {
     for (const cb of subscribers) {
@@ -108,8 +131,7 @@ export function createLinkMembership(
         clearChannel(framework, panelId);
         connection.linkBus.leave(panelId);
       } else {
-        setChannel(framework, panelId, channel);
-        connection.linkBus.join(panelId, channel);
+        switchChannel(panelId, channel);
       }
       notify(panelId, channel);
       connection.recordAction(channel === CHANNEL_NONE ? 'panel.unlink' : 'panel.link', {
@@ -122,8 +144,7 @@ export function createLinkMembership(
       if (channel === CHANNEL_NONE) {
         return;
       }
-      setChannel(framework, panelId, channel);
-      connection.linkBus.join(panelId, channel);
+      switchChannel(panelId, channel);
       notify(panelId, channel);
     },
     subscribe: (cb) => {

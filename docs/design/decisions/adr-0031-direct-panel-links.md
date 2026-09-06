@@ -507,9 +507,10 @@ implementer into a half-migration that works until it doesn't:
   *inbound* sources, so the canonical source (a watchlist nobody feeds) has none and would broadcast
   **nothing, forever**. The gate is removed and emit becomes unconditional: a panel always owns its own channel, so the
   "don't chatter when unlinked" rationale no longer applies.
-- **`broadcast` creates the channel.** It currently resolves the channel from the *broadcaster's own
-  membership* and returns if absent, so under this model a source with no sinks yet would retain
-  nothing — and the headline benefit (linking to a watchlist immediately delivers its current
+- **`broadcast` creates the channel** (landed in slice 2, with the seam: once the emitter names its
+  own channel, creating it is the only coherent behaviour, and deferring it would have shipped a seam
+  whose obvious use was still broken). It used to resolve the channel from the *broadcaster's own
+  membership* and return if absent, so a source with no sinks yet retained nothing — and the headline benefit (linking to a watchlist immediately delivers its current
   selection, because the retained context replays on join) would not happen for the **first** link,
   which is the one the user is watching.
 - **A channel now has a lifetime, and three different events must not be confused for it.** The
@@ -726,18 +727,24 @@ neither.
    with a **different** id (and, from slice 3, its `linkSources` intact); and a **legacy document** mints one for
    every restored panel and persists them.
 2. **The bus and the proxy, additively.** Set-valued membership in `link-bus.ts` **and** `client.ts`
-   (including the leader re-attach replay), the emitter-channel seam across the worker boundary, the
-   destroy signal with its three cases and the owner-port fallback reap, and the source identity on
-   `onContext`. Two things must **not** flip here. `broadcast` keeps resolving from membership:
-   addressing `panel:<I>` now would send every emit to a channel nobody has joined and take every
-   existing link silent between two MRs. And making `join` additive removes the implicit
+   (including the leader re-attach replay), the emitter-channel seam across the worker boundary, and
+   the source identity on `onContext`. Two things must **not** flip here. `broadcast` must not yet ADDRESS
+   `panel:<I>` — doing so while membership is still colours would send every emit to a channel
+   nobody has joined and take every existing link silent between two MRs. (It does stop *inferring*
+   its channel from membership, which is the seam above; naming and addressing are separate steps.) And making `join` additive removes the implicit
    leave-the-prior-channel that is what makes a **colour switch** work — so while the palette is
    still the model, `set` becomes an explicit leave-then-join on both sides and in the re-attach
-   replay, or a panel ends up in two colours at once, receiving from both. Ownership and destroy are
-   keyed on `panel:<I>` and are therefore inert here; wiring "panel closed ⇒ destroy its channel"
-   against a *colour* channel would drop every other member's retained context.
-3. **Edges replace channels.** `broadcast` addressing `panel:<I>` and creating it, `linkSources` in
-   the document, the emit-gate removal, the computed fan-in overlay, saver-side pruning,
+   replay, or a panel ends up in two colours at once, receiving from both. Channel **destruction moves to slice 3**,
+   with the thing that creates the need for it: a channel is keyed on `panel:<I>`, so nothing here
+   could call it, and the retention leak it closes does not exist while there are six palette
+   channels. Landing it now would ship an API with no caller and no test able to kill it — and
+   wiring "panel closed ⇒ destroy its channel" against a *colour* channel would drop every other
+   member's retained context.
+3. **Edges replace channels.** `broadcast` addressing `panel:<I>`, the channel **destroy** signal
+   with its three cases and the owner-port fallback reap — plus the case destroy does NOT cover: a
+   channel created by a `broadcast` with no members can never reach the idle-drop, which only runs
+   when a membership is removed, and `broadcast` is reachable from any window with an arbitrary
+   channel string in a worker that outlives every tab. Also `linkSources` in the document, the emit-gate removal, the computed fan-in overlay, saver-side pruning,
    `defaultLinks`, `linkChannel` out of the capture, and the palette removed. This is the slice that
    flips the model, and it must land **with slice 4** — between the palette going and the controls
    arriving there is no way to create a link at all, and `defaultLinks` alone would leave the
