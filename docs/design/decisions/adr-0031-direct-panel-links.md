@@ -108,6 +108,7 @@ matter:
 | **timeout reopen** from the same held capture, at the source | **re-mint** the id, keep `linkSources` (below) |
 | **reload** (`closePanel` + `openWith` on the same id, the O8 badge) | the entry survives the close ⇒ **adopt it**. An unconditional mint-at-open would re-mint on every reload and orphan every inbound edge |
 | re-open of an already-open id | the registry focuses rather than opens, so nothing mints |
+| a timeout or refusal reopening onto an id **already live here** | the capture is **discarded whole** — see below |
 
 **Restore must enumerate panels, not framework entries.** `restoreFragment` iterates
 `Object.entries(fragment.panelFramework)` and never enumerates the restored *panels* — and in every
@@ -149,6 +150,14 @@ target treats that as a fresh open — mint, no sources. **`linkChannel` stays i
 the palette is removed** (slice 3): removing it in the slice that changes `MoveCapture` would drop
 channel membership across a move while channels are still the live model, regressing T4 for two
 slices.
+
+**A capture never touches a panel this window already shows.** The window between sending a move and
+learning its fate is a worker round trip, and the user can reopen the panel inside it — so a
+reopen-on-failure can find the id already live, holding a freshly minted identity, its own view
+state and its own panel-scope overrides. Restoring the capture over that would overwrite all three,
+and the identity overwrite is the expensive one: every edge naming the new id would dangle. The
+capture is therefore discarded **whole** rather than merged field by field — the same rule the
+target applies when it already hosts the panel id, seen from the source's side.
 
 Two failure paths in the move protocol destroy or duplicate identity and must be named:
 
@@ -206,10 +215,11 @@ source's timeout — and an empty `linkSources` is normalized away, as `asPanelF
 for an empty settings map.
 
 **Minting** reuses the house precedent (`mintSavedKey`), including its non-secure-context fallback,
-rather than introducing a second id scheme. The mint site inside the open path keys off whether a
-panel was actually opened — the registry returns false when it merely focused an already-open id,
-which is the "nothing mints" row — and the two early returns in that path (the builtin notifications
-panel, an unknown id) mint nothing.
+rather than introducing a second id scheme. The mint site sits inside the open path, after its two
+early returns (the builtin notifications panel, an unknown id) — both open nothing and must leave no
+identity behind. It does not need to consult whether the registry opened or merely focused a panel:
+mint-if-absent cannot mint for a live one, since every live panel already has an entry (`reconcile`
+prunes only non-live ids, and restore mints for all live ones).
 
 ### The model
 

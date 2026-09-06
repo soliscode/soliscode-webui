@@ -3386,7 +3386,8 @@ function MainShell({
         return;
       }
       // Direct move: idempotent per adoptId (a re-send only re-acks); if this window already
-      // hosts the panel id, keep ITS state (focus semantics) — never clobber with the capture.
+      // hosts the panel id, keep ITS state — never clobber with the capture. (It is not focused
+      // either: `alreadyOpen` skips `openFromCapture` entirely, so nothing calls `setActive`.)
       const controller = controllerRef.current;
       // The two paths below that BAIL OUT refuse rather than falling silent (ADR-0031). Silence is
       // indistinguishable from a lost ack, so the source waits out its timeout and then has to
