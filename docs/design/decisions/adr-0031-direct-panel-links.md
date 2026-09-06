@@ -728,9 +728,10 @@ neither.
    every restored panel and persists them.
 2. **The bus and the proxy, additively.** Set-valued membership in `link-bus.ts` **and** `client.ts`
    (including the leader re-attach replay), the emitter-channel seam across the worker boundary, and
-   the source identity on `onContext`. Two things must **not** flip here. `broadcast` keeps resolving from membership:
-   addressing `panel:<I>` now would send every emit to a channel nobody has joined and take every
-   existing link silent between two MRs. And making `join` additive removes the implicit
+   the source identity on `onContext`. Two things must **not** flip here. `broadcast` must not yet ADDRESS
+   `panel:<I>` — doing so while membership is still colours would send every emit to a channel
+   nobody has joined and take every existing link silent between two MRs. (It does stop *inferring*
+   its channel from membership, which is the seam above; naming and addressing are separate steps.) And making `join` additive removes the implicit
    leave-the-prior-channel that is what makes a **colour switch** work — so while the palette is
    still the model, `set` becomes an explicit leave-then-join on both sides and in the re-attach
    replay, or a panel ends up in two colours at once, receiving from both. Channel **destruction moves to slice 3**,
@@ -740,7 +741,10 @@ neither.
    wiring "panel closed ⇒ destroy its channel" against a *colour* channel would drop every other
    member's retained context.
 3. **Edges replace channels.** `broadcast` addressing `panel:<I>`, the channel **destroy** signal
-   with its three cases and the owner-port fallback reap, `linkSources` in the document, the emit-gate removal, the computed fan-in overlay, saver-side pruning,
+   with its three cases and the owner-port fallback reap — plus the case destroy does NOT cover: a
+   channel created by a `broadcast` with no members can never reach the idle-drop, which only runs
+   when a membership is removed, and `broadcast` is reachable from any window with an arbitrary
+   channel string in a worker that outlives every tab. Also `linkSources` in the document, the emit-gate removal, the computed fan-in overlay, saver-side pruning,
    `defaultLinks`, `linkChannel` out of the capture, and the palette removed. This is the slice that
    flips the model, and it must land **with slice 4** — between the palette going and the controls
    arriving there is no way to create a link at all, and `defaultLinks` alone would leave the

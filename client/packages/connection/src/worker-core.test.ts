@@ -2546,6 +2546,68 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
     );
   const aapl = { type: 'fdc3.instrument', id: { ticker: 'AAPL' } } as const;
 
+  it('leaveChannel drops ONE membership and keeps the rest (ADR-0031)', () => {
+    // The worker's `linkLeave` dispatch is the only thing that reads the new optional `channel`, and
+    // nothing else in the system would notice it being ignored: a colour switch re-joins the new
+    // colour immediately afterwards, so it looks perfect by hand even with leaveChannel deleted.
+    const { w1, w2 } = bootTwoWindows();
+    w2.send({ type: 'linkJoin', panelId: 'sink', channel: 'red' });
+    w2.send({ type: 'linkJoin', panelId: 'sink', channel: 'blue' });
+    w2.posted.length = 0;
+
+    w1.send({ type: 'linkLeave', panelId: 'sink', channel: 'red' });
+
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'src',
+      context: { ...aapl },
+      cause: 'user',
+    });
+    expect(linkMsgs(w2.posted)).toHaveLength(1); // w2's OWN sink is still on red — w1 left its own
+
+    // Now the sink's own window leaves red: blue must keep delivering.
+    w2.send({ type: 'linkLeave', panelId: 'sink', channel: 'red' });
+    w2.posted.length = 0;
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'src',
+      context: { type: 'fdc3.instrument', id: { ticker: 'MSFT' } },
+      cause: 'user',
+    });
+    expect(linkMsgs(w2.posted)).toHaveLength(0);
+
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'blue',
+      panelId: 'src',
+      context: { type: 'fdc3.instrument', id: { ticker: 'IBM' } },
+      cause: 'user',
+    });
+    expect(linkMsgs(w2.posted)).toHaveLength(1);
+  });
+
+  it('linkLeave with no channel drops EVERY membership (the panel is going away)', () => {
+    const { w1, w2 } = bootTwoWindows();
+    w2.send({ type: 'linkJoin', panelId: 'sink', channel: 'red' });
+    w2.send({ type: 'linkJoin', panelId: 'sink', channel: 'blue' });
+
+    w2.send({ type: 'linkLeave', panelId: 'sink' });
+    w2.posted.length = 0;
+
+    for (const channel of ['red', 'blue']) {
+      w1.send({
+        type: 'linkBroadcast',
+        channel,
+        panelId: 'src',
+        context: { ...aapl },
+        cause: 'user',
+      });
+    }
+    expect(linkMsgs(w2.posted)).toHaveLength(0);
+  });
+
   it('fans a broadcast out to a co-channel panel in another window — with no socket opened', () => {
     const { w1, w2 } = bootTwoWindows();
     w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });

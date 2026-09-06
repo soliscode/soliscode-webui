@@ -181,6 +181,27 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     expect(seenC).toEqual([]); // channel isolation
   });
 
+  it('leaves ONE channel over the leader host, keeping the others (ADR-0031)', () => {
+    // This suite exists to prove the leader-elected host behaves identically to the SharedWorker.
+    // Slice 2 added a leave VARIANT, so without a case here the parity claim would cover strictly
+    // less of the surface than the surface has — and `leaveChannel` is the one branch whose failure
+    // is invisible under the palette, since a colour switch re-joins immediately afterwards.
+    const { win } = windows('A', 'B');
+    const seen: Context[] = [];
+    win('A').client.linkBus.join('sink', 'red');
+    win('A').client.linkBus.join('sink', 'blue');
+    win('A').client.linkBus.onContext('sink', (c) => seen.push(c));
+    win('B').client.linkBus.join('src', 'red');
+    win('B').client.linkBus.join('src2', 'blue');
+
+    win('A').client.linkBus.leave('sink', 'red');
+
+    win('B').client.linkBus.broadcast('src', 'red', instrument('AAPL'));
+    expect(seen).toEqual([]); // red is gone
+    win('B').client.linkBus.broadcast('src2', 'blue', instrument('MSFT'));
+    expect(seen).toEqual([instrument('MSFT')]); // blue survives the single-channel leave
+  });
+
   it('keeps two windows on the SAME panel id as distinct members (issue #58 keying)', () => {
     const { win } = windows('A', 'B');
     const seenA: Context[] = [];

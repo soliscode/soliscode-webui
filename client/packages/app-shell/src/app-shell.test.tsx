@@ -200,7 +200,8 @@ function makeConnection(
   client: ConnectionClient;
   subscribeSpecs: SubscribeSpec[];
   linkJoins: [string, string][];
-  linkLeaves: string[];
+  /** `[panelId, channel]` — the channel is `undefined` for a leave-ALL (ADR-0031). */
+  linkLeaves: [string, string | undefined][];
   emitSubscribed: (info: SubscribedInfo) => void;
   /** Fires a TERMINAL subscribe reject (the chart swaps itself for an error card). */
   emitTerminalReject: (message?: string) => void;
@@ -225,7 +226,7 @@ function makeConnection(
 } {
   const subscribeSpecs: SubscribeSpec[] = [];
   const linkJoins: [string, string][] = [];
-  const linkLeaves: string[] = [];
+  const linkLeaves: [string, string | undefined][] = [];
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
   const rejectCbs = new Set<(rejection: SubscribeRejection) => void>();
   const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
@@ -321,7 +322,7 @@ function makeConnection(
     },
     linkBus: {
       join: (panelId: string, channel: string) => linkJoins.push([panelId, channel]),
-      leave: (panelId: string) => linkLeaves.push(panelId),
+      leave: (panelId: string, channel?: string) => linkLeaves.push([panelId, channel]),
       broadcast: vi.fn(),
       onContext: () => () => {},
     },

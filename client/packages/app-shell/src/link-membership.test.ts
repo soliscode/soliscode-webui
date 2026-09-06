@@ -70,6 +70,21 @@ describe('createLinkMembership', () => {
     expect(leave).not.toHaveBeenCalled();
   });
 
+  it('seed follows the same switch rule as set — one implementation, not two', () => {
+    // `seed` is `set` minus the audit, and it lost the same implicit leave. Its stale-entry case is
+    // unreachable today only because of another module's microtask scheduling, which is exactly the
+    // kind of reachability this codebase has decided not to build on.
+    const { connection, join, leave, recordAction } = fakeConnection();
+    const framework = new Map<string, PanelFramework>([['panel.prices', { linkChannel: 'red' }]]);
+    const membership = createLinkMembership(connection, framework);
+
+    membership.seed('panel.prices', 'blue');
+
+    expect(leave).toHaveBeenCalledWith('panel.prices', 'red');
+    expect(join).toHaveBeenCalledWith('panel.prices', 'blue');
+    expect(recordAction).not.toHaveBeenCalled(); // still audit-free: a default is not a user action
+  });
+
   it('set(none) leaves the bus, clears the framework state, and audits unlink', () => {
     const { connection, leave, recordAction } = fakeConnection();
     const framework = new Map([['p', { linkChannel: 'red' }]]);

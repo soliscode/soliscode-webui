@@ -133,6 +133,11 @@ describe('LinkBusCore', () => {
     expect(linked.messages).toHaveLength(0);
     expect(none.messages).toHaveLength(0);
     expect(bus.current('red', 'fdc3.instrument')).toBeUndefined();
+    // And nothing was retained ON the sentinel either. This is the assertion that makes the guard
+    // load-bearing: the three above hold with it deleted, because nobody is a member of 'none' for
+    // the fan-out to reach — but `broadcast` now CREATES its channel, so without the guard 'none'
+    // quietly becomes a real channel accumulating context that any later join would replay.
+    expect(bus.current(CHANNEL_NONE, 'fdc3.instrument')).toBeUndefined();
   });
 
   it('leaving stops delivery; rejoining replays the retained context', () => {
