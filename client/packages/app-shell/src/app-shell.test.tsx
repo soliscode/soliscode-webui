@@ -1703,28 +1703,25 @@ describe('AppShell — a panel identity across a move (ADR-0031)', () => {
       const adoptId = new URLSearchParams(url.slice(url.indexOf('#') + 1)).get('swpAdopt');
       expect(adoptId).toBeTruthy();
 
+      const savesBeforeRefusal = conn.saves.length;
       conn.emitWindowMessage('w-target', { swpMove: 'panelRefused', adoptId });
 
       await waitFor(() => {
         expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
       });
-      // The identity survived the round trip — a re-mint here would orphan every follower.
+      // BOTH assertions have to observe a save written AFTER the refusal, and for the same reason:
+      // `conn.saves.at(-1)` still holds the pre-move document, so an assertion that merely reads the
+      // id back is satisfied on its first tick and never sees what the refusal did. Pinned that way
+      // the test passes even with the refusal path flipped to 're-mint', which is the one behaviour
+      // that distinguishes a refusal from a timeout — i.e. it would pin nothing at all.
+      //
+      // The save also has to HAPPEN: a pending move gates publishFragment, saveWorkspace and
+      // scheduleSave, so a handler that forgets to delete it wedges this window for the session, and
+      // that failure is visible only as the absence of a write.
       await waitFor(
         () => {
+          expect(conn.saves.length).toBeGreaterThan(savesBeforeRefusal);
           expect(idInSave(conn, 'panel.prices')).toBe(before);
-        },
-        { timeout: 3000 }
-      );
-
-      // And this window can still SAVE. Reading the id back is not enough — an earlier save already
-      // holds it, so that assertion passes even when the refusal leaks its pending move. A pending
-      // move gates publishFragment, saveWorkspace AND scheduleSave, so the way to see the leak is to
-      // change something afterwards and watch for the write that should follow.
-      const savesAfterRefusal = conn.saves.length;
-      await openViaCatalog('Notifications');
-      await waitFor(
-        () => {
-          expect(conn.saves.length).toBeGreaterThan(savesAfterRefusal);
         },
         { timeout: 3000 }
       );
@@ -1744,18 +1741,24 @@ describe('AppShell — a panel identity across a move (ADR-0031)', () => {
 
     const openStub = vi.fn(() => ({ closed: false }) as unknown as Window);
     vi.stubGlobal('open', openStub);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       fireEvent.click(screen.getByTestId('popout-panel.prices'));
       await waitFor(() => {
         expect(openStub).toHaveBeenCalled();
       });
-      // No adoption ever arrives; the move times out and the panel comes back here.
-      await waitFor(
-        () => {
-          expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
-        },
-        { timeout: MOVE_TIMEOUT_MS + 3000 }
-      );
+      // No adoption ever arrives. Drive the 10s timeout with fake timers rather than sleeping
+      // through it: #167 was one test spending 4.8s on two DOM queries, and adding a deliberate
+      // ten-second wait days later would be the same debt with a better excuse.
+      // `shouldAdvanceTime` keeps `waitFor`'s own polling alive while the move clock is under our
+      // control.
+      await act(async () => {
+        vi.advanceTimersByTime(MOVE_TIMEOUT_MS + 100);
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+      });
       await waitFor(
         () => {
           const now = idInSave(conn, 'panel.prices');
@@ -1765,9 +1768,10 @@ describe('AppShell — a panel identity across a move (ADR-0031)', () => {
         { timeout: 5000 }
       );
     } finally {
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
-  }, 25_000);
+  });
 
   it('an ADOPTED move carries the identity in the capture, so the panel stays who it was', async () => {
     // The single line the "a move does not change who the panel is" claim rests on. Without it the
@@ -1795,6 +1799,50 @@ describe('AppShell — a panel identity across a move (ADR-0031)', () => {
       },
       { timeout: 3000 }
     );
+  });
+
+  it('a refusal that arrives AFTER the panel is reopened here leaves the live panel alone', async () => {
+    // The window between `panelOpen` and `panelRefused` is a worker round trip, and the user can
+    // reopen the panel inside it. Restoring the capture over that live panel would overwrite the
+    // identity it was just minted — dangling every edge naming it — along with its view state and
+    // its panel-scope overrides. A capture never touches a panel this window already shows.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    const before = await openPricesAndReadId(conn);
+
+    const openStub = vi.fn(() => ({ closed: false }) as unknown as Window);
+    vi.stubGlobal('open', openStub);
+    try {
+      fireEvent.click(screen.getByTestId('popout-panel.prices'));
+      await waitFor(() => {
+        expect(openStub).toHaveBeenCalled();
+      });
+      const opened = (openStub.mock.calls as unknown[][])[0]?.[0];
+      const url = typeof opened === 'string' ? opened : '';
+      const adoptId = new URLSearchParams(url.slice(url.indexOf('#') + 1)).get('swpAdopt');
+
+      // The user reopens it here before the target answers: a NEW panel, with a new identity.
+      await openViaCatalog('Prices');
+      await waitFor(() => {
+        expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+      });
+
+      const savesBefore = conn.saves.length;
+      conn.emitWindowMessage('w-target', { swpMove: 'panelRefused', adoptId });
+
+      await waitFor(
+        () => {
+          expect(conn.saves.length).toBeGreaterThan(savesBefore);
+          const now = idInSave(conn, 'panel.prices');
+          expect(now).toBeDefined();
+          expect(now).not.toBe(before); // the reopened panel's own id, not the moved copy's
+        },
+        { timeout: 3000 }
+      );
+      expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('refuses a capture whose identity collides with a DIFFERENT panel already here', async () => {

@@ -2543,6 +2543,12 @@ function MainShell({
       // AFTER the two early returns above, both of which open nothing: the notifications panel takes
       // no part in linking, and an unknown id would otherwise leave an identity behind for a panel
       // that never existed — briefly falsifying the invariant the source picker will read.
+      //
+      // Deliberately untested, because it is not observable at any altitude: `buildOwnWindow` prunes
+      // the framework map to live panels before it is serialized, so the orphan never reaches a
+      // document, and a test asserting on the save would pass with the mint back in front of the
+      // return. Correct by construction rather than by assertion, and said so here instead of
+      // shipping a test that cannot fail.
       ensureInstanceId(panelFramework, panelId);
       controller.openPanel({
         id: panelId,
@@ -2613,6 +2619,7 @@ function MainShell({
       // Stable (useState), so this never re-churns the mount closures — listed because they now build
       // each view's settings accessor from it (ADR-0028 §5).
       settingsService,
+      panelFramework,
     ]
   );
 
@@ -2707,32 +2714,33 @@ function MainShell({
        */
       identity: 'carry' | 'remint'
     ): void => {
+      // A capture must never touch a panel this window ALREADY shows — the rule the adopt path
+      // states as "keep ITS state, never clobber with the capture", applied to every field rather
+      // than to the identity alone. It matters most on the refusal path: if the user reopened the
+      // panel here during the panelOpen→panelRefused round trip, restoring the capture over it
+      // would overwrite that live panel's freshly minted identity (dangling every edge naming it),
+      // its view state and its ADR-0028 panel-scope overrides with the moved copy's.
+      if (controller.panels().some((panel) => panel.id === capture.panelId)) {
+        return;
+      }
       for (const [key, value] of Object.entries(capture.viewState)) {
         viewStateRef.current.set(key, value);
       }
-      // Whether this window is ALREADY showing that panel id decides what may be written: the same
-      // rule the adopt path applies to the capture as a whole ("keep ITS state — never clobber").
-      // Without it a refusal that arrives after the user has reopened the panel here would overwrite
-      // the live panel's freshly minted identity with the one it had before the move, dangling every
-      // edge that names the new one.
-      const alreadyLive = controller.panels().some((panel) => panel.id === capture.panelId);
-      if (!alreadyLive) {
-        const existing = panelFramework.get(capture.panelId);
-        if (identity === 'carry' && capture.instanceId !== undefined) {
-          // Before openWith, whose mint-if-absent then finds it present and leaves it alone.
-          panelFramework.set(capture.panelId, { ...existing, instanceId: capture.instanceId });
-        } else if (existing?.instanceId !== undefined) {
-          // `remint` drops any identity still on the entry so openWith mints a fresh one.
-          //
-          // Redundant today, and deliberately kept: by the time a move times out, `reconcile` has
-          // already deleted the whole entry for the closed panel, so this branch does not run and no
-          // test can kill it. That is precisely why it is here — the rule "a timed-out reopen gets a
-          // NEW identity" would otherwise hold only because of another module's microtask
-          // scheduling, and a change there would re-identify nothing while every test stayed green.
-          const rest = { ...existing };
-          delete rest.instanceId;
-          panelFramework.set(capture.panelId, rest);
-        }
+      const existing = panelFramework.get(capture.panelId);
+      if (identity === 'carry' && capture.instanceId !== undefined) {
+        // Before openWith, whose mint-if-absent then finds it present and leaves it alone.
+        panelFramework.set(capture.panelId, { ...existing, instanceId: capture.instanceId });
+      } else if (existing?.instanceId !== undefined) {
+        // `remint` drops any identity still on the entry so openWith mints a fresh one.
+        //
+        // Redundant today, and deliberately kept: by the time a move times out, `reconcile` has
+        // already deleted the whole entry for the closed panel, so this branch does not run and no
+        // test can kill it. That is precisely why it is here — the rule "a timed-out reopen gets a
+        // NEW identity" would otherwise hold only because of another module's microtask
+        // scheduling, and a change there would re-identify nothing while every test stayed green.
+        const rest = { ...existing };
+        delete rest.instanceId;
+        panelFramework.set(capture.panelId, rest);
       }
       if (capture.linkChannel !== undefined && capture.linkChannel !== CHANNEL_NONE) {
         // seed (not set): re-establishing state, not a user action — no audit (link-membership.ts).
@@ -3417,7 +3425,14 @@ function MainShell({
         // would put two panels on one `panel:<I>` channel, which is the whole reason the identity
         // exists. Unreachable from a healthy state — the lost-ack and cross-move races are covered
         // by the timeout's re-mint — but a forged or half-merged capture is not a healthy state.
-        processedAdoptsRef.current.add(message.adoptId);
+        //
+        // This is the only refusal that marks the adoptId processed, and deliberately: the other two
+        // are TRANSIENT (no controller yet, a move in flight) and must let a re-send through, while
+        // a collision is a property of the capture and will still hold on the re-send. The cost is
+        // that a re-delivered `panelOpen` then falls to the ack below — a refusal AND an ack for one
+        // adoptId, which ADR-0031 forbids. It is inert (the source dropped its pending entry on the
+        // first refusal, so the stray ack no-ops) and the alternative is worse: without the mark, a
+        // re-send arriving after the collision cleared would open the panel in both windows.
         refuse();
         return;
       }
@@ -3442,6 +3457,7 @@ function MainShell({
     connection,
     adoption,
     openFromCapture,
+    panelFramework,
     scheduleSave,
     registryScope,
     notifyTargetListeners,
