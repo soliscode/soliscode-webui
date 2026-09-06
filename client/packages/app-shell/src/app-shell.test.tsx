@@ -13,6 +13,7 @@ import { loadIconSet, type ToastNotifier, type ToastView } from '@soliscode/comp
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './app-shell.js';
+import { MOVE_TIMEOUT_MS } from './window-move.js';
 import { parseAppModel } from './interpreter.js';
 import { DROP_FALLBACK_MS } from './window-drag.js';
 
@@ -957,6 +958,119 @@ describe('AppShell', () => {
     );
   });
 
+  it('gives every panel a link identity, and keeps it across a save/restore round trip (ADR-0031)', async () => {
+    const first = makeConnection();
+    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
+    await waitFor(() => {
+      expect(first.loadCount()).toBe(2);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(first.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+
+    const idOf = (document: string): string | undefined =>
+      (
+        JSON.parse(document) as {
+          windows: { panelFramework: Record<string, { instanceId?: string }> }[];
+        }
+      ).windows[0]?.panelFramework['panel.prices']?.instanceId;
+
+    const savedDocument = first.saves.at(-1)?.document ?? '';
+    const minted = idOf(savedDocument);
+    expect(minted).toBeDefined(); // an opened panel has an identity, with no linking involved yet
+    view.unmount();
+
+    // Phase 2: a fresh shell restoring that document must ADOPT the id, not mint a new one. A
+    // re-mint here is invisible until something follows the panel — at which point the link points
+    // at an identity that no longer exists, and the panel it named is sitting right there.
+    const second = makeConnection(savedDocument);
+    render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
+    await waitFor(
+      () => {
+        expect(second.subscribeSpecs.map((s) => s.tableRef)).toContain('prices');
+      },
+      { timeout: 3000 }
+    );
+    // Restoring ADOPTS the id, so nothing is minted and there is nothing to flush — which is the
+    // point. Make an unrelated change to force a save, and read the id back out of it.
+    await openViaCatalog('Notifications');
+    await waitFor(
+      () => {
+        expect(second.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    const after = second.saves.at(-1)?.document ?? '';
+    expect(idOf(after)).toBe(minted);
+    // And the builtin notifications panel we just opened got none: it has no `linking` metadata to
+    // emit or consume with, so an identity would be framework state it can never use.
+    const framework = (
+      JSON.parse(after) as {
+        windows: { panelFramework: Record<string, { instanceId?: string }> }[];
+      }
+    ).windows[0]?.panelFramework;
+    expect(framework?.['panel.sc-notifications']).toBeUndefined();
+  });
+
+  it('mints an identity for a panel restored from a document that has NO framework entry (ADR-0031)', async () => {
+    // Every workspace saved before ADR-0031 is this shape: a panel with no channel and no settings
+    // contributed no framework entry at all, which is most panels. Minting off the ENTRIES would
+    // mint nothing here and leave the restored panel identity-less — and restore runs under a guard
+    // that makes scheduleSave a no-op, so the mint also has to be flushed or it never reaches disk.
+    const first = makeConnection();
+    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
+    await waitFor(() => {
+      expect(first.loadCount()).toBe(2);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(first.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    const parsed = JSON.parse(first.saves.at(-1)?.document ?? '') as {
+      windows: { panelFramework: Record<string, unknown> }[];
+    };
+    const legacy = parsed.windows[0];
+    expect(legacy).toBeDefined();
+    if (legacy) {
+      legacy.panelFramework = {}; // as a pre-ADR-0031 document would have it
+    }
+    view.unmount();
+
+    const second = makeConnection(JSON.stringify(parsed));
+    render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
+    await waitFor(
+      () => {
+        expect(second.subscribeSpecs.map((s) => s.tableRef)).toContain('prices');
+      },
+      { timeout: 3000 }
+    );
+    // The mint has to reach the DOCUMENT, not just memory: a restore mints before the load settles
+    // and before this window holds the saver role, so nothing else it does would carry the ids. Left
+    // in memory they would be re-minted on every load — a link surviving one reload and breaking on
+    // the next, which is harder to diagnose than one that never worked.
+    await waitFor(
+      () => {
+        const saved = second.saves.at(-1)?.document ?? '{"windows":[]}';
+        const id = (
+          JSON.parse(saved) as {
+            windows: { panelFramework: Record<string, { instanceId?: string }> }[];
+          }
+        ).windows[0]?.panelFramework['panel.prices']?.instanceId;
+        expect(id).toBeDefined();
+      },
+      { timeout: 3000 }
+    );
+  });
+
   it('restores a panel link channel: re-joins the bus and round-trips panelFramework (ADR-0016)', async () => {
     // Phase 1: open a panel and capture its autosaved workspace (carries the real dock tree).
     const first = makeConnection();
@@ -1449,6 +1563,308 @@ describe('AppShell — multi-window restore (OQ5)', () => {
     } finally {
       window.location.hash = '';
     }
+  });
+});
+
+describe('AppShell — a move this window cannot take (ADR-0031)', () => {
+  it('COALESCES onto its own copy and still acks — refusing here would leave the panel in both windows', async () => {
+    // A drag onto a window that already shows the panel is a deliberate merge: the target keeps its
+    // own copy, the source's closes, one panel survives (pinned end-to-end by drag-failure-paths).
+    // The moved copy is discarded and its identity ends with it — the same loss as closing a panel,
+    // and consistent with "a link lives as long as both its endpoints do". This test exists because
+    // the ADR-0031 review argued for refusing here, which reads well from the code alone and would
+    // have broken the behaviour: the panel would stay in the source and the drag would do nothing.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices'); // this window now hosts panel.prices
+
+    conn.emitWindowMessage('w-source', {
+      swpMove: 'panelOpen',
+      adoptId: 'a-collide',
+      capture: {
+        panelId: 'panel.prices',
+        viewState: {},
+        instanceId: 'i-from-elsewhere',
+      },
+    });
+
+    await waitFor(() => {
+      const sent = (conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls.map(
+        (c) => c[1] as { swpMove?: string; adoptId?: string }
+      );
+      expect(sent.some((p) => p.swpMove === 'panelAdopted' && p.adoptId === 'a-collide')).toBe(
+        true
+      );
+    });
+    const sent = (conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls.map(
+      (c) => c[1] as { swpMove?: string }
+    );
+    expect(sent.some((p) => p.swpMove === 'panelRefused')).toBe(false);
+    // And the incoming identity did NOT overwrite the live panel's own — the capture is discarded
+    // whole, not merged field by field.
+    expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+  });
+
+  it('refuses instead of falling silent when it is mid-move itself', async () => {
+    // This window cannot adopt while its own move is pending (its fragment publish is suppressed).
+    // It used to return without a word, which the source cannot tell from a lost ack: it waits out
+    // the full timeout and then re-mints the panel's identity, orphaning every panel following it.
+    // Refusing says "I definitely did not take it", so the source reopens it unchanged, at once.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+
+    // Put this window mid-move: pop the panel out into a (stubbed) new window and leave the move
+    // pending — no adoptReady ever arrives.
+    const openStub = vi.fn(() => ({ closed: false }) as unknown as Window);
+    vi.stubGlobal('open', openStub);
+    try {
+      fireEvent.click(screen.getByTestId('popout-panel.prices'));
+      await waitFor(() => {
+        expect(openStub).toHaveBeenCalled();
+      });
+
+      conn.emitWindowMessage('w-other', {
+        swpMove: 'panelOpen',
+        adoptId: 'a-midmove',
+        capture: { panelId: 'panel.top-movers', viewState: {} },
+      });
+
+      await waitFor(() => {
+        const sent = (conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls.map(
+          (c) => c[1] as { swpMove?: string; adoptId?: string }
+        );
+        expect(sent.some((p) => p.swpMove === 'panelRefused' && p.adoptId === 'a-midmove')).toBe(
+          true
+        );
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('AppShell — a panel identity across a move (ADR-0031)', () => {
+  /** Open Prices, let it autosave, and return the identity it was minted. */
+  async function openPricesAndReadId(conn: ReturnType<typeof makeConnection>): Promise<string> {
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    const id = idInSave(conn, 'panel.prices');
+    expect(id).toBeDefined();
+    return id as string;
+  }
+
+  function idInSave(conn: ReturnType<typeof makeConnection>, panelId: string): string | undefined {
+    const saved = conn.saves.at(-1)?.document ?? '{"windows":[]}';
+    return (
+      JSON.parse(saved) as {
+        windows: { panelFramework: Record<string, { instanceId?: string }> }[];
+      }
+    ).windows[0]?.panelFramework[panelId]?.instanceId;
+  }
+
+  it('a REFUSED move reopens the panel here with the identity it left with, and saves again', async () => {
+    // The whole point of the refusal: the target said it definitely did not take the panel, so
+    // nothing following this panel needs to be orphaned. The third assertion is the load-bearing
+    // one — a refusal handler that forgets to delete the pending move leaves this window unable to
+    // publish or save for the rest of its session, which looks like nothing at all going wrong.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    const before = await openPricesAndReadId(conn);
+
+    const openStub = vi.fn(() => ({ closed: false }) as unknown as Window);
+    vi.stubGlobal('open', openStub);
+    try {
+      fireEvent.click(screen.getByTestId('popout-panel.prices'));
+      await waitFor(() => {
+        expect(openStub).toHaveBeenCalled();
+      });
+      // A pop-out has not messaged anyone yet — the nonce travels in the new window's URL hash,
+      // which is the only place it exists until that window boots and announces itself.
+      const opened = (openStub.mock.calls as unknown[][])[0]?.[0];
+      const url = typeof opened === 'string' ? opened : '';
+      const adoptId = new URLSearchParams(url.slice(url.indexOf('#') + 1)).get('swpAdopt');
+      expect(adoptId).toBeTruthy();
+
+      const savesBeforeRefusal = conn.saves.length;
+      conn.emitWindowMessage('w-target', { swpMove: 'panelRefused', adoptId });
+
+      await waitFor(() => {
+        expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+      });
+      // BOTH assertions have to observe a save written AFTER the refusal, and for the same reason:
+      // `conn.saves.at(-1)` still holds the pre-move document, so an assertion that merely reads the
+      // id back is satisfied on its first tick and never sees what the refusal did. Pinned that way
+      // the test passes even with the refusal path flipped to 're-mint', which is the one behaviour
+      // that distinguishes a refusal from a timeout — i.e. it would pin nothing at all.
+      //
+      // The save also has to HAPPEN: a pending move gates publishFragment, saveWorkspace and
+      // scheduleSave, so a handler that forgets to delete it wedges this window for the session, and
+      // that failure is visible only as the absence of a write.
+      await waitFor(
+        () => {
+          expect(conn.saves.length).toBeGreaterThan(savesBeforeRefusal);
+          expect(idInSave(conn, 'panel.prices')).toBe(before);
+        },
+        { timeout: 3000 }
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a TIMED-OUT move reopens the panel with a DIFFERENT identity', async () => {
+    // Silence is ambiguous: the target may have adopted the panel and merely lost its ack, so a
+    // second live panel may be carrying that id right now. Two panels on one link channel is the
+    // failure this identity exists to prevent, so the reopened copy takes a fresh one and its
+    // followers are the price.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    const before = await openPricesAndReadId(conn);
+
+    const openStub = vi.fn(() => ({ closed: false }) as unknown as Window);
+    vi.stubGlobal('open', openStub);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByTestId('popout-panel.prices'));
+      await waitFor(() => {
+        expect(openStub).toHaveBeenCalled();
+      });
+      // No adoption ever arrives. Drive the 10s timeout with fake timers rather than sleeping
+      // through it: #167 was one test spending 4.8s on two DOM queries, and adding a deliberate
+      // ten-second wait days later would be the same debt with a better excuse.
+      // `shouldAdvanceTime` keeps `waitFor`'s own polling alive while the move clock is under our
+      // control.
+      await act(async () => {
+        vi.advanceTimersByTime(MOVE_TIMEOUT_MS + 100);
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+      });
+      await waitFor(
+        () => {
+          const now = idInSave(conn, 'panel.prices');
+          expect(now).toBeDefined();
+          expect(now).not.toBe(before);
+        },
+        { timeout: 5000 }
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('an ADOPTED move carries the identity in the capture, so the panel stays who it was', async () => {
+    // The single line the "a move does not change who the panel is" claim rests on. Without it the
+    // target mints a new identity on arrival and every panel following this one is orphaned by a
+    // drag — with nothing visibly wrong.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+
+    conn.emitWindowMessage('w-source', {
+      swpMove: 'panelOpen',
+      adoptId: 'a-adopt',
+      capture: { panelId: 'panel.prices', viewState: {}, instanceId: 'i-carried' },
+    });
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+    });
+    await waitFor(
+      () => {
+        expect(idInSave(conn, 'panel.prices')).toBe('i-carried');
+      },
+      { timeout: 3000 }
+    );
+  });
+
+  it('a refusal that arrives AFTER the panel is reopened here leaves the live panel alone', async () => {
+    // The window between `panelOpen` and `panelRefused` is a worker round trip, and the user can
+    // reopen the panel inside it. Restoring the capture over that live panel would overwrite the
+    // identity it was just minted — dangling every edge naming it — along with its view state and
+    // its panel-scope overrides. A capture never touches a panel this window already shows.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    const before = await openPricesAndReadId(conn);
+
+    const openStub = vi.fn(() => ({ closed: false }) as unknown as Window);
+    vi.stubGlobal('open', openStub);
+    try {
+      fireEvent.click(screen.getByTestId('popout-panel.prices'));
+      await waitFor(() => {
+        expect(openStub).toHaveBeenCalled();
+      });
+      const opened = (openStub.mock.calls as unknown[][])[0]?.[0];
+      const url = typeof opened === 'string' ? opened : '';
+      const adoptId = new URLSearchParams(url.slice(url.indexOf('#') + 1)).get('swpAdopt');
+
+      // The user reopens it here before the target answers: a NEW panel, with a new identity.
+      await openViaCatalog('Prices');
+      await waitFor(() => {
+        expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+      });
+
+      const savesBefore = conn.saves.length;
+      conn.emitWindowMessage('w-target', { swpMove: 'panelRefused', adoptId });
+
+      await waitFor(
+        () => {
+          expect(conn.saves.length).toBeGreaterThan(savesBefore);
+          const now = idInSave(conn, 'panel.prices');
+          expect(now).toBeDefined();
+          expect(now).not.toBe(before); // the reopened panel's own id, not the moved copy's
+        },
+        { timeout: 3000 }
+      );
+      expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('refuses a capture whose identity collides with a DIFFERENT panel already here', async () => {
+    // The panel-id collision seen from the other side: adopting would put two panels on one
+    // `panel:<I>` channel, which is exactly what the identity exists to prevent.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA_V2)} connection={conn.client} />);
+    const mine = await openPricesAndReadId(conn);
+
+    conn.emitWindowMessage('w-source', {
+      swpMove: 'panelOpen',
+      adoptId: 'a-dup',
+      capture: { panelId: 'panel.top-movers', viewState: {}, instanceId: mine },
+    });
+
+    await waitFor(() => {
+      const sent = (conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls.map(
+        (c) => c[1] as { swpMove?: string; adoptId?: string }
+      );
+      expect(sent.some((p) => p.swpMove === 'panelRefused' && p.adoptId === 'a-dup')).toBe(true);
+    });
+    expect(document.querySelectorAll('[data-sc-panel="panel.top-movers"]')).toHaveLength(0);
   });
 });
 

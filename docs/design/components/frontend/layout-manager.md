@@ -290,6 +290,18 @@ persistence and the restore prompt — remains #34/OQ5):
   `panelAdopted{adoptId}` (idempotent: if already adopted, just re-ack). On the source's timeout
   (target died / never booted), it REOPENS the panel from the held capture (the spec'd fallback
   above) and raises a notification.
+- **A target that cannot adopt REFUSES** with `panelRefused{adoptId}` (ADR-0031) rather than falling
+  silent — when it has no controller yet, when it is mid-move itself, or when the capture's
+  `instanceId` collides with a different panel it already hosts. Silence is indistinguishable from a
+  lost ack, so the source must wait out the full timeout and then assume the panel may be alive
+  there, which costs the panel its identity (below). A refusal lets the source reopen it at once,
+  unchanged. Refusal and ack are mutually exclusive per `adoptId`; a source running older code
+  cannot parse the variant and degrades to the timeout. A target that already hosts that panel id
+  still COALESCES and acks — the deliberate merge the failure-path suite pins.
+- **The capture carries the panel's identity** (`instanceId`, ADR-0031), so a move does not change
+  who the panel is and the panels following it keep following it. An ADOPTION applies the carried
+  id; a TIMEOUT reopen re-mints, because the captured id may be alive in a target that adopted and
+  merely lost its ack, and two panels on one link channel is the failure the identity prevents.
 - **Move persistence is transactional.** Workspace autosave is SUSPENDED while a move is pending:
   the panel's removal is committed (autosave resumed + scheduled) only on `panelAdopted`; a
   timeout reopens the panel and then resumes autosave — so a source crash mid-move can lose at

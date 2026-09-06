@@ -100,6 +100,7 @@ import {
   FRAMEWORK_PINNABLE_IDS,
 } from './interpreter.js';
 import { moveTargetOptions, NEW_WINDOW_VALUE } from './move-window-options.js';
+import { ensureInstanceId, ensureInstanceIds, NOTIFICATIONS_PANEL_ID } from './panel-instance.js';
 import { createIntentResolver, type IntentHandler } from './intent-resolver.js';
 import { IntentDisambiguationModal } from './intent-disambiguation.js';
 import { classifyPanelChange, changedViewIds } from './model-diff.js';
@@ -176,7 +177,6 @@ import {
 } from './workspace-document.js';
 
 /** The builtin notification panel id (notification-center.md); not part of metadata. */
-const NOTIFICATIONS_PANEL_ID = 'panel.sc-notifications';
 /** The one framework dialog every command parameter form is presented through (ADR-0029 §9). */
 const PARAMS_DIALOG_ID = 'dialog.sc-command-params';
 /**
@@ -1205,6 +1205,9 @@ function MainShell({
     () => undefined
   );
   const scheduleSaveRef = useRef<() => boolean>(() => false);
+  /** Set when a restore minted panel identities while saves were still suppressed (ADR-0031). */
+  const mintedIdsUnsavedRef = useRef(false);
+  const flushMintedIdsRef = useRef<() => void>(() => {});
   const [settingsService] = useState(
     () =>
       new SettingsService({
@@ -2060,6 +2063,28 @@ function MainShell({
     scheduleSaveRef.current = scheduleSave;
   }, [scheduleSave]);
 
+  /**
+   * Persist identities minted by a restore (ADR-0031), once there is something that can persist them.
+   *
+   * A boot restore mints before the load has settled and usually before this window holds the saver
+   * role, and only the saver writes the document — so the mint is the one restore-time state change
+   * with nothing else to ride along on. Left unpaid, a workspace nobody touches re-mints every panel
+   * on every load: links would survive one reload and break on the next, which is far harder to read
+   * than never working at all. A window that never becomes the saver keeps the debt, and that is
+   * correct — the saver merges the ids out of this window's published fragment.
+   */
+  const flushMintedIds = useCallback((): void => {
+    if (!mintedIdsUnsavedRef.current || !saverRef.current) {
+      return;
+    }
+    if (scheduleSaveRef.current()) {
+      mintedIdsUnsavedRef.current = false;
+    }
+  }, []);
+  useEffect(() => {
+    flushMintedIdsRef.current = flushMintedIds;
+  }, [flushMintedIds]);
+
   // Persist a panel-scope settings write (ADR-0028). The store only mutates the framework map — it
   // deliberately knows nothing about React — so the save is scheduled here, the same way a link
   // change is. Gated on a signature so a global/app write, which fires this too, does not rewrite an
@@ -2115,6 +2140,7 @@ function MainShell({
   // Flip loadSettled and drain any merge input queued while the boot was unsettled.
   const settleLoad = useCallback((): void => {
     loadSettledRef.current = true;
+    flushMintedIdsRef.current();
     // A panel setting written while saves were suppressed left its signature stale on purpose; now
     // that the gate is open, write it (ADR-0028).
     syncPanelSettingsSaveRef.current();
@@ -2509,6 +2535,21 @@ function MainShell({
       if (!panel) {
         return;
       }
+      // Every path that makes a panel live funnels through here, which is why the mint is here and
+      // not at the call sites (ADR-0031). It is mint-IF-ABSENT: `reloadPanel` is close + open on the
+      // same id, and a mint-on-open would hand the panel a new identity on every reload badge. A
+      // caller that has an identity to apply — an adopted move — writes it before calling.
+      //
+      // AFTER the two early returns above, both of which open nothing: the notifications panel takes
+      // no part in linking, and an unknown id would otherwise leave an identity behind for a panel
+      // that never existed — briefly falsifying the invariant the source picker will read.
+      //
+      // Deliberately untested, because it is not observable at any altitude: `buildOwnWindow` prunes
+      // the framework map to live panels before it is serialized, so the orphan never reaches a
+      // document, and a test asserting on the save would pass with the mint back in front of the
+      // return. Correct by construction rather than by assertion, and said so here instead of
+      // shipping a test that cannot fail.
+      ensureInstanceId(panelFramework, panelId);
       controller.openPanel({
         id: panelId,
         title: panel.title,
@@ -2578,6 +2619,7 @@ function MainShell({
       // Stable (useState), so this never re-churns the mount closures — listed because they now build
       // each view's settings accessor from it (ADR-0028 §5).
       settingsService,
+      panelFramework,
     ]
   );
 
@@ -2657,9 +2699,48 @@ function MainShell({
   // Reopen a captured panel locally (a failed move's fallback): restore its view state + link
   // membership, then open it through the normal path. Also the target's adoption open.
   const openFromCapture = useCallback(
-    (controller: LayoutController, capture: MoveCapture): void => {
+    (
+      controller: LayoutController,
+      capture: MoveCapture,
+      /**
+       * Whether the panel keeps the identity in the capture (ADR-0031).
+       *
+       * `carry` is an adoption: this window is the panel's new home and the id must survive, or
+       * every panel following it is orphaned by a drag. `remint` is the SOURCE reopening after a
+       * move that was never acknowledged — and there the captured id may be alive in a target that
+       * adopted the panel and merely lost its ack, so reusing it would put two live panels on one
+       * link channel. Re-minting trades this panel's followers (already lost either way, since we
+       * cannot tell which) for the guarantee that two panels never share an identity.
+       */
+      identity: 'carry' | 'remint'
+    ): void => {
+      // A capture must never touch a panel this window ALREADY shows — the rule the adopt path
+      // states as "keep ITS state, never clobber with the capture", applied to every field rather
+      // than to the identity alone. It matters most on the refusal path: if the user reopened the
+      // panel here during the panelOpen→panelRefused round trip, restoring the capture over it
+      // would overwrite that live panel's freshly minted identity (dangling every edge naming it),
+      // its view state and its ADR-0028 panel-scope overrides with the moved copy's.
+      if (controller.panels().some((panel) => panel.id === capture.panelId)) {
+        return;
+      }
       for (const [key, value] of Object.entries(capture.viewState)) {
         viewStateRef.current.set(key, value);
+      }
+      const existing = panelFramework.get(capture.panelId);
+      if (identity === 'carry' && capture.instanceId !== undefined) {
+        // Before openWith, whose mint-if-absent then finds it present and leaves it alone.
+        panelFramework.set(capture.panelId, { ...existing, instanceId: capture.instanceId });
+      } else if (existing?.instanceId !== undefined) {
+        // `remint` drops any identity still on the entry so openWith mints a fresh one.
+        //
+        // Redundant today, and deliberately kept: by the time a move times out, `reconcile` has
+        // already deleted the whole entry for the closed panel, so this branch does not run and no
+        // test can kill it. That is precisely why it is here — the rule "a timed-out reopen gets a
+        // NEW identity" would otherwise hold only because of another module's microtask
+        // scheduling, and a change there would re-identify nothing while every test stayed green.
+        const rest = { ...existing };
+        delete rest.instanceId;
+        panelFramework.set(capture.panelId, rest);
       }
       if (capture.linkChannel !== undefined && capture.linkChannel !== CHANNEL_NONE) {
         // seed (not set): re-establishing state, not a user action — no audit (link-membership.ts).
@@ -2676,7 +2757,7 @@ function MainShell({
       }
       openWith(controller, capture.panelId);
     },
-    [linkMembership, openWith]
+    [linkMembership, openWith, panelFramework]
   );
 
   // SOURCE side of a cross-window move (layout-manager.md §Cross-window move v1): in the user's
@@ -2711,6 +2792,9 @@ function MainShell({
           [...viewStateRef.current].filter(([key]) => (key.split('/')[0] ?? key) === panelId)
         ),
         linkChannel: panelFramework.get(panelId)?.linkChannel,
+        // The panel keeps its identity across the move (ADR-0031); without it the target mints a
+        // new one and everything following this panel is orphaned by a drag.
+        instanceId: panelFramework.get(panelId)?.instanceId,
         panelSettings: panelFramework.get(panelId)?.settings,
       };
       // Pending state exists BEFORE window.open (design gate): the target's adoptReady can never
@@ -2737,7 +2821,7 @@ function MainShell({
         pendingMovesRef.current.delete(adoptId);
         const current = controllerRef.current;
         if (current) {
-          openFromCapture(current, capture);
+          openFromCapture(current, capture, 'remint');
         }
         scheduleSave();
         notificationRef.current?.center.raise({
@@ -2781,6 +2865,7 @@ function MainShell({
             }
           }
           saverRef.current = true;
+          flushMintedIdsRef.current(); // ids minted by the boot restore, now that we can write
           connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
           // Dirty-guarded (design gate): an eager accession save only matters when there IS
           // something beyond this window to merge (a real takeover: live mirror entries, or
@@ -2795,6 +2880,7 @@ function MainShell({
         },
         () => {
           saverRef.current = true; // load failed — still the saver; retained set stays as-is
+          flushMintedIdsRef.current(); // and still the only writer, so the mint debt is ours to pay
         }
       );
     });
@@ -2843,6 +2929,9 @@ function MainShell({
           [...viewStateRef.current].filter(([key]) => (key.split('/')[0] ?? key) === panelId)
         ),
         linkChannel: panelFramework.get(panelId)?.linkChannel,
+        // The panel keeps its identity across the move (ADR-0031); without it the target mints a
+        // new one and everything following this panel is orphaned by a drag.
+        instanceId: panelFramework.get(panelId)?.instanceId,
         panelSettings: panelFramework.get(panelId)?.settings,
       };
       const pending: { capture: MoveCapture; timer?: ReturnType<typeof setTimeout> } = { capture };
@@ -2859,7 +2948,7 @@ function MainShell({
         pendingMovesRef.current.delete(adoptId);
         const current = controllerRef.current;
         if (current) {
-          openFromCapture(current, capture);
+          openFromCapture(current, capture, 'remint');
         }
         scheduleSave();
         notificationRef.current?.center.raise({
@@ -3229,6 +3318,34 @@ function MainShell({
         }
         return;
       }
+      if (message.swpMove === 'panelRefused') {
+        // The target says it definitely did not take the panel (ADR-0031). Reopen it here with the
+        // identity it left with — unlike the timeout, there is no ambiguity about a second live
+        // copy, so nothing following this panel needs to be orphaned.
+        //
+        // The five steps are the ack path's, in its order, and the second is not bookkeeping: a
+        // non-empty pending-moves map gates publishFragment, saveWorkspace AND scheduleSave, so a
+        // handler that only cleared its timer would leave this window unable to save or publish for
+        // the rest of the session. An adoptId with no pending entry is ignored, as the ack does.
+        const pending = pendingMovesRef.current.get(message.adoptId);
+        if (pending) {
+          if (pending.timer !== undefined) {
+            clearTimeout(pending.timer);
+          }
+          pendingMovesRef.current.delete(message.adoptId);
+          const current = controllerRef.current;
+          if (current) {
+            openFromCapture(current, pending.capture, 'carry');
+          }
+          scheduleSave();
+          notificationRef.current?.center.raise({
+            severity: 'warning',
+            title: 'Move failed',
+            body: 'The other window could not take the panel; it was reopened here.',
+          });
+        }
+        return;
+      }
       if (message.swpMove === 'panelAdopted') {
         const pending = pendingMovesRef.current.get(message.adoptId);
         if (pending) {
@@ -3256,7 +3373,7 @@ function MainShell({
             clearInterval(announceTimerRef.current);
             announceTimerRef.current = undefined;
           }
-          openFromCapture(controller, message.capture);
+          openFromCapture(controller, message.capture, 'carry');
           // Publish THIS window's fragment BEFORE the ack (same ordered channel): the source's
           // mirror then holds the panel's new home before its commit-save can run — a merge can
           // never observe the panel in neither window (Codex !284).
@@ -3269,25 +3386,70 @@ function MainShell({
         return;
       }
       // Direct move: idempotent per adoptId (a re-send only re-acks); if this window already
-      // hosts the panel id, keep ITS state (focus semantics) — never clobber with the capture.
+      // hosts the panel id, keep ITS state — never clobber with the capture. (It is not focused
+      // either: `alreadyOpen` skips `openFromCapture` entirely, so nothing calls `setActive`.)
       const controller = controllerRef.current;
+      // The two paths below that BAIL OUT refuse rather than falling silent (ADR-0031). Silence is
+      // indistinguishable from a lost ack, so the source waits out its timeout and then has to
+      // assume the panel might be alive here — which forces it to re-mint the identity and orphan
+      // everything following it. In both cases this window knows perfectly well that it did not
+      // take the panel, and saying so lets the source reopen it unchanged and at once. Refusal and
+      // ack are mutually exclusive per adoptId: sending both would let an ack win the race and
+      // commit the source's removal for a panel nobody has.
+      const refuse = (): void => {
+        connection.sendToWindow(fromWindowId, {
+          swpMove: 'panelRefused',
+          adoptId: message.adoptId,
+        });
+      };
       if (!controller) {
-        return; // not ready — the source's timeout reopens the panel there (registry raced)
+        refuse(); // not ready (registry raced) — the source keeps the panel, identity intact
+        return;
       }
       if (pendingMovesRef.current.size > 0) {
         // This window is MID-MOVE itself: its fragment publish is suppressed (the pending
         // removal must not leak), so the pre-ack publish guarantee cannot hold for an incoming
-        // adoption — do NOT adopt or ack. The source's timeout reopens the panel there, the
-        // same fail-safe as a dead target (Codex !286). Cross-moves are a rare race; failing
-        // toward the source never loses the panel.
+        // adoption — do NOT adopt. Cross-moves are a rare race; failing toward the source never
+        // loses the panel (Codex !286).
+        refuse();
+        return;
+      }
+      const incomingId = message.capture.instanceId;
+      if (
+        incomingId !== undefined &&
+        [...panelFramework].some(
+          ([panelId, entry]) =>
+            entry.instanceId === incomingId && panelId !== message.capture.panelId
+        )
+      ) {
+        // The same invariant as the panel-id collision above, seen from the other side: adopting
+        // would put two panels on one `panel:<I>` channel, which is the whole reason the identity
+        // exists. Unreachable from a healthy state — the lost-ack and cross-move races are covered
+        // by the timeout's re-mint — but a forged or half-merged capture is not a healthy state.
+        //
+        // This is the only refusal that marks the adoptId processed, and deliberately: the other two
+        // are TRANSIENT (no controller yet, a move in flight) and must let a re-send through, while
+        // a collision is a property of the capture and will still hold on the re-send. The cost is
+        // that a re-delivered `panelOpen` then falls to the ack below — a refusal AND an ack for one
+        // adoptId, which ADR-0031 forbids. It is inert (the source dropped its pending entry on the
+        // first refusal, so the stray ack no-ops) and the alternative is worse: without the mark, a
+        // re-send arriving after the collision cleared would open the panel in both windows.
+        refuse();
         return;
       }
       if (!processedAdoptsRef.current.has(message.adoptId)) {
         processedAdoptsRef.current.add(message.adoptId);
         const alreadyOpen = controller.panels().some((p) => p.id === message.capture.panelId);
         if (!alreadyOpen) {
-          openFromCapture(controller, message.capture);
+          openFromCapture(controller, message.capture, 'carry');
         }
+        // `alreadyOpen` COALESCES, and still acks: the target keeps its own copy and the source's
+        // closes, so one panel survives (drag-failure-paths.spec.ts pins it). The moved copy is
+        // discarded, which under ADR-0031 also ends its identity — the same loss as closing the
+        // panel, and the same rule: a link lives as long as both its endpoints do. That is a
+        // deliberate merge of two panels into one, not the silent ack-and-discard the refusal
+        // above exists to remove; refusing here would leave the panel in BOTH windows and make a
+        // drag onto a window that already shows it do nothing at all.
         publishFragmentRef.current(); // pre-ack, as above: the panel's new home reaches the mirror first
       }
       connection.sendToWindow(fromWindowId, { swpMove: 'panelAdopted', adoptId: message.adoptId });
@@ -3296,6 +3458,7 @@ function MainShell({
     connection,
     adoption,
     openFromCapture,
+    panelFramework,
     scheduleSave,
     registryScope,
     notifyTargetListeners,
@@ -3309,6 +3472,7 @@ function MainShell({
     (controller: LayoutController, fragment: WorkspaceWindow): void => {
       const previousViewState = viewStateRef.current;
       const previousFramework = new Map(panelFramework);
+      let mintedIds = false;
       restoringRef.current = true;
       try {
         viewStateRef.current = new Map(Object.entries(fragment.viewState));
@@ -3319,16 +3483,33 @@ function MainShell({
               ? framework.linkChannel
               : undefined;
           const settings = framework.settings;
+          const instanceId = framework.instanceId;
           // A settings-only entry is kept: before ADR-0028 an entry without a channel was dropped
           // here, which would have discarded a panel whose only framework state is its overrides.
-          if (channel !== undefined || settings !== undefined) {
+          // `instanceId` is on the same footing (ADR-0031), and this loop is the reason it has to be
+          // named twice: it does not pass entries THROUGH, it rebuilds each one from fields it knows,
+          // so a field missing here is dropped on every restore even though the document parser kept
+          // it — links that survive a save and vanish on reload.
+          if (channel !== undefined || settings !== undefined || instanceId !== undefined) {
             panelFramework.set(panelId, {
+              ...(instanceId !== undefined && { instanceId }),
               ...(channel !== undefined && { linkChannel: channel }),
               ...(settings !== undefined && { settings }),
             });
           }
         }
         controller.restore(fragment.layout, resolveMount);
+        // Mint an identity for every restored panel that has none (ADR-0031). This is the one path
+        // that CANNOT be driven off the framework entries: it rebuilds panels from a dock layout,
+        // and in any document written before ADR-0031 a panel with neither a channel nor settings
+        // has no entry at all — which is most panels. Enumerating entries would mint nothing and
+        // leave the linking model's invariant (every live panel has an identity) empty on the first
+        // restore of an existing workspace. Inside the `try`, so a layout that fails to restore
+        // rolls the mints back with it.
+        mintedIds = ensureInstanceIds(
+          panelFramework,
+          controller.panels().map((panel) => panel.id)
+        );
         // Rejoin each restored panel's channel on the worker bus so it re-syncs from retained context.
         for (const [panelId, entry] of panelFramework) {
           if (entry.linkChannel !== undefined) {
@@ -3341,7 +3522,11 @@ function MainShell({
         hydratePanelSettingsRef.current(panelFramework);
       } catch {
         // Structurally-valid-but-bad layout — restore rolls the dock tree back; roll the state
-        // maps back too so they can't outlive a layout that was never installed.
+        // maps back too so they can't outlive a layout that was never installed. The mint debt goes
+        // with them: a throw AFTER the mints (rejoining the bus, hydrating panel settings) would
+        // otherwise schedule a save of the rolled-back — on a boot restore, empty — framework map,
+        // dropping every panel's channel and overrides for this window.
+        mintedIds = false;
         viewStateRef.current = previousViewState;
         panelFramework.clear();
         for (const [panelId, channel] of previousFramework) {
@@ -3349,6 +3534,15 @@ function MainShell({
         }
       } finally {
         restoringRef.current = false;
+        if (mintedIds) {
+          // The ids exist only in memory until a DOCUMENT write carries them, and neither of the
+          // two gates in the way is open yet during a boot restore: `scheduleSave` is a no-op until
+          // the load settles, and a window that is not (yet) the saver only publishes its fragment.
+          // Publishing is still worth doing — a saver peer merges our fragment, ids and all — but it
+          // does not discharge the debt, so record it and let whichever gate opens last pay it.
+          mintedIdsUnsavedRef.current = true;
+          scheduleSaveRef.current();
+        }
       }
     },
     [connection, panelFramework, resolveMount]

@@ -151,3 +151,97 @@ describe('panelFramework carries panel-scope settings (ADR-0028, #146)', () => {
     });
   });
 });
+
+describe('panel instance ids in the document (ADR-0031)', () => {
+  it('keeps an entry whose ONLY field is the instance id', () => {
+    // The common case, and the one a guard forgets: a panel with no channel and no settings. Before
+    // ADR-0031 such an entry had nothing worth keeping, so the guard dropped it — carrying the id
+    // without extending the guard would mint an identity, save it, and lose it on the next load.
+    // Links would survive a save and vanish on reload, with nothing wrong at the linking layer.
+    const parsed = parseWorkspace(
+      JSON.stringify({
+        version: 2,
+        windows: [
+          {
+            key: 'w-main',
+            layout: {},
+            viewState: {},
+            panelFramework: { p1: { instanceId: 'i-1' } },
+          },
+        ],
+      })
+    );
+
+    expect(parsed?.windows[0]?.panelFramework['p1']).toEqual({ instanceId: 'i-1' });
+  });
+
+  it('refuses a duplicate instance id within a window, keeping the first', () => {
+    // Two panels sharing an identity would share one link channel — the failure the instance id
+    // exists to prevent, arriving through a file rather than through the move protocol. A hand-edited
+    // or half-merged document is the realistic source.
+    const parsed = parseWorkspace(
+      JSON.stringify({
+        version: 2,
+        windows: [
+          {
+            key: 'w-main',
+            layout: {},
+            viewState: {},
+            panelFramework: {
+              p1: { instanceId: 'i-dup', linkChannel: 'red' },
+              p2: { instanceId: 'i-dup' },
+            },
+          },
+        ],
+      })
+    );
+
+    expect(parsed?.windows[0]?.panelFramework['p1']?.instanceId).toBe('i-dup');
+    expect(parsed?.windows[0]?.panelFramework['p2']?.instanceId).toBeUndefined();
+    // p1 keeps the rest of its state; p2 had nothing else, so it contributes no entry at all.
+    expect(parsed?.windows[0]?.panelFramework['p1']?.linkChannel).toBe('red');
+    expect(parsed?.windows[0]?.panelFramework['p2']).toBeUndefined();
+  });
+
+  it('drops a malformed instance id without taking the rest of the entry with it', () => {
+    const parsed = parseWorkspace(
+      JSON.stringify({
+        version: 2,
+        windows: [
+          {
+            key: 'w-main',
+            layout: {},
+            viewState: {},
+            panelFramework: { p1: { instanceId: 42, settings: { a: 1 } }, p2: { instanceId: '' } },
+          },
+        ],
+      })
+    );
+
+    expect(parsed?.windows[0]?.panelFramework['p1']).toEqual({ settings: { a: 1 } });
+    expect(parsed?.windows[0]?.panelFramework['p2']).toBeUndefined();
+  });
+
+  it('lets the SAME instance id appear in two different windows', () => {
+    // The de-dupe is per window, deliberately: a moved panel is briefly present in the source's
+    // retained fragment and the target's live one, and rejecting that would delete the identity of
+    // the panel that just moved.
+    const parsed = parseWorkspace(
+      JSON.stringify({
+        version: 2,
+        windows: [
+          {
+            key: 'w-main',
+            layout: {},
+            viewState: {},
+            panelFramework: { p1: { instanceId: 'i-1' } },
+          },
+          { key: 'w-2', layout: {}, viewState: {}, panelFramework: { p1: { instanceId: 'i-1' } } },
+        ],
+      })
+    );
+
+    expect(parsed?.windows[0]?.panelFramework['p1']?.instanceId).toBe('i-1');
+    expect(parsed?.windows[1]?.panelFramework['p1']?.instanceId).toBe('i-1');
+  });
+});

@@ -53,3 +53,53 @@ describe('cross-window move protocol (layout-manager.md v1; #58 item 1)', () => 
     expect(parseMovePayload({ swpMove: 'other', adoptId: 'a-1' })).toBeNull();
   });
 });
+
+describe('the panel identity across a move (ADR-0031)', () => {
+  it('carries the instance id in the capture, so a move does not change who the panel is', () => {
+    const capture = {
+      panelId: 'panel.watchlist',
+      viewState: {},
+      instanceId: 'i-abc',
+    };
+
+    expect(parseMovePayload({ swpMove: 'panelOpen', adoptId: 'a-1', capture })).toMatchObject({
+      capture: { instanceId: 'i-abc' },
+    });
+  });
+
+  it('accepts a capture from an older window that omits the id (it mints on arrival)', () => {
+    // Forward-compatibility is the point: the target treats a capture with no identity as a fresh
+    // open, which is the correct reading of "this panel's identity is unknown".
+    const parsed = parseMovePayload({
+      swpMove: 'panelOpen',
+      adoptId: 'a-1',
+      capture: { panelId: 'panel.watchlist', viewState: {} },
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed && 'capture' in parsed ? parsed.capture.instanceId : 'unset').toBeUndefined();
+  });
+
+  it('rejects the whole payload when the id is not a string', () => {
+    // Same as a malformed `linkChannel`: the move fails to the source's timeout, where the panel is
+    // reopened. Silently dropping just the field would instead mint a second identity for a panel
+    // that already had one, which is the collision the identity exists to prevent.
+    expect(
+      parseMovePayload({
+        swpMove: 'panelOpen',
+        adoptId: 'a-1',
+        capture: { panelId: 'p', viewState: {}, instanceId: 42 },
+      })
+    ).toBeNull();
+  });
+
+  it('parses the refusal, so declining is something the target can SAY', () => {
+    // Without it the only way to decline is silence, which is indistinguishable from a lost ack —
+    // and a lost ack forces the source to re-mint, orphaning every panel that followed this one.
+    expect(parseMovePayload({ swpMove: 'panelRefused', adoptId: 'a-1' })).toEqual({
+      swpMove: 'panelRefused',
+      adoptId: 'a-1',
+    });
+    expect(parseMovePayload({ swpMove: 'panelRefused' })).toBeNull(); // adoptId is required
+  });
+});
