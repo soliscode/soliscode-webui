@@ -30,6 +30,20 @@ export const MAIN_WINDOW_KEY = 'w-main';
  * `(window key, panelId)`, and the settings resource is not addressable at panel scope anyway.
  */
 export interface PanelFramework {
+  /**
+   * This panel's stable identity for linking (ADR-0031), minted if absent whenever the panel becomes
+   * live and carried through reload, restore and a cross-window move.
+   *
+   * It exists because `(window key, panelId)` — the identity the rest of this file is built on —
+   * cannot name a link endpoint. A link is stored on the panel that RECEIVES and names the panel it
+   * receives from, so the reference outlives both endpoints' positions: a cross-window move would
+   * leave every edge naming the panel's old home. The instance id is the panel itself, wherever it
+   * currently lives.
+   *
+   * Optional in the type because a document written before ADR-0031 has none; every live panel has
+   * one within a tick of being restored.
+   */
+  instanceId?: string;
   linkChannel?: string;
   /** Panel-scope setting overrides for THIS window's instance of this panel (ADR-0028). */
   settings?: Record<string, unknown>;
@@ -176,14 +190,23 @@ function asRecord(value: unknown): Record<string, unknown> {
  *
  * Field-wise rather than entry-wise (ADR-0028): the previous version kept an entry only if it had a
  * string `linkChannel`, which would have silently dropped a settings-only panel on every reload —
- * and dropped a valid `settings` map alongside a malformed channel. An entry survives if EITHER
- * field is well-formed; a panel with neither contributes nothing, as before.
+ * and dropped a valid `settings` map alongside a malformed channel. An entry survives if ANY field
+ * is well-formed; a panel with none contributes nothing, as before.
+ *
+ * `instanceId` joins that rule (ADR-0031), and it is the field most easily lost here: a panel whose
+ * only framework state is its identity is exactly the common case, so a guard that forgot it would
+ * mint an id, save it, and drop it again on the next load — links surviving a save and vanishing on
+ * reload, with nothing wrong at the linking layer. A duplicate id within one window is REFUSED
+ * (first entry wins): two panels sharing an instance id would share one link channel, which is the
+ * failure the identity exists to prevent, arriving through a file rather than a message.
  */
 function asPanelFramework(value: unknown): Record<string, PanelFramework> {
   const out: Record<string, PanelFramework> = {};
+  const seenInstanceIds = new Set<string>();
   for (const [panelId, entry] of Object.entries(asRecord(value))) {
-    const raw = entry as { linkChannel?: unknown; settings?: unknown } | null;
+    const raw = entry as { instanceId?: unknown; linkChannel?: unknown; settings?: unknown } | null;
     const channel = raw?.linkChannel;
+    const instanceId = raw?.instanceId;
     // Values are opaque (any JSON a declaration allows), so only the MAP shape is checked here; the
     // settings service discards a value its declaration rejects at load, as it does for any scope.
     const settings =
@@ -191,13 +214,21 @@ function asPanelFramework(value: unknown): Record<string, PanelFramework> {
         ? (raw.settings as Record<string, unknown>)
         : undefined;
     const kept: PanelFramework = {};
+    if (typeof instanceId === 'string' && instanceId !== '' && !seenInstanceIds.has(instanceId)) {
+      seenInstanceIds.add(instanceId);
+      kept.instanceId = instanceId;
+    }
     if (typeof channel === 'string') {
       kept.linkChannel = channel;
     }
     if (settings !== undefined && Object.keys(settings).length > 0) {
       kept.settings = settings;
     }
-    if (kept.linkChannel !== undefined || kept.settings !== undefined) {
+    if (
+      kept.instanceId !== undefined ||
+      kept.linkChannel !== undefined ||
+      kept.settings !== undefined
+    ) {
       out[panelId] = kept;
     }
   }

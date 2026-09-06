@@ -15,6 +15,15 @@ export interface MoveCapture {
   /** Framework-owned link membership (ADR-0016) — the channel the target re-joins (the #58 AC). */
   linkChannel?: string;
   /**
+   * The panel's link identity (ADR-0031), so a move does not change who the panel IS.
+   *
+   * Without it a cross-window move would mint a new identity on arrival and every panel following
+   * this one would be orphaned by a drag. Optional, and therefore backward-compatible: a capture
+   * from a window running older code omits it and the target mints, which is the correct behaviour
+   * for a panel whose identity genuinely is unknown.
+   */
+  instanceId?: string;
+  /**
    * Panel-scope setting overrides (ADR-0028). Carried explicitly: this capture is three NAMED fields,
    * not the panel's framework fragment, so settings do not ride along unless listed here. Optional and
    * therefore backward-compatible — a capture from a window running older code simply omits it.
@@ -31,7 +40,19 @@ export interface MoveCapture {
 export type MovePayload =
   | { swpMove: 'adoptReady'; adoptId: string }
   | { swpMove: 'panelOpen'; adoptId: string; capture: MoveCapture }
-  | { swpMove: 'panelAdopted'; adoptId: string };
+  | { swpMove: 'panelAdopted'; adoptId: string }
+  /**
+   * The target declining the move (ADR-0031): it already hosts that panel id, or it cannot adopt
+   * right now.
+   *
+   * Without an explicit refusal the only way to decline is to stay silent, which trips the source's
+   * move timeout — and a timeout means "the target may have adopted and lost its ack", so the source
+   * must RE-MINT the panel's identity to avoid two panels sharing one link channel. A refusal is the
+   * target saying "I definitely did not take it", which lets the source reopen the panel with the
+   * identity it had. An older source cannot parse this and falls back to the timeout: worse, but
+   * safe, and the same shape as any other forward-compatible payload here.
+   */
+  | { swpMove: 'panelRefused'; adoptId: string };
 
 /** Parse a windowMessage payload as a {@link MovePayload}; null for anything else (opaque seam). */
 export function parseMovePayload(payload: unknown): MovePayload | null {
@@ -42,7 +63,11 @@ export function parseMovePayload(payload: unknown): MovePayload | null {
   if (typeof record.adoptId !== 'string') {
     return null;
   }
-  if (record.swpMove === 'adoptReady' || record.swpMove === 'panelAdopted') {
+  if (
+    record.swpMove === 'adoptReady' ||
+    record.swpMove === 'panelAdopted' ||
+    record.swpMove === 'panelRefused'
+  ) {
     return { swpMove: record.swpMove, adoptId: record.adoptId };
   }
   if (record.swpMove === 'panelOpen') {
@@ -62,6 +87,7 @@ export function parseMovePayload(payload: unknown): MovePayload | null {
       typeof viewStateValue !== 'object' ||
       viewStateValue === null ||
       (capture.linkChannel !== undefined && typeof capture.linkChannel !== 'string') ||
+      (capture.instanceId !== undefined && typeof capture.instanceId !== 'string') ||
       (panelSettingsValue !== undefined &&
         (typeof panelSettingsValue !== 'object' ||
           panelSettingsValue === null ||
@@ -76,6 +102,7 @@ export function parseMovePayload(payload: unknown): MovePayload | null {
         panelId: capture.panelId,
         viewState: viewStateValue as Record<string, unknown>,
         linkChannel: capture.linkChannel,
+        instanceId: capture.instanceId,
         panelSettings: panelSettingsValue as Record<string, unknown> | undefined,
       },
     };
