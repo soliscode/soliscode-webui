@@ -219,14 +219,32 @@ export type WorkspaceClient = ResourceClient;
  * replayed on join) — **never the panel's own broadcast** (origin exclusion). Client-only: no SWP frame.
  */
 export interface LinkBus {
-  /** Join a channel (leaving any prior); {@link CHANNEL_NONE} (`'none'`) unlinks. Replays retained context. */
+  /**
+   * ADD a channel to this panel's memberships, replaying that channel's retained context to it.
+   *
+   * Additive since ADR-0031, where a panel may follow several sources at once — so it no longer
+   * leaves the panel's prior channel, and a caller that means "switch" must leave first.
+   * {@link CHANNEL_NONE} (`'none'`) still unlinks entirely: it is the palette's sentinel, not a
+   * channel, and goes away with the palette.
+   */
   join(panelId: string, channel: ChannelId): void;
-  /** Leave the current channel (clears membership; the panel stops receiving context). */
-  leave(panelId: string): void;
-  /** Broadcast a context to co-channel panels. No-op for an unlinked panel. `cause` defaults to a fresh id. */
-  broadcast(panelId: string, context: Context, cause?: string): void;
-  /** Receive contexts for the panel's channel (excludes the panel's own broadcasts). Returns an unsubscribe. */
-  onContext(panelId: string, cb: (context: Context, cause: string) => void): () => void;
+  /** Leave one channel, or — with no channel — every channel this panel is on. */
+  leave(panelId: string, channel?: ChannelId): void;
+  /**
+   * Broadcast a context on `channel`. The caller names it rather than the bus inferring it from
+   * membership: from ADR-0031 a panel broadcasts on its OWN channel, which it is not a member of.
+   * `cause` defaults to a fresh id.
+   */
+  broadcast(panelId: string, channel: ChannelId, context: Context, cause?: string): void;
+  /**
+   * Receive contexts for every channel this panel is on (excluding its own broadcasts). The callback
+   * is given the SOURCE channel, which is how a panel following several sources tells them apart.
+   * Returns an unsubscribe.
+   */
+  onContext(
+    panelId: string,
+    cb: (context: Context, cause: string, channel: ChannelId) => void
+  ): () => void;
 }
 
 export interface ConnectionClient {
@@ -450,8 +468,17 @@ export function createConnectionClient(
   // Panel linking: per-panel context listener + the channel each local panel currently sits on, so an
   // incoming `linkContext` is routed to the right local panels with origin exclusion (a panel never
   // gets its own broadcast). The worker holds the authoritative registry; this is just window routing.
-  const linkListeners = new Map<string, (context: Context, cause: string) => void>();
-  const linkChannelOf = new Map<string, ChannelId>();
+  const linkListeners = new Map<
+    string,
+    (context: Context, cause: string, channel: ChannelId) => void
+  >();
+  /**
+   * `panelId → the channels it is on`. A SET since ADR-0031: it drives both the incoming dispatch
+   * filter and the leader-fallback re-attach replay, so a single-valued map here would let links
+   * work perfectly until a host takeover, at which point every panel silently re-joined one
+   * arbitrary channel and dropped the rest.
+   */
+  const linkChannelsOf = new Map<string, Set<ChannelId>>();
   let linkCauseCounter = 0;
   const windowMessageListeners = new Set<(fromWindowId: string, payload: unknown) => void>();
   const beforeCloseCbs = new Set<() => void>();
@@ -586,8 +613,10 @@ export function createConnectionClient(
             lastSeq: appliedSeqOfSub.get(subId),
           });
         }
-        for (const [panelId, channel] of linkChannelOf) {
-          send({ type: 'linkJoin', panelId, channel });
+        for (const [panelId, channels] of linkChannelsOf) {
+          for (const channel of channels) {
+            send({ type: 'linkJoin', panelId, channel });
+          }
         }
         send({ type: 'reattachDone' });
         return;
@@ -601,14 +630,14 @@ export function createConnectionClient(
         for (const [panelId, cb] of linkListeners) {
           if (data.target !== undefined) {
             if (panelId === data.target) {
-              cb(data.context, data.cause);
+              cb(data.context, data.cause, data.channel);
             }
           } else {
             const isOwnBroadcast =
               panelId === data.origin &&
               (data.originWindow === undefined || data.originWindow === effectiveWindowId);
-            if (linkChannelOf.get(panelId) === data.channel && !isOwnBroadcast) {
-              cb(data.context, data.cause);
+            if (linkChannelsOf.get(panelId)?.has(data.channel) === true && !isOwnBroadcast) {
+              cb(data.context, data.cause, data.channel);
             }
           }
         }
@@ -1107,23 +1136,34 @@ export function createConnectionClient(
     resources: resourceClient,
     linkBus: {
       join(panelId, channel) {
-        // Mirror the worker, which treats join-to-none as a leave: an unlinked panel has no channel,
-        // so an untargeted broadcast never matches it in the dispatch above.
+        // Mirror the worker, which treats join-to-none as leaving everything: an unlinked panel is
+        // on no channel, so an untargeted broadcast never matches it in the dispatch above.
         if (channel === CHANNEL_NONE) {
-          linkChannelOf.delete(panelId);
+          linkChannelsOf.delete(panelId);
         } else {
-          linkChannelOf.set(panelId, channel);
+          const channels = linkChannelsOf.get(panelId) ?? new Set<ChannelId>();
+          channels.add(channel);
+          linkChannelsOf.set(panelId, channels);
         }
         send({ type: 'linkJoin', panelId, channel });
       },
-      leave(panelId) {
-        linkChannelOf.delete(panelId);
-        send({ type: 'linkLeave', panelId });
+      leave(panelId, channel) {
+        if (channel === undefined) {
+          linkChannelsOf.delete(panelId);
+        } else {
+          const channels = linkChannelsOf.get(panelId);
+          channels?.delete(channel);
+          if (channels?.size === 0) {
+            linkChannelsOf.delete(panelId);
+          }
+        }
+        send({ type: 'linkLeave', panelId, ...(channel !== undefined && { channel }) });
       },
-      broadcast(panelId, context, cause) {
+      broadcast(panelId, channel, context, cause) {
         send({
           type: 'linkBroadcast',
           panelId,
+          channel,
           context,
           cause: cause ?? `${panelId}:${String(++linkCauseCounter)}`,
         });

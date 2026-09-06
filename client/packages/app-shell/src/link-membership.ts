@@ -108,6 +108,14 @@ export function createLinkMembership(
         clearChannel(framework, panelId);
         connection.linkBus.leave(panelId);
       } else {
+        // Leave the previous colour BEFORE joining the new one. `join` used to do this implicitly,
+        // and stopped when membership became a set (ADR-0031) — a panel may now be on several
+        // channels at once. For the palette that is not a feature but a bug waiting: without the
+        // explicit leave a colour switch would leave the panel on BOTH colours, receiving from each.
+        const previous = framework.get(panelId)?.linkChannel;
+        if (previous !== undefined && previous !== CHANNEL_NONE && previous !== channel) {
+          connection.linkBus.leave(panelId, previous);
+        }
         setChannel(framework, panelId, channel);
         connection.linkBus.join(panelId, channel);
       }

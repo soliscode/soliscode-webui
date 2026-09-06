@@ -2550,7 +2550,13 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
     const { w1, w2 } = bootTwoWindows();
     w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
     w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
-    w1.send({ type: 'linkBroadcast', panelId: 'A', context: { ...aapl }, cause: 'user' });
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'A',
+      context: { ...aapl },
+      cause: 'user',
+    });
 
     const m2 = linkMsgs(w2.posted);
     expect(m2).toHaveLength(1);
@@ -2563,7 +2569,13 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
   it('replays retained context to a window that joins after the broadcast', () => {
     const { w1, w2 } = bootTwoWindows();
     w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
-    w1.send({ type: 'linkBroadcast', panelId: 'A', context: { ...aapl }, cause: 'user' });
+    w1.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'A',
+      context: { ...aapl },
+      cause: 'user',
+    });
     w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
 
     const m2 = linkMsgs(w2.posted);
@@ -2583,7 +2595,13 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
     w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
     w2.send({ type: 'linkJoin', panelId: 'A', channel: 'red' }); // SAME id, other window
 
-    w2.send({ type: 'linkBroadcast', panelId: 'A', context: { ...aapl }, cause: 'user' });
+    w2.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'A',
+      context: { ...aapl },
+      cause: 'user',
+    });
     const m1 = linkMsgs(w1.posted);
     expect(m1).toHaveLength(1); // pre-fix: 0 (w1's 'A' had been evicted by w2's join)
     expect(m1[0]?.origin).toBe('A');
@@ -2600,7 +2618,13 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
     w1.send({ type: 'start', url: 'ws://x', windowId: 'win-1' }); // rebind → reap the fallback member
     w2.send({ type: 'start', url: 'ws://x', windowId: 'win-2' });
     w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
-    w2.send({ type: 'linkBroadcast', panelId: 'B', context: { ...aapl }, cause: 'user' });
+    w2.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'B',
+      context: { ...aapl },
+      cause: 'user',
+    });
 
     // The orphaned pre-`start` 'A' member (fallback-keyed, still on red) would have received this had it
     // not been reaped on the real `start`. Reaped ⇒ w1's port gets nothing until it re-joins.
@@ -2613,12 +2637,19 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
     w2.send({ type: 'start', url: 'ws://x', windowId: 'win-2' });
     w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
     w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
-    w2.send({ type: 'linkBroadcast', panelId: 'B', context: { ...aapl }, cause: 'user' });
+    w2.send({
+      type: 'linkBroadcast',
+      channel: 'red',
+      panelId: 'B',
+      context: { ...aapl },
+      cause: 'user',
+    });
     expect(linkMsgs(w1.posted)).toHaveLength(1); // w1 received the first broadcast
 
     w1.send({ type: 'portClosing' }); // w1's window unloads (its pagehide)
     w2.send({
       type: 'linkBroadcast',
+      channel: 'red',
       panelId: 'B',
       context: { type: 'fdc3.instrument', id: { ticker: 'MSFT' } },
       cause: 'user',

@@ -218,7 +218,7 @@ describe('fallback connection (ADR-0005): windows share one session behind the c
     clientA.linkBus.join('watchlist', 'red');
     clientA.linkBus.onContext('watchlist', (context) => seen.push(context));
     clientB.linkBus.join('prices', 'red');
-    clientB.linkBus.broadcast('prices', { type: 'fdc3.instrument', id: { ticker: 'ACME' } });
+    clientB.linkBus.broadcast('prices', 'red', { type: 'fdc3.instrument', id: { ticker: 'ACME' } });
 
     expect(seen).toEqual([{ type: 'fdc3.instrument', id: { ticker: 'ACME' } }]);
   });

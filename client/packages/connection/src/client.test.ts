@@ -1091,6 +1091,88 @@ describe('client session replay (hostChanged, ADR-0005 takeover)', () => {
     expect(sent.at(-1)).toEqual({ type: 'reattachDone' });
   });
 
+  it('replays EVERY channel a panel is on after a host takeover (ADR-0031)', () => {
+    // The window proxy's membership map drives two things: the incoming dispatch filter and this
+    // replay. It used to be single-valued, so a panel following several sources would have worked
+    // perfectly until a takeover — at which point it silently re-joined one arbitrary channel and
+    // dropped the rest. Nothing would look broken; the panel would just stop following two of its
+    // three sources.
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    client.linkBus.join('blotter', 'red');
+    client.linkBus.join('blotter', 'blue');
+
+    sent.length = 0;
+    emit({ kind: 'hostChanged' });
+
+    expect(sent).toContainEqual({ type: 'linkJoin', panelId: 'blotter', channel: 'red' });
+    expect(sent).toContainEqual({ type: 'linkJoin', panelId: 'blotter', channel: 'blue' });
+  });
+
+  it('delivers context from ANY channel the panel is on, and says which (ADR-0031)', () => {
+    // The source identity is on the wire and used to be thrown away at this boundary. A panel that
+    // follows several sources cannot tell them apart without it — which is what the fan-in rule
+    // ("most recent arrival per type wins") needs in order to mean anything.
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const seen: [string, string][] = [];
+    client.linkBus.onContext('blotter', (context, _cause, channel) => {
+      seen.push([channel, String(context.id?.ticker)]);
+    });
+    client.linkBus.join('blotter', 'red');
+    client.linkBus.join('blotter', 'blue');
+
+    for (const [channel, ticker] of [
+      ['red', 'AAPL'],
+      ['blue', 'MSFT'],
+      ['green', 'IBM'], // a channel this panel is NOT on
+    ] as const) {
+      emit({
+        kind: 'linkContext',
+        channel,
+        contextType: 'fdc3.instrument',
+        context: { type: 'fdc3.instrument', id: { ticker } },
+        cause: 'user',
+        origin: 'watchlist',
+        originWindow: 'w-other',
+      });
+    }
+
+    expect(seen).toEqual([
+      ['red', 'AAPL'],
+      ['blue', 'MSFT'],
+    ]);
+  });
+
+  it('leaves ONE channel without dropping the others (ADR-0031)', () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const seen: string[] = [];
+    client.linkBus.onContext('blotter', (_context, _cause, channel) => seen.push(channel));
+    client.linkBus.join('blotter', 'red');
+    client.linkBus.join('blotter', 'blue');
+
+    client.linkBus.leave('blotter', 'red');
+    expect(sent).toContainEqual({ type: 'linkLeave', panelId: 'blotter', channel: 'red' });
+
+    for (const channel of ['red', 'blue'] as const) {
+      emit({
+        kind: 'linkContext',
+        channel,
+        contextType: 'fdc3.instrument',
+        context: { type: 'fdc3.instrument', id: { ticker: 'AAPL' } },
+        cause: 'user',
+        origin: 'watchlist',
+        originWindow: 'w-other',
+      });
+    }
+    expect(seen).toEqual(['blue']);
+
+    // …and with no channel named, every membership goes (the panel is closing).
+    client.linkBus.leave('blotter');
+    expect(sent).toContainEqual({ type: 'linkLeave', panelId: 'blotter' });
+  });
+
   it('does not replay an unsubscribed or terminally-rejected subscription', () => {
     const { worker, emit, sent } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://x/swp');

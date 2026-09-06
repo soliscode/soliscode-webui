@@ -174,7 +174,7 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     win('C').client.linkBus.join('chart', 'blue'); // other channel — must not receive
     win('C').client.linkBus.onContext('chart', (c) => seenC.push(c));
 
-    win('B').client.linkBus.broadcast('blotter', instrument('AAPL'));
+    win('B').client.linkBus.broadcast('blotter', 'red', instrument('AAPL'));
 
     expect(seenA).toEqual([instrument('AAPL')]); // leader window received a follower's broadcast
     expect(seenB).toEqual([]); // origin exclusion: no echo to the broadcasting panel
@@ -188,15 +188,15 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     win('A').client.linkBus.onContext('P', (c) => seenA.push(c));
     win('B').client.linkBus.join('P', 'red'); // SAME panel id, other window
 
-    win('B').client.linkBus.broadcast('P', instrument('MSFT'));
+    win('B').client.linkBus.broadcast('P', 'red', instrument('MSFT'));
     expect(seenA).toEqual([instrument('MSFT')]); // panelId-only keying would have evicted A's member
   });
 
   it('replays each retained TYPE to a late joiner in another window', () => {
     const { win } = windows('A', 'B');
     win('A').client.linkBus.join('watchlist', 'red');
-    win('A').client.linkBus.broadcast('watchlist', instrument('AAPL'));
-    win('A').client.linkBus.broadcast('watchlist', timeRange('2026-01-01'));
+    win('A').client.linkBus.broadcast('watchlist', 'red', instrument('AAPL'));
+    win('A').client.linkBus.broadcast('watchlist', 'red', timeRange('2026-01-01'));
 
     const seen: Context[] = [];
     win('B').client.linkBus.onContext('late', (c) => seen.push(c));
@@ -214,8 +214,8 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     win('A').client.linkBus.onContext('watchlist', (c) => seenA.push(c));
     win('B').client.linkBus.join('blotter', 'red');
 
-    win('B').client.linkBus.broadcast('blotter', instrument('AAPL'));
-    win('B').client.linkBus.broadcast('blotter', instrument('AAPL')); // a reaction re-emits
+    win('B').client.linkBus.broadcast('blotter', 'red', instrument('AAPL'));
+    win('B').client.linkBus.broadcast('blotter', 'red', instrument('AAPL')); // a reaction re-emits
     expect(seenA).toHaveLength(1); // no ping-pong across the bus
   });
 
@@ -229,7 +229,7 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     // B's window unloads: the client's pagehide handler posts portClosing; simulate it directly
     // through the same stable port the client uses.
     win('B').connection.port.postMessage({ type: 'portClosing' });
-    win('A').client.linkBus.broadcast('watchlist', instrument('AAPL'));
+    win('A').client.linkBus.broadcast('watchlist', 'red', instrument('AAPL'));
     expect(seenB).toEqual([]); // the reaped member no longer receives
   });
 
@@ -243,8 +243,8 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     win('C').client.linkBus.onContext('prices', (c) => seenC.push(c));
 
     // Pre-takeover state retained on the (old) leader's bus core: two distinct types.
-    win('C').client.linkBus.broadcast('prices', instrument('AAPL'));
-    win('C').client.linkBus.broadcast('prices', timeRange('2026-01-01'));
+    win('C').client.linkBus.broadcast('prices', 'red', instrument('AAPL'));
+    win('C').client.linkBus.broadcast('prices', 'red', timeRange('2026-01-01'));
     expect(seenB).toEqual([instrument('AAPL'), timeRange('2026-01-01')]);
 
     // The leader dies; B takes over. The barrier collects B's and C's session replays (their
@@ -264,10 +264,10 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     expect(seenLate).toEqual([]);
 
     // (b) Membership survived the leader change — both directions, still origin-excluded.
-    win('C').client.linkBus.broadcast('prices', instrument('MSFT'));
+    win('C').client.linkBus.broadcast('prices', 'red', instrument('MSFT'));
     expect(seenB).toEqual([instrument('AAPL'), timeRange('2026-01-01'), instrument('MSFT')]);
     expect(seenC).toEqual([]);
-    win('B').client.linkBus.broadcast('watchlist', instrument('TSLA'));
+    win('B').client.linkBus.broadcast('watchlist', 'red', instrument('TSLA'));
     expect(seenC).toEqual([instrument('TSLA')]);
     expect(seenB).toHaveLength(3); // no self-echo of B's own broadcast
     expect(seenLate).toEqual([instrument('MSFT'), instrument('TSLA')]); // the late joiner is a member
@@ -343,7 +343,7 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     b.client.linkBus.onContext('watchlist', (ctx) => seenB.push(ctx));
     c.client.linkBus.join('prices', 'red');
     drain();
-    c.client.linkBus.broadcast('prices', instrument('AAPL'));
+    c.client.linkBus.broadcast('prices', 'red', instrument('AAPL'));
     drain();
     expect(seenB).toEqual([instrument('AAPL')]);
 
@@ -357,13 +357,13 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     // the documented bounded-loss window (panel-linking.md §Failure modes: panels keep their
     // overlay and re-sync on the NEXT broadcast; the SharedWorker path recovers nothing at all
     // from a host death). Pinned here so the contract is explicit, not accidental.
-    c.client.linkBus.broadcast('prices', instrument('MSFT'));
+    c.client.linkBus.broadcast('prices', 'red', instrument('MSFT'));
     drain(); // announce reaches C → C replays; the MSFT envelope died addressed to A
 
     // A broadcast issued AFTER the announce but WHILE the successor is still collecting (A never
     // re-attaches, so the barrier is still open) must queue BEHIND C's replayed join and deliver
     // after the boot — ordered, not lost, not duplicated.
-    c.client.linkBus.broadcast('prices', instrument('NVDA'));
+    c.client.linkBus.broadcast('prices', 'red', instrument('NVDA'));
     drain();
     fireBarrierIfPending(barrierTasks); // the timeout path ends the barrier
     drain(); // post-boot deliveries fan back out
@@ -383,7 +383,7 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     await flush();
     fireBarrier();
 
-    win('C').client.linkBus.broadcast('P', instrument('NVDA'));
+    win('C').client.linkBus.broadcast('P', 'red', instrument('NVDA'));
     expect(seenB).toEqual([instrument('NVDA')]); // distinct (windowId, panelId) members re-synced
   });
 });

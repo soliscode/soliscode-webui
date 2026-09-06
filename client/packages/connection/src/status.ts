@@ -223,8 +223,12 @@ export type PortRequest =
   // fans out over the existing cross-window port set (panel-linking.md). No correlation: linkJoin
   // replays retained context as `linkContext` pushes; broadcasts fan out as `linkContext` pushes.
   | { type: 'linkJoin'; panelId: string; channel: ChannelId }
-  | { type: 'linkLeave'; panelId: string }
-  | { type: 'linkBroadcast'; panelId: string; context: Context; cause: string }
+  // `channel` omitted means leave EVERY channel (the panel is going away); naming one leaves just
+  // that membership, which is what a panel following several sources needs (ADR-0031).
+  | { type: 'linkLeave'; panelId: string; channel?: ChannelId }
+  // `channel` is the emitter's, supplied by the window rather than inferred from its memberships:
+  // from ADR-0031 a panel broadcasts on its OWN channel, which it is not a member of.
+  | { type: 'linkBroadcast'; panelId: string; channel: ChannelId; context: Context; cause: string }
   // The window is going away (`pagehide`): drop all of this port's link members so a closed/reloaded window
   // does not leave stale (windowId, panelId) entries fanning to a dead port (issue #58). Best-effort — a
   // crash skips it; a future heartbeat would reap those. Sent before unload while the port can still post.
