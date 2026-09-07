@@ -48,7 +48,6 @@ function fakeLinks(sources: string[] = ['i-source'], ownInstance: string | null 
     ownChannel: () => (ownInstance === null ? undefined : channelForInstance(ownInstance)),
     sources: () => current,
     link: () => undefined,
-    unlink: () => undefined,
     unlinkAll: () => undefined,
     applyCut: () => undefined,
     seed: () => undefined,

@@ -48,6 +48,8 @@ export function channelForInstance(instanceId: string): string {
  */
 export interface LinkRelink {
   instanceId: string;
+  /** When, so a discharge cannot answer a cut that was issued after it. */
+  at: number;
 }
 
 /** Parse a cross-window payload as a {@link LinkRelink}, or null for anything else. */
@@ -55,12 +57,23 @@ export function parseLinkRelink(payload: unknown, scope: string): LinkRelink | n
   if (typeof payload !== 'object' || payload === null) {
     return null;
   }
-  const record = payload as { swpLink?: unknown; scope?: unknown; instanceId?: unknown };
+  const record = payload as {
+    swpLink?: unknown;
+    scope?: unknown;
+    instanceId?: unknown;
+    at?: unknown;
+  };
   if (record.swpLink !== 'relink' || record.scope !== scope) {
     return null;
   }
-  return typeof record.instanceId === 'string' && record.instanceId !== ''
-    ? { instanceId: record.instanceId }
+  const at = record.at;
+  return typeof record.instanceId === 'string' &&
+    record.instanceId !== '' &&
+    typeof at === 'number' &&
+    Number.isFinite(at)
+    ? // Clamped like the cut's, and for the same reason: a future-dated discharge would answer every
+      // cut for that instance forever.
+      { instanceId: record.instanceId, at: Math.min(at, Date.now()) }
     : null;
 }
 
@@ -117,8 +130,6 @@ export interface PanelLinks {
   sources(panelId: string): readonly string[];
   /** Follow `sourceInstanceId`. Idempotent, and refuses to make a panel follow itself. */
   link(panelId: string, sourceInstanceId: string): void;
-  /** Stop following one source. */
-  unlink(panelId: string, sourceInstanceId: string): void;
   /**
    * Cut every edge touching this panel — the sources it follows AND the edges other panels hold onto
    * it. Returns the cut to broadcast, or undefined when the panel has no identity to cut.
@@ -206,19 +217,6 @@ export function createPanelLinks(
       });
       notify(panelId);
     },
-    unlink: (panelId, sourceInstanceId) => {
-      const current = framework.get(panelId)?.linkSources ?? [];
-      if (!current.includes(sourceInstanceId)) {
-        return;
-      }
-      setSources(
-        panelId,
-        current.filter((id) => id !== sourceInstanceId)
-      );
-      connection.linkBus.leave(panelId, channelForInstance(sourceInstanceId));
-      connection.recordAction('panel.unlink', { panelId, detail: { source: sourceInstanceId } });
-      notify(panelId);
-    },
     unlinkAll: (panelId) => {
       // The panel's OWN sources go first and unconditionally — before the identity check, because an
       // entry can hold sources without an id (a duplicate id dropped at parse, a link written onto a
@@ -228,6 +226,14 @@ export function createPanelLinks(
       if (existingSources.length > 0) {
         for (const source of existingSources) {
           connection.linkBus.leave(panelId, channelForInstance(source));
+          // Audited HERE, per edge, because this window is the one APPLYING them — the same rule the
+          // follower half follows. Without it the only `panel.unlink` events production ever emits
+          // are for INBOUND edges, so unlinking a panel that follows three sources left a trail
+          // saying nothing happened.
+          connection.recordAction('panel.unlink', {
+            panelId,
+            detail: { source, by: connection.windowId() },
+          });
         }
         setSources(panelId, []);
         notify(panelId);

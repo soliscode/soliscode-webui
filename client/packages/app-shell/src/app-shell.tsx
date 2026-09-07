@@ -2168,6 +2168,13 @@ function MainShell({
         }
       }
     };
+    // Claim the pending cut audits for THIS save, at the moment its document is fixed. Draining them
+    // in the `.then` instead attributed them to whichever save resolved next: a save already in
+    // flight carries a PRE-cut document, so its success emitted `panel.unlink` for edges that
+    // document does not contain — and if the follow-up never landed, permanently. They go back on
+    // failure, so a rejected write leaves the trail owed rather than spent.
+    const claimedCutAudits = pendingCutAuditsRef.current;
+    pendingCutAuditsRef.current = [];
     const document = serializeWorkspace(windows);
     void connection.workspaces
       .save(workspaceDocId, DEFAULT_WORKSPACE_NAME, document)
@@ -2184,21 +2191,24 @@ function MainShell({
           connection.recordAction('workspace.save', {
             detail: { id: workspaceDocId, revision: stored.revision },
           });
-          // Drained HERE, not at merge time: an abandoned or rejected save must not leave a trail of
-          // unlinks that never happened, and one that DID land must not be silent. The same rule the
-          // settings toggle follows — the runtime has to be honest about a write it did not make,
-          // and about one it did.
-          const audits = pendingCutAuditsRef.current;
-          pendingCutAuditsRef.current = [];
-          for (const audit of audits) {
+          // Emitted only for a write that LANDED, and only for the one that carried them. The rule
+          // the settings toggle already follows: the runtime has to be honest about a write it did
+          // not make, and about one it did.
+          for (const audit of claimedCutAudits) {
             connection.recordAction('panel.unlink', {
               panelId: audit.panelId,
               detail: { source: audit.source, by: audit.by, window: audit.window },
             });
           }
+        } else {
+          // A save that resolved without storing did not land either: the audits are still owed.
+          pendingCutAuditsRef.current.unshift(...claimedCutAudits);
         }
       })
       .catch(() => {
+        // The write did not land, so the audits it claimed are still owed: hand them back for the
+        // save that eventually carries them.
+        pendingCutAuditsRef.current.unshift(...claimedCutAudits);
         settleSave(); // failed save: un-wedge; the next change (or dirty follow-up) retries
       });
   }, [connection, buildOwnWindow]);
@@ -3490,7 +3500,14 @@ function MainShell({
       // this window trusted blindly could cut every edge it holds.
       const relink = parseLinkRelink(payload, registryScope);
       if (relink !== null) {
-        pendingCutsRef.current.delete(relink.instanceId);
+        // Ordered against the cut it answers: an unstamped discharge cannot be told from one issued
+        // BEFORE the cut, so a relink already in flight when a cut goes out would silently discharge
+        // the newer cut. Narrow — it needs a blocked receiver across two human gestures — but the
+        // stamp is free.
+        const held = pendingCutsRef.current.get(relink.instanceId);
+        if (held !== undefined && relink.at >= held.at) {
+          pendingCutsRef.current.delete(relink.instanceId);
+        }
         return;
       }
       const cut = parseLinkCut(payload, registryScope);
@@ -3519,6 +3536,21 @@ function MainShell({
         }
         if (registry.swpRegistry === 'announce') {
           publishFragmentRef.current(); // a saver/main is warming its mirror — reply with ours
+          // …and with any cut still outstanding (ADR-0031). A window that booted inside the save
+          // debounce loaded a PRE-cut document, seeded the edge and published as live — after which
+          // the retained-only replay can never reach it and the edge is back for good. Answering the
+          // announce is the one moment we know such a window exists and is listening.
+          //
+          // Safe to re-broadcast: a cut is idempotent and TTL-bounded, and the discharge is GLOBAL —
+          // a re-linked instance is in no window's pending set, so nobody re-broadcasts a discharged
+          // cut. (If that ever stopped holding, this line would resurrect the deleted-re-link bug.)
+          for (const outstanding of pendingCutsRef.current.values()) {
+            connection.broadcastToWindows({
+              swpLink: 'cut',
+              scope: registryScope,
+              cut: outstanding,
+            });
+          }
           return;
         }
         if (registry.swpRegistry === 'dismissWindow') {
@@ -4472,6 +4504,7 @@ function MainShell({
               swpLink: 'relink',
               scope: registryScope,
               instanceId: choice,
+              at: Date.now(),
             });
             scheduleSave();
           }

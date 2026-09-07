@@ -73,8 +73,7 @@ function LinkIndicator({ sources }: { sources: readonly string[] }): ReactElemen
   if (sources.length === 0) {
     return null;
   }
-  const label =
-    sources.length === 1 ? `Follows ${sources[0] ?? ''}` : `Follows ${sources.join(', ')}`;
+  const label = `Follows ${sources.join(', ')}`;
   return (
     <span
       className="sc-link-indicator"

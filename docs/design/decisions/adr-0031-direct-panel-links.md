@@ -281,19 +281,36 @@ user just created. The dismissed-window tombstone this is modelled on does not h
 because a window key is never re-created. So the predicate carries two things a property assertion
 cannot supply:
 
-- **It lives in memory, in every live window, and the saver's write is what covers everyone else.**
+- **It lives in memory, in every live window, and the saver's write is what covers everyone else** —
+  with one gap the write cannot cover on its own. A window that boots INSIDE the save debounce loads
+  a pre-cut document, seeds the edge and publishes as live, after which the retained-only replay can
+  never reach it. So a window answers an `announce` with its outstanding cuts as well as its
+  fragment: that is the one moment such a window is known to exist and be listening. Safe to
+  re-broadcast because a cut is idempotent and TTL-bounded, and because the discharge is global — a
+  re-linked instance is in no window's pending set, so nobody re-broadcasts a discharged cut.
   Like the dismissed-window tombstone it models, it is not persisted; unlike the tombstone, its
   effect must reach windows that were never running. It does not need to: an unlink schedules a save,
   so the cut is in the **document** before any later window can restore from it. The earlier claim
   that "a booting window applies it during restore" was wrong — a window that boots after the
   broadcast never saw it — and is replaced by the document being the carrier.
-- **A stamp, and an ordering-aware discharge.**- **A stamp, and an ordering-aware discharge.** "Drop it when a fragment names `I` again" cannot
-  tell a re-link from a *stale* fragment — a peer that published just before applying the cut
-  republishes an edge naming `I`, which looks identical to a re-link and would discharge the
-  predicate before it had been applied everywhere. The mirror already carries the
-  `(windowEpoch, seq)` fence — but it is a **per-saved-window** fence and does not order events
-  across windows, so the stamp is a **snapshot of each live peer's `(epoch, seq)` at cut time** and a
-  fragment discharges the predicate only if it is newer than that peer's snapshot.
+- **A stamp, and an ordering-aware discharge.** "Drop it when a fragment names `I` again" cannot
+  tell a re-link from a *stale* fragment. **As built**, the discharge is not fragment-driven at all:
+  re-linking BROADCASTS `swpLink: 'relink'`, and every window drops the predicate on receipt. That
+  removes the stale-fragment ambiguity rather than resolving it — the replay only ever touches
+  retained fragments, which belong to windows that are not running and therefore cannot hold a
+  post-cut edge. The stamp survives for the other thing it bought: a relink still in flight when a
+  cut is issued must not answer the newer cut, so both messages carry a clamped `at` and a discharge
+  applies only to a cut at or before it.
+
+  It must be a broadcast rather than a local delete: the cut is cluster state and the saver that
+  replays it is usually a different window, so deleting it where the re-link happened leaves the
+  predicate alive exactly where it does damage.
+
+  **Known residual**: the discharge is per-INSTANCE, not per-EDGE. Re-link anything to `S` before the
+  first merge after cutting `S`, and retained followers of `S` that were never re-linked keep their
+  edge. The window is one save debounce wide, and the alternative — tracking every cut edge
+  individually across windows — is a great deal of machinery for a case the user cannot perceive.
+
 - **A TTL, not a session bound.** "It does not outlive the issuing window's session" is
   unobservable for exactly the reason pick mode holds a lease: a **killed** window sends nothing and
   the registry reports only graceful closes, so a predicate bound to the issuer's session lives

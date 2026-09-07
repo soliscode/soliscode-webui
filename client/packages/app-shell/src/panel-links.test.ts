@@ -76,6 +76,8 @@ describe('createPanelLinks', () => {
   });
 
   it('preserves the rest of the entry — identity and panel-scope settings', () => {
+    // The entry is shared with panel settings (ADR-0028), so every write here is field-level: a
+    // link and its removal must leave a user's overrides exactly where they were.
     const { connection } = fakeConnection();
     const map = framework({
       'panel.chart': { instanceId: 'i-chart', settings: { 'grid.density': 'compact' } },
@@ -83,7 +85,7 @@ describe('createPanelLinks', () => {
     const links = createPanelLinks(connection, map);
 
     links.link('panel.chart', 'i-w');
-    links.unlink('panel.chart', 'i-w');
+    links.unlinkAll('panel.chart');
 
     expect(map.get('panel.chart')).toEqual({
       instanceId: 'i-chart',
@@ -133,16 +135,26 @@ describe('createPanelLinks', () => {
       // cannot see, so auditing there would silently omit exactly the cuts nobody is watching.
       const { connection, recordAction } = fakeConnection('w-initiator');
       const map = framework({
-        'panel.chart': { instanceId: 'i-chart' },
+        // The subject FOLLOWS something as well as being followed, so both directions are in play.
+        // With no sources of its own, the outbound audit simply could not arise — and it did not.
+        'panel.chart': { instanceId: 'i-chart', linkSources: ['i-watchlist'] },
         'panel.blotter': { instanceId: 'i-blotter', linkSources: ['i-chart'] },
       });
       const links = createPanelLinks(connection, map);
 
       links.unlinkAll('panel.chart');
 
+      // INBOUND: the follower's edge, applied by this window on the follower's behalf.
       expect(recordAction).toHaveBeenCalledWith('panel.unlink', {
         panelId: 'panel.blotter',
         detail: { source: 'i-chart', by: 'w-initiator' },
+      });
+      // OUTBOUND: the panel's own edge. Both are applied HERE, so both are recorded here — the trail
+      // for "unlink this panel" has to say what it stopped following, not only who stopped following
+      // it.
+      expect(recordAction).toHaveBeenCalledWith('panel.unlink', {
+        panelId: 'panel.chart',
+        detail: { source: 'i-watchlist', by: 'w-initiator' },
       });
     });
 
@@ -249,18 +261,31 @@ describe('createPanelLinks', () => {
 
 describe('parseLinkRelink', () => {
   it('accepts a well-formed discharge in the right scope', () => {
+    const at = Date.now() - 1_000;
     expect(
-      parseLinkRelink({ swpLink: 'relink', scope: 'app:ws', instanceId: 'i-1' }, 'app:ws')
-    ).toEqual({ instanceId: 'i-1' });
+      parseLinkRelink({ swpLink: 'relink', scope: 'app:ws', instanceId: 'i-1', at }, 'app:ws')
+    ).toEqual({ instanceId: 'i-1', at });
+  });
+
+  it('clamps a future-dated discharge, so it cannot answer every later cut', () => {
+    const before = Date.now();
+    const parsed = parseLinkRelink(
+      { swpLink: 'relink', scope: 'app:ws', instanceId: 'i-1', at: before + 1e9 },
+      'app:ws'
+    );
+    expect(parsed?.at).toBeLessThanOrEqual(Date.now());
+    expect(parsed?.at).toBeGreaterThanOrEqual(before);
   });
 
   it('ignores another app’s discharge, and anything malformed', () => {
     for (const payload of [
       null,
-      { swpLink: 'relink', scope: 'other:ws', instanceId: 'i-1' },
-      { swpLink: 'relink', scope: 'app:ws' },
-      { swpLink: 'relink', scope: 'app:ws', instanceId: '' },
-      { swpLink: 'cut', scope: 'app:ws', instanceId: 'i-1' },
+      { swpLink: 'relink', scope: 'other:ws', instanceId: 'i-1', at: 1 },
+      { swpLink: 'relink', scope: 'app:ws', at: 1 },
+      { swpLink: 'relink', scope: 'app:ws', instanceId: '', at: 1 },
+      { swpLink: 'relink', scope: 'app:ws', instanceId: 'i-1' }, // no stamp: unorderable
+      { swpLink: 'relink', scope: 'app:ws', instanceId: 'i-1', at: Number.NaN },
+      { swpLink: 'cut', scope: 'app:ws', instanceId: 'i-1', at: 1 },
     ]) {
       expect(parseLinkRelink(payload, 'app:ws')).toBeNull();
     }

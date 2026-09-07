@@ -1745,6 +1745,131 @@ describe("AppShell — the saver's link bookkeeping (ADR-0031)", () => {
     );
   });
 
+  it('a RE-LINK broadcast discharges the cut, so the retained edge survives', async () => {
+    // The discharge is cluster state: a window-local delete left the predicate alive in the saver,
+    // which then deleted the edge the user had just re-drawn. Both halves of the broadcast — the
+    // send and the receive — were deletable with a green suite until this test existed, in the one
+    // subsystem where every round of review has found a defect.
+    const conn = makeConnection(docWithRetainedEdge());
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+
+    const at = Date.now();
+    conn.emitWindowMessage('w-other', {
+      swpLink: 'cut',
+      scope: 'dev-harness:default',
+      cut: { instanceId: 'i-source', by: 'w-other', at },
+    });
+    // A third window re-links to the same source: the predicate has been answered.
+    conn.emitWindowMessage('w-third', {
+      swpLink: 'relink',
+      scope: 'dev-harness:default',
+      instanceId: 'i-source',
+      at: at + 1,
+    });
+    await openViaCatalog('Notifications'); // force a merge
+
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(1);
+      },
+      { timeout: 3000 }
+    );
+    const retained = savedWindows(conn).find((w) => w.key === 'w-closed');
+    // The edge SURVIVES — and non-vacuously: the entry is still there to hold it.
+    expect(retained?.panelFramework['panel.top-movers']?.linkSources).toEqual(['i-source']);
+    expect(retained?.panelFramework['panel.top-movers']?.instanceId).toBe('i-sink');
+    // …and nothing was recorded as unlinked, because nothing was.
+    expect(conn.recordedActions.filter((a) => a.action === 'panel.unlink')).toHaveLength(0);
+  });
+
+  it('a STALE discharge does not answer a newer cut', async () => {
+    // An unstamped relink cannot be told from one issued BEFORE the cut, so a discharge already in
+    // flight would silently spare an instance the user has just cut.
+    const conn = makeConnection(docWithRetainedEdge());
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+
+    const at = Date.now();
+    conn.emitWindowMessage('w-other', {
+      swpLink: 'cut',
+      scope: 'dev-harness:default',
+      cut: { instanceId: 'i-source', by: 'w-other', at },
+    });
+    conn.emitWindowMessage('w-third', {
+      swpLink: 'relink',
+      scope: 'dev-harness:default',
+      instanceId: 'i-source',
+      at: at - 5_000, // predates the cut: it answers an older one
+    });
+    await openViaCatalog('Notifications');
+
+    await waitFor(
+      () => {
+        const retained = savedWindows(conn).find((w) => w.key === 'w-closed');
+        expect(retained?.panelFramework['panel.top-movers']?.linkSources).toBeUndefined();
+      },
+      { timeout: 3000 }
+    );
+  });
+
+  it('audits a replayed cut only once the write LANDS', async () => {
+    // The audits ride the save that carries them. Draining them on whichever save resolved next
+    // attributed them to a PRE-cut document — and if the follow-up never landed, permanently.
+    const conn = makeConnection(docWithRetainedEdge());
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+
+    conn.emitWindowMessage('w-other', {
+      swpLink: 'cut',
+      scope: 'dev-harness:default',
+      cut: { instanceId: 'i-source', by: 'w-other', at: Date.now() },
+    });
+
+    await waitFor(
+      () => {
+        const unlinks = conn.recordedActions.filter((a) => a.action === 'panel.unlink');
+        expect(unlinks).toHaveLength(1);
+        expect(unlinks[0]?.detail).toMatchObject({ source: 'i-source', window: 'w-closed' });
+      },
+      { timeout: 3000 }
+    );
+    // Attributed to the window that ASKED, not the one that applied it: the initiator cannot
+    // enumerate edges held by windows it cannot see, so the trail has to carry them.
+    const unlink = conn.recordedActions.find((a) => a.action === 'panel.unlink');
+    expect((unlink?.detail as { by?: string } | undefined)?.by).toBe('w-other');
+  });
+
   it('ignores a cut from another app on the shared bus', async () => {
     const conn = makeConnection(docWithRetainedEdge());
     render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);

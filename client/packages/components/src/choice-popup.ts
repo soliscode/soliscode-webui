@@ -162,11 +162,11 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     // The LABEL is what a reader sees; the value is what is picked. They are the same string for
     // every declared and server-resolved list, and deliberately not for a framework one (#119).
     option.textContent = choiceOption.label;
-    // A disabled row is never in the tab order, and `current` indexes `values` while `options` holds
-    // only the pickable ones — so it is compared against this row's position among THOSE. Getting
-    // either wrong puts focus on an inert row, or (with a disabled row before the selected one)
-    // opens the popup focused on the wrong one.
-    option.tabIndex = choiceOption.disabled !== true && options.length === current ? 0 : -1;
+    // Every row starts out of the tab order; `focusAt(current)` below sets the one that gets it, and
+    // it walks `options`, which holds only the pickable rows. The load-bearing half of this is the
+    // `current` computation above — indexing `values` instead put focus one row off, and could put
+    // it on an inert row.
+    option.tabIndex = -1;
     option.addEventListener('click', () => {
       if (choiceOption.disabled === true) {
         return; // shown, announced, inert — the pick is refused rather than the row hidden
