@@ -14,7 +14,8 @@ import { describe, expect, it } from 'vitest';
 //                             intent.raise, dialog.present (ADR-0022 present-as switch)
 //   theme-editor.tsx        → theme.create, theme.copy, theme.save, theme.delete (via ThemeEditor onAction)
 //   settings-dialog.tsx     → setting.change, setting.reset (via SettingsDialog onAction)
-//   link-membership.ts      → panel.link, panel.unlink
+//   panel-links.ts          → panel.link, panel.unlink (both directions of a cut)
+//   app-shell.tsx           → panel.unlink (the saver replaying a cut over a retained window)
 const CLIENT_RECORD_ACTION_IDS = [
   'panel.open',
   'panel.reload',

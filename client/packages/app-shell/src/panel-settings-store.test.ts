@@ -39,28 +39,28 @@ describe('withPanelScope', () => {
   });
 
   it('preserves the link channel when writing a setting', async () => {
-    const b = backend(new Map([['panel.a', { linkChannel: 'red' }]]));
+    const b = backend(new Map([['panel.a', { instanceId: 'i-1' }]]));
     await withPanelScope(delegate(), b).save({
       scope: 'panel',
       key: 'panel.a',
       id: 'x.y',
       value: 3,
     });
-    expect(b.framework.get('panel.a')).toEqual({ linkChannel: 'red', settings: { 'x.y': 3 } });
+    expect(b.framework.get('panel.a')).toEqual({ instanceId: 'i-1', settings: { 'x.y': 3 } });
   });
 
   it('removes ONE id, never the entry — a reset must not unlink the panel', async () => {
     const b = backend(
-      new Map([['panel.a', { linkChannel: 'red', settings: { 'x.y': 3, 'z.w': 4 } }]])
+      new Map([['panel.a', { instanceId: 'i-1', settings: { 'x.y': 3, 'z.w': 4 } }]])
     );
     await withPanelScope(delegate(), b).remove('panel', 'panel.a', 'x.y');
-    expect(b.framework.get('panel.a')).toEqual({ linkChannel: 'red', settings: { 'z.w': 4 } });
+    expect(b.framework.get('panel.a')).toEqual({ instanceId: 'i-1', settings: { 'z.w': 4 } });
   });
 
-  it('clears the settings map when its last id is removed, keeping the channel', async () => {
-    const b = backend(new Map([['panel.a', { linkChannel: 'red', settings: { 'x.y': 3 } }]]));
+  it('clears the settings map when its last id is removed, keeping the rest of the entry', async () => {
+    const b = backend(new Map([['panel.a', { instanceId: 'i-1', settings: { 'x.y': 3 } }]]));
     await withPanelScope(delegate(), b).remove('panel', 'panel.a', 'x.y');
-    expect(b.framework.get('panel.a')?.linkChannel).toBe('red');
+    expect(b.framework.get('panel.a')?.instanceId).toBe('i-1');
     expect(b.framework.get('panel.a')?.settings).toBeUndefined();
   });
 
@@ -91,8 +91,8 @@ describe('panelScopedValues', () => {
     expect(
       panelScopedValues(
         new Map([
-          ['panel.a', { linkChannel: 'red', settings: { 'x.y': 3 } }],
-          ['panel.b', { linkChannel: 'blue' }],
+          ['panel.a', { instanceId: 'i-1', settings: { 'x.y': 3 } }],
+          ['panel.b', { instanceId: 'i-2' }],
           ['panel.c', { settings: { 'x.y': 4, 'z.w': 5 } }],
         ])
       )
@@ -106,9 +106,9 @@ describe('panelScopedValues', () => {
 
 describe('panelSignature', () => {
   it('changes when a panel value changes, and not when an unrelated field does', () => {
-    const a = new Map([['panel.a', { linkChannel: 'red', settings: { 'x.y': 1 } }]]);
-    const sameSettings = new Map([['panel.a', { linkChannel: 'blue', settings: { 'x.y': 1 } }]]);
-    const changed = new Map([['panel.a', { linkChannel: 'red', settings: { 'x.y': 2 } }]]);
+    const a = new Map([['panel.a', { instanceId: 'i-1', settings: { 'x.y': 1 } }]]);
+    const sameSettings = new Map([['panel.a', { instanceId: 'i-2', settings: { 'x.y': 1 } }]]);
+    const changed = new Map([['panel.a', { instanceId: 'i-1', settings: { 'x.y': 2 } }]]);
     expect(panelSignature(sameSettings)).toBe(panelSignature(a)); // a link change is not a settings change
     expect(panelSignature(changed)).not.toBe(panelSignature(a));
   });
@@ -118,10 +118,10 @@ describe('panelSignature', () => {
     // unlinking one changed it — and the next unrelated global write scheduled a workspace save for
     // a panel-scope change that never happened.
     const none = new Map<string, PanelFramework>();
-    const linked = new Map<string, PanelFramework>([['panel.a', { linkChannel: 'red' }]]);
+    const linked = new Map<string, PanelFramework>([['panel.a', { instanceId: 'i-1' }]]);
     const alsoLinked = new Map<string, PanelFramework>([
-      ['panel.a', { linkChannel: 'red' }],
-      ['panel.b', { linkChannel: 'blue' }],
+      ['panel.a', { instanceId: 'i-1' }],
+      ['panel.b', { instanceId: 'i-2' }],
     ]);
     expect(panelSignature(linked)).toBe(panelSignature(none));
     expect(panelSignature(alsoLinked)).toBe(panelSignature(none));

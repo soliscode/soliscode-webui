@@ -22,8 +22,8 @@ export const WORKSPACE_DOCUMENT_VERSION = 2;
 export const MAIN_WINDOW_KEY = 'w-main';
 
 /**
- * Framework-owned per-panel state (ADR-0016): the panel's link channel and its panel-scope setting
- * overrides, separate from view state.
+ * Framework-owned per-panel state: the panel's link identity and edges (ADR-0031) and its
+ * panel-scope setting overrides (ADR-0028), separate from view state.
  *
  * `settings` is the durable home of `panel`-scope settings (ADR-0028). It lives HERE, per window,
  * because panel ids are deliberately not unique workspace-wide — the identity of "this panel" is
@@ -44,7 +44,15 @@ export interface PanelFramework {
    * one within a tick of being restored.
    */
   instanceId?: string;
-  linkChannel?: string;
+  /**
+   * The panel instances this panel receives context from (ADR-0031), oldest first.
+   *
+   * Stored on the SINK and naming the SOURCE, so an edge outlives both endpoints' positions: a panel
+   * keeps its instance id across a cross-window move, which a `(window, panel)` reference could not.
+   * An entry naming an instance that is not open is inert — the normal state mid-restore — and is
+   * pruned when the source is known to be gone for good.
+   */
+  linkSources?: string[];
   /** Panel-scope setting overrides for THIS window's instance of this panel (ADR-0028). */
   settings?: Record<string, unknown>;
 }
@@ -204,9 +212,18 @@ function asPanelFramework(value: unknown): Record<string, PanelFramework> {
   const out: Record<string, PanelFramework> = {};
   const seenInstanceIds = new Set<string>();
   for (const [panelId, entry] of Object.entries(asRecord(value))) {
-    const raw = entry as { instanceId?: unknown; linkChannel?: unknown; settings?: unknown } | null;
-    const channel = raw?.linkChannel;
+    const raw = entry as {
+      instanceId?: unknown;
+      linkSources?: unknown;
+      settings?: unknown;
+    } | null;
     const instanceId = raw?.instanceId;
+    // Well-formed entries only, and de-duped: a repeated source would join its channel twice and
+    // leave once, stranding a membership the sink no longer believes it has.
+    const sourcesValue: unknown = raw?.linkSources;
+    const sources = Array.isArray(sourcesValue)
+      ? [...new Set(sourcesValue.filter((id): id is string => typeof id === 'string' && id !== ''))]
+      : undefined;
     // Values are opaque (any JSON a declaration allows), so only the MAP shape is checked here; the
     // settings service discards a value its declaration rejects at load, as it does for any scope.
     const settings =
@@ -218,15 +235,15 @@ function asPanelFramework(value: unknown): Record<string, PanelFramework> {
       seenInstanceIds.add(instanceId);
       kept.instanceId = instanceId;
     }
-    if (typeof channel === 'string') {
-      kept.linkChannel = channel;
+    if (sources !== undefined && sources.length > 0) {
+      kept.linkSources = sources;
     }
     if (settings !== undefined && Object.keys(settings).length > 0) {
       kept.settings = settings;
     }
     if (
       kept.instanceId !== undefined ||
-      kept.linkChannel !== undefined ||
+      kept.linkSources !== undefined ||
       kept.settings !== undefined
     ) {
       out[panelId] = kept;

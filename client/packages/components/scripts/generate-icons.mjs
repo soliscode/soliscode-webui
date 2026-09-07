@@ -67,6 +67,11 @@ const ALIASES = Object.freeze({
   // action actually means. Two names for one path is cheaper than an action about WINDOWS drawing an
   // icon named for dialogs, and the shadowing guard below is what keeps the pair honest.
   window: 'app-window',
+  // ADR-0031's panel-header link controls. Built-ins rather than lazy names because framework chrome
+  // is drawn before the shell connects: a header action naming a non-built-in paints the unknown
+  // placeholder until the icon chunk lands, which is #163's bug in its milder form.
+  link: 'link',
+  'link-break': 'link-break',
   // The "you referenced an icon that doesn't exist" glyph. It has to be a real icon, in the main
   // bundle, or the signal for a missing icon is itself a missing icon.
   unknown: 'question',
@@ -107,7 +112,7 @@ for (const [ours, theirs] of Object.entries(ALIASES)) {
   // An alias takes precedence over the generated set, so a RENAMING alias whose own name Phosphor
   // also uses would shadow it: an author writing `"icon": "save"` would silently get our floppy-disk
   // instead of Phosphor's `save`, with nothing on screen to say so. Today no alias shadows anything
-  // (the ten that share a name map to themselves). If an upstream bump introduces one, this fails the
+  // (those that share a name map to themselves). If an upstream bump introduces one, this fails the
   // build --- the only moment the choice can still be made deliberately.
   if (ours !== theirs && byName.has(ours)) {
     throw new Error(

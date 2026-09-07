@@ -590,7 +590,11 @@
       },
       "client": {
         "pinsDefaults": {
-          "panel-header": ["action:panel:panel.x#p", "action:global:#g"]
+          "panel-header": [
+            "action:panel:panel.x#p",
+            "action:global:#g",
+            "action:global:#chrome.link-panel"
+          ]
         }
       }
     },

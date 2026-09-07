@@ -1011,6 +1011,18 @@ function chromeThemesAction(): SettingDeclaration {
 /** The framework's own "move this panel elsewhere" action (#119). Reserved namespace: `chrome.`. */
 export const MOVE_TO_WINDOW_ACTION = 'chrome.move-to-window';
 
+/** The framework "Link to…" panel control (ADR-0031): pick the panel this one follows. */
+export const LINK_PANEL_ACTION = 'chrome.link-panel';
+
+/**
+ * The framework "Unlink" panel control (ADR-0031): cut every edge touching this panel.
+ *
+ * Module-private, unlike its sibling: nothing outside needs to name it. The shell dispatches it by
+ * its TARGET (`builtin: 'unlink-panel'`) rather than its id, and tests that need to subtract the
+ * framework's own actions from a document's read {@link FRAMEWORK_ACTION_IDS}, which lists it.
+ */
+const UNLINK_PANEL_ACTION = 'chrome.unlink-panel';
+
 /**
  * Every action the FRAMEWORK registers of its own accord.
  *
@@ -1018,7 +1030,11 @@ export const MOVE_TO_WINDOW_ACTION = 'chrome.move-to-window';
  * subtracting the whole `chrome.` prefix instead would also swallow an app-declared `chrome.*` that
  * leaked past the reserved-namespace drop — hiding the regression the reservation exists to catch.
  */
-export const FRAMEWORK_ACTION_IDS: readonly string[] = [MOVE_TO_WINDOW_ACTION];
+export const FRAMEWORK_ACTION_IDS: readonly string[] = [
+  MOVE_TO_WINDOW_ACTION,
+  LINK_PANEL_ACTION,
+  UNLINK_PANEL_ACTION,
+];
 
 /**
  * The framework-emitted **Move to window…** control (#119) — the accessible counterpart to the
@@ -1057,6 +1073,72 @@ function moveToWindowAction(schema19: boolean): ActionModel {
     // would render, list the windows, and refuse the pick. A guard says that in the model rather
     // than in a special case inside one surface, and it fails closed by construction: reading
     // `panel.id` where no `panel` exists is a runtime type error, which a guard resolves to false.
+    visibleWhen: compile('panel.id'),
+    ...(schema19 ? { pinModel: true } : {}),
+  };
+}
+
+/**
+ * The framework-emitted **Link to…** control (ADR-0031) — the panel picker that makes this panel
+ * follow another one.
+ *
+ * Registered at **global** scope for the same reason the move control is: a container is addressable
+ * from a scope at or below it, so one declaration inherits into every panel header and pins once
+ * (`action:global:#chrome.link-panel`) rather than once per panel id.
+ *
+ * Pinned by default, unlike its sibling below: this is the control the whole feature exists for, and
+ * a user reaching for it mid-analysis should not have to open a menu first. It stays unpinnable like
+ * any other pin.
+ *
+ * Its choices are the open panels, resolved locally by the shell from the live window registry — so
+ * it declares neither `choiceValues` nor `optionsFromServer`, and none of §7's busy/deadline
+ * semantics apply.
+ */
+function linkPanelAction(schema19: boolean): ActionModel {
+  return {
+    id: LINK_PANEL_ACTION,
+    scopedId: formatActionId({ kind: 'global' }, LINK_PANEL_ACTION),
+    label: 'Link to',
+    // `satisfies`: framework chrome is drawn before the shell connects, so the icon must be a
+    // built-in rather than merely a valid IconRef (ADR-0030).
+    icon: 'link' satisfies BuiltinIcon,
+    description: 'Receive selection from another panel',
+    target: { kind: 'builtin', action: 'link-panel' },
+    control: 'dropdown',
+    menuLocation: 'Link to',
+    toolbars: { 'panel-header': 'pinned' },
+    // Only where there IS a panel to link. A global action is visible to every global surface, and
+    // "link this panel" in a menu bar has no subject; reading `panel.id` where no panel exists is a
+    // runtime type error, which a guard resolves to false — so this fails closed by construction.
+    visibleWhen: compile('panel.id'),
+    ...(schema19 ? { pinModel: true } : {}),
+  };
+}
+
+/**
+ * The framework-emitted **Unlink** control (ADR-0031): cut every edge touching this panel, in both
+ * directions, so the panel is genuinely inert rather than still driving three others.
+ *
+ * `available` rather than `pinned`: it lives in the panel header's overflow menu and is promotable
+ * by anyone who wants it. That is where the request's "in the settings menu, unpinned by default"
+ * lands — not the settings gear, which renders settings DECLARATIONS (ADR-0029 keeps it "a sibling
+ * of that menu, not an item in it") and has no way to spell "unlink this panel".
+ *
+ * `menuLocation` is load-bearing rather than decorative: from 1.9 a header renders its overflow
+ * through `buildMenu`, which omits any action declaring no menu path — so without one an
+ * unpinned control would be unreachable, which is the opposite of what is being asked for.
+ */
+function unlinkPanelAction(schema19: boolean): ActionModel {
+  return {
+    id: UNLINK_PANEL_ACTION,
+    scopedId: formatActionId({ kind: 'global' }, UNLINK_PANEL_ACTION),
+    label: 'Unlink',
+    icon: 'link-break' satisfies BuiltinIcon,
+    description: 'Stop this panel following others, and others following it',
+    target: { kind: 'builtin', action: 'unlink-panel' },
+    control: 'button',
+    menuLocation: 'Unlink',
+    toolbars: { 'panel-header': 'available' },
     visibleWhen: compile('panel.id'),
     ...(schema19 ? { pinModel: true } : {}),
   };
@@ -1526,6 +1608,8 @@ export function parseAppModel(json: string): AppModel {
   // defaults are derived from it — a pin list naming an action the registry does not hold is pruned,
   // so an emission after this point would be dropped from the very list it belongs in.
   actions.register({ kind: 'global' }, moveToWindowAction(gates.v19));
+  actions.register({ kind: 'global' }, linkPanelAction(gates.v19));
+  actions.register({ kind: 'global' }, unlinkPanelAction(gates.v19));
 
   // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
   // blank id / the framework-only `action` type) are dropped, and `chrome.*` / `theme.*` / `dialog.*`

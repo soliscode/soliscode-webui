@@ -37,12 +37,14 @@ export interface MoveTargetWindow {
 }
 
 /**
- * The label for one window: the panels it holds, and the main window says so.
+ * Name a window by what it HOLDS — the only name a window has.
  *
- * A panel the app no longer declares contributes nothing rather than its raw id — an id is not a
- * name, and a menu that shows one is showing the reader plumbing they cannot act on.
+ * Exported since ADR-0031: the link picker disambiguates two same-titled candidates by their window,
+ * and re-implementing this rule there drifted from it within one MR (it dropped the `+N` tail, so two
+ * windows whose first two panels matched produced the same suffix and the disambiguator stopped
+ * disambiguating). One rule, two callers.
  */
-function labelFor(
+export function windowLabelFor(
   window: MoveTargetWindow,
   titleOf: (panelId: string) => string | undefined
 ): string {
@@ -81,7 +83,7 @@ export function moveTargetOptions(
   const targets = windows
     .map((window) => ({
       value: window.windowId,
-      label: labelFor(window, titleOf),
+      label: windowLabelFor(window, titleOf),
       main: window.savedKey === MAIN_WINDOW_KEY,
     }))
     .sort((a, b) => (a.main === b.main ? a.label.localeCompare(b.label) : a.main ? -1 : 1))

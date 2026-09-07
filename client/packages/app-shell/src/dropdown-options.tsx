@@ -236,7 +236,10 @@ export interface DropdownOptionsRuntime {
    * control dead until "the selection, the action or the metadata changes" when the real answer is
    * that a window closed. Undefined for every app action, which is all of them but one.
    */
-  localOptionsFor?: (action: ActionModel) => readonly ChoiceOption[] | undefined;
+  localOptionsFor?: (
+    action: ActionModel,
+    surface: DropdownSurface | undefined
+  ) => readonly ChoiceOption[] | undefined;
 }
 
 /**
@@ -299,7 +302,7 @@ function menuOptionsOf(
     // a renderer — the menu synthesizes its own value items and never touches the control — and a
     // resolver wired into only one of them would leave the menu, which is this feature's primary
     // surface, showing nothing.
-    const local = localOptionsState(runtime, action);
+    const local = localOptionsState(runtime, action, surface);
     if (local !== undefined) {
       return { ...local, onOpen: () => undefined, onClose: () => undefined };
     }
@@ -377,15 +380,20 @@ export function useDropdownDeps(action: ActionModel): DropdownOptionsDeps | unde
  */
 function localOptionsState(
   runtime: DropdownOptionsRuntime | undefined,
-  action: ActionModel
+  action: ActionModel,
+  // The surface, because one framework list is per-SURFACE rather than app-wide: "Link to…" offers a
+  // different set in each panel header (never the panel itself, never one it already follows), and
+  // `instance` is the panel id for that container. `undefined` where there is no surface — a menu bar
+  // — which resolves to no options, which is the honest answer for "link WHICH panel?".
+  surface: DropdownSurface | undefined
 ): DropdownOptionsState | undefined {
-  const values = runtime?.localOptionsFor?.(action);
+  const values = runtime?.localOptionsFor?.(action, surface);
   return values === undefined ? undefined : { values, busy: false, truncated: false };
 }
 
 /** {@link localOptionsState} against the surface's own runtime — the `ActionControl` half. */
 export function useLocalOptions(action: ActionModel): DropdownOptionsState | undefined {
-  return localOptionsState(useContext(RuntimeContext), action);
+  return localOptionsState(useContext(RuntimeContext), action, useContext(SurfaceContext));
 }
 
 /**

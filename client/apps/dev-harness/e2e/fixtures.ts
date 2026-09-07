@@ -137,3 +137,37 @@ export async function pickTheme(
     .first()
     .click();
 }
+
+/**
+ * Link `sinkPanelTitle`'s panel to `sourcePanelTitle`'s, through the header control (ADR-0031).
+ *
+ * `chrome.link-panel` is pinned into every panel header, so the dropdown is on the header itself
+ * rather than in the overflow. Driving the real control rather than the store is the point: the whole
+ * feature is "the user can say which panel this one follows", and a helper that reached past the
+ * control would test everything except that.
+ */
+export async function linkPanelTo(
+  page: import('@playwright/test').Page,
+  sinkPanelId: string,
+  sourcePanelTitle: string
+): Promise<void> {
+  // Bring the sink's tab forward first. Linked panels are keep-alive, so an INACTIVE panel's header
+  // is mounted but sits behind the active one — a selector finds it, a click cannot reach it. A user
+  // reaching for a panel's own control brings that panel forward anyway, so this is the real gesture
+  // rather than a workaround.
+  const tab = page
+    .locator('.sc-panel-tab')
+    .filter({ has: page.locator(`[data-testid="popout-${sinkPanelId}"]`) });
+  await tab.locator('.dv-default-tab-content').click();
+
+  await page
+    .locator(`[data-panel-header="${sinkPanelId}"] [data-action="chrome.link-panel"]`)
+    .first()
+    .click();
+  await page
+    .locator('.ant-select-dropdown')
+    .last()
+    .getByText(sourcePanelTitle, { exact: false })
+    .first()
+    .click();
+}

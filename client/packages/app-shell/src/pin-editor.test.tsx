@@ -94,13 +94,19 @@ describe('PinEditor', () => {
   it('reorders with the keyboard-operable controls, and PERSISTS the new order', async () => {
     const { stored } = mount();
     await click('Move Beta up');
-    expect(stored()).toEqual(['action:panel:panel.x#beta', 'action:panel:panel.x#alpha']);
+    // The framework's own pinned control (ADR-0031's "Link to…") is part of every panel-header
+    // default, so it rides along at the end of every one of these lists.
+    expect(stored()).toEqual([
+      'action:panel:panel.x#beta',
+      'action:panel:panel.x#alpha',
+      'action:global:#chrome.link-panel',
+    ]);
   });
 
   it('unpins an entry, leaving the order of the rest intact', async () => {
     const { stored } = mount();
     await click('Unpin Alpha');
-    expect(stored()).toEqual(['action:panel:panel.x#beta']);
+    expect(stored()).toEqual(['action:panel:panel.x#beta', 'action:global:#chrome.link-panel']);
   });
 
   it('pins an offered `available` action by appending it', async () => {
@@ -112,6 +118,7 @@ describe('PinEditor', () => {
     expect(stored()).toEqual([
       'action:panel:panel.x#alpha',
       'action:panel:panel.x#beta',
+      'action:global:#chrome.link-panel',
       'action:panel:panel.x#gamma',
     ]);
   });
@@ -128,7 +135,7 @@ describe('PinEditor', () => {
     expect((resetButton() as HTMLButtonElement).disabled).toBe(true);
     expect(overridden()).toBe(false);
     await click('Unpin Alpha');
-    expect(stored()).toEqual(['action:panel:panel.x#beta']);
+    expect(stored()).toEqual(['action:panel:panel.x#beta', 'action:global:#chrome.link-panel']);
     expect(overridden()).toBe(true);
     await act(async () => {
       fireEvent.click(resetButton());
@@ -138,7 +145,11 @@ describe('PinEditor', () => {
     // "deliberately bare" and would survive every future republish of the app's defaults.
     expect(overridden()).toBe(false);
     // And the effective list is the emitted default again, which is what the user sees.
-    expect(stored()).toEqual(['action:panel:panel.x#alpha', 'action:panel:panel.x#beta']);
+    expect(stored()).toEqual([
+      'action:panel:panel.x#alpha',
+      'action:panel:panel.x#beta',
+      'action:global:#chrome.link-panel',
+    ]);
     expect(document.querySelector('[data-pin-list="panel-header"]')?.textContent).toContain(
       'Alpha'
     );

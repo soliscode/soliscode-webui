@@ -242,6 +242,40 @@ describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)
     expect(onSelect).toHaveBeenCalledWith('w2');
   });
 
+  it('shows a DISABLED option and refuses to pick it (ADR-0031)', () => {
+    // A choice that is real but would do nothing — a panel offered as a link source that emits no
+    // context. Dropping it would make a panel the user can see unaccountably absent from the list;
+    // leaving it selectable would let them draw a link that can never fire, and (with only an
+    // unlink-ALL control) make the way out of that mistake cutting every other link on the panel.
+    const onSelect = vi.fn();
+    render(
+      <LabeledAction
+        action={choiceAction({
+          choice: {
+            values: [
+              { value: 'i-a', label: 'Watchlist' },
+              { value: 'i-b', label: 'Blotter (emits nothing to follow)', disabled: true },
+            ],
+            onSelect,
+          },
+        })}
+        labelStyle="both"
+        size="small"
+        name="link"
+      />
+    );
+    openIt();
+
+    const inert = screen.getByTitle('Blotter (emits nothing to follow)');
+    expect(inert).toBeInTheDocument(); // shown, with the reason
+    fireEvent.click(inert);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // …while its neighbour still picks, so this is a per-OPTION state and not a dead control.
+    fireEvent.click(screen.getByTitle('Watchlist'));
+    expect(onSelect).toHaveBeenCalledWith('i-a');
+  });
+
   it('closes when the model becomes disabled, rather than staying open over a dead control', () => {
     // §7: an error, a timeout or an empty answer disables the control and CLOSES its list. The
     // controlled `open` made that this component's job — an uncontrolled `Select` at least had AntD's

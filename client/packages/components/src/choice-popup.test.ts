@@ -45,6 +45,35 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
     expect(document.activeElement).toBe(xetr); // not the first option — the CURRENT one
   });
 
+  it('shows a DISABLED option, refuses the pick, and keeps it out of the roving focus (ADR-0031)', () => {
+    // The third renderer of the shared `ChoiceOption`. The header and the menu both honour the flag;
+    // a renderer that ignored it would let one surface say "this would do nothing" and another hand
+    // back the pick — the two-gate drift this codebase keeps paying for.
+    const onSelect = vi.fn();
+    const el = anchor();
+    openChoicePopup(el, {
+      values: [
+        { value: 'i-a', label: 'Watchlist', disabled: true },
+        { value: 'i-b', label: 'Blotter' },
+      ],
+      value: 'i-b',
+      onSelect,
+    });
+
+    const [inert, pickable] = options();
+    expect(inert?.getAttribute('aria-disabled')).toBe('true');
+    inert?.click();
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // Out of the tab order, and focus opened on the pickable row rather than one index off — the
+    // selected value's position among the PICKABLE rows is what the roving focus walks.
+    expect(inert?.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(pickable);
+
+    pickable?.click();
+    expect(onSelect).toHaveBeenCalledWith('i-b');
+  });
+
   it('says the anchor is expanded, and un-says it on close', () => {
     const el = anchor();
     const close = openChoicePopup(el, { values: plainOptions(['LSE']), onSelect: vi.fn() });

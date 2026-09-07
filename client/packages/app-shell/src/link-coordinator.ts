@@ -3,8 +3,10 @@
  * {@link LinkBus} per a view's metadata `linking` block.
  *
  * - **Emit**: a user selection a view `report`s is turned into an FDC3 {@link Context} from the emit
- *   field map (context-path ← column) and broadcast on the panel's channel. Gated on membership: an
- *   unlinked panel broadcasts nothing (and records no metric).
+ *   field map (context-path ← column) and broadcast on the panel's OWN channel — ungated (ADR-0031).
+ *   A panel's memberships are its INBOUND sources, so a panel nobody follows still has something to
+ *   say; the bus retains on its own channel even with no members, so the first panel to link syncs
+ *   at once.
  * - **Consume**: a context arriving on the panel's channel is matched against the view's consume rules
  *   by `type`. The **highlight** reaction maps it to a field match (column ← context value) and pushes
  *   it to the view via {@link PanelSelection.applyLink} (scroll-to + select every matching row, never
@@ -20,16 +22,17 @@
  */
 import type { GridFilterClause } from '@soliscode/components';
 import type { ConnectionClient, Context, PanelRow } from '@soliscode/connection';
-import { CHANNEL_NONE, type LinkMembership } from '@soliscode/layout';
-
 import type { ConsumeRule, EmitRule, LinkBinding } from './interpreter.js';
+import { PANEL_CHANNEL_PREFIX, type PanelLinks } from './panel-links.js';
 import type { PanelLinkOverlay } from './panel-link-overlay.js';
 import type { PanelSelection, SelectionEvent } from './panel-selection.js';
 
-/** A per-view consume handler: react to incoming context, and clear standing overlays on unlink/switch. */
+/** A per-view consume handler: react to incoming context, and recompute when the sources change. */
 interface LinkConsumer {
-  onContext(context: Context): void;
-  onClear(): void;
+  /** A context arrived from `source` (the instance id behind the channel it came in on). */
+  onContext(context: Context, source: string): void;
+  /** The panel's source set changed: recompute standing state from what is left. */
+  onSourcesChanged(sources: ReadonlySet<string>): void;
 }
 
 export interface LinkCoordinator {
@@ -42,41 +45,44 @@ export interface LinkCoordinator {
 }
 
 /**
- * Build a per-panel coordinator over the worker link bus. `membership` gates emit (an unlinked panel
- * broadcasts nothing — no chatter) and drives clear-on-unlink: when the panel leaves its channel (to
- * none or another), every consumer's standing overlay is cleared (the new channel's retained context
- * then re-applies on join).
+ * Build a per-panel coordinator over the worker link bus. `links` supplies the panel's own channel
+ * for emit, and drives recompute-on-change: when the panel's sources change, every consumer
+ * recomputes its standing state from the sources that remain — cutting one link must not blank the
+ * effect of the others.
  */
 export function createLinkCoordinator(
   connection: ConnectionClient,
   panelId: string,
-  membership: LinkMembership
+  links: PanelLinks
 ): LinkCoordinator {
   const consumers = new Set<LinkConsumer>();
-  const offContext = connection.linkBus.onContext(panelId, (context) => {
+  const offContext = connection.linkBus.onContext(panelId, (context, _cause, channel) => {
+    // The channel names the SOURCE instance. A panel may follow several sources, and the fan-in rule
+    // ("most recent arrival per type wins") is meaningless without knowing which one spoke.
+    const source = sourceOfChannel(channel);
     for (const consumer of consumers) {
-      consumer.onContext(context);
+      consumer.onContext(context, source);
     }
   });
-  const offMembership = membership.subscribe((changedPanelId) => {
+  const offLinks = links.subscribe((changedPanelId) => {
     if (changedPanelId === panelId) {
+      const sources = new Set(links.sources(panelId));
       for (const consumer of consumers) {
-        consumer.onClear();
+        consumer.onSourcesChanged(sources);
       }
     }
   });
   return {
     emit: (context) => {
-      const channel = membership.get(panelId);
-      if (channel === CHANNEL_NONE) {
-        // Unlinked: don't broadcast. The bus would drop it anyway — now because CHANNEL_NONE is
-        // refused as a channel ARGUMENT rather than because the panel resolves to no membership —
-        // but not sending it keeps the chatter off the wire.
-        return;
+      // UNGATED on whether anyone is listening (ADR-0031). Under channels this returned early for an
+      // unlinked panel; under direct links a panel's memberships are its INBOUND sources, so the
+      // canonical source — a watchlist nobody feeds — has none, and the old gate would have made it
+      // silent forever. A panel always owns its own channel, and the bus retains there even with no
+      // members so the first panel to link syncs immediately.
+      const channel = links.ownChannel(panelId);
+      if (channel === undefined) {
+        return; // no identity yet (mid-open): nothing to broadcast on
       }
-      // The emitter names its own channel (ADR-0031). Today that is the colour the panel is on, which
-      // is also the one it listens to; from slice 3 it is the panel's OWN channel, which it is not a
-      // member of — so the caller has to say, and the bus can no longer infer it from membership.
       connection.linkBus.broadcast(panelId, channel, context);
       connection.recordMetric('client.link.broadcasts', 1);
     },
@@ -86,10 +92,17 @@ export function createLinkCoordinator(
     },
     dispose: () => {
       offContext();
-      offMembership();
+      offLinks();
       consumers.clear();
     },
   };
+}
+
+/** Recover the source instance id from the channel a context arrived on. */
+function sourceOfChannel(channel: string): string {
+  return channel.startsWith(PANEL_CHANNEL_PREFIX)
+    ? channel.slice(PANEL_CHANNEL_PREFIX.length)
+    : channel;
 }
 
 /**
@@ -129,31 +142,77 @@ export function wireViewLinking(
   );
   if (hasReaction) {
     const clearsOverlay = binding.consumes.some((rule) => isOverlay(rule.reaction));
+    /**
+     * The last context per `(type, source)`, with the arrival order that decides between them.
+     *
+     * A panel may now follow several sources (ADR-0031), so the overlay cannot be "whatever arrived
+     * last" — cutting one source has to leave the others' effect standing, and that is only possible
+     * if the sink remembers what each of them said. Keyed per VIEW because the clause mapping is
+     * per view: two views of one panel consume different types.
+     */
+    const latest = new Map<string, { context: Context; source: string; seq: number }>();
+    let seq = 0;
+    const keyOf = (type: string, source: string): string => `${type}\u0000${source}`;
+    /**
+     * Recompute the overlay as ONE value and assign it — never clear-then-refill.
+     *
+     * The obvious implementation (clear, then re-join to trigger the bus replay) is wrong twice: the
+     * replay arrives in source-add order rather than recency, so the panel can flip to an older
+     * source's context than the one it was showing; and between the clear and the async worker round
+     * trip the overlay is empty, so a `resubscribe` chart re-subscribes UNFILTERED — a full-history
+     * fetch — and then re-filters.
+     */
+    const recompute = (): void => {
+      if (!clearsOverlay) {
+        return;
+      }
+      const winners = new Map<string, { context: Context; seq: number }>();
+      for (const entry of latest.values()) {
+        const held = winners.get(entry.context.type);
+        if (held === undefined || entry.seq > held.seq) {
+          winners.set(entry.context.type, { context: entry.context, seq: entry.seq });
+        }
+      }
+      const clauses: GridFilterClause[] = [];
+      for (const consume of binding.consumes) {
+        if (!isOverlay(consume.reaction)) {
+          continue;
+        }
+        const winner = winners.get(consume.type);
+        if (winner) {
+          clauses.push(...contextToFilter(consume, winner.context));
+        }
+      }
+      overlay.applyFilter(clauses.length > 0 ? clauses : null);
+    };
     offs.push(
       coordinator.registerConsumer({
-        onContext: (context) => {
+        onContext: (context, source) => {
           for (const consume of binding.consumes) {
             if (consume.type !== context.type) {
               continue;
             }
             if (consume.reaction === 'highlight') {
+              // No standing state: a highlight is applied as it arrives and never recomputed.
               const sel = contextToHighlight(consume, context);
               if (sel) {
                 selection.applyLink(sel);
               }
             } else if (isOverlay(consume.reaction)) {
-              // MVP: the overlay holds one filter clause set, so each context REPLACES the prior (the
-              // instrument-follow case). A view consuming two overlay *types* keeps only the last to
-              // arrive — fine for now; compose-by-type is a later refinement if needed.
-              overlay.applyFilter(contextToFilter(consume, context));
+              latest.set(keyOf(context.type, source), { context, source, seq: ++seq });
+              recompute();
             }
           }
         },
-        // On unlink/switch, clear the standing overlay (highlight has no standing state).
-        onClear: () => {
-          if (clearsOverlay) {
-            overlay.applyFilter(null);
+        onSourcesChanged: (sources) => {
+          // Drop what the departed sources said, then recompute from the rest — cutting one link
+          // must not blank the effect of the others.
+          for (const [key, entry] of [...latest]) {
+            if (!sources.has(entry.source)) {
+              latest.delete(key);
+            }
           }
+          recompute();
         },
       })
     );

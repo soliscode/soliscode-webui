@@ -32,11 +32,18 @@ const DEFAULT_PANELS_BY_APP: Record<string, string[] | undefined> = {
     'panel.memory-pie',
   ],
 };
-const DEFAULT_LINK_CHANNELS_BY_APP: Record<string, Record<string, string> | undefined> = {
+/**
+ * First-run links (ADR-0031), replacing the red link group these three panels used to share.
+ *
+ * A channel was symmetric — all three followed each other — while a direct link has a direction, so
+ * the group becomes what it always meant: the watchlist is the source, and the chart and blotter
+ * follow it. Selecting in the chart no longer re-points the watchlist, which is the behaviour a user
+ * would have described as correct anyway.
+ */
+const DEFAULT_LINKS_BY_APP: Record<string, Record<string, string[]> | undefined> = {
   demo: {
-    'panel.watchlist': 'red',
-    'panel.price-chart': 'red',
-    'panel.blotter': 'red',
+    'panel.price-chart': ['panel.watchlist'],
+    'panel.blotter': ['panel.watchlist'],
   },
 };
 
@@ -153,7 +160,7 @@ async function bootShell(): Promise<void> {
         model={model}
         connection={client}
         defaultPanels={DEFAULT_PANELS_BY_APP[model.app.id]}
-        defaultLinkChannels={DEFAULT_LINK_CHANNELS_BY_APP[model.app.id]}
+        defaultLinks={DEFAULT_LINKS_BY_APP[model.app.id]}
       />
     );
     rootEl.dataset['ready'] = 'true';

@@ -55,8 +55,13 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
 
   const options: HTMLElement[] = [];
   let closed = false;
+  // The selected row's index among the PICKABLE rows, which is what `options` holds and what the
+  // roving focus walks. Indexing `values` instead would drift the moment a list carries a disabled
+  // row (ADR-0031): focus would land one row off, and could land on the inert row itself.
   let current = Math.max(
-    choice.values.findIndex((option) => option.value === choice.value),
+    choice.values
+      .filter((option) => option.disabled !== true)
+      .findIndex((option) => option.value === choice.value),
     0
   );
 
@@ -130,7 +135,7 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   // under the user's cursor mid-pick.
   const renderedValues = choice.busy === true ? [] : choice.values;
 
-  renderedValues.forEach((choiceOption, index) => {
+  renderedValues.forEach((choiceOption) => {
     const value = choiceOption.value;
     const option = document.createElement('div');
     option.className = 'sc-choice-option';
@@ -145,17 +150,35 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', String(value === choice.value));
     option.dataset['value'] = value;
+    if (choiceOption.disabled === true) {
+      // Shown but unpickable (ADR-0031). Honoured HERE as well as in the header and the menu because
+      // the flag lives on the shared `ChoiceOption`: a renderer that ignored it would let a list say
+      // "this would do nothing" on one surface and hand back the pick on another — the two-gate
+      // drift this codebase keeps paying for. Out of the roving focus, announced, and inert.
+      option.setAttribute('aria-disabled', 'true');
+      option.dataset['disabled'] = 'true';
+      option.style.opacity = '0.5';
+    }
     // The LABEL is what a reader sees; the value is what is picked. They are the same string for
     // every declared and server-resolved list, and deliberately not for a framework one (#119).
     option.textContent = choiceOption.label;
-    option.tabIndex = index === current ? 0 : -1;
+    // Every row starts out of the tab order; `focusAt(current)` below sets the one that gets it, and
+    // it walks `options`, which holds only the pickable rows. The load-bearing half of this is the
+    // `current` computation above — indexing `values` instead put focus one row off, and could put
+    // it on an inert row.
+    option.tabIndex = -1;
     option.addEventListener('click', () => {
+      if (choiceOption.disabled === true) {
+        return; // shown, announced, inert — the pick is refused rather than the row hidden
+      }
       // Close BEFORE selecting. `onSelect` submits, which re-renders the surface that owns this
       // anchor; closing afterwards would race a cell that may already have been rebound.
       close(true);
       choice.onSelect(value);
     });
-    options.push(option);
+    if (choiceOption.disabled !== true) {
+      options.push(option); // the roving focus walks pickable rows only
+    }
     list.appendChild(option);
   });
 

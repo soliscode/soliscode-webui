@@ -238,6 +238,46 @@ describe('§7’s error path closes the value list and gives focus back (#152)',
       ...(over.disabledReason === undefined ? {} : { disabledReason: over.disabledReason }),
     });
 
+  it('renders a DISABLED value item and refuses to invoke it (ADR-0031)', () => {
+    // Per-OPTION, not per-control: `enabledOf` answers for the whole dropdown, so a list where one
+    // row is inert and the rest are not needs the flag on the item. The menu is also the surface
+    // where "shown but unpickable" is easiest to get wrong — its items are plain buttons, so an
+    // unguarded one invokes on click like any other.
+    const invoke = vi.fn();
+    render(
+      <MenuNodes
+        nodes={[dropdown()]}
+        enabledOf={() => true}
+        invoke={invoke}
+        optionsOf={() => ({
+          values: [
+            { value: 'i-a', label: 'Watchlist' },
+            { value: 'i-b', label: 'Blotter (emits nothing to follow)', disabled: true },
+          ],
+          busy: false,
+          truncated: false,
+          onOpen: () => undefined,
+          onClose: () => undefined,
+        })}
+      />
+    );
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Side/ }));
+    });
+
+    const inert = screen.getByRole('menuitem', { name: 'Blotter (emits nothing to follow)' });
+    expect(inert).toHaveAttribute('aria-disabled', 'true'); // announced, not merely dimmed
+    act(() => {
+      fireEvent.click(inert);
+    });
+    expect(invoke).not.toHaveBeenCalled();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Watchlist' }));
+    });
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
   it('closes the submenu and returns focus to its item when the answer is an error', () => {
     // ADR-0029 §7: "an error closes the submenu and returns focus to that item, leaving the
     // surrounding menu open." Left open, it rendered `role="menu"` with no children — an empty box

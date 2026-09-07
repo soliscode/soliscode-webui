@@ -70,18 +70,23 @@ test('boots with the full Market layout (watchlist, chart, blotter, order)', asy
   await expect(page.locator('[data-sc-panel="panel.blotter"]')).toBeAttached();
   await expect(page.locator('[data-sc-panel="panel.price-chart"]')).toBeAttached();
 
-  // #92: the market layout SHIPS with the red link group seeded — asserted on a FRESH workspace (this is
-  // the first spec/test, so no prior save; the first-run branch seeds membership). Previously the linking
-  // tests selected red manually, so a broken first-run seed passed green. The watchlist (source) + chart +
-  // blotter (consumers) land already on red; the order-entry form is NOT a linking participant.
-  for (const title of ['Watchlist', 'Price Chart', 'Blotter']) {
+  // #92 in its ADR-0031 form: the market layout SHIPS already wired — asserted on a FRESH workspace
+  // (this is the first spec/test, so no prior save; the first-run branch seeds the edges). Previously
+  // the linking tests picked a channel manually, so a broken first-run seed passed green.
+  //
+  // The direction is new and is the point: under a shared red channel all three followed each other,
+  // so selecting in the chart re-pointed the watchlist. Now the chart and blotter FOLLOW the
+  // watchlist, and the watchlist follows nothing — which is what a user would have called correct.
+  for (const title of ['Price Chart', 'Blotter']) {
     await expect(
-      page.locator('.sc-panel-tab', { hasText: title }).locator('.sc-link-select')
-    ).toHaveValue('red');
+      page.locator('.sc-panel-tab', { hasText: title }).locator('.sc-link-indicator')
+    ).toHaveAccessibleName('Follows Watchlist');
   }
-  await expect(
-    page.locator('.sc-panel-tab', { hasText: 'Order Entry' }).locator('.sc-link-select')
-  ).toHaveValue('none');
+  for (const title of ['Watchlist', 'Order Entry']) {
+    await expect(
+      page.locator('.sc-panel-tab', { hasText: title }).locator('.sc-link-indicator')
+    ).toHaveCount(0);
+  }
 });
 
 test('an accepted order streams fills into the hierarchical blotter and notifies on fill', async ({
