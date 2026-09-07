@@ -149,8 +149,10 @@ test('same-window linking: a watchlist selection highlights the linked blotter o
     const tab = page
       .locator('.sc-panel-tab')
       .filter({ has: page.locator(`[data-testid="popout-${panelId}"]`) });
-    await expect(tab.locator('.sc-link-indicator'), `${title} follows the watchlist`)
-      .toHaveAccessibleName('Follows Watchlist', { timeout: 15_000 });
+    await expect(
+      tab.locator('.sc-link-indicator'),
+      `${title} follows the watchlist`
+    ).toHaveAccessibleName('Follows Watchlist', { timeout: 15_000 });
   }
 
   // Filter the watchlist to the symbol and select it (a user selection → emit on its own channel).
@@ -203,7 +205,8 @@ test('cross-window linking: a selection in one window re-points the blotter in a
     timeout: 15_000,
   });
 
-  // win1: filter + select the symbol in the watchlist → emit on red (across the shared SharedWorker bus).
+  // win1: filter + select the symbol in the watchlist → emit on its own channel (across the shared
+  // SharedWorker bus, which is what carries it to the follower in win2).
   await activate(win1, 'Watchlist');
   const watchlist1 = win1.locator('[data-sc-panel="panel.watchlist"]');
   await watchlist1.locator('.sc-filter-row [data-col="symbol"]').fill(symbol);

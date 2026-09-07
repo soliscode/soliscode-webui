@@ -29,8 +29,14 @@ Constraints from the existing design:
 
 ## Decision
 
-Panel linking is **user-joined, color-coded context channels whose model mirrors FDC3 User
-Channels**, with payloads modeled as **FDC3 Context Data**:
+~~Panel linking is **user-joined, color-coded context channels whose model mirrors FDC3 User
+Channels**~~, with payloads modeled as **FDC3 Context Data**:
+
+> The struck clause is **amended by [ADR-0031](adr-0031-direct-panel-links.md)**: linking is still
+> context channels, but a channel is named after a panel instance rather than picked from a palette,
+> and a panel joins one per source it follows — App Channels, not User Channels. The channel
+> primitive, the context model and everything below it stand; only who names a channel and how many
+> a panel joins changed. The reversed bullets are struck individually where they appear.
 
 - ~~**Channels = colored link groups.** A small fixed set of named, colored channels (default 6).
   A panel joins **one channel at a time** (default: unlinked) via a link control in its header

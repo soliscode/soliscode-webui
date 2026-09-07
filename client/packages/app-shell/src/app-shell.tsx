@@ -4152,17 +4152,17 @@ function MainShell({
                         });
                       });
                     }
-                    // Seed the first-run links (#92): join each opened default panel to its configured
-                    // channel, so a showcase app lands already linked instead of three unlinked panels. Seed via
-                    // `seed` (no audit — not a user action, like the first-run panel.open), and ONLY for panels
-                    // that actually OPENED (openWith skips one with missing metadata — a configured id that never
-                    // opened must not ghost-join the bus). Under restoringRef, so it doesn't autosave until the
-                    // first genuine user change; the shared panelFramework map is then serialized with the layout.
                     // First-run default EDGES (ADR-0031, replacing #92's default channels): a
                     // showcase app can ship "the blotter follows the watchlist" without the user
                     // drawing it. Resolved to instance ids here — eager minting is what makes that
-                    // possible, since every opened panel already has one — and applied without an
-                    // audit, because a default is not a user action.
+                    // possible, since every opened panel already has one.
+                    //
+                    // Applied via `seed`, which records NO audit: a default is not a user action,
+                    // the same reason the first-run `panel.open` is not audited. Only for panels
+                    // that actually OPENED — `openWith` skips one with missing metadata, and a
+                    // configured id that never opened must not ghost-join the bus. Under
+                    // `restoringRef`, so this does not autosave until the first genuine user
+                    // change; the panelFramework map is then serialized with the layout.
                     const opened = new Set(controller.panels().map((panel) => panel.id));
                     for (const [sinkId, sourceIds] of Object.entries(defaultLinks ?? {})) {
                       if (!opened.has(sinkId)) {

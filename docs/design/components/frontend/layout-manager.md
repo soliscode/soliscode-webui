@@ -200,7 +200,8 @@ Measured on the built app (1600×950, first tab; against the 35px / 93px pre-cha
 theme-engine.md §Dock chrome sizing): strip **35 → 28px** at normal and **24px** at compact,
 per-tab chrome **93 → 85px** normal and **73px** compact, with the close button at 20×20 and tab
 text at 13px in BOTH — the invariance is the point. The horizontal
-floor is the three 20px tab elements themselves (link indicator, pop-out, close = 60px); everything above it
+floor is the three 20px tab elements themselves (link indicator, pop-out, close = 60px — the worst
+case; the indicator is absent on a tab that follows nothing, so an unlinked tab's floor is 40px); everything above it
 is padding and gaps, and this slice takes those to the density ladder. Reclaiming the last 60px
 would mean hiding controls behind hover on inactive tabs — an affordance change, not a whitespace
 change, and deliberately out of scope.

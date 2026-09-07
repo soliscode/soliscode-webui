@@ -260,9 +260,9 @@ describe('LinkBusCore', () => {
     const bus = new LinkBusCore<FakePort>((count) => counts.push(count));
     const sink = new FakePort();
 
-    bus.join(W1, 'sink', 'red', sink);
-    bus.join(W1, 'sink', 'blue', sink);
-    bus.leaveChannel(W1, 'sink', 'red');
+    bus.join(W1, 'sink', 'panel:i-1', sink);
+    bus.join(W1, 'sink', 'panel:i-2', sink);
+    bus.leaveChannel(W1, 'sink', 'panel:i-1');
     bus.leave(W1, 'sink');
 
     expect(counts).toEqual([1, 2, 1, 0]);
