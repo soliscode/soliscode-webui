@@ -36,6 +36,34 @@ export function channelForInstance(instanceId: string): string {
   return `${PANEL_CHANNEL_PREFIX}${instanceId}`;
 }
 
+/**
+ * A re-link broadcast to every window: whoever still holds a cut naming this instance drops it.
+ *
+ * The cut is CLUSTER state, so its discharge has to be too. Deleting it only in the window that
+ * re-linked leaves the predicate alive everywhere else — and the saver is usually somewhere else, so
+ * a re-link made in one window and then closed inside the TTL is deleted again by the saver's replay
+ * over its retained fragment. That is the failure this ADR names in advance; a window-local delete
+ * moves it one window over rather than fixing it, and (in the other direction) suppresses the replay
+ * for retained followers the user never re-linked.
+ */
+export interface LinkRelink {
+  instanceId: string;
+}
+
+/** Parse a cross-window payload as a {@link LinkRelink}, or null for anything else. */
+export function parseLinkRelink(payload: unknown, scope: string): LinkRelink | null {
+  if (typeof payload !== 'object' || payload === null) {
+    return null;
+  }
+  const record = payload as { swpLink?: unknown; scope?: unknown; instanceId?: unknown };
+  if (record.swpLink !== 'relink' || record.scope !== scope) {
+    return null;
+  }
+  return typeof record.instanceId === 'string' && record.instanceId !== ''
+    ? { instanceId: record.instanceId }
+    : null;
+}
+
 /** A cut broadcast to every window: drop every edge naming this instance (ADR-0031). */
 export interface LinkCut {
   /** The instance whose edges are being severed — in both directions. */
@@ -73,7 +101,10 @@ export function parseLinkCut(payload: unknown, scope: string): LinkCut | null {
   ) {
     return null;
   }
-  return { instanceId: cut.instanceId, by: cut.by, at: cut.at };
+  // `at` is clamped to receipt: a future-dated stamp would make `now - at > TTL` never true, and a
+  // predicate that cannot expire is exactly what the TTL exists to prevent. Clamped HERE, in the pure
+  // parser every caller goes through, rather than at one call site where it can be deleted for free.
+  return { instanceId: cut.instanceId, by: cut.by, at: Math.min(cut.at, Date.now()) };
 }
 
 /** How long a cut is honoured before it expires (ms). See {@link PanelLinks.applyCut}. */

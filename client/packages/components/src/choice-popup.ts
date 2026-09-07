@@ -55,8 +55,13 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
 
   const options: HTMLElement[] = [];
   let closed = false;
+  // The selected row's index among the PICKABLE rows, which is what `options` holds and what the
+  // roving focus walks. Indexing `values` instead would drift the moment a list carries a disabled
+  // row (ADR-0031): focus would land one row off, and could land on the inert row itself.
   let current = Math.max(
-    choice.values.findIndex((option) => option.value === choice.value),
+    choice.values
+      .filter((option) => option.disabled !== true)
+      .findIndex((option) => option.value === choice.value),
     0
   );
 
@@ -130,7 +135,7 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   // under the user's cursor mid-pick.
   const renderedValues = choice.busy === true ? [] : choice.values;
 
-  renderedValues.forEach((choiceOption, index) => {
+  renderedValues.forEach((choiceOption) => {
     const value = choiceOption.value;
     const option = document.createElement('div');
     option.className = 'sc-choice-option';
@@ -157,7 +162,11 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     // The LABEL is what a reader sees; the value is what is picked. They are the same string for
     // every declared and server-resolved list, and deliberately not for a framework one (#119).
     option.textContent = choiceOption.label;
-    option.tabIndex = index === current ? 0 : -1;
+    // A disabled row is never in the tab order, and `current` indexes `values` while `options` holds
+    // only the pickable ones — so it is compared against this row's position among THOSE. Getting
+    // either wrong puts focus on an inert row, or (with a disabled row before the selected one)
+    // opens the popup focused on the wrong one.
+    option.tabIndex = choiceOption.disabled !== true && options.length === current ? 0 : -1;
     option.addEventListener('click', () => {
       if (choiceOption.disabled === true) {
         return; // shown, announced, inert — the pick is refused rather than the row hidden

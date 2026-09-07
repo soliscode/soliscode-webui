@@ -1481,14 +1481,8 @@ describe('AppShell — multi-window restore (OQ5)', () => {
       panelFramework: Record<string, unknown>;
     }[];
   }> {
-    // metadataVersion 1.9: below it a panel header renders no action strip at all, so the
-    // framework's own controls — the ones this test drives — are not on screen.
-    const at19 = JSON.parse(METADATA) as Record<string, unknown>;
-    at19['metadataVersion'] = '1.9';
-    const model = JSON.stringify(at19);
-
     const first = makeConnection();
-    const view = render(<AppShell model={parseAppModel(model)} connection={first.client} />);
+    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
     await waitFor(() => {
       expect(first.loadCount()).toBe(2);
     });
@@ -1618,10 +1612,16 @@ describe("AppShell — the saver's link bookkeeping (ADR-0031)", () => {
 
   const savedWindows = (
     conn: ReturnType<typeof makeConnection>
-  ): { key: string; panelFramework: Record<string, { linkSources?: string[] }> }[] =>
+  ): {
+    key: string;
+    panelFramework: Record<string, { instanceId?: string; linkSources?: string[] }>;
+  }[] =>
     (
       JSON.parse(conn.saves.at(-1)?.document ?? '{"windows":[]}') as {
-        windows: { key: string; panelFramework: Record<string, { linkSources?: string[] }> }[];
+        windows: {
+          key: string;
+          panelFramework: Record<string, { instanceId?: string; linkSources?: string[] }>;
+        }[];
       }
     ).windows;
 
@@ -1703,6 +1703,9 @@ describe("AppShell — the saver's link bookkeeping (ADR-0031)", () => {
       () => {
         const retained = savedWindows(conn).find((w) => w.key === 'w-closed');
         expect(retained?.panelFramework['panel.top-movers']?.linkSources).toBeUndefined();
+        // The SURVIVOR too, so the assertion cannot pass vacuously: `linkSources` reads undefined
+        // both when the edge is pruned and when the window or its entry has vanished from the save.
+        expect(retained?.panelFramework['panel.top-movers']?.instanceId).toBe('i-sink');
       },
       { timeout: 3000 }
     );

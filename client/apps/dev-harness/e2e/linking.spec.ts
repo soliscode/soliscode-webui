@@ -127,27 +127,59 @@ test('Unlink cuts the links in BOTH directions, from the overflow menu', async (
   await expect(pricesTab.locator('.sc-link-indicator')).toHaveAccessibleName('Follows Watchlist');
 
   // …and Unlink is where the request asked for it: in the header's overflow, not pinned.
-  await page.locator('[data-panel-header="panel.prices"]').waitFor();
-  await page
-    .locator('[data-panel-header="panel.prices"] [data-action="panel-header-overflow"]')
-    .click();
-  const menu = page.locator('[data-action-overflow] [role="menu"]').first();
-  await expect(menu).toBeVisible();
-  await menu.getByRole('menuitem', { name: 'Unlink' }).click();
+  const unlinkPrices = async (): Promise<void> => {
+    // Bring Prices forward first: its header is mounted while inactive (linked panels are
+    // keep-alive) but sits behind the active tab, so a click cannot reach it. A user reaching for a
+    // panel's own control brings that panel forward anyway.
+    await pricesTab.locator('.dv-default-tab-content').click();
+    await page.locator('[data-panel-header="panel.prices"]').waitFor();
+    await page
+      .locator('[data-panel-header="panel.prices"] [data-action="panel-header-overflow"]')
+      .click();
+    const menu = page.locator('[data-action-overflow] [role="menu"]').first();
+    await expect(menu).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Unlink' }).click();
+  };
 
-  // The indicator is gone: absence IS the unlinked state, so there is nothing left to read.
-  await expect(pricesTab.locator('.sc-link-indicator')).toHaveCount(0);
-
-  // And the link is dead, not merely undrawn: a selection in the source no longer moves it.
+  // Prove the link is LIVE first, so the assertion after the cut is about a state that must MOVE
+  // rather than one that must be absent — "nothing is selected after a wait" passes for any
+  // propagation slower than the wait, whether or not the cut worked.
   const watchlist = page.locator('[data-sc-panel="panel.watchlist"]');
+  const prices = page.locator('[data-sc-panel="panel.prices"]');
+  const selectedSymbol = async (): Promise<string | undefined> => {
+    const cell = prices.locator('.sc-row.sc-selected [data-col="symbol"]');
+    return (await cell.count()) > 0
+      ? ((await cell.first().textContent())?.trim() ?? '')
+      : undefined;
+  };
   await page
     .locator('.sc-panel-tab', { hasText: 'Watchlist' })
     .locator('.dv-default-tab-content')
     .click();
   await expect
     .poll(() => watchlist.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
-    .toBeGreaterThan(0);
-  await watchlist.locator('.sc-grid-body .sc-row').first().locator('[data-col="symbol"]').click();
-  await page.waitForTimeout(500);
-  await expect(page.locator('[data-sc-panel="panel.prices"] .sc-row.sc-selected')).toHaveCount(0);
+    .toBeGreaterThan(1);
+  const rows = watchlist.locator('.sc-grid-body .sc-row');
+  const firstSymbol = (await rows.nth(0).locator('[data-col="symbol"]').textContent())?.trim();
+  const secondSymbol = (await rows.nth(1).locator('[data-col="symbol"]').textContent())?.trim();
+  expect(firstSymbol).not.toBe(secondSymbol);
+
+  await rows.nth(0).locator('[data-col="symbol"]').click();
+  await expect.poll(selectedSymbol, { timeout: 10_000 }).toBe(firstSymbol);
+
+  await unlinkPrices();
+
+  // The indicator is gone: absence IS the unlinked state, so there is nothing left to read.
+  await expect(pricesTab.locator('.sc-link-indicator')).toHaveCount(0);
+
+  // And the panel does not follow the next selection — it still shows the FIRST symbol. (Back to the
+  // Watchlist tab: unlinking brought Prices forward, and its sibling's rows are only clickable when
+  // its own tab is active.)
+  await page
+    .locator('.sc-panel-tab', { hasText: 'Watchlist' })
+    .locator('.dv-default-tab-content')
+    .click();
+  await rows.nth(1).locator('[data-col="symbol"]').click();
+  await page.waitForTimeout(2_000); // the same budget the live case needed, and then some
+  expect(await selectedSymbol()).toBe(firstSymbol);
 });

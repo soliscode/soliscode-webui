@@ -165,6 +165,7 @@ import {
   createPanelLinks,
   LINK_CUT_TTL_MS,
   parseLinkCut,
+  parseLinkRelink,
   type LinkCut,
   type PanelLinks,
 } from './panel-links.js';
@@ -1246,6 +1247,10 @@ function MainShell({
    * edges can be reached at all.
    */
   const pendingCutsRef = useRef<Map<string, LinkCut>>(new Map());
+  /** Replayed cuts awaiting a SUCCESSFUL document write to be audited (ADR-0031). */
+  const pendingCutAuditsRef = useRef<
+    { panelId: string; source: string; by: string; window: string }[]
+  >([]);
   const flushMintedIdsRef = useRef<() => void>(() => {});
   const [settingsService] = useState(
     () =>
@@ -2061,7 +2066,12 @@ function MainShell({
         pendingCutsRef.current.delete(instanceId);
       }
     }
-    const cutAudits: { panelId: string; source: string; by: string; window: string }[] = [];
+    // Accumulated on a REF, not a local. The replay mutates the retained object in place, so the
+    // strip has already landed by the time this function can bail at the in-flight check below — and
+    // a later save then serializes it while finding nothing left to re-audit ("already stripped ⇒
+    // nothing to audit" cannot tell "audited last time" from "never audited"). A local would drop the
+    // trail on exactly the path where the write still happens, which is the routine one: saves
+    // overlap by design.
     if (pendingCutsRef.current.size > 0) {
       for (const window of retained) {
         for (const [panelId, entry] of Object.entries(window.panelFramework)) {
@@ -2078,12 +2088,10 @@ function MainShell({
             [panelId]: kept.length > 0 ? { ...entry, linkSources: kept } : omitSources(entry),
           };
           for (const gone of sources.filter((id) => pendingCutsRef.current.has(id))) {
-            cutAudits.push({
-              panelId,
-              source: gone,
-              by: pendingCutsRef.current.get(gone)?.by ?? '',
-              window: window.key,
-            });
+            const by = pendingCutsRef.current.get(gone)?.by;
+            if (by !== undefined) {
+              pendingCutAuditsRef.current.push({ panelId, source: gone, by, window: window.key });
+            }
           }
         }
       }
@@ -2176,10 +2184,13 @@ function MainShell({
           connection.recordAction('workspace.save', {
             detail: { id: workspaceDocId, revision: stored.revision },
           });
-          // Audit the replayed cuts HERE, not at merge time: an abandoned or rejected save must not
-          // leave a trail of unlinks that never happened. The same rule the settings toggle follows —
-          // the runtime has to be honest about a write it did not make.
-          for (const audit of cutAudits) {
+          // Drained HERE, not at merge time: an abandoned or rejected save must not leave a trail of
+          // unlinks that never happened, and one that DID land must not be silent. The same rule the
+          // settings toggle follows — the runtime has to be honest about a write it did not make,
+          // and about one it did.
+          const audits = pendingCutAuditsRef.current;
+          pendingCutAuditsRef.current = [];
+          for (const audit of audits) {
             connection.recordAction('panel.unlink', {
               panelId: audit.panelId,
               detail: { source: audit.source, by: audit.by, window: audit.window },
@@ -2417,6 +2428,13 @@ function MainShell({
         // drifted within one MR (it dropped the `+N` tail, so two windows whose first two panels
         // matched produced the same suffix and the disambiguator stopped disambiguating).
         windowLabel: (savedKey) => {
+          // The main window keeps its plain name here. The shared rule names a window by what it
+          // HOLDS — right for a window picker, where that IS the label — but this composes as
+          // "<panel title> — <window>", so the full form would read
+          // "Prices — Main window — Prices, Watchlist +2": two dashes and the title twice.
+          if (savedKey === MAIN_WINDOW_KEY) {
+            return 'Main window';
+          }
           const fragment = mirrorRef.current
             .live()
             .find((candidate) => candidate.savedKey === savedKey);
@@ -3470,18 +3488,17 @@ function MainShell({
       // An unlink-all from another window (ADR-0031). Structurally validated and scope-checked like
       // every other cross-window message here, because its effect is DELETING user links: a payload
       // this window trusted blindly could cut every edge it holds.
+      const relink = parseLinkRelink(payload, registryScope);
+      if (relink !== null) {
+        pendingCutsRef.current.delete(relink.instanceId);
+        return;
+      }
       const cut = parseLinkCut(payload, registryScope);
       if (cut !== null) {
         // Attribution comes from the HOST STAMP, never the payload — the rule this codebase already
         // applies to cross-window drags. Any same-origin window could otherwise file a cut in
         // another window's name, and this is the message whose effect is deleting user links.
-        // `at` is clamped to receipt: a future-dated stamp would make `now - at > TTL` never true,
-        // and a predicate that cannot expire is exactly what the TTL exists to prevent.
-        const attributed: LinkCut = {
-          ...cut,
-          by: fromWindowId,
-          at: Math.min(cut.at, Date.now()),
-        };
+        const attributed: LinkCut = { ...cut, by: fromWindowId };
         pendingCutsRef.current.set(attributed.instanceId, attributed);
         panelLinks.applyCut(attributed);
         scheduleSave();
@@ -4446,8 +4463,16 @@ function MainShell({
           if (typeof panelId === 'string' && panelId !== '' && choice !== '') {
             panelLinks.link(panelId, choice);
             // Re-linking DISCHARGES any outstanding cut naming that source: the user has answered
-            // the predicate, and a cut that outlived its purpose would undo the answer.
+            // the predicate, and a cut that outlived its purpose would undo the answer. Broadcast,
+            // because the cut is cluster state — the saver that would replay it is usually another
+            // window, so a window-local delete moves the failure one window over rather than fixing
+            // it, and suppresses the replay for retained followers nobody re-linked.
             pendingCutsRef.current.delete(choice);
+            connection.broadcastToWindows({
+              swpLink: 'relink',
+              scope: registryScope,
+              instanceId: choice,
+            });
             scheduleSave();
           }
           return;

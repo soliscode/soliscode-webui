@@ -37,12 +37,6 @@ export interface MoveTargetWindow {
 }
 
 /**
- * The label for one window: the panels it holds, and the main window says so.
- *
- * A panel the app no longer declares contributes nothing rather than its raw id — an id is not a
- * name, and a menu that shows one is showing the reader plumbing they cannot act on.
- */
-/**
  * Name a window by what it HOLDS — the only name a window has.
  *
  * Exported since ADR-0031: the link picker disambiguates two same-titled candidates by their window,

@@ -11,6 +11,7 @@ import {
   createPanelLinks,
   LINK_CUT_TTL_MS,
   parseLinkCut,
+  parseLinkRelink,
 } from './panel-links.js';
 import type { PanelFramework } from './workspace-document.js';
 
@@ -246,6 +247,26 @@ describe('createPanelLinks', () => {
   });
 });
 
+describe('parseLinkRelink', () => {
+  it('accepts a well-formed discharge in the right scope', () => {
+    expect(
+      parseLinkRelink({ swpLink: 'relink', scope: 'app:ws', instanceId: 'i-1' }, 'app:ws')
+    ).toEqual({ instanceId: 'i-1' });
+  });
+
+  it('ignores another app’s discharge, and anything malformed', () => {
+    for (const payload of [
+      null,
+      { swpLink: 'relink', scope: 'other:ws', instanceId: 'i-1' },
+      { swpLink: 'relink', scope: 'app:ws' },
+      { swpLink: 'relink', scope: 'app:ws', instanceId: '' },
+      { swpLink: 'cut', scope: 'app:ws', instanceId: 'i-1' },
+    ]) {
+      expect(parseLinkRelink(payload, 'app:ws')).toBeNull();
+    }
+  });
+});
+
 describe('parseLinkCut', () => {
   const cut = { instanceId: 'i-1', by: 'w-1', at: 1 };
 
@@ -257,6 +278,29 @@ describe('parseLinkCut', () => {
     // Same-origin windows of a DIFFERENT app share the broadcast bus; a scope check is the only
     // thing stopping one app's unlink from deleting another's links.
     expect(parseLinkCut({ swpLink: 'cut', scope: 'other:ws', cut }, 'app:ws')).toBeNull();
+  });
+
+  it('clamps a FUTURE-dated stamp to receipt, so a cut can always expire', () => {
+    // `now - at > TTL` is never true for a future `at`, so an unclamped one would make the predicate
+    // permanent: every save would strip that instance's edges for the rest of the session. Clamped
+    // in the parser rather than at a call site, where the guard could be deleted for free.
+    const before = Date.now();
+    const parsed = parseLinkCut(
+      { swpLink: 'cut', scope: 'app:ws', cut: { instanceId: 'i-1', by: 'w', at: before + 1e9 } },
+      'app:ws'
+    );
+    expect(parsed?.at).toBeLessThanOrEqual(Date.now());
+    expect(parsed?.at).toBeGreaterThanOrEqual(before);
+  });
+
+  it('leaves a past stamp alone', () => {
+    const at = Date.now() - 5_000;
+    expect(
+      parseLinkCut(
+        { swpLink: 'cut', scope: 'app:ws', cut: { instanceId: 'i', by: 'w', at } },
+        'app:ws'
+      )?.at
+    ).toBe(at);
   });
 
   it('ignores anything malformed — this message DELETES links', () => {
