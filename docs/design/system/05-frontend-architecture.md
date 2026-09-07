@@ -144,14 +144,15 @@ default), persist via the Workspace/Settings service, and propagate live via a s
 ## Panel linking
 
 Panels can be **linked directly to the panels they follow** to share interaction context —
-selection in MVP (ADR-0016, [panel-linking.md](../features/panel-linking.md)). The model mirrors
-FDC3 (User Channels + Context Data) so the Phase-3 OpenFin/Interop bridge is a thin adapter. The
+selection in MVP (ADR-0016 as amended by ADR-0031,
+[panel-linking.md](../features/panel-linking.md)). The model mirrors FDC3 (App Channels + Context
+Data) so the Phase-3 OpenFin/Interop bridge is a thin adapter. The
 **context signal is client-only**: broadcasts ride the SharedWorker cross-window fan-out (the same
 path as the settings bus and window registry) and **add no SWP message**. A linked panel's
 *reaction* (filter / re-subscribe / scroll-to-highlight) applies a **non-persistent overlay** via
 the existing data-layer subscription path — which does produce ordinary subscription wire traffic,
 like any view change. Channels retain context **per type** (joining syncs immediately); emit fires
-only on **user** selection (loop safety) and a panel's channel is **framework-owned panel state**
+only on **user** selection (loop safety) and a panel's links are **framework-owned panel state**
 in the Workspace (not view `viewState`). What a view emits on selection and how it consumes
 incoming context are **metadata-declared** (doc 07 `linking`).
 

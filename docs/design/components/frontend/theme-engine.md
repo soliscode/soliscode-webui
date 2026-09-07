@@ -255,7 +255,7 @@ controls, whose target is 24-40px; the dock's own controls are 20px icon buttons
 default strip tightens 35 → 28px and spacious lands at 32px. Today's 35px is not a considered value
 at any density: it is dockview's stock literal, which no density ever reached.
 
-**What density must NOT do to dock chrome**: the 20×20 hit targets, the link dot's 14px glyph, the
+**What density must NOT do to dock chrome**: the 20×20 hit targets, the link indicator's glyph, the
 12px pop-out/close glyphs, and the 13px tab text all keep their size at every density. Binding
 `--dv-tabs-and-actions-container-font-size` to `--sc-font-size` is specifically rejected — it would
 render tab text at 12px in compact, i.e. zoom the chrome out rather than tighten it, and small

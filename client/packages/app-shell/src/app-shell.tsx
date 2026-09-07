@@ -4152,7 +4152,7 @@ function MainShell({
                         });
                       });
                     }
-                    // Seed the first-run link groups (#92): join each opened default panel to its configured
+                    // Seed the first-run links (#92): join each opened default panel to its configured
                     // channel, so a showcase app lands already linked instead of three unlinked panels. Seed via
                     // `seed` (no audit — not a user action, like the first-run panel.open), and ONLY for panels
                     // that actually OPENED (openWith skips one with missing metadata — a configured id that never

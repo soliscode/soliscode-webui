@@ -69,3 +69,35 @@ export async function pickTheme(
     .first()
     .click();
 }
+
+/**
+ * Link `sinkPanelId`'s panel to the panel titled `sourcePanelTitle`, through the header control
+ * (ADR-0031). The two apps' e2e helper modules are deliberately separate, so this mirrors
+ * `dev-harness/e2e/fixtures.ts` — the control it drives is framework chrome, identical in both.
+ *
+ * Driving the real control rather than the store is the point: the feature is "the user can say
+ * which panel this one follows", and a helper reaching past the control would test everything but.
+ */
+export async function linkPanelTo(
+  page: Page,
+  sinkPanelId: string,
+  sourcePanelTitle: string
+): Promise<void> {
+  // Bring the sink's tab forward first: linked panels are keep-alive, so an inactive panel's header
+  // is mounted but sits behind the active one — a selector finds it, a click cannot reach it.
+  const tab = page
+    .locator('.sc-panel-tab')
+    .filter({ has: page.locator(`[data-testid="popout-${sinkPanelId}"]`) });
+  await tab.locator('.dv-default-tab-content').click();
+
+  await page
+    .locator(`[data-panel-header="${sinkPanelId}"] [data-action="chrome.link-panel"]`)
+    .first()
+    .click();
+  await page
+    .locator('.ant-select-dropdown')
+    .last()
+    .getByText(sourcePanelTitle, { exact: false })
+    .first()
+    .click();
+}

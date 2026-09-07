@@ -32,10 +32,15 @@ Constraints from the existing design:
 Panel linking is **user-joined, color-coded context channels whose model mirrors FDC3 User
 Channels**, with payloads modeled as **FDC3 Context Data**:
 
-- **Channels = colored link groups.** A small fixed set of named, colored channels (default 6).
+- ~~**Channels = colored link groups.** A small fixed set of named, colored channels (default 6).
   A panel joins **one channel at a time** (default: unlinked) via a link control in its header
   ([layout-manager](../components/frontend/layout-manager.md), panel-linking.md). All panels on a
-  channel share that channel's context. This is exactly the FDC3 User-Channel UX.
+  channel share that channel's context. This is exactly the FDC3 User-Channel UX.~~
+  **SUPERSEDED by [ADR-0031](adr-0031-direct-panel-links.md).** There is no palette and no group.
+  Every panel implicitly owns one channel named after its instance id, "linking" is joining the
+  channel of the panel you want to follow, and membership is a **set** — a panel may follow several
+  sources at once. In FDC3 terms the model moves from User Channels to **App Channels**; the
+  channel primitive below is unchanged, only who names it and how many a panel joins.
 - **Context Data is the payload.** Typed JSON objects with a `type` discriminator, using FDC3
   standard types where they fit (`fdc3.instrument`, `fdc3.position`, `fdc3.portfolio`,
   `fdc3.order`, `fdc3.timeRange`, …, canonical FDC3 casing) and app-defined custom types declared
@@ -49,8 +54,10 @@ Channels**, with payloads modeled as **FDC3 Context Data**:
   **consumes** each context type (re-filter / re-subscribe / scroll-to-highlight). Emit fires only
   on **user-initiated** selection — a reaction-induced selection change never re-broadcasts (loop
   safety); consume applies a **non-persistent overlay** over the user's own view state, cleared on
-  unlink. Channel membership is **framework-owned panel state** in the Workspace, not the view's
-  `viewState`. Linking is configured, not coded.
+  unlink. Membership is **framework-owned panel state** in the Workspace, not the view's
+  `viewState` — under ADR-0031 that state is the panel's `instanceId` plus its `linkSources`, and
+  the overlay is keyed per source so cutting one edge falls back to the others rather than
+  clearing. Linking is configured, not coded.
 - **The context signal is client-only.** Context broadcasts ride the **SharedWorker** bus (the same
   cross-window fan-out path as the settings event bus and window registry, ADR-0005): **no new SWP
   message and no server-routed context broadcast**. A linked panel's *reaction* applies a
@@ -121,7 +128,8 @@ contract (layout-manager.md) so panels report user vs link-origin selection; add
 emit/consume block and a top-level `contextTypes[]` to the metadata schema
 ([07-metadata-schema](../system/07-metadata-schema.md)) with publish-time validation (context-type/
 field coherence); persist channel membership as **framework-owned panel state** in the Workspace
-(`panels[p].framework.linkChannel`, workspaces.md), not view `viewState`; register link metrics and
+(`panels[p].framework.linkSources` since ADR-0031, `linkChannel` as first specified here —
+workspaces.md), not view `viewState`; register link metrics and
 link/theme audit actions in doc 10; cover cross-window linking, loop suppression, and overlay
 clear-on-unlink in the Playwright multi-tab suite
 ([13-testing-strategy](../system/13-testing-strategy.md)); keep the internal context types a

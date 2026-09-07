@@ -41,7 +41,7 @@ driven, SLO-compliant real-time views — end to end, validated by the financial
 - Theming: two-tier-editable semantic color themes (anchors → component aliases; light/dark) ×
   density themes (compact/normal/spacious), independent axes; user-owned themes (create/copy/edit/
   save, owner-only, live switch) alongside built-in and app themes (ADR-0017).
-- Panel linking: colored context channels (FDC3-aligned) sharing selection context across panels
+- Panel linking: direct panel-to-panel links (FDC3-aligned context) sharing selection context across panels
   and windows, metadata-driven emit/consume (ADR-0016).
 - Settings framework: global settings dialog, per-view contributed settings, panel settings menu.
 - Login/logout UX against Keycloak (OIDC Authorization Code + PKCE).

@@ -71,9 +71,10 @@ single generic `PanelHost` frame component that mounts the panel's `layout` — 
 split tree of views — and, for each leaf view, resolves its `type` to an implementation (from the
 app shell's component map) and supplies `PanelHostProps` (a single-view panel is the one-leaf
 case). The user docks and resizes *panels*; the views *within* a panel are fixed by the layout.
-The host also renders the panel chrome shared by all types: title, status strip, **link-group control**
-(colored channel join/leave — panel-linking.md), the icon-only **pop-out button** (immediately
-left of close, #118), and the close button.
+The host also renders the panel chrome shared by all types: title, status strip, the **link
+indicator** (a read-out of the panels this one follows — panel-linking.md; the link *controls*
+themselves are framework actions in the panel header, below), the icon-only **pop-out button**
+(immediately left of close, #118), and the close button.
 
 **View captions (#131, layout-and-windowing T15–T19).** When the panel's layout holds more than
 one leaf, each leaf whose view DECLARED a title renders a `.sc-view-caption` band **inside its own
@@ -199,7 +200,7 @@ Measured on the built app (1600×950, first tab; against the 35px / 93px pre-cha
 theme-engine.md §Dock chrome sizing): strip **35 → 28px** at normal and **24px** at compact,
 per-tab chrome **93 → 85px** normal and **73px** compact, with the close button at 20×20 and tab
 text at 13px in BOTH — the invariance is the point. The horizontal
-floor is the three 20px controls themselves (link dot, pop-out, close = 60px); everything above it
+floor is the three 20px tab elements themselves (link indicator, pop-out, close = 60px); everything above it
 is padding and gaps, and this slice takes those to the density ladder. Reclaiming the last 60px
 would mean hiding controls behind hover on inactive tabs — an affordance change, not a whitespace
 change, and deliberately out of scope.
@@ -211,30 +212,33 @@ treatment still renders at 24px. Most important, because it is the principle thi
 nothing would otherwise catch its regression: an assertion that the 20px hit targets and the 13px
 tab text are **unchanged** across densities.
 
-**Link control mechanism + visual contract (#120).** A 20×20 dot trigger (matching the #118
-button hit targets): the native `<select class="sc-link-select">` stays the interactive element
-with an invisible closed face (`appearance: none`, transparent text, no border) exactly under
-the `.sc-link-dot` overlay (`pointer-events: none`) — clicking the dot opens the native channel
-dropdown, and every `.sc-link-select` test hook keeps working. Contract items, each guarded:
-the closed face hides via `opacity: 0` (never transparent text — Firefox propagates the
-selected option's colors onto the closed face) while `<option>`s carry **explicit**
-color/background/font-size (the opened list is a primary cue); the dot ring uses `--sc-color-border-strong`
-(the #106 anchor — the generic border token reads ~invisible on the neutral surfaces); a
-linked dot bears the channel's **initial glyph** (glyph black/white derived from the fill's
-relative luminance — ≥4.5:1 on any palette, app-overridden ones included, pinned by a
-per-channel contract test) and the unlinked dot is a hollow strong-ring — the
-non-color cue in every state (Q5); the select's accessible name is the static "Link channel"
-(AT announce the value separately); `:focus-visible` outlines ride the injected dock stylesheet (dock-theme.ts, the package's CSS
-vehicle; the link control's ring sits on the wrapper via `:has()` — an opacity-0 face's own
-outline is invisible — and the token carries a literal fallback so a theme-less host keeps a
-ring) and are asserted in dock-theme.test. E2E pins the hit target itself
-(`elementFromPoint` at the dot's centre resolves to the select) since Playwright's
-`selectOption` never clicks. The native popup rendering full labels at a narrow anchor is
-browser-dependent — verified manually in Chromium/Firefox/Safari (the popup cannot be observed
-by automation). A panel's channel is **framework-owned panel state**
-(`panels[panelId].framework.linkChannel` in the Workspace, workspaces.md) — *not* the view's
-`viewState` — so it persists and survives cross-window moves; the host calls the link bus
-`join`/`leave` on mount, restore, move, and control changes.
+**Link controls (ADR-0031, superseding the #120 channel dot).** Linking is no longer a per-tab
+picker. The two controls are **framework-emitted actions** declared at global scope, so one
+declaration inherits into every panel header:
+
+- `chrome.link-panel` — a **dropdown**, pinned into the header by default, listing the open panels
+  across all windows by title (disambiguated by window only where a title repeats; the local window
+  is never suffixed). Picking one adds a directed edge: *this* panel follows *that* one. A candidate
+  that emits nothing is listed **disabled with the reason** rather than dropped.
+- `chrome.unlink-panel` — a **button**, `available` rather than `pinned`, so it sits in the header's
+  overflow menu and is promotable like any pin. It cuts every edge touching the panel, in both
+  directions. `menuLocation` is load-bearing rather than decorative: a header renders its overflow
+  through `buildMenu`, which omits an action declaring no menu path — so without one an unpinned
+  control would be unreachable, the opposite of "available".
+
+Both declare `visibleWhen: panel.id`, which fails closed on a surface with no panel subject (a
+global action is visible to the menu bar too, and "link this panel" there has no subject).
+
+**Tab indicator.** What survives on the tab is a **read-out, not a control**: `.sc-link-indicator`
+renders a `⚯` glyph whose accessible name is `Follows X, Y` — the source titles, resolved through
+the window registry mirror so a cross-window source still reads by name. It is deliberately
+non-interactive, which is why the dock stylesheet no longer carries a `:focus-visible` ring for it
+(the tab's remaining two controls still do). The names are the non-colour cue the channel dot's
+initial glyph used to provide (Q5), and a better one: a colour had to be remembered, a title does
+not. A panel's links are **framework-owned panel state**
+(`panels[panelId].framework.linkSources` in the Workspace, workspaces.md) — *not* the view's
+`viewState` — so they persist and survive cross-window moves; the host calls the link bus
+`join`/`leave` on mount, restore, move, and link changes.
 
 **Panel lifecycle.** `openPanel(panelId)`: look up the panel in the catalog → add a Dockview
 panel and mount its `layout` → the host creates a `PanelStore` per table/chart leaf view (and
@@ -250,11 +254,11 @@ drop-target overlay the registry renders in each window during a cross-window dr
 broadcast via the worker).
 
 **Cross-window panel move.** Panels cannot literally move DOM across windows, so:
-`movePanelToWindow` = (1) capture `{panelId, viewState, framework}` (including
-`framework.linkChannel`) + dock position hint, (2) close locally (store disposed, subscription torn
-down), (3) send `PANEL_OPEN{...}` to the target window via the worker's window registry channel,
-(4) target opens the panel, rejoins its link channel, and hydrates a fresh subscription from
-`viewState`. Brief re-snapshot is accepted; the panel shows the standard hydrating state.
+`movePanelToWindow` = (1) capture `{panelId, viewState, framework}` (including the panel's
+`instanceId` and its `linkSources`) + dock position hint, (2) close locally (store disposed,
+subscription torn down), (3) send `PANEL_OPEN{...}` to the target window via the worker's window
+registry channel, (4) target opens the panel, rejoins its own channel and its sources' channels,
+and hydrates a fresh subscription from `viewState`. Brief re-snapshot is accepted; the panel shows the standard hydrating state.
 
 ### Cross-window move v1 (elaborated 2026-08-04; #58 item 1, #34 partial)
 
@@ -285,8 +289,8 @@ persistence and the restore prompt — remains #34/OQ5):
   opener, RETRYING on an interval until `PANEL_OPEN` arrives (the announce may beat nothing: the
   listener predates the open, but retry also covers a slow source). The source answers every
   `adoptReady` for a live pending move with `PANEL_OPEN{adoptId, capture}` (idempotent: duplicate
-  readies re-send the same capture); the target opens the panel — rejoining
-  `framework.linkChannel`, which is the membership the #43/#58 AC pins — and acks
+  readies re-send the same capture); the target opens the panel — rejoining the channels named by
+  `framework.linkSources`, which is the membership the #43/#58 AC pins — and acks
   `panelAdopted{adoptId}` (idempotent: if already adopted, just re-ack). On the source's timeout
   (target died / never booted), it REOPENS the panel from the held capture (the spec'd fallback
   above) and raises a notification.
@@ -301,7 +305,11 @@ persistence and the restore prompt — remains #34/OQ5):
 - **The capture carries the panel's identity** (`instanceId`, ADR-0031), so a move does not change
   who the panel is and the panels following it keep following it. An ADOPTION applies the carried
   id; a TIMEOUT reopen re-mints, because the captured id may be alive in a target that adopted and
-  merely lost its ack, and two panels on one link channel is the failure the identity prevents.
+  merely lost its ack, and two panels answering to one identity is the failure the identity
+  prevents. Re-minting costs this panel its FOLLOWERS — nothing points at the new id — so the
+  reopening window broadcasts a `cut` for the dead id, which is how those followers learn to drop
+  the edge instead of pointing at nothing (ADR-0031; a window that was closed at the time picks the
+  cut up from a bounded replay on rejoin).
 - **Move persistence is transactional.** Workspace autosave is SUSPENDED while a move is pending:
   the panel's removal is committed (autosave resumed + scheduled) only on `panelAdopted`; a
   timeout reopens the panel and then resumes autosave — so a source crash mid-move can lose at
@@ -330,7 +338,8 @@ pattern proven by the ADR-0005 fallback), independent of which connection host i
                  "bounds": { "x": 0, "y": 0, "w": 1280, "h": 800 },
                  "layout": { /* Dockview toJSON */ },
                  "viewState": { "panel.x/view": {} },
-                 "panelFramework": { "panel.x": { "linkChannel": "red" } } } ] }
+                 "panelFramework": { "panel.x": { "instanceId": "i-7f3a",
+                                                   "linkSources": ["i-91c2"] } } } ] }
 ```
 
 `key` is a stable per-saved-window identity (`w-main` for the main window; a UUID minted when a
@@ -591,8 +600,10 @@ panelFramework}]}`; per-window state scoping, stable saved-window keys). The ear
 
 Each window's `layout` is Dockview's own serialized tree referencing panel ids (each a catalog
 panel); its `viewState` is view-owned, keyed `<panelId>/<viewId>` so state survives layout
-edits; its `panelFramework` is framework-owned panel state the view cannot reset (currently
-`linkChannel`). Saved via `WS_PUT` by the lock-designated saver (debounced autosave on
+edits; its `panelFramework` is framework-owned panel state the view cannot reset (the panel's
+`instanceId`, its `linkSources`, and its panel-scope `settings`). Only the OWNING window writes its
+own entry — the saver takes every other window's map from that window's published fragment, so one
+window's save can never prune another's links. Saved via `WS_PUT` by the lock-designated saver (debounced autosave on
 `onLayoutChange` + named saves); restore: the main window applies its own fragment then prompts
 for the rest (popup blockers require a user gesture — the v2 restore prompt below), each
 reopened window applies ITS fragment and hydrates subscriptions asynchronously — interactivity

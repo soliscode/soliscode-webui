@@ -86,7 +86,10 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
 - **Client capture**: the app shell instruments semantic actions — panel open/close/move, view
   open, subscribe parameters changed (sort/filter), command submitted, settings changed,
   workspace saved/loaded, notification interactions, **panel link/unlink**
-  (`detail: {channel}`, ADR-0016), **theme create/copy/save/delete/select** (`detail: {themeId}`,
+  (`detail: {source}` on `panel.link`; `detail: {source, by, window?}` on `panel.unlink` — ONE
+  event per edge, naming the source panel's instance id, and on an unlink also the window that
+  issued the cut, since a cut can arrive from another window; ADR-0016 as amended by ADR-0031, which
+  replaced the pre-#170 `{channel}`), **theme create/copy/save/delete/select** (`detail: {themeId}`,
   ADR-0017). Context-driven re-subscribes are *not* user actions (they are link reactions, not user
   intent) — only the explicit link/unlink is audited. Events are `{ts, windowId, panelId, action,
   detail}` — batched into `ACTION_LOG` frames (lowest-priority lane, ≤ 1 batch/s, local ring buffer

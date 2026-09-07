@@ -1,11 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { openPanel } from './helpers';
+import { linkPanelTo, openPanel } from './helpers';
 
 // M7.25 acceptance (#25): the functional suite for the Market example app (demo profile → demo.json),
 // end-to-end against the live monolith. Covers the example-app features from doc 02: the watchlist, the
 // hierarchical order blotter, the order-entry command lifecycle, fill notifications, and panel linking
-// (a watchlist selection re-points the chart + blotter via a shared channel) — including cross-window.
+// (a watchlist selection re-points the chart + blotter, which FOLLOW it — ADR-0031) — including
+// cross-window.
 
 /** Boot the demo shell to a connected, rendered state (accept-all auth under the dev profile). */
 async function boot(page: Page): Promise<void> {
@@ -132,16 +133,27 @@ test('same-window linking: a watchlist selection highlights the linked blotter o
     timeout: 15_000,
   });
 
-  // Join the watchlist (emitter) + chart + blotter (consumers) to the red channel. The chart consumes
-  // the same channel via `resubscribe` (the proven symbols-chart mechanism); the blotter via highlight.
-  for (const title of ['Watchlist', 'Price Chart', 'Blotter']) {
-    await page
-      .locator('.sc-panel-tab', { hasText: title })
-      .locator('.sc-link-select')
-      .selectOption('red');
+  // The chart and the blotter each FOLLOW the watchlist — two directed edges pointing at one source
+  // (ADR-0031), which is the fan-out case: the chart consumes via `resubscribe` (the proven
+  // symbols-chart mechanism), the blotter via `highlight`. Under colour channels this was a join
+  // per panel INCLUDING the emitter's; the direct model configures only the sinks.
+  //
+  // The demo seeds exactly these two edges on first run (#92, `DEFAULT_LINKS_BY_APP`), so they are
+  // asserted as a PRECONDITION rather than re-drawn here — the picker would refuse a source the
+  // panel already follows, and asserting it pins the seeding that a first-run user depends on. The
+  // control itself is driven by the cross-window test below and by dev-harness/linking.spec.ts.
+  for (const [panelId, title] of [
+    ['panel.price-chart', 'Price Chart'],
+    ['panel.blotter', 'Blotter'],
+  ] as const) {
+    const tab = page
+      .locator('.sc-panel-tab')
+      .filter({ has: page.locator(`[data-testid="popout-${panelId}"]`) });
+    await expect(tab.locator('.sc-link-indicator'), `${title} follows the watchlist`)
+      .toHaveAccessibleName('Follows Watchlist', { timeout: 15_000 });
   }
 
-  // Filter the watchlist to the symbol and select it (a user selection → emit on red).
+  // Filter the watchlist to the symbol and select it (a user selection → emit on its own channel).
   await activate(page, 'Watchlist');
   const watchlist = page.locator('[data-sc-panel="panel.watchlist"]');
   await watchlist.locator('.sc-filter-row [data-col="symbol"]').fill(symbol);
@@ -179,16 +191,12 @@ test('cross-window linking: a selection in one window re-points the blotter in a
   // Submit in win1; the blotter book is shared monolith state, so win2's blotter sees the order too.
   await submitOrder(win1, symbol, '30');
 
-  // Avoid the same-panel-id-across-windows member collision (#58): win1 joins ONLY the watchlist
-  // (emitter), win2 joins ONLY the blotter (consumer) — distinct member ids on the red channel.
-  await win1
-    .locator('.sc-panel-tab', { hasText: 'Watchlist' })
-    .locator('.sc-link-select')
-    .selectOption('red');
-  await win2
-    .locator('.sc-panel-tab', { hasText: 'Blotter' })
-    .locator('.sc-link-select')
-    .selectOption('red');
+  // win2's blotter FOLLOWS win1's watchlist — ONE edge, drawn in win2, naming a panel in another
+  // window. That the source is offered at all is the cross-window half of the feature: the picker's
+  // candidates come from the live window registry, not from win2's own dock. It also retires the
+  // hazard this test was originally shaped around (#58, the same-panel-id-across-windows member
+  // collision) — an edge names a panel INSTANCE, which is unique workspace-wide by construction.
+  await linkPanelTo(win2, 'panel.blotter', 'Watchlist');
 
   await activate(win2, 'Blotter');
   await expect(orderRow(win2, '[data-sc-panel="panel.blotter"]', symbol)).toBeVisible({

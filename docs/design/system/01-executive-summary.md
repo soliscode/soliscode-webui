@@ -107,7 +107,7 @@ Numbered for reference from other documents (A1, A2, …).
 | Client stack | React 19 + TypeScript + Vite + pnpm; Ant Design for chrome; data plane outside React | ADR-0013 |
 | Conflation strategy | Keyed last-value conflation with priority lanes, adaptive flush interval | ADR-0014 |
 | Versioning | Semantic versioning; protocol and metadata schema versioned independently | ADR-0015 |
-| Panel linking | Colored context channels, FDC3-aligned; client-only worker bus; metadata emit/consume | ADR-0016 |
+| Panel linking | Direct panel-to-panel links over FDC3-aligned context channels; client-only worker bus; metadata emit/consume | ADR-0016, ADR-0031 |
 | Theming | Two-tier-editable semantic palette (~15 AntD-aligned anchors → component aliases; seeds optional Tier-0); user-owned editable themes | ADR-0017, ADR-0020 |
 | UI composition | Panels as app-arranged layouts of typed views (table/chart/form/editor/custom); the user docks panels, not the views within them | ADR-0018 |
 | Actions | Scoped affordance layer over commands (global/panel/view/row); uniform `{label, icon, description}` + per-container label-style (metadata default, user-overridable) | ADR-0019 |

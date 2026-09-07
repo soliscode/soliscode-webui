@@ -1,7 +1,8 @@
 /**
  * Worker-hosted panel-linking context bus (ADR-0016; components/frontend/panel-linking.md).
  *
- * Colored link **channels** carrying FDC3-style **Context Data**: each channel retains the latest
+ * Link **channels** carrying FDC3-style **Context Data** — one per panel instance since ADR-0031,
+ * so joining one means following that panel. Each channel retains the latest
  * context **per type** (an `fdc3.instrument` and an `fdc3.timeRange` coexist), replays the retained
  * set to a joining panel, and fans a broadcast out to every other panel on the channel across all
  * windows. Echo/loop safety is **origin exclusion** (a panel never receives its own broadcast) plus

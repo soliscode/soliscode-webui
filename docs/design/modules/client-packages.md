@@ -25,9 +25,10 @@ peerDependencies wherever used. Architecture context:
 - **Public exports**: `ConnectionClient` (container-agnostic window API: subscribe, query,
   command, request/response, connection-state events), `ConnectionHost` interface (browser
   SharedWorker impl provided; Electron/OpenFin supply their own), `createSharedWorkerHost`,
-  resume/freshness state types, and the **`LinkBus` proxy** (panel-linking context channels —
-  worker-hosted core: channel registry, per-type retention, echo/loop suppression, cross-window
-  fan-out; ADR-0016, panel-linking.md). Client-only; never on the wire.
+  resume/freshness state types, and the **`LinkBus` proxy** (panel-linking context channels, one per
+  panel instance since ADR-0031 — worker-hosted core: channel registry, per-type retention,
+  echo/loop suppression, cross-window fan-out; ADR-0016, panel-linking.md). Client-only; never on
+  the wire.
 - **Internal**: worker script, subscription registry (subId → windowId), link-bus channel/member
   registry, backoff machinery, `navigator.locks` leader election, OIDC token storage.
 - **Dependencies**: `@soliscode/protocol`.

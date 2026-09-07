@@ -34,8 +34,10 @@ describe('dock theme bridge (#106)', () => {
     // last tab.
     expect(css).toContain('--dv-tab-divider-color: var(--sc-color-border-strong)');
     // Keyboard focus is an explicit contract (#120 review), not a UA accident: the tab chrome's
-    // three controls get a themed :focus-visible ring from this sheet (inline styles can't).
-    expect(css).toContain('.sc-link-control:has(.sc-link-select:focus-visible)');
+    // interactive controls get a themed :focus-visible ring from this sheet (inline styles can't).
+    // The link affordance is NOT among them since ADR-0031 — the tab reads out what the panel
+    // follows and is not focusable — so a rule for it here would be a ring nothing can wear.
+    expect(css).not.toContain('.sc-link-select');
     expect(css).toContain('.sc-popout-button:focus-visible');
     expect(css).toContain('.sc-tab-close:focus-visible');
     // The literal fallback is load-bearing: an unset token computes outline-style:none (ring DELETED).

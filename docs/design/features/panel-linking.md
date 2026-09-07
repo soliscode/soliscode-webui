@@ -72,52 +72,60 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 
 ### Context (the shared payload)
 
-- T5. Context is **FDC3 Context Data**: a typed object `{ type, ...fields }`. MVP standard type:
+- T7. Context is **FDC3 Context Data**: a typed object `{ type, ...fields }`. MVP standard type:
   `fdc3.instrument` (id: ticker/ISIN/FIGI). The model is open — apps declare custom types in a
   top-level `contextTypes[]` metadata block (`org.soliscode.*`); Phase 2 adds `fdc3.timeRange`,
   filter/scope, position/order/portfolio (all canonical FDC3 casing).
-- T6. A **broadcast** sets the channel's context **for that type** and fans out to every other panel
-  on the channel (in any window). A panel never receives its own broadcast (origin exclusion);
-  a context equal to the channel's retained one for that type is de-duplicated.
+- T8. A **broadcast** sets the emitting panel's channel context **for that type** and fans out to
+  every panel that follows it (in any window). A panel never receives its own broadcast (origin
+  exclusion); a context equal to the retained one for that type is de-duplicated. A panel only ever
+  broadcasts on its OWN channel, so "everyone else on the channel" is exactly its followers.
 
 ### Emitting context
 
-- T7. A view declares what it **emits** in metadata: the trigger (MVP: **user** row/point
+- T9. A view declares what it **emits** in metadata: the trigger (MVP: **user** row/point
   selection), the context `type`, and a field map from the selected row to context paths
   (`{ "id.ticker": "symbol" }`). Selecting in an unlinked panel emits nothing.
-- T8. Selection is a first-class panel concept reported through the panel host's `SelectionApi`
+- T10. Selection is a first-class panel concept reported through the panel host's `SelectionApi`
   (grid row selection, [tables.md](tables.md) T15; chart point selection), tagged `user` or `link`.
   **Only `user`-origin selection emits** — a selection changed by a consume reaction (`link`
-  origin) never re-broadcasts (loop safety, T11).
+  origin) never re-broadcasts (loop safety, T13).
 
 ### Consuming context
 
-- T9. A view declares how it **consumes** each context type: a reaction of **filter**, **resubscribe**
+- T11. A view declares how it **consumes** each context type: a reaction of **filter**, **resubscribe**
   (link-scoped key, e.g. switch the chart's instrument), or **highlight** (scroll-to + flash). A
   consume reaction is a **non-persistent overlay** over the user's own view state — `filter`
   composes as `userFilter AND linkFilter`; the link's filter/key is **never written into the
   panel's saved `viewState`**. Reactions use the existing data-layer subscription path
   ([data-layer.md](../components/frontend/data-layer.md)); no new server protocol.
-- T10. Consumption is **opt-in via channel membership** — a panel reacts only while linked.
-  **Leaving the channel or switching channels clears the overlay** and restores the panel's own
-  state. A view that declares no consumer for a type ignores it. Reactions are coalesced to the rAF
-  flush so rapid selection changes stay within L3.
-- T11. **No reaction-driven loops**: because only user selection emits and reactions carry `link`
+- T12. Consumption is **opt-in per edge** — a panel reacts only to the sources it follows.
+  **Cutting an edge drops that source's contribution to the overlay**: with other sources still
+  linked the overlay falls back to what they last said (T5), and with none left it clears and the
+  panel's own state is restored. A view that declares no consumer for a type ignores it. Reactions
+  are coalesced to the rAF flush so rapid selection changes stay within L3.
+- T13. **No reaction-driven loops**: because only user selection emits and reactions carry `link`
   origin, a bidirectional link converges without ping-pong even when a reaction normalizes the
   selection; origin exclusion + causation tagging + de-dupe are the backstops.
-- T12. **Intents (Phase 2)**: opening a view from a selection (FDC3 `raiseIntent`, e.g. ViewChart)
+- T14. **Intents (Phase 2)**: opening a view from a selection (FDC3 `raiseIntent`, e.g. ViewChart)
   is a **separate Desktop-Agent operation**, not a field on a context — deferred with the intents
   resolver surface.
 
 ### Cross-window and lifecycle
 
-- T13. Linking works across all top-level windows: the channel bus core is hosted in the
-  SharedWorker (the cross-window path used by the settings bus and window registry, ADR-0005), so
-  a red panel in window 1 and a red panel in window 2 share context. In the no-SharedWorker
-  fallback the elected leader carries the bus (behavior identical to the user).
-- T14. Closing or unlinking a panel removes it as a consumer immediately and clears its overlay; a
-  moved panel ([layout-and-windowing.md](layout-and-windowing.md) T9) keeps its channel membership
-  across the move (framework-owned panel state).
+- T15. Linking works across all top-level windows: the channel bus core is hosted in the
+  SharedWorker (the cross-window path used by the settings bus and window registry, ADR-0005), so a
+  panel in window 2 can follow one in window 1 — the `Link to…` list is drawn from the live window
+  registry, not from the local dock. In the no-SharedWorker fallback the elected leader carries the
+  bus (behavior identical to the user).
+- T16. Closing or unlinking a panel removes it as a consumer immediately and clears its overlay; a
+  moved panel ([layout-and-windowing.md](layout-and-windowing.md) T9) keeps its edges across the
+  move, in **both** directions — it still follows its sources and its followers still follow it,
+  because an edge names an instance id and the move carries that id (T4). The one case that cannot
+  be carried is a **refused adoption**, where the target re-mints the identity: the framework then
+  broadcasts a `cut` so the panels that were following the old identity drop the dead edge instead
+  of silently pointing at nothing, and a window that was offline when the cut was issued learns of
+  it on rejoin (a bounded replay, ADR-0031).
 
 ## Non-functional notes
 

@@ -140,9 +140,9 @@ const DOCK_THEME_CSS = `
 /* Keyboard focus (#120 review): the tab chrome is inline-styled, so :focus-visible cannot live in
    the components — this injected sheet is the package's CSS vehicle, and the token carries a
    literal fallback (an unset token would otherwise compute outline-style:none and DELETE the UA
-   ring — the opposite of this rule's purpose in a host without the ThemeEngine). The link control's
-   ring rides the WRAPPER via :has(): the select face is opacity-0, so its own outline is invisible. */
-.sc-link-control:has(.sc-link-select:focus-visible),
+   ring — the opposite of this rule's purpose in a host without the ThemeEngine). The link control
+   was a third entry here until ADR-0031: the tab now carries a READ-OUT of what the panel follows,
+   not a picker, so it is non-interactive and has no ring to theme. */
 .sc-popout-button:focus-visible,
 .sc-tab-close:focus-visible {
   outline: 2px solid var(--sc-dock-active-outline, #1677ff);
