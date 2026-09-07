@@ -134,7 +134,7 @@ fallback these supersede.
 ## M7 — Example app and SLO validation
 
 25. Market app: metadata definition (watchlist, blotter with hierarchy, chart, order entry,
-    **panel linking** — watchlist selection re-points chart + blotter via a link group, task 32),
+    **panel linking** — watchlist selection re-points the chart + blotter linked to it, task 32),
     simulator scenario configs. **AC**: full Playwright functional suite on the example app.
 26. Load generator scenarios (doc 13 load model); staging compose deployment; nightly perf
     pipeline with SLO assertions. **AC**: all doc-03 SLOs pass on the standard run, including

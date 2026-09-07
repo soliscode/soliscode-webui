@@ -73,12 +73,17 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
   private readonly memberChannels = new Map<string, Set<ChannelId>>();
 
   /**
-   * @param onMembers Optional sink notified whenever a channel's member count changes (join/leave/
-   * removePort), with the channel id + its new count — the worker feeds it the per-channel
-   * `client.link.members` distribution (doc 10; a distribution, not a gauge). Pure logic otherwise;
-   * tests omit it.
+   * @param onSources Optional sink notified whenever a panel's SOURCE COUNT changes (join/leave/
+   * removePort), with how many channels it is now on — the worker feeds it the `client.link.sources`
+   * distribution (doc 10; a distribution, not a gauge).
+   *
+   * Fan-IN, not fan-out, and dimensionless. Until ADR-0031 this reported each CHANNEL's member count
+   * tagged with the channel id, which worked while channels were a fixed palette of six. A channel is
+   * now named after a panel instance — unbounded, and user-influenced — so the tag could not survive:
+   * the server allow-listed it against the palette and would have bucketed every sample to `other`,
+   * leaving a dimension that reports while dimensioning nothing.
    */
-  constructor(private readonly onMembers?: (channel: ChannelId, count: number) => void) {}
+  constructor(private readonly onSources?: (count: number) => void) {}
 
   /**
    * Add a channel to a panel's memberships, then replay each retained type to it so it syncs at once.
@@ -103,7 +108,7 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
       this.memberChannels.set(key, channels);
     }
     channels.add(channel);
-    this.onMembers?.(channel, state.members.size);
+    this.onSources?.(channels.size);
     // Replay-on-join: deliver each retained type to *this* panel only (targeted), so a fresh member
     // (or one restored into its channel) immediately reflects the channel's current context.
     for (const [contextType, context] of state.contextByType) {
@@ -222,7 +227,7 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
       return;
     }
     state.members.delete(key);
-    this.onMembers?.(channel, state.members.size);
+    this.onSources?.(channels.size);
     // Drop a fully-idle channel so retention doesn't leak; the next join recreates it empty.
     if (state.members.size === 0 && state.contextByType.size === 0) {
       this.channels.delete(channel);

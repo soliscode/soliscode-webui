@@ -4,48 +4,71 @@
 
 ## Summary
 
-Panels can be joined into **colored link groups** ("channels") so they share interaction context —
-primarily **selection** (pick an instrument in a watchlist; the linked chart and blotter follow).
-Channels and their payloads mirror **FDC3** (User Channels + Context Data), so the in-app feature
-and the Phase-3 desktop-interop bridge use one model (ADR-0016). The **context signal is
-client-only** — it rides the SharedWorker bus, adds **no SWP message**, and is never server-routed;
-a linked panel's *reaction* applies a non-persistent overlay on its normal subscription (which may
-produce ordinary `SUBSCRIBE`/`SUBSCRIBE_UPDATE` traffic, like any view change). Architecture:
+A panel can be **linked directly to the panel it receives context from** — pick an instrument in a
+watchlist and the chart and blotter you pointed at it follow. A link is a **directed edge** the user
+draws from the panel that will *receive*: press its **Link to…** control, choose the source by name,
+and it follows. A panel may follow several sources, and be the source for several panels.
+
+Payloads mirror **FDC3 Context Data**, and a link is an FDC3 **App Channel** named after the source
+panel — so the in-app feature and the Phase-3 desktop-interop bridge still use one model
+(ADR-0016 as amended by ADR-0031). The **context signal is client-only**: it rides the SharedWorker
+bus, adds **no SWP message**, and is never server-routed; a linked panel's *reaction* applies a
+non-persistent overlay on its normal subscription (which may produce ordinary
+`SUBSCRIBE`/`SUBSCRIBE_UPDATE` traffic, like any view change). Architecture:
 [../system/05-frontend-architecture.md](../system/05-frontend-architecture.md) (panel linking);
 component: [../components/frontend/panel-linking.md](../components/frontend/panel-linking.md).
 
+> **Replaces colored link groups.** Until ADR-0031 a panel joined one of six colored channels and
+> everything on that colour shared context symmetrically. A colour is an indirection: to answer
+> "where does this chart get its symbol from?" you had to read a dot, remember the colour, and go
+> looking for the other panels wearing it — and at 20–40 panels, six colours cannot keep unrelated
+> relations apart. Colour membership in existing saved workspaces is **lost**; panels come back
+> unlinked and the two or three relations a user relies on are re-drawn directly.
+
 ## User stories
 
-- As a trader, I put my watchlist, chart, and blotter on the **red** link group; selecting AAPL
-  in the watchlist swings the chart and blotter to AAPL instantly — across my three monitors.
-- As a trader, I keep a second watchlist + chart on **blue** so the two pairs don't interfere.
-- As a user, I join a panel to a group and it immediately shows the group's current selection,
-  without my having to re-click.
+- As a trader, I link my chart and blotter to my watchlist; selecting AAPL in the watchlist swings
+  both to AAPL instantly — across my three monitors.
+- As a trader, I keep a second watchlist + chart linked to each other, and the two pairs do not
+  interfere: there is no shared colour for them to collide on.
+- As a trader, I link a blotter to **both** a watchlist and a chart, and it follows whichever I
+  touched last.
+- As a user, I link a panel and it immediately shows what its source currently has selected, without
+  my having to re-click.
+- As a user, I can see what a panel follows without opening anything: its tab says so.
+- As a user, I can cut every link on a panel at once when I want it to stop moving.
 - As an app author, I declare in metadata that a watchlist emits the selected symbol and a chart
   consumes it — and linking works with no client code.
 
 ## Functional behavior
 
-### Channels (link groups)
+### Links (directed edges)
 
-- T1. A fixed palette of named, colored channels (framework default: 6 — e.g. red, orange, yellow,
-  green, blue, purple) plus **None** (unlinked, the default). The set and labels are framework
-  settings, overridable at app scope.
-- T2. A panel joins **one** channel at a time via the **link control in its panel header**
-  ([layout-and-windowing.md](layout-and-windowing.md) T5) — a compact dot trigger (#120):
-  clicking the dot drops down the channel list; choosing a color joins, choosing None unlinks.
-  The dot carries a non-color cue in every state (the channel's initial glyph when linked; a
-  hollow strong-ring when unlinked), and the current channel's name is in the tooltip and the
-  control's announced value. Mechanism + visual contract:
-  [components/layout-manager](../components/frontend/layout-manager.md) §panel chrome.
-- T3. **Context retention (per type)**: a channel holds the latest context of **each type**
-  independently (FDC3 current-context is type-aware — an instrument and a time-range coexist).
-  Joining a channel immediately delivers each retained type to the joining panel (so it syncs at
-  once); leaving stops delivery. Retained context is in-memory and ephemeral (not persisted).
-- T4. Channel membership is **framework-owned panel state** (`panels[panelId].framework.linkChannel`
-  in the Workspace, workspaces.md) — *not* the view's `viewState` — saved/restored with the
-  Workspace and preserved across cross-window moves; on restore a panel rejoins its channel and
-  re-syncs from the channel's retained context (or the next broadcast).
+- T1. Every panel implicitly owns a context channel and broadcasts its **user-initiated** selection
+  on that channel only. Linking means *subscribing* to another panel's channel, so a panel never
+  broadcasts into a channel it listens to — a mutual pair cannot ping-pong at all, rather than
+  being suppressed after the fact.
+- T2. A panel is linked from the **`Link to…` control in its panel header** — pinned by default,
+  listing every open panel across all windows by title, disambiguated by window only where a title
+  repeats. A candidate that emits no context is shown **disabled with the reason** rather than
+  hidden: a panel the user can see, absent with no explanation, is worse than one that says why it
+  would not help. `Unlink` sits in the same header's overflow menu (unpinned by default) and cuts
+  **every** edge touching the panel — the sources it follows and the panels following it — so the
+  panel is genuinely inert rather than still driving three others.
+- T3. **Context retention (per type)**: a panel's channel holds the latest context of **each type**
+  independently (FDC3 current-context is type-aware — an instrument and a time-range coexist), and
+  retains even with no followers. Linking delivers each retained type at once, so a new link syncs
+  immediately; unlinking stops delivery. Retained context is in-memory and ephemeral (not persisted).
+- T4. Links are **framework-owned panel state** (`panels[panelId].framework.linkSources` in the
+  Workspace, workspaces.md) — *not* the view's `viewState` — saved/restored with the Workspace and
+  preserved across cross-window moves. An edge names a panel **instance id** rather than a
+  `(window, panel)` pair, which is what lets it survive a move: panel ids repeat across windows, and
+  a position-based reference would be invalidated by the drag itself.
+- T5. **Fan-in**: when two sources emit the same context type, the most recent arrival wins.
+  Unlinking one source falls back to what the remaining ones said, rather than clearing.
+- T6. An edge naming a panel that is not open is **inert, not an error** — the normal state
+  mid-restore, and after a window is closed. A link lives exactly as long as both its endpoints live
+  in the saved workspace, so closing a source *window* does not break it; closing the *panel* does.
 
 ### Context (the shared payload)
 
@@ -111,10 +134,11 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): a per-view `linking` block
 with `emits[]` (trigger, context `type`, `fields` map context-path ← column) and `consumes[]`
 (context `type`, `reaction`, `fields` map column ← context-path) — one canonical shape shared by
-the TS bindings; plus a top-level `contextTypes[]` declaring any app-defined custom types. Channel
-palette/labels are framework settings overridable at app scope. Channel **membership** is
-framework-owned panel state in the Workspace (`panels[p].framework.linkChannel`), not view
-`viewState` and not the Application Definition. Validated at publish time: emitted/consumed fields
+the TS bindings; plus a top-level `contextTypes[]` declaring any app-defined custom types. **Links**
+are framework-owned panel state in the Workspace (`panels[p].framework.linkSources`, naming source
+panel INSTANCES), not view `viewState` and not the Application Definition — a user draws them, an app
+does not declare them. An app may seed first-run links (`defaultLinks`) so a showcase layout lands
+already wired. Validated at publish time: emitted/consumed fields
 exist on the bound table schema, and context types are FDC3-standard or declared in `contextTypes[]`.
 
 ## Out of scope
@@ -124,5 +148,7 @@ exist on the bound table schema, and context types are FDC3-standard or declared
   (Phase 3) — the internal model is built to map onto it.
 - High-frequency **hover/highlight** broadcasts (hover stays a local transient effect, never a
   channel broadcast).
-- Programmatic multi-channel membership per panel (FDC3 App Channels) — possible later for
+- Metadata-DECLARED links beyond the first-run seed: an app author says what a view emits and
+  consumes, and the user says what follows what. (Programmatic multi-source membership is no longer
+  out of scope — it is the model.) Possible later for
   metadata-wired linking, not the user-facing link control.

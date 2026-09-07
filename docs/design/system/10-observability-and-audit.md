@@ -57,7 +57,16 @@ SLO IDs reference doc 03. All timers publish p50/p95/p99 histograms.
 | `client.memory_estimate`, `client.panel_count`, `client.row_count` | R1/C2/C3 |
 | `client.ws.reconnects`, `client.resume_duration` | L9 |
 | `client.workspace.restore_interactive_ms` / `.hydrated_ms` | L7/L8 |
-| `client.link.broadcasts`, `client.link.members{channel}` (panel linking, ADR-0016) | — |
+| `client.link.broadcasts`, `client.link.sources` (panel linking, ADR-0031) | — |
+
+> **Both link metrics changed meaning at ADR-0031, in the same release.** `client.link.sources`
+> replaces `client.link.members{channel}`: it counts how many panels a panel FOLLOWS (fan-in), with no
+> dimension — a channel is now named after a panel instance, so the allow-listed `{channel}` tag had
+> nothing bounded left to allow-list. And `client.link.broadcasts` counts user selections in every
+> emitting panel rather than broadcasts by *linked* panels, because a panel now owns its channel
+> whether or not anyone follows it. Expect a level shift in both series at that deploy; neither is a
+> regression. The old name left `CLIENT_CATALOG` in the same change, so it is dropped-and-counted
+> rather than accepted from a forger.
 
 ### Reference dashboards
 

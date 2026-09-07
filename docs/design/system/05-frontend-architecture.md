@@ -95,7 +95,7 @@ client (`CommandTracker`), which exposes per-correlation lifecycle state
   the SharedWorker and register in a window registry (Zustand, synced via worker) so panels can
   be moved across windows (serialize panel state → close → reopen in target).
 - **Workspace** = `{windows: [{bounds, dockLayout}], panels: {panelId: {viewState,
-  framework}}}` (`viewState` per-view, view-owned; `framework` framework-owned, e.g. `linkChannel`) —
+  framework}}}` (`viewState` per-view, view-owned; `framework` framework-owned, e.g. `linkSources`) —
   saved to server (debounced autosave + named save); restore opens windows (user gesture
   required by popup blockers → restore prompt lists windows to open), mounts panels, then
   hydrates subscriptions. Interactive at < 3 s (L7) because mounting does not await data;
@@ -143,7 +143,7 @@ default), persist via the Workspace/Settings service, and propagate live via a s
 
 ## Panel linking
 
-Panels can join **colored context channels** (link groups) to share interaction context —
+Panels can be **linked directly to the panels they follow** to share interaction context —
 selection in MVP (ADR-0016, [panel-linking.md](../features/panel-linking.md)). The model mirrors
 FDC3 (User Channels + Context Data) so the Phase-3 OpenFin/Interop bridge is a thin adapter. The
 **context signal is client-only**: broadcasts ride the SharedWorker cross-window fan-out (the same

@@ -16,7 +16,7 @@ meets its [SLOs](../../system/03-nfr-and-slos.md).
 | [charts](charts.md) | ECharts wrapper: streaming series updates, metadata-driven bindings, token-derived theming |
 | [layout-manager](layout-manager.md) | Dockview integration: dock trees, panel host contract, multi-window moves, workspace serialization |
 | [theme-engine](theme-engine.md) | Two-tier-editable semantic palette (anchors → component aliases; optional seed→ramp) via CSS `var()` chains, density axis, user-theme editor + store, AntD/ECharts bridge |
-| [panel-linking](panel-linking.md) | Client-only context channels (FDC3-aligned): colored link groups, cross-window worker bus, retention + echo-suppression, metadata emit/consume |
+| [panel-linking](panel-linking.md) | Client-only context links (FDC3-aligned): a panel follows the panels it is linked to, cross-window worker bus, retention + echo-suppression, metadata emit/consume |
 | [settings-framework](settings-framework.md) | Settings registry, scope cascade, schema-driven rendering, live propagation |
 | [actions-framework](actions-framework.md) | Scoped user-invocable actions (global/panel/view/row) over commands/built-ins/navigation/intents: registry, context binding, placement, enablement, lifecycle + uniform label/icon/description presentation with per-container label-style — **ADR-0019 (Accepted)** |
 | [notification-center](notification-center.md) | Notification store, toasts, notification panel view, sound engine, Web Notifications |

@@ -206,7 +206,7 @@ No new packages. Two changes:
 
 - **`client/apps/demo` becomes app-aware in its defaults only**:
   `DEFAULT_PANELS`/`DEFAULT_LINK_CHANNELS` become maps keyed by
-  `metadata.definition.app.id` — `demo` → the Market first-run layout + red link group
+  `metadata.definition.app.id` — `demo` → the Market first-run layout + its first-run links
   (unchanged); `demo-system` → `['panel.processes']`, no link seeding; **unknown app id** (e.g.
   the dev-harness definition) → no defaults, empty layout + catalog. The HELLO
   `clientApp: 'demo'` value deliberately stays constant — it identifies the shell binary, not

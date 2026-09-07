@@ -51,7 +51,7 @@ driven, SLO-compliant real-time views — end to end, validated by the financial
 Market app: instrument watchlist (high-rate updates), order blotter (hierarchical:
 order → executions), price chart panel, order-entry form with command ack/reject lifecycle,
 notifications on fills, and **panel linking** (selecting a symbol in the watchlist re-points the
-chart and blotter via a shared link group). Backed by the simulator plugin with configurable rates
+chart and blotter linked to the watchlist). Backed by the simulator plugin with configurable rates
 for SLO validation.
 
 ### MVP acceptance gate

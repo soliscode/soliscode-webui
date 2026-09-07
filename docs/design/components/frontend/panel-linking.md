@@ -151,11 +151,12 @@ checks fields against the bound table schema and types against the known/declare
 
 L3 (emit/consume coalesced to the rAF flush; bus is low-rate chrome traffic off the data plane),
 L1 (no added wire hop for the context signal — reactions reuse normal subscriptions), R2 (bus state
-is O(panels) in the worker). Emits `client.link.broadcasts`, `client.link.members{channel}`
-(doc 10). `client.link.members` is a per-channel **distribution** of client-reported link-group
-sizes, not a "current members" gauge — membership is client-side/per-window, so the server has no
-single authoritative count to gauge; the `{channel}` dimension is server-side allow-listed to the
-fixed palette (unknown/missing → `other`) so it can't grow the registry's label cardinality (#78).
+is O(panels) in the worker). Emits `client.link.broadcasts` and `client.link.sources`
+(doc 10). `client.link.sources` is a **distribution** of how many panels a panel follows, sampled
+whenever its source set changes — not a "current followers" gauge, because links are client-side and
+per-window, so the server has no single authoritative count. It carries **no dimension**: since
+ADR-0031 a channel is named after a panel instance, which is unbounded and user-influenced, so the
+allow-listed `{channel}` tag that once bounded this series has nothing left to allow-list.
 
 ## Testing notes
 

@@ -1,6 +1,9 @@
 # ADR-0016 — Panel Linking via FDC3-Aligned Context Channels
 
-**Status**: Accepted
+**Status**: Accepted (user-facing model amended by
+[ADR-0031](adr-0031-direct-panel-links.md) — colored channels are gone; a panel links DIRECTLY to the
+panel it follows. This ADR's context model, bus placement, per-type retention, emit/consume metadata
+and FDC3 alignment all stand.)
 **Date**: 2026-06-14
 
 ## Context
@@ -73,9 +76,15 @@ Channels**, with payloads modeled as **FDC3 Context Data**:
 
 ## Alternatives considered
 
-- **Explicit pairwise links (panel A → panel B).** Rejected as the primary model: fiddlier UX,
+- ~~**Explicit pairwise links (panel A → panel B).** Rejected as the primary model: fiddlier UX,
   harder to reason about at 20–40 panels (C2), and not the terminal idiom. The channel model
-  expresses the common cases; pairwise offers no advantage users actually ask for.
+  expresses the common cases; pairwise offers no advantage users actually ask for.~~
+  **REVERSED by [ADR-0031](adr-0031-direct-panel-links.md).** In use the UX judgement did not hold:
+  a colour is an indirection the user has to encode and decode on every glance, and at the panel
+  count this bullet cites, six colours cannot keep unrelated relations apart — reusing one silently
+  merges two groups that have nothing to do with each other. The architectural objection is answered
+  rather than overridden: an FDC3 **App Channel** is exactly "a programmatic channel named after a
+  thing", so the Phase-3 bridge stays a thin adapter.
 - **Broadcast-to-all (single implicit bus).** Rejected: no isolation — every selection would
   disturb every panel; users need independent link groups.
 - **A bespoke in-app context schema (not FDC3).** Rejected: it would duplicate FDC3's
@@ -85,9 +94,12 @@ Channels**, with payloads modeled as **FDC3 Context Data**:
   coordination between co-located panels; a server round-trip adds latency and wire traffic for
   no benefit and would need protocol surface. The server is involved only through the panels'
   normal subscriptions.
-- **Multiple simultaneous channels per panel (user-facing).** Rejected for the user-facing model
+- ~~**Multiple simultaneous channels per panel (user-facing).** Rejected for the user-facing model
   (one color per panel is predictable); programmatic multi-subscription (FDC3 App Channels) is
-  left as a future extension for metadata-driven wiring, not the link button.
+  left as a future extension for metadata-driven wiring, not the link button.~~
+  **REVERSED by [ADR-0031](adr-0031-direct-panel-links.md)**, which is the extension this bullet
+  anticipated: a panel follows several sources at once, each an App Channel named after a panel
+  instance, and it is reached from the link control rather than only from metadata.
 
 ## Consequences
 

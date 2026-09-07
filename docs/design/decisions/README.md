@@ -33,6 +33,13 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0022](adr-0022-dialog-presentation-framework.md) | Dialog presentation framework; panel access consolidates on the catalog dialog | Accepted |
 | [ADR-0023](adr-0023-settings-item-topbar-pinning.md) | Settings-item topbar pinning (`chrome.topbar.pins`) | Accepted |
 | [ADR-0024](adr-0024-oshi-demo-system-source.md) | OSHI for host introspection in the demo-system app (demo-only, isolated) | Accepted |
+| [ADR-0025](adr-0025-content-security-policy.md) | Content Security Policy emitted per-request by whoever serves the shell | Accepted |
+| [ADR-0026](adr-0026-metadata-asset-refs.md) | Metadata asset refs are same-origin relative paths | Accepted |
+| [ADR-0027](adr-0027-sound-override-wiring.md) | Framework-emitted `sound.<eventClass>` settings | Accepted |
+| [ADR-0028](adr-0028-panel-settings-menu.md) | Per-panel settings menu over framework-owned panel state | Accepted |
+| [ADR-0029](adr-0029-action-controls-pinning-and-servicing.md) | Action controls, pinning and servicing | Accepted |
+| [ADR-0030](adr-0030-open-icon-set.md) | The whole Phosphor icon set, generated + lazily chunked | Accepted |
+| [ADR-0031](adr-0031-direct-panel-links.md) | Direct panel-to-panel links replace user-facing color channels (amends ADR-0016) | Accepted |
 
 ## Format
 
@@ -51,8 +58,11 @@ Each ADR follows the same structure:
 
 Conventions: one decision per ADR; ADRs are immutable once Accepted — a change of direction is a
 new ADR that supersedes the old one — or, when the original decision still stands and only a part is
-revised, a new ADR that **refines** it (the refined ADR keeps its `Accepted` status with a
-"refined by ADR-XXXX" note rather than being superseded; e.g. ADR-0020 refines ADR-0017). All
+revised, a new ADR that **refines** or **amends** it (the earlier ADR keeps its `Accepted` status
+with a "refined/amended by ADR-XXXX" note rather than being superseded; e.g. ADR-0020 refines
+ADR-0017, and ADR-0031 amends ADR-0016's user-facing model while its context model stands — an
+amending ADR strikes the bullets it reverses in place, so a reader landing on the older one is never
+told the opposite of what the system does). All
 libraries referenced must carry OSI-approved licenses
 (assumption A2, NFR Q1); license names are stated where a choice was license-sensitive. The
 canonical vocabulary from [../README.md](../README.md) (Client, UI Server, Adapter Server,

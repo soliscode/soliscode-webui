@@ -38,7 +38,7 @@ windowing model), ADR-0008 (Dockview).
 - T5. Every panel header contains, in order: panel **title** (the panel's own declared title,
   user-renamable — not a view title; a multi-view panel's regions are captioned separately, T15),
   **status indicator** (live / stale-with-age / gap-recovering / error — the compact form of the
-  status strip), **link-group control** (colored channel join/leave for panel linking,
+  status strip), **link indicator** (what this panel follows — panel linking,
   [panel-linking.md](panel-linking.md); shown only for views that declare a `linking` block),
   **settings menu** (gear: panel-scope settings per [settings.md](settings.md), view-specific
   actions, "reset view state"), and **close**.

@@ -1,6 +1,6 @@
 # ADR-0031 — Direct Panel-to-Panel Links (Replacing User-Facing Color Channels)
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-09-06
 **Amends**: [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) — the **user-facing** linking model
 only. Its context model, bus placement and emit/consume metadata stand unchanged; its FDC3 alignment

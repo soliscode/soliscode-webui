@@ -308,7 +308,7 @@ top level:
 
 Validated at publish time: emitted/consumed `fields` exist on the view's bound table schema, and
 each `type` is FDC3-standard or declared in `contextTypes[]`. Channel **membership** is
-framework-owned panel state in the Workspace (`panels[p].framework.linkChannel`), not view
+framework-owned panel state in the Workspace (`panels[p].framework.linkSources`), not view
 `viewState` and not Application Definition content.
 
 ## Commands
