@@ -111,3 +111,43 @@ test('cross-window: link across windows, select in one → the other re-points',
   await win1.close();
   await win2.close();
 });
+
+// The unlink control (ADR-0031): "Unlink" cuts EVERY edge touching a panel — the sources it follows
+// and the panels following it — so the panel is genuinely inert rather than still driving others.
+// Driven here rather than in a unit test because this is the only place the control genuinely
+// renders: the panel header's action strip needs a real layout to measure against.
+test('Unlink cuts the links in BOTH directions, from the overflow menu', async ({ page }) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await openPanels(page, 'panel.prices', 'panel.watchlist');
+
+  // Prices follows Watchlist…
+  await linkPanelTo(page, 'panel.prices', 'Watchlist');
+  const pricesTab = page.locator('.sc-panel-tab', { hasText: 'Prices' });
+  await expect(pricesTab.locator('.sc-link-indicator')).toHaveAccessibleName('Follows Watchlist');
+
+  // …and Unlink is where the request asked for it: in the header's overflow, not pinned.
+  await page.locator('[data-panel-header="panel.prices"]').waitFor();
+  await page
+    .locator('[data-panel-header="panel.prices"] [data-action="panel-header-overflow"]')
+    .click();
+  const menu = page.locator('[data-action-overflow] [role="menu"]').first();
+  await expect(menu).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Unlink' }).click();
+
+  // The indicator is gone: absence IS the unlinked state, so there is nothing left to read.
+  await expect(pricesTab.locator('.sc-link-indicator')).toHaveCount(0);
+
+  // And the link is dead, not merely undrawn: a selection in the source no longer moves it.
+  const watchlist = page.locator('[data-sc-panel="panel.watchlist"]');
+  await page
+    .locator('.sc-panel-tab', { hasText: 'Watchlist' })
+    .locator('.dv-default-tab-content')
+    .click();
+  await expect
+    .poll(() => watchlist.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
+    .toBeGreaterThan(0);
+  await watchlist.locator('.sc-grid-body .sc-row').first().locator('[data-col="symbol"]').click();
+  await page.waitForTimeout(500);
+  await expect(page.locator('[data-sc-panel="panel.prices"] .sc-row.sc-selected')).toHaveCount(0);
+});

@@ -25,6 +25,7 @@ import {
   type NotificationRuntime,
   type SoundPlayer,
   type ToastNotifier,
+  type ChoiceOption,
 } from '@soliscode/components';
 import {
   createFrameScheduler,
@@ -98,7 +99,7 @@ import {
   type DialogPresentation,
   FRAMEWORK_PINNABLE_IDS,
 } from './interpreter.js';
-import { moveTargetOptions, NEW_WINDOW_VALUE } from './move-window-options.js';
+import { moveTargetOptions, NEW_WINDOW_VALUE, windowLabelFor } from './move-window-options.js';
 import { ensureInstanceId, ensureInstanceIds, NOTIFICATIONS_PANEL_ID } from './panel-instance.js';
 import { createIntentResolver, type IntentHandler } from './intent-resolver.js';
 import { IntentDisambiguationModal } from './intent-disambiguation.js';
@@ -2038,25 +2039,31 @@ function MainShell({
       }),
       ...retained,
     ];
-    // Prune dead edges, HERE and only here (ADR-0031). Pruning needs the union of every instance the
-    // workspace holds — live windows and saved-but-not-live ones alike — and the merge is the one
-    // place that union exists by construction. A live window cannot do it: an adopted or scratch
-    // secondary never loads a document, so its retained set is empty and it would delete every edge
-    // whose source lives in a window that is merely closed.
+    // Replay outstanding cuts over the RETAINED fragments (ADR-0031) — the half of unlink-all with
+    // nobody to receive it. A live window applied its cut on receipt; a saved-but-not-live one has no
+    // listener, and its fragment flows through this merge untouched, restoring the link the moment it
+    // reopens.
     //
-    // A peer that republishes an unpruned map is not an oscillation: its dead edge does nothing, the
-    // next merge prunes it again, and the peer gets the pruned version on its next load.
-    // Replay outstanding cuts over the merged document (ADR-0031). Live windows applied theirs on
-    // receipt; this is the half that reaches windows that are not running, whose fragments flow
-    // through the merge untouched and would otherwise restore a link the user cut.
+    // RETAINED ONLY. Applying it to `own` and to live peers as well was silent data loss: nothing
+    // discharges a cut but its TTL, so a re-link made inside that window — which the picker actively
+    // offers, the source no longer being followed — was stripped out of the very save that should
+    // have persisted it, with a `panel.unlink` audit for an edge nobody cut, repeated on every merge
+    // until the TTL expired. The live map kept showing the link, so the divergence was invisible
+    // until a reload. Scoping it here is the correct domain rather than a workaround: a retained
+    // window is not running, so it CANNOT hold a post-cut edge, and it is the only place the
+    // broadcast could not reach.
+    //
+    // The write lands on the retained object itself, which is also `lastParsedRef`'s: applying a cut
+    // once makes it stick, so the audit fires once rather than on every merge until the TTL.
     const now = Date.now();
     for (const [instanceId, cut] of [...pendingCutsRef.current]) {
       if (now - cut.at > LINK_CUT_TTL_MS) {
         pendingCutsRef.current.delete(instanceId);
       }
     }
+    const cutAudits: { panelId: string; source: string; by: string; window: string }[] = [];
     if (pendingCutsRef.current.size > 0) {
-      for (const window of windows) {
+      for (const window of retained) {
         for (const [panelId, entry] of Object.entries(window.panelFramework)) {
           const sources = entry.linkSources;
           if (sources === undefined) {
@@ -2070,21 +2077,26 @@ function MainShell({
             ...window.panelFramework,
             [panelId]: kept.length > 0 ? { ...entry, linkSources: kept } : omitSources(entry),
           };
-          // Audited by the applier, attributed to whoever asked — the same rule a live peer follows.
-          // Without this the cuts nobody was running to receive would be the only ones with no trail.
           for (const gone of sources.filter((id) => pendingCutsRef.current.has(id))) {
-            connection.recordAction('panel.unlink', {
+            cutAudits.push({
               panelId,
-              detail: {
-                source: gone,
-                by: pendingCutsRef.current.get(gone)?.by,
-                window: window.key,
-              },
+              source: gone,
+              by: pendingCutsRef.current.get(gone)?.by ?? '',
+              window: window.key,
             });
           }
         }
       }
     }
+
+    // Prune dead edges, HERE and only here (ADR-0031). Pruning needs the union of every instance the
+    // workspace holds — live windows and saved-but-not-live ones alike — and the merge is the one
+    // place that union exists by construction. A live window cannot do it: an adopted or scratch
+    // secondary never loads a document, so its retained set is empty and it would delete every edge
+    // whose source lives in a window that is merely closed.
+    //
+    // A peer that republishes an unpruned map is not an oscillation: its dead edge does nothing, the
+    // next merge prunes it again, and the peer gets the pruned version on its next load.
     const knownInstances = new Set<string>();
     for (const window of windows) {
       for (const entry of Object.values(window.panelFramework)) {
@@ -2164,6 +2176,15 @@ function MainShell({
           connection.recordAction('workspace.save', {
             detail: { id: workspaceDocId, revision: stored.revision },
           });
+          // Audit the replayed cuts HERE, not at merge time: an abandoned or rejected save must not
+          // leave a trail of unlinks that never happened. The same rule the settings toggle follows —
+          // the runtime has to be honest about a write it did not make.
+          for (const audit of cutAudits) {
+            connection.recordAction('panel.unlink', {
+              panelId: audit.panelId,
+              detail: { source: audit.source, by: audit.by, window: audit.window },
+            });
+          }
         }
       })
       .catch(() => {
@@ -2360,7 +2381,7 @@ function MainShell({
    * "which panels exist right now", and there is nothing to request and nothing to retain.
    */
   const linkCandidatesFor = useCallback(
-    (panelId: string | undefined): { value: string; label: string; separatorBefore: boolean }[] => {
+    (panelId: string | undefined): ChoiceOption[] => {
       if (panelId === undefined) {
         return [];
       }
@@ -2392,20 +2413,17 @@ function MainShell({
           const panel = modelRef.current.panels.get(id);
           return panel !== undefined && panelEmitsContext(panel);
         },
-        // Named by what the window HOLDS, like the move picker — never by its saved key, which is a
-        // minted UUID. `moveTargetOptions` refuses to show one for the same reason: an id is not a
-        // name, and a menu showing one is showing the reader plumbing they cannot act on.
+        // The SAME naming rule the move picker uses, called rather than re-implemented: a copy of it
+        // drifted within one MR (it dropped the `+N` tail, so two windows whose first two panels
+        // matched produced the same suffix and the disambiguator stopped disambiguating).
         windowLabel: (savedKey) => {
-          if (savedKey === MAIN_WINDOW_KEY) {
-            return 'Main window';
-          }
           const fragment = mirrorRef.current
             .live()
             .find((candidate) => candidate.savedKey === savedKey);
-          const titles = (fragment?.panelIds ?? [])
-            .map((id) => modelRef.current.panels.get(id)?.title)
-            .filter((title): title is string => title !== undefined);
-          return titles.length > 0 ? titles.slice(0, 2).join(', ') : 'Other window';
+          return windowLabelFor(
+            { windowId: '', savedKey, panelIds: fragment?.panelIds ?? [] },
+            (id) => modelRef.current.panels.get(id)?.title
+          );
         },
       }).map((candidate) => ({
         value: candidate.value,
@@ -3457,7 +3475,13 @@ function MainShell({
         // Attribution comes from the HOST STAMP, never the payload — the rule this codebase already
         // applies to cross-window drags. Any same-origin window could otherwise file a cut in
         // another window's name, and this is the message whose effect is deleting user links.
-        const attributed: LinkCut = { ...cut, by: fromWindowId };
+        // `at` is clamped to receipt: a future-dated stamp would make `now - at > TTL` never true,
+        // and a predicate that cannot expire is exactly what the TTL exists to prevent.
+        const attributed: LinkCut = {
+          ...cut,
+          by: fromWindowId,
+          at: Math.min(cut.at, Date.now()),
+        };
         pendingCutsRef.current.set(attributed.instanceId, attributed);
         panelLinks.applyCut(attributed);
         scheduleSave();
@@ -4421,22 +4445,10 @@ function MainShell({
           const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
           if (typeof panelId === 'string' && panelId !== '' && choice !== '') {
             panelLinks.link(panelId, choice);
+            // Re-linking DISCHARGES any outstanding cut naming that source: the user has answered
+            // the predicate, and a cut that outlived its purpose would undo the answer.
+            pendingCutsRef.current.delete(choice);
             scheduleSave();
-          }
-          return;
-        }
-        if (target.kind === 'builtin' && target.action === 'unlink-panel') {
-          const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
-          if (typeof panelId === 'string' && panelId !== '') {
-            const cut = panelLinks.unlinkAll(panelId);
-            if (cut) {
-              pendingCutsRef.current.set(cut.instanceId, cut);
-              // The local half is already applied; this reaches the followers in OTHER windows,
-              // which this window may not write directly (the saver takes each peer's framework map
-              // from that peer's own fragment, so a local edit to it is silently overwritten).
-              connection.broadcastToWindows({ swpLink: 'cut', scope: registryScope, cut });
-              scheduleSave();
-            }
           }
           return;
         }
@@ -4486,6 +4498,25 @@ function MainShell({
             });
           }
         );
+        return;
+      }
+      // The framework's own unlink control (ADR-0031) — a BUTTON, so it arrives with no choice and
+      // must be handled here rather than in the pick branch above, where it would never be reached.
+      // The panel comes from the invocation CONTEXT, which is what lets one global declaration serve
+      // every header; a surface with no panel (the menu bar) has nothing to unlink and refuses.
+      if (target.kind === 'builtin' && target.action === 'unlink-panel') {
+        const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
+        if (typeof panelId === 'string' && panelId !== '') {
+          const cut = panelLinks.unlinkAll(panelId);
+          if (cut) {
+            pendingCutsRef.current.set(cut.instanceId, cut);
+            // The local half is already applied; this reaches the followers in OTHER windows, which
+            // this window may not write directly (the saver takes each peer's framework map from
+            // that peer's own fragment, so a local edit to it is silently overwritten).
+            connection.broadcastToWindows({ swpLink: 'cut', scope: registryScope, cut });
+            scheduleSave();
+          }
+        }
         return;
       }
       if (target.kind !== 'command') {

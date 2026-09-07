@@ -1481,8 +1481,14 @@ describe('AppShell — multi-window restore (OQ5)', () => {
       panelFramework: Record<string, unknown>;
     }[];
   }> {
+    // metadataVersion 1.9: below it a panel header renders no action strip at all, so the
+    // framework's own controls — the ones this test drives — are not on screen.
+    const at19 = JSON.parse(METADATA) as Record<string, unknown>;
+    at19['metadataVersion'] = '1.9';
+    const model = JSON.stringify(at19);
+
     const first = makeConnection();
-    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
+    const view = render(<AppShell model={parseAppModel(model)} connection={first.client} />);
     await waitFor(() => {
       expect(first.loadCount()).toBe(2);
     });
@@ -1656,6 +1662,50 @@ describe("AppShell — the saver's link bookkeeping (ADR-0031)", () => {
     );
     const retained = savedWindows(conn).find((w) => w.key === 'w-closed');
     expect(retained?.panelFramework['panel.top-movers']?.linkSources).toEqual(['i-nowhere']);
+  });
+
+  it('prunes an edge once its source has been missing for TWO merges', async () => {
+    // The ACCEPT direction of the prune. Its sibling above proves the gate holds on the first merge;
+    // without this one the whole prune loop is deletable with a green suite, and a dead edge would
+    // accumulate in every document forever.
+    const conn = makeConnection(
+      JSON.stringify({
+        version: 2,
+        windows: [
+          { key: MAIN_WINDOW_KEY, layout: {}, viewState: {}, panelFramework: {} },
+          {
+            key: 'w-closed',
+            layout: {},
+            viewState: {},
+            panelFramework: {
+              'panel.top-movers': { instanceId: 'i-sink', linkSources: ['i-nowhere'] },
+            },
+          },
+        ],
+      })
+    );
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+
+    await openViaCatalog('Prices'); // merge 1: seen missing, not yet pruned
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    await openViaCatalog('Notifications'); // merge 2: missing again ⇒ pruned
+
+    await waitFor(
+      () => {
+        const retained = savedWindows(conn).find((w) => w.key === 'w-closed');
+        expect(retained?.panelFramework['panel.top-movers']?.linkSources).toBeUndefined();
+      },
+      { timeout: 3000 }
+    );
   });
 
   it('replays an unlink over a window that is not running', async () => {
