@@ -218,7 +218,7 @@ export type PortRequest =
       name: string;
       document: string;
     }
-  // Panel linking (ADR-0016, client-only — no SWP frame): join/leave a colored context channel and
+  // Panel linking (ADR-0016/ADR-0031, client-only — no SWP frame): join/leave a context channel and
   // broadcast FDC3-style Context Data. The worker hosts the channel registry + per-type retention and
   // fans out over the existing cross-window port set (panel-linking.md). No correlation: linkJoin
   // replays retained context as `linkContext` pushes; broadcasts fan out as `linkContext` pushes.

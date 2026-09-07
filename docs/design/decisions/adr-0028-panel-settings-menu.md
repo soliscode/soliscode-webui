@@ -1,6 +1,8 @@
 # ADR-0028: Panel-scope settings ride the workspace's per-window panel state, reached from a panel-header gear
 
-- **Status**: Accepted (Codex design gate 2026-08-22, four rounds. Draft 1's persistence decision
+- **Status**: Accepted (the framework entry it extends has since changed shape: ADR-0031 replaced
+`linkChannel` with `instanceId` + `linkSources`. The rule this ADR establishes — that a write here is
+FIELD-level, never a whole-entry delete — is what carried the change.) (Codex design gate 2026-08-22, four rounds. Draft 1's persistence decision
   was wrong for a reason the spec had already encoded. Draft 2 put it in the right document and then
   claimed four things about that document's lifecycle that are not true — all corrected below)
 - **Issue**: #146

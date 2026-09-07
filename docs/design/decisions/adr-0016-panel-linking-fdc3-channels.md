@@ -1,6 +1,9 @@
 # ADR-0016 — Panel Linking via FDC3-Aligned Context Channels
 
-**Status**: Accepted
+**Status**: Accepted (user-facing model amended by
+[ADR-0031](adr-0031-direct-panel-links.md) — colored channels are gone; a panel links DIRECTLY to the
+panel it follows. This ADR's context model, bus placement, per-type retention, emit/consume metadata
+and FDC3 alignment all stand.)
 **Date**: 2026-06-14
 
 ## Context
@@ -26,13 +29,24 @@ Constraints from the existing design:
 
 ## Decision
 
-Panel linking is **user-joined, color-coded context channels whose model mirrors FDC3 User
-Channels**, with payloads modeled as **FDC3 Context Data**:
+~~Panel linking is **user-joined, color-coded context channels whose model mirrors FDC3 User
+Channels**~~, with payloads modeled as **FDC3 Context Data**:
 
-- **Channels = colored link groups.** A small fixed set of named, colored channels (default 6).
+> The struck clause is **amended by [ADR-0031](adr-0031-direct-panel-links.md)**: linking is still
+> context channels, but a channel is named after a panel instance rather than picked from a palette,
+> and a panel joins one per source it follows — App Channels, not User Channels. The channel
+> primitive, the context model and everything below it stand; only who names a channel and how many
+> a panel joins changed. The reversed bullets are struck individually where they appear.
+
+- ~~**Channels = colored link groups.** A small fixed set of named, colored channels (default 6).
   A panel joins **one channel at a time** (default: unlinked) via a link control in its header
   ([layout-manager](../components/frontend/layout-manager.md), panel-linking.md). All panels on a
-  channel share that channel's context. This is exactly the FDC3 User-Channel UX.
+  channel share that channel's context. This is exactly the FDC3 User-Channel UX.~~
+  **SUPERSEDED by [ADR-0031](adr-0031-direct-panel-links.md).** There is no palette and no group.
+  Every panel implicitly owns one channel named after its instance id, "linking" is joining the
+  channel of the panel you want to follow, and membership is a **set** — a panel may follow several
+  sources at once. In FDC3 terms the model moves from User Channels to **App Channels**; the
+  channel primitive below is unchanged, only who names it and how many a panel joins.
 - **Context Data is the payload.** Typed JSON objects with a `type` discriminator, using FDC3
   standard types where they fit (`fdc3.instrument`, `fdc3.position`, `fdc3.portfolio`,
   `fdc3.order`, `fdc3.timeRange`, …, canonical FDC3 casing) and app-defined custom types declared
@@ -46,8 +60,10 @@ Channels**, with payloads modeled as **FDC3 Context Data**:
   **consumes** each context type (re-filter / re-subscribe / scroll-to-highlight). Emit fires only
   on **user-initiated** selection — a reaction-induced selection change never re-broadcasts (loop
   safety); consume applies a **non-persistent overlay** over the user's own view state, cleared on
-  unlink. Channel membership is **framework-owned panel state** in the Workspace, not the view's
-  `viewState`. Linking is configured, not coded.
+  unlink. Membership is **framework-owned panel state** in the Workspace, not the view's
+  `viewState` — under ADR-0031 that state is the panel's `instanceId` plus its `linkSources`, and
+  the overlay is keyed per source so cutting one edge falls back to the others rather than
+  clearing. Linking is configured, not coded.
 - **The context signal is client-only.** Context broadcasts ride the **SharedWorker** bus (the same
   cross-window fan-out path as the settings event bus and window registry, ADR-0005): **no new SWP
   message and no server-routed context broadcast**. A linked panel's *reaction* applies a
@@ -73,9 +89,15 @@ Channels**, with payloads modeled as **FDC3 Context Data**:
 
 ## Alternatives considered
 
-- **Explicit pairwise links (panel A → panel B).** Rejected as the primary model: fiddlier UX,
+- ~~**Explicit pairwise links (panel A → panel B).** Rejected as the primary model: fiddlier UX,
   harder to reason about at 20–40 panels (C2), and not the terminal idiom. The channel model
-  expresses the common cases; pairwise offers no advantage users actually ask for.
+  expresses the common cases; pairwise offers no advantage users actually ask for.~~
+  **REVERSED by [ADR-0031](adr-0031-direct-panel-links.md).** In use the UX judgement did not hold:
+  a colour is an indirection the user has to encode and decode on every glance, and at the panel
+  count this bullet cites, six colours cannot keep unrelated relations apart — reusing one silently
+  merges two groups that have nothing to do with each other. The architectural objection is answered
+  rather than overridden: an FDC3 **App Channel** is exactly "a programmatic channel named after a
+  thing", so the Phase-3 bridge stays a thin adapter.
 - **Broadcast-to-all (single implicit bus).** Rejected: no isolation — every selection would
   disturb every panel; users need independent link groups.
 - **A bespoke in-app context schema (not FDC3).** Rejected: it would duplicate FDC3's
@@ -85,9 +107,12 @@ Channels**, with payloads modeled as **FDC3 Context Data**:
   coordination between co-located panels; a server round-trip adds latency and wire traffic for
   no benefit and would need protocol surface. The server is involved only through the panels'
   normal subscriptions.
-- **Multiple simultaneous channels per panel (user-facing).** Rejected for the user-facing model
+- ~~**Multiple simultaneous channels per panel (user-facing).** Rejected for the user-facing model
   (one color per panel is predictable); programmatic multi-subscription (FDC3 App Channels) is
-  left as a future extension for metadata-driven wiring, not the link button.
+  left as a future extension for metadata-driven wiring, not the link button.~~
+  **REVERSED by [ADR-0031](adr-0031-direct-panel-links.md)**, which is the extension this bullet
+  anticipated: a panel follows several sources at once, each an App Channel named after a panel
+  instance, and it is reached from the link control rather than only from metadata.
 
 ## Consequences
 
@@ -109,7 +134,8 @@ contract (layout-manager.md) so panels report user vs link-origin selection; add
 emit/consume block and a top-level `contextTypes[]` to the metadata schema
 ([07-metadata-schema](../system/07-metadata-schema.md)) with publish-time validation (context-type/
 field coherence); persist channel membership as **framework-owned panel state** in the Workspace
-(`panels[p].framework.linkChannel`, workspaces.md), not view `viewState`; register link metrics and
+(`panels[p].framework.linkSources` since ADR-0031, `linkChannel` as first specified here —
+workspaces.md), not view `viewState`; register link metrics and
 link/theme audit actions in doc 10; cover cross-window linking, loop suppression, and overlay
 clear-on-unlink in the Playwright multi-tab suite
 ([13-testing-strategy](../system/13-testing-strategy.md)); keep the internal context types a

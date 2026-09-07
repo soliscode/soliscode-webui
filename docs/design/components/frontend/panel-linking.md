@@ -1,4 +1,4 @@
-# Panel Linking (Context Channels)
+# Panel Linking (Direct Links over Context Channels)
 
 **Packages**: the **worker-hosted bus core** lives in `@soliscode/connection` (the only package
 that touches the SharedWorker, modules/README.md), alongside the subscription registry; the
@@ -10,8 +10,9 @@ the window registry and settings bus); it **adds no SWP message** (doc 08 unchan
 
 ## Responsibility
 
-The client-only context-channel mechanism (ADR-0016, [panel-linking.md](../../features/panel-linking.md)):
-colored link groups, FDC3-style Context Data with **per-type** channel retention, cross-window
+The client-only context mechanism (ADR-0016 as amended by **ADR-0031**,
+[panel-linking.md](../../features/panel-linking.md)): **directed panel-to-panel links**, FDC3-style
+Context Data with **per-type** channel retention, cross-window
 fan-out over the SharedWorker, echo/loop suppression, and the metadata-driven emit/consume that
 turns a panel's **user-initiated** selection into a broadcast and an incoming context into a
 **non-persistent subscription overlay**. The context signal never leaves the client; a consume
@@ -21,7 +22,10 @@ subscription change.
 ## Public interface
 
 ```ts
-type ChannelId = string;                 // 'none' | 'red' | 'blue' | ... (framework palette)
+// A channel is still the transport, but it is no longer something the user picks. Since ADR-0031
+// every panel implicitly owns exactly one — `panel:<instanceId>` — and "linking" is joining the
+// channel of the panel you want to follow. The type stays open (`CHANNEL_NONE` is still 'none').
+type ChannelId = string;                 // 'panel:<instanceId>' | 'none'
 
 interface Context {                      // FDC3 Context Data shape
   type: string;                          // 'fdc3.instrument' | 'fdc3.timeRange' | 'org.soliscode.*'
@@ -46,9 +50,9 @@ interface LinkBus {
 }
 
 // `join` no longer leaves the panel's prior channel: membership is a SET, because a panel may follow
-// several sources at once (ADR-0031). A caller that means "switch" — the colour palette's picker —
-// leaves first, explicitly. Forgetting that is not an error: the panel keeps receiving from the
-// colour it was moved off, which reads as the picker being ignored.
+// several sources at once (ADR-0031). A caller that means "switch" leaves first, explicitly.
+// Forgetting that is not an error the type system can see — the panel simply keeps receiving from a
+// source the user thinks they dropped — so `leaveChannel` (one edge) is separate from `leave` (all).
 
 // Selection contract (defined on PanelHostProps.selection in layout-manager.md):
 //   report(sel)  panel -> host  (user-initiated selection; the host may broadcast)
@@ -85,8 +89,9 @@ latest context of each type independently (an `fdc3.instrument` and an `fdc3.tim
 
 **Emit — user-initiated only (loop safety).** A panel reports user-initiated selection via
 `selection.report(sel)`; link-driven selection is pushed to the panel via `selection.onApply` and
-is **never re-broadcast**. App-shell broadcasts **only `report`ed (user) selections** when the panel
-is on a channel. Broadcasts also carry a
+is **never re-broadcast**. App-shell broadcasts **only `report`ed (user) selections**, always on the
+panel's OWN channel — a source is never configured, so there is no "is this panel linked" test on
+the emit path and a panel with no followers simply retains. Broadcasts also carry a
 **causation id**; each broadcast is stamped with its **origin (windowId, panelId)** and the window
 proxy excludes only *that* panel *in that window* — so a same-id panel in another window still receives
 it (issue #58) — and drops a context equal (by `type` + canonical JSON) to the retained one. Together
@@ -105,19 +110,32 @@ view state, via `@soliscode/data`:
   reverted to the unscoped subscription on unlink — not a literal tableRef/key swap; observationally
   equivalent and reuses the existing wire op.)
 - `highlight` → `PanelStore` scroll-to + flash, no server change.
-Leaving the channel or switching channels **clears the overlay** and restores the panel's own state.
-Link overlays are not persisted; only channel membership is (below).
+Cutting an edge drops **that source's** contribution: the overlay is recomputed from the sources
+that remain and only clears when the last one goes, restoring the panel's own state. That is why the
+overlay is a table keyed `(type, source)` rather than one value per type — clearing on any unlink
+would lose the other sources, and clearing-then-refilling would flash the panel's own state between
+the two writes. Link overlays are not persisted; only the edges are (below).
 
-**Channel membership persistence (framework-owned, not viewState).** A panel's channel is
-**framework-owned panel state**, conceptually `panels[panelId].framework.linkChannel` — *not* inside
-the view-owned, schema-declared `viewState` (which the view may reset or reject). The current
-Workspace envelope has no `panels[]` array (its per-panel `viewState` is a flat top-level map keyed by
-panel id), so the implementation realizes framework state the same way: a **sibling top-level
-`panelFramework` map** (`{ [panelId]: { linkChannel } }`) in the Workspace document, pruned to live
-panels on save, parsed back keeping only well-formed `{ linkChannel: string }` entries (a missing or
-legacy map ⇒ empty). The host calls `join`/`leave` on mount, restore, cross-window move, and link-
-control changes; it survives moves and named-workspace save/restore. Retained context is not
-persisted.
+**Edge persistence (framework-owned, not viewState).** A panel's links are **framework-owned panel
+state**, conceptually `panels[panelId].framework.linkSources` — *not* inside the view-owned,
+schema-declared `viewState` (which the view may reset or reject). The current Workspace envelope has
+no `panels[]` array (its per-panel `viewState` is a flat top-level map keyed by panel id), so the
+implementation realizes framework state the same way: a **sibling top-level `panelFramework` map**
+(`{ [panelId]: { instanceId, linkSources, settings } }`) in the Workspace document, pruned to live
+panels on save, parsed back keeping any well-formed field independently (a missing or legacy map ⇒
+empty; a legacy `linkChannel` is dropped rather than migrated — a colour named a group, and there is
+no edge to reconstruct from it).
+
+Two properties carry the weight. First, an edge names an **instance id**, minted per open panel and
+unique workspace-wide, not a `(window, panel)` pair: panel ids repeat across windows, so a
+position-based reference would be invalidated by the very cross-window move it has to survive. The
+reader therefore refuses a duplicate `instanceId` within one window (first entry wins) rather than
+letting two panels answer to one identity. Second, only the **owning window** writes its own
+`panelFramework`; the saver takes every other window's map from that window's published fragment, so
+a save from window A cannot prune or resurrect window B's edges.
+
+The host calls `join`/`leave` on mount, restore, cross-window move, and link changes; edges survive
+moves and named-workspace save/restore. Retained context is not persisted.
 
 **Metadata shape (one canonical form).** `emits[]` and `consumes[]` use the same field-map shape:
 `emits` maps context paths ← table columns (`{ "id.ticker": "symbol" }`); `consumes` maps table
@@ -130,11 +148,14 @@ checks fields against the bound table schema and types against the known/declare
 - [connection](connection.md): hosts the worker bus core + cross-window bridge; leader fallback.
 - [data-layer](data-layer.md): consume overlays become `SUBSCRIBE_UPDATE`/link-scoped re-subscribe/
   highlight; `PanelStore` exposes selection feeding the emit path.
-- [layout-manager](layout-manager.md): panel-header link control; `PanelHostProps.selection`
-  contract; framework-owned `linkChannel` persistence; membership across moves.
+- [layout-manager](layout-manager.md): panel-header link control + the tab's read-only "follows"
+  indicator; `PanelHostProps.selection` contract; framework-owned `linkSources` persistence; edges
+  across moves.
 - [app-shell](app-shell.md): interprets each view's `linking` metadata into emit/consume bindings;
   emits only on user selection; audits link/unlink (`ACTION_LOG`, doc 10).
-- Metadata (doc 07): per-view `linking` block; top-level `contextTypes[]`; app-scope channel palette.
+- Metadata (doc 07): per-view `linking` block; top-level `contextTypes[]`. The link and unlink
+  controls are **framework-emitted** actions (`chrome.link-panel`, `chrome.unlink-panel`), so an app
+  declares nothing to get them and the candidate list is resolved locally from the window registry.
 
 ## Failure modes
 
@@ -151,11 +172,12 @@ checks fields against the bound table schema and types against the known/declare
 
 L3 (emit/consume coalesced to the rAF flush; bus is low-rate chrome traffic off the data plane),
 L1 (no added wire hop for the context signal — reactions reuse normal subscriptions), R2 (bus state
-is O(panels) in the worker). Emits `client.link.broadcasts`, `client.link.members{channel}`
-(doc 10). `client.link.members` is a per-channel **distribution** of client-reported link-group
-sizes, not a "current members" gauge — membership is client-side/per-window, so the server has no
-single authoritative count to gauge; the `{channel}` dimension is server-side allow-listed to the
-fixed palette (unknown/missing → `other`) so it can't grow the registry's label cardinality (#78).
+is O(panels) in the worker). Emits `client.link.broadcasts` and `client.link.sources`
+(doc 10). `client.link.sources` is a **distribution** of how many panels a panel follows, sampled
+whenever its source set changes — not a "current followers" gauge, because links are client-side and
+per-window, so the server has no single authoritative count. It carries **no dimension**: since
+ADR-0031 a channel is named after a panel instance, which is unbounded and user-influenced, so the
+allow-listed `{channel}` tag that once bounded this series has nothing left to allow-list.
 
 ## Testing notes
 

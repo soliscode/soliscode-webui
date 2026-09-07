@@ -22,7 +22,8 @@ windowing model); persistence via `WS_*` messages in
 - T1. Workspace document shape: `{windows: [{bounds, dockLayout}], panels: {panelId: {viewState,
   framework}}}` plus name and modified timestamp. `viewState` is **view-owned**
   (schema-declared, persisted opaquely, T4); `framework` is **framework-owned** panel state the
-  view cannot reset — currently `{linkChannel?}` (panel-linking.md). It is owned by the user (keyed
+  view cannot reset — currently `{instanceId?, linkSources?, settings?}` (panel-linking.md,
+  ADR-0028). It is owned by the user (keyed
   by subject id; server enforces owner-only access).
 - T2. **Named workspaces**: users create, rename, duplicate, delete, and switch workspaces from
   the top-level window menu. Exactly one workspace is active per session; switching saves the

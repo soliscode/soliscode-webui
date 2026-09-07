@@ -97,23 +97,18 @@ public final class AuditGateway implements CommandAudit {
     /** The bucket a non-allow-listed client action id is recorded under (its claimed id goes to detail). */
     private static final String ACTION_UNKNOWN = "action.unknown";
 
-    // client.link.members carries a client-supplied {channel} tag. It is recorded PER CHANNEL, but the
-    // channel is allow-listed against the framework's fixed palette (any other / missing value buckets to
-    // `other`) so an untrusted client can't grow the registry's label cardinality without bound — the same
-    // DoS defence that drops all other client tags (#78). NB this is a per-channel DISTRIBUTION of
-    // client-reported link-group sizes, NOT an authoritative "current members" gauge: membership is
-    // client-side/per-window (ADR-0016), so the server has no single current count to gauge.
-    private static final String METRIC_LINK_MEMBERS = "client.link.members";
-    private static final String TAG_CHANNEL = "channel";
-    private static final String CHANNEL_OTHER = "other";
-    private static final Set<String> LINK_CHANNELS =
-            Set.of("none", "red", "orange", "yellow", "green", "blue", "purple");
-
     /**
      * The ALLOWED client metric names → meter kind (doc 10 §Client). A fixed catalog: any other name is
      * dropped + counted, so untrusted client input can't grow the registry without bound (cardinality
-     * DoS). Client-supplied tags are NOT applied for the same reason — only {@code origin=client}, plus the
-     * allow-listed {@code channel} dimension on {@link #METRIC_LINK_MEMBERS}.
+     * DoS). Client-supplied tags are NOT applied at all — {@code origin=client} is the only dimension.
+     *
+     * <p>{@code client.link.members{channel}} was the one exception, allow-listed against the fixed colour
+     * palette (#78). ADR-0031 removed the palette: a channel is now named after a panel instance, which is
+     * unbounded and user-influenced, so every sample would have bucketed to {@code other} — a dimension
+     * that keeps reporting while having stopped dimensioning anything. {@code client.link.sources} replaces
+     * it as a plain distribution of how many sources a panel follows, and the allow-list is gone rather
+     * than kept as "defence in depth": with no legitimate producer, it would only launder a forged sample
+     * into a real palette bucket.
      */
     private static final Map<String, MetricKind> CLIENT_CATALOG = Map.ofEntries(
             Map.entry("client.freshness", MetricKind.TIMER),
@@ -128,7 +123,7 @@ public final class AuditGateway implements CommandAudit {
             Map.entry("client.memory_estimate", MetricKind.SUMMARY),
             Map.entry("client.panel_count", MetricKind.SUMMARY),
             Map.entry("client.row_count", MetricKind.SUMMARY),
-            Map.entry("client.link.members", MetricKind.SUMMARY));
+            Map.entry("client.link.sources", MetricKind.SUMMARY));
 
     private final AuditSink auditSink;
     private final MeterRegistry registry;
@@ -412,16 +407,9 @@ public final class AuditGateway implements CommandAudit {
         }
     }
 
-    /** The summary for a client sample: {@code origin=client}, plus an allow-listed {@code channel} for
-     *  {@link #METRIC_LINK_MEMBERS} (#78). No other client-supplied tag is applied (cardinality DoS). */
+    /** The summary for a client sample: {@code origin=client}, and nothing else. No client-supplied tag
+     *  is applied — the cardinality-DoS defence, now with no exception to it (ADR-0031). */
     private DistributionSummary summaryFor(final ClientMetricSample sample) {
-        if (METRIC_LINK_MEMBERS.equals(sample.getName())) {
-            final String requested = sample.getTagsMap().get(TAG_CHANNEL);
-            final String channel =
-                    requested != null && LINK_CHANNELS.contains(requested) ? requested : CHANNEL_OTHER;
-            return registry.summary(sample.getName(), Metrics.TAG_ORIGIN, Metrics.ORIGIN_CLIENT,
-                    TAG_CHANNEL, channel);
-        }
         return registry.summary(sample.getName(), Metrics.TAG_ORIGIN, Metrics.ORIGIN_CLIENT);
     }
 }

@@ -212,26 +212,41 @@ class AuditGatewayTest {
     }
 
     @Test
-    void recordsLinkMembersPerAllowListedChannelAndBucketsUnknownToOther() {
+    void recordsLinkSourcesWithNoClientSuppliedDimension() {
+        // ADR-0031 retired `client.link.members{channel}`: a channel is now named after a panel
+        // instance, so the palette allow-list that bounded its cardinality has nothing to allow-list
+        // and every sample would have bucketed to `other` — a dimension that keeps reporting while
+        // having stopped dimensioning anything. Its replacement carries NO client-supplied tag, which
+        // makes the cardinality-DoS defence exceptionless again.
+        gateway.recordClientMetrics(List.of(
+                ClientMetricSample.newBuilder().setName("client.link.sources").setValue(3)
+                        .setTsMicros(1).build(),
+                // A forged tag must not mint a series — with no exception left, it is simply dropped.
+                ClientMetricSample.newBuilder().setName("client.link.sources").setValue(2)
+                        .setTsMicros(2).putTags("channel", "red").build()));
+
+        assertEquals(2, registry.summary("client.link.sources", Metrics.TAG_ORIGIN,
+                Metrics.ORIGIN_CLIENT).count());
+        assertTrue(registry.find("client.link.sources").tag("channel", "red").summaries().isEmpty(),
+                "a client-supplied tag is never applied");
+    }
+
+    @Test
+    void dropsTheRetiredLinkMembersMetric() {
+        // The old name leaves the catalog in the same change as the client stops sending it: a name
+        // that is no longer produced but still accepted is a series only a forger can write to.
         gateway.recordClientMetrics(List.of(
                 ClientMetricSample.newBuilder().setName("client.link.members").setValue(3)
-                        .setTsMicros(1).putTags("channel", "red").build(),
-                // an unknown / spoofed channel must NOT mint a new label series — it buckets to `other`
-                ClientMetricSample.newBuilder().setName("client.link.members").setValue(2)
-                        .setTsMicros(2).putTags("channel", "not-a-real-channel").build(),
-                // a missing channel tag also buckets to `other`
-                ClientMetricSample.newBuilder().setName("client.link.members").setValue(1)
-                        .setTsMicros(3).build()));
+                        .setTsMicros(1).putTags("channel", "red").build()));
 
-        // The allow-listed channel gets its own per-channel distribution…
-        assertEquals(1, registry.summary("client.link.members", Metrics.TAG_ORIGIN,
-                Metrics.ORIGIN_CLIENT, "channel", "red").count());
-        // …and the spoofed + missing ones are bounded into a single `other` series (2 observations).
-        assertEquals(2, registry.summary("client.link.members", Metrics.TAG_ORIGIN,
-                Metrics.ORIGIN_CLIENT, "channel", "other").count());
-        // The spoofed channel value never became its own series (cardinality-DoS defence).
-        assertTrue(registry.find("client.link.members").tag("channel", "not-a-real-channel")
-                .summaries().isEmpty());
+        assertTrue(registry.find("client.link.members").summaries().isEmpty());
+        assertEquals(
+                1.0,
+                registry.counter(
+                                Metrics.CLIENT_METRICS_DROPPED,
+                                Metrics.TAG_REASON,
+                                Metrics.REASON_UNKNOWN_NAME)
+                        .count());
     }
 
     // ── #84: session lifecycle is SERVER-originated and durable ──────────────────────────────────

@@ -93,7 +93,8 @@ monolith path < 50 ms p95 at 50k/sec simulator rate (leaves budget for bus + sca
 32. **Panel linking** (ADR-0016): client-only context-channel bus core in `@soliscode/connection`
     (worker, per-type retention, echo/loop suppression, cross-window fan-out); `SelectionApi` on
     the panel host; metadata `linking` emit/consume + `contextTypes[]`; consume reactions as
-    non-persistent overlays in `@soliscode/data`; colored link control in `@soliscode/layout`;
+    non-persistent overlays in `@soliscode/data`; link controls in the panel header, indicator in
+    `@soliscode/layout`;
     emit wiring in `@soliscode/app-shell`. **AC**: cross-window Playwright (user-select in one
     window → linked panel re-points), loop-suppression property test, overlay clear-on-unlink.
 
@@ -134,7 +135,7 @@ fallback these supersede.
 ## M7 — Example app and SLO validation
 
 25. Market app: metadata definition (watchlist, blotter with hierarchy, chart, order entry,
-    **panel linking** — watchlist selection re-points chart + blotter via a link group, task 32),
+    **panel linking** — watchlist selection re-points the chart + blotter linked to it, task 32),
     simulator scenario configs. **AC**: full Playwright functional suite on the example app.
 26. Load generator scenarios (doc 13 load model); staging compose deployment; nightly perf
     pipeline with SLO assertions. **AC**: all doc-03 SLOs pass on the standard run, including

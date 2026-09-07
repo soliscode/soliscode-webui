@@ -250,25 +250,22 @@ describe('LinkBusCore', () => {
     expect(w2.messages).toHaveLength(1); // W2 untouched
   });
 
-  it('reports each channel member count on join + leave (the client.link.members distribution)', () => {
-    const members: [string, number][] = [];
-    const bus = new LinkBusCore<FakePort>((channel, count) => members.push([channel, count]));
-    const a = new FakePort();
-    const b = new FakePort();
+  it('reports how many SOURCES a panel follows, dimensionless (the client.link.sources distribution)', () => {
+    // Fan-IN, not fan-out. Until ADR-0031 this reported each channel's member count tagged with the
+    // channel id, which worked while channels were six fixed colours. A channel is now named after a
+    // panel instance — unbounded and user-influenced — so the tag could not survive: the server
+    // allow-lists it against the palette and would bucket every sample to `other`, leaving a
+    // dimension that reports while dimensioning nothing.
+    const counts: number[] = [];
+    const bus = new LinkBusCore<FakePort>((count) => counts.push(count));
+    const sink = new FakePort();
 
-    bus.join(W1, 'A', 'red', a);
-    bus.join(W1, 'B', 'red', b);
-    bus.leaveChannel(W1, 'B', 'red'); // a switch is now two calls (ADR-0031): red → 1…
-    bus.join(W1, 'B', 'blue', b); //                                  …then blue → 1
-    bus.leave(W1, 'A'); // red → 0
+    bus.join(W1, 'sink', 'panel:i-1', sink);
+    bus.join(W1, 'sink', 'panel:i-2', sink);
+    bus.leaveChannel(W1, 'sink', 'panel:i-1');
+    bus.leave(W1, 'sink');
 
-    expect(members).toEqual([
-      ['red', 1],
-      ['red', 2],
-      ['red', 1],
-      ['blue', 1],
-      ['red', 0],
-    ]);
+    expect(counts).toEqual([1, 2, 1, 0]);
   });
 
   // Loop-suppression backstop: even if a reaction *did* re-emit (it never does in the real system —

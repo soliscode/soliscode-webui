@@ -27,9 +27,12 @@ windowing model), ADR-0008 (Dockview).
   ADR-0022 — click-to-add targets the active group; drag-out docks at the indicated position),
   from other views (e.g. context-menu "open chart for symbol" via `target.openPanel` actions),
   or by workspace restore.
-- T3. Tab affordances: reorder within group, tear off to float, close button, overflow dropdown
-  when tabs exceed group width. Double-click a group header maximizes/restores the group within
-  the window.
+- T3. Tab affordances: reorder within group, tear off to float, pop-out button, close button,
+  overflow dropdown when tabs exceed group width. Double-click a group header maximizes/restores
+  the group within the window. A tab also carries the **link indicator** — a read-out, not a
+  control, naming the panels this one follows ([panel-linking.md](panel-linking.md)); it is absent
+  on a panel that follows nothing, and the controls that draw and cut links live in the panel
+  header (T5).
 - T4. Layout changes (any dock-tree mutation, move, resize) mark the workspace dirty and trigger
   debounced autosave.
 
@@ -38,10 +41,13 @@ windowing model), ADR-0008 (Dockview).
 - T5. Every panel header contains, in order: panel **title** (the panel's own declared title,
   user-renamable — not a view title; a multi-view panel's regions are captioned separately, T15),
   **status indicator** (live / stale-with-age / gap-recovering / error — the compact form of the
-  status strip), **link-group control** (colored channel join/leave for panel linking,
-  [panel-linking.md](panel-linking.md); shown only for views that declare a `linking` block),
-  **settings menu** (gear: panel-scope settings per [settings.md](settings.md), view-specific
-  actions, "reset view state"), and **close**.
+  status strip), the framework's **`Link to…`** control (pinned by default — the panel picker that
+  makes this panel follow another, [panel-linking.md](panel-linking.md); **`Unlink`** is its
+  unpinned sibling in the overflow), **settings menu** (gear: panel-scope settings per
+  [settings.md](settings.md), view-specific actions, "reset view state"), and **close**. Both link
+  controls appear on EVERY panel header — they are declared once at global scope and gate only on
+  there being a panel in context, not on the view declaring a `linking` block. What a panel
+  currently follows is read off its **tab**, not its header (T3).
 - T6. Panels with a pending "reload panel" badge (breaking `METADATA_UPDATE`) show it in the
   header next to the status indicator.
 

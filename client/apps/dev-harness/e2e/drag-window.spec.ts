@@ -1,4 +1,4 @@
-import { expect, test, openPanels, openCatalog, closeCatalog } from './fixtures';
+import { expect, test, linkPanelTo, openPanels, openCatalog, closeCatalog } from './fixtures';
 
 // #102 AC: dragging a panel tab between top-level windows (layout-manager.md §Cross-window tab
 // DRAG). A native tab drag in window A broadcasts intent, window B raises its drop overlay, and a
@@ -14,10 +14,10 @@ test('dragging a linked tab onto another window moves the panel there; a cancell
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
   await openPanels(page, 'panel.prices', 'panel.watchlist');
-  await page
-    .locator('.sc-panel-tab', { hasText: 'Watchlist' })
-    .locator('.sc-link-select')
-    .selectOption('red');
+  // Watchlist FOLLOWS Prices. Drawn before either panel moves, so BOTH ends of the edge change
+  // window during the test: Prices leaves for B by the picker, Watchlist follows it by the drag.
+  // An edge names panel INSTANCES (ADR-0031), which is exactly what makes that survivable.
+  await linkPanelTo(page, 'panel.watchlist', 'Prices');
 
   // Window B: move Prices out via the existing picker (a real user gesture — popup-safe), which
   // leaves a live second window publishing registry fragments.
@@ -50,10 +50,14 @@ test('dragging a linked tab onto another window moves the panel there; a cancell
   await expect(overlay).toBeHidden();
   await watchlistTab.dispatchEvent('dragend', { dataTransfer });
 
-  // Adopted in B with its link membership (the #43/#58 contract), gone from A.
+  // Adopted in B with its links (the #43/#58 contract), gone from A. Read as a NAME rather than a
+  // colour: the indicator resolves the source instance through B's own registry mirror, so this
+  // asserts the edge arrived AND that the adopting window can still say what it points at.
   const adoptedTab = target.locator('.sc-panel-tab', { hasText: 'Watchlist' });
   await expect(adoptedTab).toBeVisible({ timeout: 15_000 });
-  await expect(adoptedTab.locator('.sc-link-select')).toHaveValue('red');
+  await expect(adoptedTab.locator('.sc-link-indicator')).toHaveAccessibleName('Follows Prices', {
+    timeout: 15_000,
+  });
   await expect(page.locator('[data-sc-panel="panel.watchlist"]')).toHaveCount(0);
 });
 

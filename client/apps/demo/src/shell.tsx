@@ -16,9 +16,10 @@ import { readOidcConfig } from './oidc-env.js';
 //
 // `demo` (the Market app): open the Market layout so the demo lands on content showing the headline
 // feature — panel linking: the watchlist (the link source), the price chart and order blotter (both
-// follow a selected symbol on a shared channel), and the order-entry form (whose accepted orders
-// stream into the blotter). The red link group is pre-seeded (#92) so a first-run user sees linking
-// immediately instead of discovering the link control; the order form is not a linking participant.
+// FOLLOW the watchlist and re-point to the symbol selected there), and the order-entry form (whose
+// accepted orders stream into the blotter). Those two edges are pre-seeded (#92, by panel id — see
+// `DEFAULT_LINKS_BY_APP` below) so a first-run user sees linking immediately instead of having to
+// discover the link control; the order form is not a linking participant.
 //
 // `demo-system` (the OSHI host-info app): open the processes table plus the two performance charts
 // (slice 2); no link seeding (nothing to link yet).

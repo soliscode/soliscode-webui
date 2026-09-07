@@ -15,7 +15,7 @@ surface per [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
 | [layout-and-windowing.md](layout-and-windowing.md) | Dockview panels (tabs/splits/float/drag-dock), multiple top-level windows on one connection, panel moves, panel header anatomy | MVP |
 | [workspaces.md](workspaces.md) | Named workspaces, autosave, restore SLOs (L7/L8), per-panel view state, default from metadata, multi-device | MVP |
 | [themes.md](themes.md) | Independent color × density axes; two-tier-editable semantic palette (anchors → component aliases; seeds optional); built-in/app/user-owned themes; light/dark, OS sync, WCAG 2.1 AA | MVP (sharing Phase 2) |
-| [panel-linking.md](panel-linking.md) | Colored context channels (FDC3-aligned) sharing selection across panels/windows; metadata-driven emit/consume; client-only bus | MVP (intents/external FDC3 bridge later) |
+| [panel-linking.md](panel-linking.md) | Direct panel-to-panel links (FDC3-aligned context) sharing selection across panels/windows; metadata-driven emit/consume; client-only bus | MVP (intents/external FDC3 bridge later) |
 | [notifications-and-sounds.md](notifications-and-sounds.md) | Severity-modeled notifications: rate-limited toasts, notification panel, customizable event-class sounds | MVP |
 | [forms.md](forms.md) | Metadata-driven fields/forms mirroring command param schemas; full command lifecycle UX | MVP |
 | [editors.md](editors.md) | Monaco text/code editor panels with save-as-command flow | Phase 2 |

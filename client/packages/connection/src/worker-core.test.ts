@@ -2478,6 +2478,27 @@ describe('worker telemetry egress', () => {
     expect(metrics.samples[1]?.tags.origin).toBe('x');
   });
 
+  it('reports panel-link fan-in as a DIMENSIONLESS client.link.sources sample', () => {
+    // The wire name and the absence of tags are the whole contract, and until this test neither was
+    // pinned anywhere: renaming the metric, or re-adding the `channel` tag ADR-0031 removed, left
+    // every suite green while the server-side catalog entry silently stopped matching (the sample
+    // would be dropped) or the cardinality became unbounded (a channel is named after a panel
+    // INSTANCE now, so one tag value per open panel, forever).
+    const drivers = connectDev();
+    drivers.send({ type: 'linkJoin', panelId: 'sink', channel: 'panel:i-1' });
+    drivers.send({ type: 'linkJoin', panelId: 'sink', channel: 'panel:i-2' });
+    vi.advanceTimersByTime(1000);
+
+    const samples = framesOfType(socket(), MsgType.CLIENT_METRICS)
+      .flatMap((frame) => (frame.payload as ClientMetrics).samples)
+      .filter((sample) => sample.name === 'client.link.sources');
+    // One per join, counting the sources the SINK now follows — a distribution, not a gauge.
+    expect(samples.map((sample) => sample.value)).toEqual([1, 2]);
+    for (const sample of samples) {
+      expect(sample.tags).toEqual({});
+    }
+  });
+
   it('buffers telemetry while disconnected and drains it on reconnect', () => {
     // Record BEFORE any connection exists (pre-login window): must not be dropped.
     const drivers = bootWorker({});
@@ -2527,7 +2548,7 @@ describe('worker telemetry egress', () => {
   });
 });
 
-describe('panel linking (worker bus wiring, ADR-0016)', () => {
+describe('panel linking (worker bus wiring, ADR-0031)', () => {
   /** Boot the worker and attach two independent window ports to the one shared link bus. */
   function bootTwoWindows() {
     FakeWebSocket.instances.length = 0; // isolate the "no socket opened" assertion from prior tests

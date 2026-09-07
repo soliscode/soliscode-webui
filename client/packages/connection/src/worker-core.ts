@@ -541,13 +541,14 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     }
   };
 
-  // Panel-linking context bus (ADR-0016): client-only, independent of the WebSocket — it fans out over
-  // the same `ports` set and adds no SWP frame (handled before the connection gate in handleRequest). It
-  // reports each channel's member count as a per-channel `client.link.members` distribution (NOT
-  // a gauge — membership is client-side, so there's no authoritative current count) through the metric ring.
-  const linkBus = new LinkBusCore<HostPort>((channel, count) => {
+  // Panel-linking context bus: client-only, independent of the WebSocket — it fans out over the same
+  // `ports` set and adds no SWP frame (handled before the connection gate in handleRequest). It reports
+  // how many sources a panel follows as a `client.link.sources` distribution (NOT a gauge — membership
+  // is client-side, so there is no authoritative current count) through the metric ring. Dimensionless
+  // since ADR-0031: a channel is named after a panel instance, so a channel tag would be unbounded.
+  const linkBus = new LinkBusCore<HostPort>((count) => {
     pushBounded(metricRing, [
-      { name: 'client.link.members', value: count, tsMicros: Date.now() * 1000, tags: { channel } },
+      { name: 'client.link.sources', value: count, tsMicros: Date.now() * 1000 },
     ]);
   });
 

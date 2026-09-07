@@ -27,6 +27,7 @@ message ClientMetricSample {
   double value = 2;
   // Client sample time, epoch microseconds.
   int64 ts_micros = 3;
-  // Optional dimensions, e.g. {"channel": "red"} for client.link.members.
+  // Optional dimensions. No client metric carries one today: the server applies `origin=client` and
+  // drops every client-supplied tag (a cardinality-DoS defence with no exception since ADR-0031).
   map<string, string> tags = 4;
 }

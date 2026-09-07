@@ -214,8 +214,9 @@ export type WorkspaceClient = ResourceClient;
 
 /**
  * The window-side proxy to the worker-hosted panel-linking bus (ADR-0016; panel-linking.md). A panel
- * {@link join}s one colored channel at a time; {@link broadcast} fans an FDC3 Context out to the other
- * members across all windows; {@link onContext} receives the channel's contexts (each retained type is
+ * {@link join}s a channel per source it follows (additive since ADR-0031); {@link broadcast} fans an
+ * FDC3 Context out to the members of its OWN channel across all windows — its followers;
+ * {@link onContext} receives its sources' contexts (each retained type is
  * replayed on join) — **never the panel's own broadcast** (origin exclusion). Client-only: no SWP frame.
  */
 export interface LinkBus {
@@ -277,7 +278,7 @@ export interface ConnectionClient {
    * subject (and, per kind, the app). Used by {@code @soliscode/settings} to back the theme store.
    */
   resources(kind: string): ResourceClient;
-  /** Client-only panel-linking context bus (colored channels, FDC3 Context Data; ADR-0016). */
+  /** Client-only panel-linking context bus (per-panel channels, FDC3 Context Data; ADR-0016/0031). */
   readonly linkBus: LinkBus;
   /** This window's identity (link keying + windowSend routing; see ConnectionOptions.windowId). */
   windowId(): string;
