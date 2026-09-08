@@ -217,10 +217,15 @@ tab text are **unchanged** across densities.
 picker. The two controls are **framework-emitted actions** declared at global scope, so one
 declaration inherits into every panel header:
 
-- `chrome.link-panel` — a **dropdown**, pinned into the header by default, listing the open panels
-  across all windows by title (disambiguated by window only where a title repeats; the local window
-  is never suffixed). Picking one adds a directed edge: *this* panel follows *that* one. A candidate
-  that emits nothing is listed **disabled with the reason** rather than dropped.
+- `chrome.link-panel` — a **button**, pinned into the header by default. Press it and the window
+  enters pick mode; click a panel (its content or its tab) and *this* panel follows *that* one.
+  Two clicks, and no header width spent on a list (#173).
+- `chrome.link-panel-from-list` — a **dropdown**, `available` (the overflow menu), listing the open
+  panels across all windows by title (disambiguated by window only where a title repeats; the local
+  window is never suffixed). The same edge, chosen by name. It is not a fallback: it is the keyboard
+  route, and the only route to a panel that is not on screen. A candidate that emits nothing is
+  listed **disabled with the reason** rather than dropped; an empty list disables the control and
+  says so.
 - `chrome.unlink-panel` — a **button**, `available` rather than `pinned`, so it sits in the header's
   overflow menu and is promotable like any pin. It cuts every edge touching the panel, in both
   directions. `menuLocation` is load-bearing rather than decorative: a header renders its overflow

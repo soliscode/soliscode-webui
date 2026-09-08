@@ -71,12 +71,21 @@ export async function pickTheme(
 }
 
 /**
- * Link `sinkPanelId`'s panel to the panel titled `sourcePanelTitle`, through the header control
- * (ADR-0031). The two apps' e2e helper modules are deliberately separate, so this mirrors
- * `dev-harness/e2e/fixtures.ts` — the control it drives is framework chrome, identical in both.
+ * Link `sinkPanelId`'s panel to the panel titled `sourcePanelTitle`, BY NAME (#173).
  *
- * Driving the real control rather than the store is the point: the feature is "the user can say
- * which panel this one follows", and a helper reaching past the control would test everything but.
+ * The two apps' e2e helper modules are deliberately separate, so this MIRRORS
+ * `dev-harness/e2e/fixtures.ts` — the control it drives is framework chrome, identical in both, and
+ * a change to one belongs in the other. Only the retry budget differs, because the two suites have
+ * different test timeouts.
+ *
+ * The by-name route is `chrome.link-panel-from-list`, which is `available` rather than pinned — so
+ * it lives in the panel header's overflow menu and renders there as a SUBMENU, not as the header
+ * dropdown it used to be. The pinned `chrome.link-panel` button is now the pick gesture: clicking it
+ * here would start a modal pick mode and leave it running.
+ *
+ * The candidate list is a SNAPSHOT taken when the submenu opens, built from the window registry
+ * mirror at render, so a cross-window source appears only once this window has the other's fragment.
+ * Reopening is what re-reads it; waiting on an already-open list cannot help.
  */
 export async function linkPanelTo(
   page: Page,
@@ -90,29 +99,39 @@ export async function linkPanelTo(
     .filter({ has: page.locator(`[data-testid="popout-${sinkPanelId}"]`) });
   await tab.locator('.dv-default-tab-content').click();
 
-  // The candidate list is a SNAPSHOT taken when the list opens — it is built from the window
-  // registry mirror at render. A cross-window source therefore only appears once this window has
-  // received the other's fragment, and reopening is what re-reads it. So: open, look briefly, and
-  // if the source is not there yet, close and try again. (Waiting with the list already open does
-  // not help, which is what a 60s timeout on an open dropdown demonstrated.)
-  const trigger = page
-    .locator(`[data-panel-header="${sinkPanelId}"] [data-action="chrome.link-panel"]`)
+  const overflow = page
+    .locator(`[data-panel-header="${sinkPanelId}"] [data-action="panel-header-overflow"]`)
     .first();
-  // The VISIBLE dropdown: antd keeps a closed popup mounted, so `.last()` can resolve to a stale
-  // hidden one once a test opens this list more than once.
-  const list = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
-  const option = list.getByText(sourcePanelTitle, { exact: false }).first();
+  const submenu = page.locator('[data-submenu="Link to panel by name"]');
+  const option = page.getByRole('menuitem', { name: sourcePanelTitle, exact: false }).first();
+
+  // EVERY step is bounded, and the arithmetic has to fit inside the test's own budget: an attempt
+  // costs at most 2+3+5s plus the pause, so 5 attempts is ~55s — under the 60s this spec type
+  // gets. An earlier version allowed 9, which exceeded the budget, so the loop could never reach
+  // its own `throw` and a genuinely missing candidate surfaced as a bare "Test timeout exceeded"
+  // instead of a Playwright error naming the submenu or the option. This helper is SETUP for the
+  // linking, move, drag and restore specs, so that error is the one every future flake lands on.
+  //
+  // The submenu click is the one that must be bounded: an empty candidate list DISABLES that row,
+  // and an unbounded click on a disabled element waits out the whole budget rather than retrying.
+  // Empty is the honest state for a cross-window source whose fragment has not arrived — the list
+  // is a snapshot taken when the menu opens, so the answer is to close and look again.
   for (let attempt = 0; ; attempt += 1) {
-    await trigger.click();
+    await overflow.click({ timeout: 2_000 });
     try {
+      await submenu.click({ timeout: 3_000 });
       await option.click({ timeout: 5_000 });
       return;
     } catch (error) {
-      if (attempt >= 5) {
+      // Close the menu on EVERY exit, the failing one included: a menu left open covers the header
+      // the next step needs, and a helper that throws mid-interaction should not also leave the UI
+      // in a state the next test inherits.
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      if (attempt >= 4) {
         throw error;
       }
-      await page.keyboard.press('Escape');
-      await list.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => undefined);
+      await page.waitForTimeout(500);
     }
   }
 }

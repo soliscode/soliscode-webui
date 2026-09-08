@@ -6,8 +6,9 @@
 
 A panel can be **linked directly to the panel it receives context from** — pick an instrument in a
 watchlist and the chart and blotter you pointed at it follow. A link is a **directed edge** the user
-draws from the panel that will *receive*: press its **Link to…** control, choose the source by name,
-and it follows. A panel may follow several sources, and be the source for several panels.
+draws from the panel that will *receive*: press its **Link to** button, click the source, and it
+follows. Choosing the source **by name** from a list does the same thing, from the header's overflow
+menu. A panel may follow several sources, and be the source for several panels.
 
 Payloads mirror **FDC3 Context Data**, and a link is an FDC3 **App Channel** named after the source
 panel — so the in-app feature and the Phase-3 desktop-interop bridge still use one model
@@ -48,13 +49,16 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   on that channel only. Linking means *subscribing* to another panel's channel, so a panel never
   broadcasts into a channel it listens to — a mutual pair cannot ping-pong at all, rather than
   being suppressed after the fact.
-- T2. A panel is linked from the **`Link to…` control in its panel header** — pinned by default,
-  listing every open panel across all windows by title, disambiguated by window only where a title
-  repeats. A candidate that emits no context is shown **disabled with the reason** rather than
+- T2. A panel is linked from the **`Link to` button in its panel header** — pinned by default.
+  Pressing it enters **pick mode**: click the panel this one should follow, and the edge is drawn.
+  Picking **by name** is the same edge from a list of every open panel across all windows,
+  disambiguated by window only where a title repeats; that list is a separate action in the header's
+  overflow menu, and it is both the keyboard route and the only route to a panel that is not on
+  screen. A candidate that emits no context is shown **disabled with the reason** rather than
   hidden: a panel the user can see, absent with no explanation, is worse than one that says why it
-  would not help. `Unlink` sits in the same header's overflow menu (unpinned by default) and cuts
-  **every** edge touching the panel — the sources it follows and the panels following it — so the
-  panel is genuinely inert rather than still driving three others.
+  would not help. `Unlink` sits in the same overflow menu and cuts **every** edge touching the
+  panel — the sources it follows and the panels following it — so the panel is genuinely inert
+  rather than still driving three others.
 - T3. **Context retention (per type)**: a panel's channel holds the latest context of **each type**
   independently (FDC3 current-context is type-aware — an instrument and a time-range coexist), and
   retains even with no followers. Linking delivers each retained type at once, so a new link syncs
@@ -115,9 +119,9 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 
 - T15. Linking works across all top-level windows: the channel bus core is hosted in the
   SharedWorker (the cross-window path used by the settings bus and window registry, ADR-0005), so a
-  panel in window 2 can follow one in window 1 — the `Link to…` list is drawn from the live window
-  registry, not from the local dock. In the no-SharedWorker fallback the elected leader carries the
-  bus (behavior identical to the user).
+  panel in window 2 can follow one in window 1 — pick mode raises its overlay in every window, and
+  the by-name list is drawn from the live window registry rather than from the local dock. In the
+  no-SharedWorker fallback the elected leader carries the bus (behavior identical to the user).
 - T16. Closing or unlinking a panel removes it as a consumer immediately and clears its overlay; a
   moved panel ([layout-and-windowing.md](layout-and-windowing.md) T9) keeps its edges across the
   move, in **both** directions — it still follows its sources and its followers still follow it,
@@ -132,10 +136,11 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 - L3 (selection/reaction work is debounced to rAF and never blocks input), L1 (reactions re-use
   the normal subscribe path; no added wire hop for the linking signal itself), R2 (bus traffic is
   low-rate chrome coordination, off the data plane). Q4 (link/unlink and context-driven
-  re-subscribes are audited user actions, doc 10). Q5 (the header link control is keyboard- and
-  screen-reader-accessible; channel color is never the only cue — the dot bears the channel's
-  initial glyph when linked and a distinct hollow shape when unlinked (#120), and the announced
-  value names the channel).
+  re-subscribes are audited user actions, doc 10). Q5 (linking is keyboard- and
+  screen-reader-accessible: pick mode is a pointer gesture, so the **by-name list** in the panel
+  header's overflow menu is the keyboard route and is arrow-reachable there; the tab's link
+  indicator NAMES what a panel follows rather than encoding it in a colour, which is a better
+  non-colour cue than the channel dot it replaced, since a name need not be remembered).
 
 ## Metadata/config surface
 

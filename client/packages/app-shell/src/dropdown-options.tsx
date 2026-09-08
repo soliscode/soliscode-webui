@@ -19,7 +19,7 @@ import {
   type ActionParamsLoader,
   type ActionParamsQuery,
 } from './action-params-loader.js';
-import type { ActionModel } from './interpreter.js';
+import { LINK_PANEL_FROM_LIST_ACTION, type ActionModel } from './interpreter.js';
 
 /**
  * How many options a surface will draw. Mirrors the server's `MAX_OPTIONS_PER_PARAM`, deliberately:
@@ -44,6 +44,25 @@ export interface DropdownSurface {
    * runtime be provided once, which is what stops the next control being missed.
    */
   selectionKeys: () => readonly string[];
+}
+
+/**
+ * The panel a surface belongs to, for a framework list that is answered locally — or `undefined`
+ * where there is no panel to answer for (the menu bar).
+ *
+ * The nesting is why this is a function rather than an `=== 'panel-header'` test at each call site.
+ * A dropdown rendered inside the panel header's OVERFLOW MENU sits under a nested surface whose
+ * container is `panel-header:menu` ({@link DropdownSurfaceNested}), so an exact match answers
+ * `undefined` for it and the list comes back empty — which is what shipped: the "Link to" submenu in
+ * the overflow menu has been blank since it existed, while every test drove the pinned strip copy
+ * beside it and passed. One spelling of the question, used by every framework list.
+ */
+export function panelOfSurface(surface: DropdownSurface | undefined): string | undefined {
+  if (surface === undefined) {
+    return undefined;
+  }
+  const [root] = surface.container.split(':');
+  return root === 'panel-header' ? surface.instance : undefined;
 }
 
 /**
@@ -232,9 +251,13 @@ export interface DropdownOptionsRuntime {
    *
    * A third source beside the declared enum and §7's server round trip, and deliberately not a
    * variant of the latter: there is no request, so none of §7's machinery applies — no busy row, no
-   * deadline, no retained answer, and above all no disable-on-empty latch, which would leave the
-   * control dead until "the selection, the action or the metadata changes" when the real answer is
-   * that a window closed. Undefined for every app action, which is all of them but one.
+   * deadline, no retained answer.
+   *
+   * Since #173 an empty framework list IS disabled with a reason, which reads like §7's latch and
+   * is not: it is recomputed on every render from live state, so it clears by itself the moment a
+   * window appears or a link is cut. §7's latch is the thing ruled out here — a control left dead
+   * until "the selection, the action or the metadata changes" when the real answer is that a window
+   * closed. Undefined for every app action, which is all of them but two.
    */
   localOptionsFor?: (
     action: ActionModel,
@@ -373,6 +396,23 @@ export function useDropdownDeps(action: ActionModel): DropdownOptionsDeps | unde
 }
 
 /**
+ * Why a framework list is empty, in words true of EVERY way it can be empty.
+ *
+ * "No other panels to choose from" was wrong in the most ordinary workspace there is: open two
+ * panels, link one to the other, then reopen the list on the sink. It is empty because the only
+ * candidate is ALREADY a source, not because no other panel exists — `linkCandidates` excludes the
+ * sink itself and everything it already follows. "Available to follow" is the property that ran out.
+ *
+ * Keyed by action rather than hard-coded, because this resolver is generic: a second framework list
+ * would otherwise inherit a sentence about panels. The fallback is deliberately neutral.
+ */
+function emptyFrameworkListReason(action: ActionModel): string {
+  return action.id === LINK_PANEL_FROM_LIST_ACTION
+    ? 'No panels available to follow'
+    : 'Nothing to choose from';
+}
+
+/**
  * The framework-resolved state for an action, or undefined when it has none (#119).
  *
  * Read on every render rather than requested on open, because that is what the values ARE: a live
@@ -388,7 +428,30 @@ function localOptionsState(
   surface: DropdownSurface | undefined
 ): DropdownOptionsState | undefined {
   const values = runtime?.localOptionsFor?.(action, surface);
-  return values === undefined ? undefined : { values, busy: false, truncated: false };
+  if (values === undefined) {
+    return undefined;
+  }
+  // An EMPTY framework list disables the control and says why, rather than opening on nothing
+  // (#173). It became reachable when the link list stopped carrying a "Pick on screen…" row that
+  // was always present — a panel that is the only one open, or that already follows everything,
+  // now yields none. The two surfaces fail differently and both badly: a submenu opens as a blank
+  // `role="menu"` box with focus stranded in it (the shape menu-nodes documents for §7's error
+  // path), and an AntD `Select` shows its default "No data". Both read as broken rather than as
+  // "there is nothing to pick", and neither says why. The affordance already exists on both — the
+  // submenu renders `aria-disabled` + `title` from a reason, and `ActionControl` folds one into
+  // `enabled`; only the reason was missing.
+  //
+  // Recomputed every render, which is what keeps it out of §7's latch territory (see the contract
+  // on `localOptionsFor` above): it clears by itself when a window appears or a link is cut.
+  if (values.length === 0) {
+    return {
+      values,
+      busy: false,
+      truncated: false,
+      disabledReason: emptyFrameworkListReason(action),
+    };
+  }
+  return { values, busy: false, truncated: false };
 }
 
 /** {@link localOptionsState} against the surface's own runtime — the `ActionControl` half. */

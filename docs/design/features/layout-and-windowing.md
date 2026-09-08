@@ -41,9 +41,10 @@ windowing model), ADR-0008 (Dockview).
 - T5. Every panel header contains, in order: panel **title** (the panel's own declared title,
   user-renamable — not a view title; a multi-view panel's regions are captioned separately, T15),
   **status indicator** (live / stale-with-age / gap-recovering / error — the compact form of the
-  status strip), the framework's **`Link to…`** control (pinned by default — the panel picker that
-  makes this panel follow another, [panel-linking.md](panel-linking.md); **`Unlink`** is its
-  unpinned sibling in the overflow), **settings menu** (gear: panel-scope settings per
+  status strip), the framework's **`Link to`** button (pinned by default — press it, then click the
+  panel this one should follow, [panel-linking.md](panel-linking.md); **`Link to panel by name`**
+  and **`Unlink`** are its unpinned siblings in the overflow), **settings menu** (gear: panel-scope
+  settings per
   [settings.md](settings.md), view-specific actions, "reset view state"), and **close**. Both link
   controls appear on EVERY panel header — they are declared once at global scope and gate only on
   there being a panel in context, not on the view declaring a `linking` block. What a panel

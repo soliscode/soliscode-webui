@@ -380,11 +380,13 @@ pins once for all panels rather than once per panel id):
 
 | action | placement | control | why |
 |---|---|---|---|
-| `chrome.link-panel` | `toolbars: { 'panel-header': 'pinned' }` | dropdown | The visible link button. Pinned, because a control reached for mid-analysis should not be a menu deep — and it stays unpinnable like any other pin. |
+| `chrome.link-panel` | `toolbars: { 'panel-header': 'pinned' }` | **button** | Press it, then click the panel to follow. Pinned, because a control reached for mid-analysis should not be a menu deep — and it stays unpinnable like any other pin. |
+| `chrome.link-panel-from-list` | `toolbars: { 'panel-header': 'available' }` | dropdown | The same edge, chosen **by name**. In the overflow menu (#173). |
 | `chrome.unlink-panel` | `toolbars: { 'panel-header': 'available' }` | button | Unpinned by default: in the header's overflow menu, promotable by anyone who wants it. |
 
-Both declare `menuLocation` (load-bearing since 1.9: `buildMenu` omits a member with no menu path,
-so a pinnable-but-menuless action is unreachable when unpinned) and `visibleWhen: panel.id` (a
+All three declare `menuLocation` (load-bearing since 1.9: `buildMenu` omits a member with no menu
+path, so a pinnable-but-menuless action is unreachable when unpinned — and since #173 that is what
+keeps the by-name list, the keyboard route, reachable) and `visibleWhen: panel.id` (a
 global action is visible to every global surface including the menu bar, where "link this panel" has
 no subject).
 
@@ -395,11 +397,25 @@ actions — there is no way to spell "unlink this panel" as a setting. The overf
 surface that satisfies what the request actually asks for (present, not pinned), and the
 substitution is recorded here rather than made silently.
 
-**`chrome.link-panel` opens a list, and the list offers the pick.** Its options are the candidate
-panels — every open panel across all windows except this one and its existing sources — plus a final
-**"Pick on screen…"** entry. The list is not padding: a click-to-pick-only control is unreachable by
-keyboard and invisible to a screen reader, and this project has already shipped that mistake once
-(#119's submenu that no arrow key could reach).
+**`chrome.link-panel` starts the pick; the list is a sibling action.** Pressing the pinned button
+puts the window into pick mode directly. The candidate list — every open panel across all windows
+except this one and its existing sources — is `chrome.link-panel-from-list`, in the overflow menu.
+
+> **Correction (#173, on user feedback).** This originally read *"`chrome.link-panel` opens a list,
+> and the list offers the pick"*, with **"Pick on screen…"** as a final entry. That inverted the
+> feature: the gesture it exists for — *press it and then click the panel to link to* — cost three
+> clicks behind the secondary route, and a dropdown spends header width a button does not. The two
+> swapped places.
+>
+> The original justification stands and is what makes the swap safe rather than a regression: *a
+> click-to-pick-only control is unreachable by keyboard and invisible to a screen reader, and this
+> project has already shipped that mistake once (#119's submenu that no arrow key could reach).* So
+> the list does not go away — it moves to the overflow menu and remains **the keyboard route**, and
+> the only route to a panel that is not on screen (a background tab in another group, a minimised
+> window), which a pointer gesture cannot reach at all. Its reachability is now load-bearing rather
+> than incidental, and #173 found it was in fact broken: the framework list resolver matched the
+> surface container exactly, while the overflow menu nests it as `panel-header:menu`, so that copy
+> of the list had been rendering **empty** since it existed. Every test drove the pinned copy.
 
 Two things the list must get right that the window picker did not have to:
 
@@ -487,8 +503,10 @@ rather than sit behind another window's overlay, still heart-beating and still w
 as a remote one, stamped with its own window id; a separate local overlay would render twice and
 never be superseded.
 
-Note that "press the link button again" is *not* a termination path — the button is a dropdown, and
-pressing its trigger opens the list.
+Note that "press the link button again" is *not* a termination path. Since #173 it genuinely is a
+button, so the reason is no longer "its press merely opens a list" — it is that during a pick the
+whole panel header is under the overlay and `inert`, in every window including the one that started
+the pick, so the button cannot be pressed at all. That was always the load-bearing half.
 
 > **Correction (design gate, before slice 5).** An earlier draft ended that paragraph "while a pick
 > is active the trigger renders as **Cancel pick**, which is the affordance that actually exists."
@@ -513,8 +531,10 @@ explicitly rejected: that is the failure this rule exists to prevent.
 drag overlay — **not** `aria-hidden`. An `aria-hidden` full-viewport layer over focusable content is
 an `aria-hidden-focus` violation, and it would leave a screen-reader user in a window they did not
 put into pick mode with a window that has silently stopped responding to the mouse and no
-announcement. Entering pick mode is announced in each window. The keyboard path is the list — but
-the list is in the *requesting* window, so it cannot be the answer for the others.
+announcement. Entering pick mode is announced in each window. The keyboard path is the list action
+in the panel header's overflow menu (`chrome.link-panel-from-list`, #173) — reachable by Tab to the
+overflow trigger, then arrow keys, since `buildMenu` renders it as an arrow-reachable submenu
+(#119). But that list is in the *requesting* window, so it cannot be the answer for the others.
 
 `inert` needs its nodes named, because the obvious reading disables the Cancel button it is supposed
 to protect: `inert` is inherited by the whole subtree and **cannot be un-set on a descendant**, and
@@ -774,6 +794,20 @@ core keeps its shape apart from the enumerated set-valued changes.
   recorded deferral rather than a rediscovered one: today the list can offer a source that will
   visibly do nothing, which is the failure the disabled-with-reason rule exists to prevent — just at
   a granularity coarser than specified.
+- **The panel-header overflow popup is body-portalled**, so it is outside both the shell root and
+  the overlay. It closes itself when an action is invoked, so starting a pick from the menu leaves
+  nothing interactive behind — but it is outside `inert` by construction, not by argument.
+- **A window opened in the gap before the next heartbeat is not yet inert** and can start a
+  superseding pick. Pre-existing, and one click cheaper since #173.
+- **The sink's own capability is still unchecked.** This document asks for "a panel that consumes
+  nothing says so once, on the control"; nothing implements it, and a one-press pick is where it
+  bites hardest — the user enters a modal mode, clicks, is told the link was made, and nothing ever
+  happens. `visibleWhen`/`enabledWhen` are expr guards over the invocation context and cannot see a
+  view's `linking` block, so a framework-computed disabled reason for a **button** has no seam yet.
+  Recorded rather than built (#174).
+- **The overlay does not show which panels are pickable.** The list disabled an unusable candidate
+  with its reason *before* the user committed; the pick tells them only afterwards. The overlay
+  already measures every candidate's rect, so outlining them is cheap — recorded, not built (#174).
 - **`inert` does not reach outside the shell root.** A modal dialog or a toast open when a pick
   starts stays interactive during the pick. The row action menu is dismissed on pick start and the
   choice popup that started the pick closes on select, so the reachable cases are narrow, but they
@@ -882,6 +916,13 @@ neither.
    - a click on a panel that **emits nothing** is refused where it happened, with the reason.
 6. **Observability and docs.** `client.link.sources` server-first, the old catalog entry and
    `LINK_CHANNELS` deleted, and the doc sweep above.
+
+> **The plan record above is what was BUILT, not what now ships.** #173 swapped the two controls
+> after user feedback (see the Correction under §Controls): `chrome.link-panel` is a button that
+> starts the pick, the candidate list moved to a sibling `chrome.link-panel-from-list` in the
+> overflow menu, and the "Pick on screen…" entry that slices 4 and 5 are written around no longer
+> exists — the sentinel it needed went with it. The slices are left as they were executed, because
+> rewriting them would erase why the pick was additive at the time.
 
 *Tests the gate specifically asked for*, beyond the obvious: the **same panel id open in two
 windows**, linked to one of them, asserting the other does not follow; a **cross-window move** with
