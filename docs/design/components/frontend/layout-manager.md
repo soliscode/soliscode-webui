@@ -379,8 +379,19 @@ workspaces) must not contend:
 sibling of `windowSend`: opaque payload, no SWP frame, identical over the SharedWorker and
 ADR-0005 fallback hosts; connection.md lists both). Each window publishes its **fragment** —
 `{savedKey, windowEpoch, seq, panelIds, layout, viewState, panelFramework, bounds}` —
-debounced on every layout/link/view change, plus in reply to an `announce` request (sent by a
-newly-acceded saver to warm its mirror). Supersession is fenced by `(windowEpoch, seq)`: a
+debounced on every layout/link/view change, plus in reply to an `announce` request. A window both
+**tells and asks** when it boots (#171) — it publishes its own fragment and broadcasts an
+`announce`, because the two carry different things: an announce has no `savedKey`, so it says only
+that somebody is asking, never who they are or what they hold. Publishing is one-way and a window
+that has merely booted has had no change to publish off, so without both halves two windows stayed
+invisible to each other until one happened to open, close or move a panel, and everything resolving
+a peer's panel by NAME read blank until then.
+
+A window whose document load **failed** asks but does not tell: it holds a saved key and has
+restored nothing, so a fragment from it would assert that the key is empty, and a saver applies a
+live fragment over the retained one. Boot paths that exit before reaching the registry — the user
+opened something during the load window, no saved document, a corrupt document, a document with no
+main fragment — currently do neither. Supersession is fenced by `(windowEpoch, seq)`: a
 receiver keeps the fragment with the higher epoch, or the higher seq within an epoch — a
 DELAYED fragment from a dead incarnation can never replace the live one (the raw
 runtimeWindowId proves nothing about order; the lock-minted epoch does).
@@ -400,7 +411,11 @@ follow-up save — last writer within the saver, and only ever ONE saver by lock
 
 **Restore (the OQ5 decision — the provisional default, implemented).** On boot the main window
 restores its own fragment immediately (L7/L8 unchanged). If the document lists other windows,
-the shell shows a NON-MODAL prompt listing each non-live one (panel count as the label detail):
+the shell shows a NON-MODAL prompt listing each non-live one that holds at least one **panel**
+(panel count as the label detail). The saver separately PRUNES a window holding nothing at all —
+see Dismiss below. The two filters differ deliberately, and the gap is a known one: a window with
+no panels but surviving `panelFramework` (inert link state) is retained and never offered, so it
+cannot be dismissed from the prompt either.
 
 - **Reopen** (per window): one click = one user gesture = one popup-safe
   `window.open(url#swpRestoreKey=<key>)`. The restored window boots, loads the SHARED workspace
@@ -410,7 +425,13 @@ the shell shows a NON-MODAL prompt listing each non-live one (panel count as the
 - **Reopen all**: best-effort from one gesture; browsers may block the 2nd+ popup — blocked
   windows simply remain listed (no all-or-nothing, per the failure mode above).
 - **Dismiss** (per window or all): records the tombstone — the fragment is PRUNED on the next
-  save (unless the window comes alive again first). Until reopened or dismissed a fragment
+  save (unless the window comes alive again first). A non-main window that holds nothing at all is
+  pruned the same way WITHOUT a tombstone: since #171 a secondary publishes on boot, so one opened,
+  left empty and closed leaves a legitimate empty fragment, and hiding it from the prompt without
+  pruning it would leave document state the user can neither see nor remove (Dismiss is reachable
+  only from the prompt). "Nothing at all" is stricter than "no panels" on purpose — a closed
+  window's entry can carry `panelFramework` with an empty layout, and that is what the ADR-0031
+  cut/replay protocol reads while the window is away. Until reopened or dismissed a fragment
   persists untouched, so declining costs nothing.
 
 **Cross-window tab DRAG (#102).** The drag UX over the same move transaction — the "drop-target

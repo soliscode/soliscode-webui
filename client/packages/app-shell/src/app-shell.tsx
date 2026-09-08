@@ -2158,7 +2158,30 @@ function MainShell({
     const liveFragments = mirrorRef.current.live().filter((f) => f.savedKey !== own.key);
     const liveKeys = new Set([own.key, ...liveFragments.map((f) => f.savedKey)]);
     const retained = (lastParsedRef.current?.windows ?? []).filter(
-      (w) => !liveKeys.has(w.key) && !dismissedKeysRef.current.has(w.key)
+      (w) =>
+        !liveKeys.has(w.key) &&
+        !dismissedKeysRef.current.has(w.key) &&
+        // PRUNE a non-main window that holds NOTHING AT ALL (#171). A secondary that is opened,
+        // left empty and closed leaves a legitimate zero-panel fragment, and retaining it forever
+        // gives the user a saved window they can neither restore usefully nor get rid of:
+        // `dismissWindow` is only reachable from the restore prompt, and the prompt does not offer
+        // an empty entry. Hiding it there without pruning here is the wrong half — the document
+        // would accumulate one such entry per empty-window session and re-serialise it on every
+        // save.
+        //
+        // "Nothing at all" is deliberately stricter than "no panels": a closed window's retained
+        // entry can carry `panelFramework` — instance ids and the link edges pointing at them —
+        // with an empty `layout`, and that state is exactly what the cut/replay protocol reads
+        // while the window is away. Pruning on panel count alone deleted it (four saver tests
+        // caught this, correctly).
+        //
+        // `w-main` is exempt regardless: an intentionally empty main workspace is honoured on
+        // restore — it is what stops a cleared layout being re-seeded with first-run defaults — so
+        // pruning it would change a documented behaviour rather than clean up after one.
+        (w.key === MAIN_WINDOW_KEY ||
+          countPanels(w.layout) > 0 ||
+          Object.keys(w.panelFramework).length > 0 ||
+          Object.keys(w.viewState).length > 0)
     );
     const windows: WorkspaceWindow[] = [
       own,
@@ -4519,6 +4542,13 @@ function MainShell({
                   identityReleaseRef.current = (): void => {
                     scratch.release();
                   };
+                  // A freshly minted key holds exactly what this window holds and can clobber
+                  // Same warming as the plain-boot scratch branch below, and in the same place —
+                  // inside the claim, after the identity it depends on. A restore that lost its
+                  // claim becomes an ordinary scratch window, and an ordinary scratch window is
+                  // invisible to its peers until it says otherwise.
+                  publishFragmentRef.current();
+                  connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
                 }
               );
               settleLoad();
@@ -4562,6 +4592,13 @@ function MainShell({
                     identityReleaseRef.current = (): void => {
                       scratch.release();
                     };
+                    // A restore key whose fragment is gone from the document degrades to a scratch
+                    // window — the same state as the two branches below, so it warms the same way.
+                    publishFragmentRef.current();
+                    connection.broadcastToWindows({
+                      swpRegistry: 'announce',
+                      scope: registryScope,
+                    });
                   });
                   settleLoad();
                   return;
@@ -4572,6 +4609,7 @@ function MainShell({
                   });
                   restoreFragment(controller, fragment);
                 }
+                // Read the document and restored this key's own fragment: this window now knows
                 settleLoad();
                 // Announce this window to the registry NOW (not just on the next change): the
                 // main window clears its prompt entry when the fragment arrives live.
@@ -4584,7 +4622,12 @@ function MainShell({
                 connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               },
               () => {
+                // The load failed. ASK but do not TELL, exactly as the main path's rejection
+                // handler does: this window holds a saved key and has restored nothing, so a
+                // fragment from here would assert that the key is empty. An announce only asks,
+                // and leaving it out was the same #171 shape one branch over.
                 settleLoad();
+                connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               }
             );
           }
@@ -4617,6 +4660,26 @@ function MainShell({
                 identityReleaseRef.current = (): void => {
                   scratch.release();
                 };
+                // WARM THE MIRROR, both ways — INSIDE the claim, because both halves depend on
+                // the identity assigned just above. `publishFragment` bails while the epoch is 0
+                // and the saved key undefined, and those are set one microtask after this branch
+                // is entered: called outside, the publish is not stale, it is SILENT. (Which is
+                // how the first version of this fix shipped a paragraph describing a broadcast
+                // that never happened — the announce half worked and made it look fixed.)
+                //
+                //  - PUBLISH, so the other windows learn this one exists and what it holds. That
+                //    is the direction "Move to window…" needs: without it, window 1 cannot offer
+                //    a freshly-opened, still-empty window 2 as a destination.
+                //  - ANNOUNCE, so they publish back. Publishing is one-way, and a window that has
+                //    only booted has never had a layout CHANGE to publish off — which is the only
+                //    other thing that triggers it.
+                //
+                // Without both, two windows are invisible to each other until one happens to open,
+                // close or move a panel, and everything resolving a peer's panel by NAME reads
+                // blank until then: the tab's link indicator, and the by-name link list, which
+                // offers nothing at all.
+                publishFragmentRef.current();
+                connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               }
             );
             settleLoad();
@@ -4704,20 +4767,63 @@ function MainShell({
               restoreFragment(controller, mainWindow);
               // The OQ5 restore prompt: offer every OTHER saved window (none are live yet — this
               // main window just booted). Each Reopen click is its own user gesture (popup-safe).
-              const others = parsed.windows.filter((w) => w.key !== MAIN_WINDOW_KEY);
+              // Non-main saved windows that actually HOLD something. Offering "Reopen — 0 panels"
+              // is an invitation to restore nothing; the saver PRUNES these from the document (see
+              // `saveWorkspace`), so this filter is what the user sees while one is still in a
+              // document written before that pruning existed. A live secondary whose user closed
+              // its last panel could already produce one on the change path — the boot publish
+              // (#171) only makes it common.
+              const others = parsed.windows
+                .filter((w) => w.key !== MAIN_WINDOW_KEY)
+                .map((w) => ({ key: w.key, panelCount: countPanels(w.layout) }))
+                .filter((w) => w.panelCount > 0);
               if (others.length > 0) {
-                setRestorables(
-                  others.map((w) => ({ key: w.key, panelCount: countPanels(w.layout) }))
-                );
-                // A saved window may be LIVE right now (a secondary that outlived the old main —
-                // slice 1's saver succession): ask everyone to publish; each live fragment that
-                // arrives clears its prompt entry (Codex !285).
-                connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
+                setRestorables(others);
               }
+              // TELL, then ASK — both halves, because each fixes a different direction and an
+              // announce cannot substitute for a publish: it carries no `savedKey`, so a peer that
+              // receives one learns that SOMEBODY is asking, never who or what they hold.
+              //
+              // Publishing here fixes the direction an earlier round of this MR left broken while
+              // its comment claimed otherwise: close window 1 while a scratch window 2 stays open,
+              // then open a new window 1. It claims `w-main` and restores. The announce below gets
+              // window 2 to publish, so window 1 sees window 2 — and window 2 still could not see
+              // window 1, because nothing had told it. Safe from here: this runs after
+              // `restoreFragment` above, so the fragment carries the restored layout rather than an
+              // empty assertion about a key that holds something.
+              //
+              // The announce is unconditional on the document naming other saved windows. It used
+              // to sit inside the branch above, but it is looking for SAVED peers to prompt about,
+              // and a live peer need not be in the document at all. A live fragment arriving still
+              // clears its prompt entry (Codex !285): `setRestorables` commits before this, and the
+              // reply crosses a postMessage boundary.
+              //
+              // NOT "on every path": four early returns sit above this inside the same callback
+              // (the user already opened something, no saved document, a corrupt document, a
+              // document with no main fragment). Those still neither ask nor tell — the same #171
+              // shape, for the main window, recorded rather than claimed fixed.
+              publishFragmentRef.current();
+              connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
             },
             () => {
-              // The load failed (e.g. session ended); allow autosave for later changes.
+              // The load failed (e.g. a request TIMEOUT — `workspaces.load` rejects on one, so this
+              // is a slow boot, not an exotic state). ASK, but do not TELL. This window holds
+              // `w-main`'s claim and has restored NOTHING, so a fragment from here would assert
+              // that `w-main` is empty — and a saver peer applies a live fragment over the retained
+              // one, rewriting the user's saved main layout to nothing. An announce only asks.
+              //
+              // Not publishing is the whole guard: an earlier round published here and added a
+              // `layoutKnownRef` gate to make it safe, which was worse in three ways — the gate was
+              // untested (deleting it left the suite green), it never un-latched, so a window whose
+              // load timed out could never publish again for the rest of its life, and that broke
+              // the pre-ack publish an adoption relies on to keep a moved panel from being in
+              // neither window. Simply not publishing needs no gate and has no failure mode.
+              //
+              // A load timeout has a SEPARATE and larger problem this MR does not address: the
+              // saver still writes, with `lastParsedRef` null, so the document collapses to this
+              // window alone and every other saved window is dropped. Filed rather than fixed here.
               settleLoad();
+              connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
             }
           );
         }
