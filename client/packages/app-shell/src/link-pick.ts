@@ -172,12 +172,17 @@ export interface PickCandidate {
  * linking panel is keep-alive, so it is mounted and hidden rather than gone.
  *
  * The winner is the SMALLEST containing rectangle. A tab sits within its group's bounds and a nested
- * panel within its parent's, so "smallest" is "most specific" — the thing the user aimed at. An
- * EXACT tie goes to the last candidate, which the caller orders so that means the topmost.
+ * panel within its parent's, so "smallest" is "most specific" — the thing the user aimed at.
  *
- * The caller must pass only VISIBLE surfaces. Geometry cannot do that job for it: a keep-mounted
- * background panel is hidden with `visibility: hidden`, which preserves its layout box, so its rect
- * equals the rect of the panel in front of it and no tie-break can tell them apart.
+ * An EXACT tie resolves to the LAST candidate. That is a defined outcome, not a meaningful one: the
+ * caller passes DOM order, which is panel open order and says nothing about stacking. Nothing may
+ * depend on which of two identical rects wins — the caller's job is to make sure two candidates the
+ * user would distinguish never have identical rects in the first place.
+ *
+ * Which is why the caller must pass only surfaces that are actually ON SCREEN. Geometry cannot do
+ * that job for it: a keep-mounted background panel is hidden with `visibility: hidden`, which
+ * preserves its layout box, so its rect equals the rect of the panel in front of it; and a tab
+ * scrolled out of an overflowing strip is clipped but still reports its full off-strip rect.
  */
 export function pickTargetAt(
   x: number,

@@ -2352,9 +2352,48 @@ describe('AppShell — pick mode, the windows that did NOT start it (ADR-0031 sl
 
   // NOT here, and neither is "a click resolves the VISIBLE panel rather than the keep-alive one
   // hidden behind it". Both are decided by LAYOUT, and jsdom has none: every `getBoundingClientRect`
-  // is 0×0 and `checkVisibility` answers about a page that was never laid out, so both assertions
-  // pass with the code they protect deleted — verified by mutation. Stubbing rects would pin the
-  // stub. They live in `dev-harness/e2e/pick-mode.spec.ts`, against a real layout.
+  // is 0×0 and `getComputedStyle().visibility` answers about a page that was never laid out, so both
+  // assertions pass with the code they protect deleted — verified by mutation. Stubbing rects would
+  // pin the stub. They live in `dev-harness/e2e/pick-mode.spec.ts`, against a real layout.
+
+  it('takes focus into the overlay in the REQUESTING window and gives it back when the pick ends', async () => {
+    // The ADR promises this, and it is what the previous review round found claimed-but-absent — so
+    // it gets pinned rather than trusted. `windowId()` is 'test-window' in this harness, so a start
+    // stamped with it is an OWN pick: the window that asked.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+
+    const before = document.createElement('button');
+    document.body.appendChild(before);
+    before.focus();
+    expect(document.activeElement).toBe(before);
+
+    conn.emitWindowMessage('test-window', {
+      swpPick: 'start',
+      scope: 'dev-harness:default',
+      pickId: 'p-own',
+      panelId: 'panel.prices',
+    });
+    const cancel = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="pick-cancel"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    // Focus moved IN: this user just acted, and the overlay is the only live surface.
+    expect(document.activeElement).toBe(cancel);
+    // …and it is a dialog here, not a region — modal semantics are honest only where focus goes.
+    expect(overlay()?.getAttribute('role')).toBe('dialog');
+
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+    // Focus is BACK. Without the restore, unmounting the focused button strands the user on
+    // `document.body` — in the window where they just acted from a panel header.
+    expect(document.activeElement).toBe(before);
+    before.remove();
+  });
 
   it('refuses a `picked` that arrives when no pick is live — no edge, and the clicker is TOLD', async () => {
     // The headline race: a cancel in one window and a click in another. The late `picked` carries a

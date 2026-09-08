@@ -388,31 +388,63 @@ function omitSources(entry: PanelFramework): PanelFramework {
   return rest;
 }
 
-/** True when any of a panel's views EMITS context — i.e. it is worth following (ADR-0031). */
 /**
- * The pickable surfaces of one kind, as rectangles — VISIBLE ones only (ADR-0031 slice 5).
+ * The pickable surfaces of one kind, as rectangles the user can actually see (ADR-0031 slice 5).
  *
- * The visibility filter is the whole correctness of the hit test, not a tidy-up. A linking panel is
- * keep-mounted (`renderer: 'always'`), and dockview hides a background one with `visibility: hidden`
- * — which PRESERVES its layout box. So a hidden panel's rect is exactly equal to the visible one in
- * front of it, geometry cannot separate them, and the tie falls to DOM order: panel OPEN order,
- * which has nothing to do with what the user is looking at. Without this, clicking the middle of the
- * panel you can see silently links the one behind it.
+ * This is the whole correctness of the hit test, not a tidy-up, and it has two halves.
  *
- * `checkVisibility` answers for `visibility`, `display` and `content-visibility` in one call, and
- * consults ancestors — which is where the property is actually set.
+ * **Hidden.** A linking panel is keep-mounted (`renderer: 'always'`), and dockview hides a
+ * background one with `visibility: hidden` — which PRESERVES its layout box. So a hidden panel's
+ * rect equals the rect of the panel in front of it, geometry cannot separate them, and the tie falls
+ * to DOM order: panel OPEN order, unrelated to what is on screen. Without this filter, clicking the
+ * middle of the panel you can see silently links the one behind it.
+ *
+ * `getComputedStyle(...).visibility` rather than `Element.checkVisibility`: the property is set on an
+ * ANCESTOR and `visibility` inherits, so the computed value answers correctly — and unlike
+ * `checkVisibility`, which shipped in Safari 17.4, it exists at this project's documented floor of
+ * Safari 16.4 (doc 01 A4). There it would not degrade, it would THROW inside the click handler, and
+ * every click in pick mode would do nothing.
+ *
+ * **Clipped.** `visibility` says nothing about a tab scrolled out of an overflowing strip: dockview's
+ * overflow control adds a dropdown but leaves the tabs in the strip, clipped by
+ * `.dv-tabs-container`'s `overflow`, still `visible` and still reporting their full off-strip rect.
+ * Beside another group in a horizontal split, those rects land on the NEIGHBOUR's tab band and are
+ * small enough to win the smallest-area rule — the same silently-wrong-link failure, one step
+ * narrower. So every rect is intersected with its clipping ancestor, and an empty intersection is
+ * not a candidate.
  */
 function pickCandidates(
   selector: string,
   key: 'scPanel' | 'scPanelTab'
-): { panelId: string; rect: DOMRect }[] {
-  return [...document.querySelectorAll<HTMLElement>(selector)]
-    .filter((element) => element.checkVisibility({ visibilityProperty: true }))
-    .map((element) => ({
-      panelId: element.dataset[key] ?? '',
-      rect: element.getBoundingClientRect(),
-    }));
+): { panelId: string; rect: { left: number; top: number; right: number; bottom: number } }[] {
+  const out: {
+    panelId: string;
+    rect: { left: number; top: number; right: number; bottom: number };
+  }[] = [];
+  for (const element of document.querySelectorAll<HTMLElement>(selector)) {
+    if (getComputedStyle(element).visibility !== 'visible') {
+      continue;
+    }
+    const box = element.getBoundingClientRect();
+    const clip = element.closest('.dv-tabs-container')?.getBoundingClientRect();
+    const rect =
+      clip === undefined
+        ? box
+        : {
+            left: Math.max(box.left, clip.left),
+            top: Math.max(box.top, clip.top),
+            right: Math.min(box.right, clip.right),
+            bottom: Math.min(box.bottom, clip.bottom),
+          };
+    if (rect.right <= rect.left || rect.bottom <= rect.top) {
+      continue; // clipped away entirely — on screen in the DOM, not on screen to the user
+    }
+    out.push({ panelId: element.dataset[key] ?? '', rect });
+  }
+  return out;
 }
+
+/** True when any of a panel's views EMITS context — i.e. it is worth following (ADR-0031). */
 
 function panelEmitsContext(panel: PanelModel): boolean {
   const has = (node: LayoutNode): boolean =>
@@ -3637,9 +3669,13 @@ function MainShell({
     if (root !== null) {
       root.inert = true;
     }
-    // The requesting window moves focus into the overlay; the others deliberately do not — taking
-    // focus in a window whose user did not act destroys their place in it.
-    const restoreTo = pickOverlay.own ? (document.activeElement as HTMLElement | null) : null;
+    // Captured in EVERY window, before the browser reacts to `inert` — which blurs the focused
+    // element to `document.body` a frame later whether or not this window's user started the pick.
+    // So declining to move focus does not preserve their place; only restoring it does.
+    const restoreTo = document.activeElement as HTMLElement | null;
+    // Only the REQUESTING window moves focus INTO the overlay: that user just acted and is looking
+    // at it. Taking focus in a window whose user did not act would put them somewhere they never
+    // asked to be, on top of losing where they were.
     if (pickOverlay.own) {
       pickCancelRef.current?.focus();
     }
@@ -3652,10 +3688,10 @@ function MainShell({
       if (root !== null) {
         root.inert = false;
       }
-      // …and give focus BACK to whatever invoked the pick. Unmounting a focused button drops focus
-      // to `document.body`, so without this the user who just acted from a panel header ends the
-      // pick standing nowhere. `isConnected` because the invoking control may itself be gone — the
-      // pick can end precisely BECAUSE its panel closed.
+      // …and give focus BACK to wherever it was. In the requesting window that is the control that
+      // invoked the pick (unmounting the focused Cancel button would otherwise drop focus to
+      // `document.body`); in every other window it is whatever `inert` blurred. `isConnected`
+      // because the element may be gone — the pick can end precisely BECAUSE its panel closed.
       if (restoreTo?.isConnected === true) {
         restoreTo.focus();
       }
@@ -5643,8 +5679,10 @@ function MainShell({
                 whiteSpace: 'nowrap',
               }}
             >
-              {pickOverlay === null
-                ? ''
+              {pickOverlay === null || pickOverlay.own
+                ? // The requesting window hears it from the dialog it is focused into; saying it
+                  // twice is noise. This region is for the windows that get neither.
+                  ''
                 : `Pick a panel for ${
                     model.panels.get(pickOverlay.panelId)?.title ?? pickOverlay.panelId
                   } to follow.`}
@@ -5697,6 +5735,7 @@ function MainShell({
                   // that protects focus cannot ask the browser what is underneath it, and the first
                   // version of this — which did ask — could never pick anything at all. Measuring
                   // rectangles asks nothing of hit testing. The decision itself is pure and tested.
+                  // DOM order, which carries no stacking meaning — see `pickTargetAt` on ties.
                   const panelId = pickTargetAt(event.clientX, event.clientY, [
                     ...pickCandidates('[data-sc-panel]', 'scPanel'),
                     ...pickCandidates('[data-sc-panel-tab]', 'scPanelTab'),

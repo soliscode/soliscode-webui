@@ -203,9 +203,10 @@ describe('pickTargetAt', () => {
     expect(pickTargetAt(0, 0, [])).toBeNull();
   });
 
-  it('breaks an EXACT tie in favour of the last candidate — the caller orders these topmost-last', () => {
-    // Two rects can be exactly equal: a panel filling its parent, or two overlays mid-resize. Left
-    // to `<`, the winner would be whichever the DOM happened to list first, which is open order.
+  it('resolves an EXACT tie to the last candidate — defined, but not meaningful', () => {
+    // Pinned so the behaviour is defined rather than incidental. It carries no stacking meaning:
+    // the caller passes DOM order, which is panel OPEN order. Two candidates the user would tell
+    // apart must not reach here with identical rects — that is the caller's filtering job.
     const a = at('panel.a', 0, 0, 100, 100);
     const b = at('panel.b', 0, 0, 100, 100);
     expect(pickTargetAt(50, 50, [a, b])).toBe('panel.b');

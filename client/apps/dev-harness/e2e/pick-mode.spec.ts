@@ -233,6 +233,9 @@ test('a pick reaches ANOTHER window, and that window can cancel it for the reque
   page,
   context,
 }) => {
+  // The dwell below spends 7s doing nothing, on top of boot, a popout and several 15s expectations.
+  // `drag-failure-paths.spec.ts` raises its budget for the same reason (its lease is 15s).
+  test.setTimeout(60_000);
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
   await openPanels(page, 'panel.prices', 'panel.watchlist');

@@ -527,11 +527,18 @@ interactive — a recorded residual, not a claim.
 
 Role follows where focus goes, which differs by window. In the **requesting** window focus moves
 into the overlay, so it is a `role="dialog" aria-modal="true"` with a label and the focus-containment
-contract that implies; focus returns to the invoking control when the pick ends. In **other**
-windows focus is deliberately *not* moved — destroying a user's focus position in a window they did
-not act in is its own harm — so the overlay is a labelled `role="region"` and the announcement rides
-a polite live region. An `aria-modal` that never receives focus would be a lie; a region that is the
-only non-inert thing in the document is honest.
+contract that implies. In **other** windows focus is deliberately *not* moved — putting a user
+somewhere they never asked to be, in a window they did not act in, is its own harm — so the overlay
+is a labelled `role="region"` and the announcement rides a polite live region that is **already
+mounted** when the text arrives (a region inserted with its content already present is generally not
+announced), and only in those windows: the requesting one hears it from the dialog it is focused
+into. An `aria-modal` that never receives focus would be a lie; a region that is the only non-inert
+thing in the document is honest.
+
+Focus is **captured and restored in every window**, not only the requesting one. Declining to move
+focus does not preserve it: `inert` blurs the focused element to `document.body` a frame later
+wherever the overlay goes up. So not focusing the other windows is about not putting their users
+somewhere new; the restore is what gives them back where they were.
 
 ### Unlink-all
 
