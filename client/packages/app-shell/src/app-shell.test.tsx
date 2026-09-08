@@ -2380,8 +2380,13 @@ describe('AppShell — pick mode, the windows that did NOT start it (ADR-0031 sl
       expect(el).not.toBeNull();
       return el as HTMLElement;
     });
-    // Focus moved IN: this user just acted, and the overlay is the only live surface.
-    expect(document.activeElement).toBe(cancel);
+    // Focus moved IN: this user just acted, and the overlay is the only live surface. POLLED, not
+    // asserted once: the move happens in a passive effect, which flushes after the commit that put
+    // the button in the DOM — so there is a window where `waitFor` has already found it and focus
+    // has not moved yet. Asserting immediately passes alone and fails under load.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(cancel);
+    });
     // …and it is a dialog here, not a region — modal semantics are honest only where focus goes.
     expect(overlay()?.getAttribute('role')).toBe('dialog');
 
@@ -2391,7 +2396,9 @@ describe('AppShell — pick mode, the windows that did NOT start it (ADR-0031 sl
     });
     // Focus is BACK. Without the restore, unmounting the focused button strands the user on
     // `document.body` — in the window where they just acted from a panel header.
-    expect(document.activeElement).toBe(before);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(before);
+    });
     before.remove();
   });
 
@@ -2465,6 +2472,45 @@ describe('AppShell — pick mode, the windows that did NOT start it (ADR-0031 sl
       expect(overlay()).toBeNull();
     });
     expect(document.querySelector<HTMLElement>('.sc-app-shell')?.inert).toBe(false);
+  });
+
+  it('a heartbeat still IN FLIGHT cannot resurrect a pick this window just cancelled', async () => {
+    // `end` is authoritative, but it races the beat: the requester can broadcast `start{beat}`
+    // microseconds before it processes the cancel, so that beat lands AFTER every window cleared.
+    // `pickOverlayDecision` installs a beat into an empty slot by design — that is what lets a
+    // window opened mid-pick join — so the overlay came back up with no owner and only the 15s
+    // lease took it down. The user pressed Cancel and got the overlay back for fifteen seconds.
+    // Found by the full e2e suite under load; pinned here, where it is deterministic.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    startFrom(conn, 'p1');
+    const cancel = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="pick-cancel"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+
+    // The in-flight beat arrives now, for the pick that was just cancelled.
+    startFrom(conn, 'p1', true);
+    await flushMicrotasks();
+    expect(overlay()).toBeNull();
+
+    // …and so does a non-beat `start` for it, which a slow requester could also still emit.
+    startFrom(conn, 'p1');
+    await flushMicrotasks();
+    expect(overlay()).toBeNull();
+
+    // A genuinely NEW pick is unaffected — the guard is per-pick, not a mode-wide latch.
+    startFrom(conn, 'p2');
+    await waitFor(() => {
+      expect(overlay()).not.toBeNull();
+    });
   });
 
   it('drops the overlay as soon as the picking window closes GRACEFULLY, not on the lease', async () => {

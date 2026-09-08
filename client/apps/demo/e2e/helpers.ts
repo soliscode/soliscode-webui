@@ -90,15 +90,29 @@ export async function linkPanelTo(
     .filter({ has: page.locator(`[data-testid="popout-${sinkPanelId}"]`) });
   await tab.locator('.dv-default-tab-content').click();
 
-  await page
+  // The candidate list is a SNAPSHOT taken when the list opens — it is built from the window
+  // registry mirror at render. A cross-window source therefore only appears once this window has
+  // received the other's fragment, and reopening is what re-reads it. So: open, look briefly, and
+  // if the source is not there yet, close and try again. (Waiting with the list already open does
+  // not help, which is what a 60s timeout on an open dropdown demonstrated.)
+  const trigger = page
     .locator(`[data-panel-header="${sinkPanelId}"] [data-action="chrome.link-panel"]`)
-    .first()
-    .click();
+    .first();
   // The VISIBLE dropdown: antd keeps a closed popup mounted, so `.last()` can resolve to a stale
   // hidden one once a test opens this list more than once.
-  await page
-    .locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
-    .getByText(sourcePanelTitle, { exact: false })
-    .first()
-    .click();
+  const list = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+  const option = list.getByText(sourcePanelTitle, { exact: false }).first();
+  for (let attempt = 0; ; attempt += 1) {
+    await trigger.click();
+    try {
+      await option.click({ timeout: 5_000 });
+      return;
+    } catch (error) {
+      if (attempt >= 5) {
+        throw error;
+      }
+      await page.keyboard.press('Escape');
+      await list.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => undefined);
+    }
+  }
 }

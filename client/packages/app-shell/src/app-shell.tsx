@@ -2030,6 +2030,19 @@ function MainShell({
   const pickTtlRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pickEscapeRef = useRef<(() => void) | undefined>(undefined);
   /**
+   * Picks this window has seen END, so an in-flight heartbeat cannot resurrect one.
+   *
+   * `end` is authoritative, but it races the beat: the requester can have broadcast a `start{beat}`
+   * microseconds before it processed the cancel, and that beat arrives AFTER every window cleared.
+   * `pickOverlayDecision` installs a beat into an empty slot by design — that is what lets a window
+   * opened mid-pick join — so the overlay comes back up with no owner, and only the 15s lease takes
+   * it down. The user pressed Cancel and got the overlay back for fifteen seconds.
+   *
+   * Bounded by the lease: past `PICK_OVERLAY_TTL_MS` no in-flight beat for that pick can still be
+   * relevant, so entries older than that are pruned on write and the map cannot grow.
+   */
+  const endedPicksRef = useRef<Map<string, number>>(new Map());
+  /**
    * The pick THIS window is requesting. `instanceId` is the sink's identity captured at start: a
    * pick is user-paced, so the panel can close, reopen or move to another window before the reply
    * arrives, and re-checking the panel id alone cannot tell a survivor from a namesake. Writing to a
@@ -3481,6 +3494,17 @@ function MainShell({
     };
   }, [connection, registryScope]);
 
+  /** Record a pick as ended here, and forget the ones too old to be resurrected. */
+  const rememberPickEnded = useCallback((pickId: string): void => {
+    const now = Date.now();
+    for (const [id, at] of endedPicksRef.current) {
+      if (now - at > PICK_OVERLAY_TTL_MS) {
+        endedPicksRef.current.delete(id);
+      }
+    }
+    endedPicksRef.current.set(pickId, now);
+  }, []);
+
   // ---- Pick mode lifecycle -----------------------------------------------------------------
   //
   // Ending is one function because every termination path must do the same four things, and a path
@@ -3495,6 +3519,7 @@ function MainShell({
       }
       clearInterval(active.beat);
       activePickRef.current = undefined;
+      rememberPickEnded(active.pickId);
       connection.broadcastToWindows({
         swpPick: 'end',
         scope: registryScope,
@@ -3505,11 +3530,14 @@ function MainShell({
         clearPickOverlay();
       }
     };
-  }, [clearPickOverlay, connection, registryScope]);
+  }, [clearPickOverlay, connection, registryScope, rememberPickEnded]);
 
   /** Raise (or renew) this window's single overlay slot for a pick. */
   const showPickOverlay = useCallback(
     (sourceWindowId: string, pickId: string, panelId: string, beat: boolean): void => {
+      if (endedPicksRef.current.has(pickId)) {
+        return; // ended here; a beat still in flight must not put it back up
+      }
       const decision = pickOverlayDecision(pickOverlayRef.current, {
         sourceWindowId,
         pickId,
@@ -3708,6 +3736,7 @@ function MainShell({
         endOwnPickRef.current();
         return;
       }
+      rememberPickEnded(overlay.pickId);
       connection.broadcastToWindows({
         swpPick: 'end',
         scope: registryScope,
@@ -3954,6 +3983,9 @@ function MainShell({
           return;
         }
         if (pick.swpPick === 'end') {
+          // Recorded FIRST, so a beat that was already in flight when this arrived cannot reinstall
+          // the overlay we are about to clear.
+          rememberPickEnded(pick.pickId);
           // AUTHORITATIVE, not cosmetic. Escape and Cancel work in any window, and a window that is
           // not the requester has no other way to stop the mode. Guarded on OUR live pick id so a
           // stale end cannot cancel a newer pick.
