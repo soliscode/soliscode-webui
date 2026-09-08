@@ -10,7 +10,7 @@ import type {
   SubscriptionChannel,
 } from '@soliscode/connection';
 import { loadIconSet, type ToastNotifier, type ToastView } from '@soliscode/components';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './app-shell.js';
 import { MOVE_TIMEOUT_MS } from './window-move.js';
@@ -2265,6 +2265,59 @@ describe('AppShell — cross-window drag source (#102/#104)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('AppShell — a window that boots as a SCRATCH secondary joins the registry (#171)', () => {
+  /**
+   * Reaching this branch at all needs a denying lock manager. jsdom has no `navigator.locks`, so
+   * `claimWindowIdentity` takes its always-grant path and EVERY other shell test in this file goes
+   * down the main-window-granted branch — which is exactly why the scratch branch went unwalked
+   * long enough to ship invisible to its peers.
+   *
+   * `localStorage` does exist in jsdom, so the epoch minted here is ≥ 1 and publishing is genuinely
+   * enabled. That matters: the whole defect was a publish that ran while the epoch was still 0 and
+   * silently did nothing, so a stub that left it at 0 would assert the bug rather than the fix.
+   */
+  beforeEach(() => {
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (name: string, _options: unknown, callback: (lock: unknown) => unknown) =>
+          // Deny only the MAIN key — someone else holds it — and grant anything else, which is
+          // precisely the situation a second window boots into.
+          Promise.resolve(callback(name.endsWith(':window:w-main') ? null : {})),
+      },
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'locks');
+  });
+
+  const broadcastsOf = (conn: ReturnType<typeof makeConnection>): { swpRegistry?: string }[] =>
+    (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0] as { swpRegistry?: string }
+    );
+
+  it('ANNOUNCES, so its peers publish back and its own mirror stops being empty', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(broadcastsOf(conn).some((m) => m.swpRegistry === 'announce')).toBe(true);
+    });
+  });
+
+  it('PUBLISHES its own fragment, so its peers can see it exists', async () => {
+    // The half that shipped broken and looked fixed. The calls were made outside the identity
+    // claim, one microtask before the epoch and saved key were assigned — and `publishFragment`
+    // bails on exactly those, so it was not stale, it was SILENT. The announce half worked, which
+    // made the window's own mirror fill and the symptom disappear; nothing told the OTHER windows
+    // this one existed, so "Move to window…" could not offer a freshly-opened empty window.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(broadcastsOf(conn).some((m) => m.swpRegistry === 'fragment')).toBe(true);
+    });
   });
 });
 

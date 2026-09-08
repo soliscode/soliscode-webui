@@ -4519,14 +4519,15 @@ function MainShell({
                   identityReleaseRef.current = (): void => {
                     scratch.release();
                   };
+                  // Same warming as the plain-boot scratch branch below, and in the same place —
+                  // inside the claim, after the identity it depends on. A restore that lost its
+                  // claim becomes an ordinary scratch window, and an ordinary scratch window is
+                  // invisible to its peers until it says otherwise.
+                  publishFragmentRef.current();
+                  connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
                 }
               );
               settleLoad();
-              // Same warming as the plain-boot scratch branch below, and for the same reason: a
-              // restore that lost its identity claim becomes an ordinary scratch window, and an
-              // ordinary scratch window is invisible to its peers until it says otherwise.
-              publishFragmentRef.current();
-              connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               return;
             }
             savedKeyRef.current = restoreKey;
@@ -4567,6 +4568,13 @@ function MainShell({
                     identityReleaseRef.current = (): void => {
                       scratch.release();
                     };
+                    // A restore key whose fragment is gone from the document degrades to a scratch
+                    // window — the same state as the two branches below, so it warms the same way.
+                    publishFragmentRef.current();
+                    connection.broadcastToWindows({
+                      swpRegistry: 'announce',
+                      scope: registryScope,
+                    });
                   });
                   settleLoad();
                   return;
@@ -4622,27 +4630,29 @@ function MainShell({
                 identityReleaseRef.current = (): void => {
                   scratch.release();
                 };
+                // WARM THE MIRROR, both ways — INSIDE the claim, because both halves depend on
+                // the identity assigned just above. `publishFragment` bails while the epoch is 0
+                // and the saved key undefined, and those are set one microtask after this branch
+                // is entered: called outside, the publish is not stale, it is SILENT. (Which is
+                // how the first version of this fix shipped a paragraph describing a broadcast
+                // that never happened — the announce half worked and made it look fixed.)
+                //
+                //  - PUBLISH, so the other windows learn this one exists and what it holds. That
+                //    is the direction "Move to window…" needs: without it, window 1 cannot offer
+                //    a freshly-opened, still-empty window 2 as a destination.
+                //  - ANNOUNCE, so they publish back. Publishing is one-way, and a window that has
+                //    only booted has never had a layout CHANGE to publish off — which is the only
+                //    other thing that triggers it.
+                //
+                // Without both, two windows are invisible to each other until one happens to open,
+                // close or move a panel, and everything resolving a peer's panel by NAME reads
+                // blank until then: the tab's link indicator, and the by-name link list, which
+                // offers nothing at all.
+                publishFragmentRef.current();
+                connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               }
             );
             settleLoad();
-            // WARM THE MIRROR, both ways. A scratch secondary is a full participant in the
-            // window registry, and until #171 this branch did neither half:
-            //
-            //  - PUBLISH, so the other windows know this one exists and what it holds;
-            //  - ANNOUNCE, so they publish back — publishing is one-way, and a window that has
-            //    only booted has never had a layout CHANGE to publish off, which is the only
-            //    other thing that triggers it.
-            //
-            // Without both, two windows are invisible to each other until one of them happens
-            // to open, close or move a panel. Everything that resolves a peer's panel by NAME
-            // reads blank in the meantime: the tab's link indicator, and the by-name link list,
-            // which simply offers nothing at all (probed: window 2's candidate list is empty,
-            // then shows all five of window 1's panels the instant window 1 opens one).
-            //
-            // The restore path below already does exactly this and says why; these two scratch
-            // branches were the paths nobody had walked.
-            publishFragmentRef.current();
-            connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
             return;
           }
           savedKeyRef.current = MAIN_WINDOW_KEY;
@@ -4727,20 +4737,35 @@ function MainShell({
               restoreFragment(controller, mainWindow);
               // The OQ5 restore prompt: offer every OTHER saved window (none are live yet — this
               // main window just booted). Each Reopen click is its own user gesture (popup-safe).
-              const others = parsed.windows.filter((w) => w.key !== MAIN_WINDOW_KEY);
+              // Non-main saved windows that actually HOLD something. The panel-count filter earns
+              // its place now that a scratch window publishes on boot (#171): a second window that
+              // is opened, left empty and closed leaves a legitimate zero-panel fragment in the
+              // document, and offering "Reopen — 0 panels" in the restore prompt is an invitation
+              // to restore nothing. Before the publish was real, this case could not arise.
+              const others = parsed.windows
+                .filter((w) => w.key !== MAIN_WINDOW_KEY)
+                .map((w) => ({ key: w.key, panelCount: countPanels(w.layout) }))
+                .filter((w) => w.panelCount > 0);
               if (others.length > 0) {
-                setRestorables(
-                  others.map((w) => ({ key: w.key, panelCount: countPanels(w.layout) }))
-                );
-                // A saved window may be LIVE right now (a secondary that outlived the old main —
-                // slice 1's saver succession): ask everyone to publish; each live fragment that
-                // arrives clears its prompt entry (Codex !285).
-                connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
+                setRestorables(others);
               }
+              // ASK, unconditionally — every window needs to (ADR-0031). This used to sit inside
+              // the branch above, so a main window whose document names no other window never
+              // announced: it is looking for SAVED peers to prompt about, and a peer that is live
+              // right now need not be in the document at all. Close window 1 while a scratch
+              // window 2 stays open, then open a new window 1 — it claims `w-main`, restores, and
+              // stays mutually invisible with window 2, which announced long before it existed.
+              // A live fragment arriving also clears its prompt entry (Codex !285), so the
+              // succession case this was written for still works.
+              connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
             },
             () => {
-              // The load failed (e.g. session ended); allow autosave for later changes.
+              // The load failed (e.g. session ended); allow autosave for later changes — and still
+              // join the registry. The identity claim succeeded, so this window is live and its
+              // peers should know; failing to read the document is no reason to be invisible.
               settleLoad();
+              publishFragmentRef.current();
+              connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
             }
           );
         }
