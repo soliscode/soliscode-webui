@@ -199,8 +199,13 @@ export async function linkPanelTo(
 
   for (let attempt = 0; ; attempt += 1) {
     await overflow.click();
-    await submenu.click();
     try {
+      // BOTH clicks are bounded, and the submenu one matters most: an empty candidate list DISABLES
+      // this row (`title="No other panels to choose from"`), and an unbounded click on a disabled
+      // element waits out the whole test budget instead of retrying. Empty is the honest state for a
+      // CROSS-WINDOW source that has not arrived yet — the list is a snapshot of the window registry
+      // mirror taken when the menu opens, so the answer is to close and look again, not to wait.
+      await submenu.click({ timeout: 3_000 });
       await option.click({ timeout: 5_000 });
       return;
     } catch (error) {
@@ -209,9 +214,10 @@ export async function linkPanelTo(
       // in a state the next test inherits.
       await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
-      if (attempt >= 5) {
+      if (attempt >= 8) {
         throw error;
       }
+      await page.waitForTimeout(500);
     }
   }
 }
