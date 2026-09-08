@@ -185,10 +185,11 @@ describe('pickTargetAt', () => {
     expect(pickTargetAt(50, 12, [tab, group])).toBe('panel.blotter'); // order must not matter
   });
 
-  it('ignores a ZERO-AREA rect, so a hidden panel is not pickable at every point', () => {
-    // `getBoundingClientRect` reports 0×0 for a `display:none` element — and a keep-alive panel that
-    // is a background tab IS hidden. Without this guard its degenerate rect is the smallest of all,
-    // so it would win every comparison and a click anywhere would resolve to a panel nobody can see.
+  it('ignores a ZERO-AREA rect, which would otherwise win every comparison it entered', () => {
+    // `getBoundingClientRect` reports 0×0 for a `display:none` element. Note this does NOT cover a
+    // keep-mounted background panel: dockview hides those with `visibility: hidden`, which preserves
+    // the layout box, so their rects are full-size and equal to the visible panel's. Only the
+    // caller's visibility filter separates those — see `pickCandidates` in the shell.
     const hidden = at('panel.hidden', 0, 0, 0, 0);
     const visible = at('panel.prices', 0, 0, 100, 100);
     expect(pickTargetAt(0, 0, [hidden, visible])).toBe('panel.prices');
@@ -200,6 +201,15 @@ describe('pickTargetAt', () => {
     // tab strip's void would silently end the mode and the user would press the control again.
     expect(pickTargetAt(500, 500, [at('panel.prices', 0, 0, 100, 100)])).toBeNull();
     expect(pickTargetAt(0, 0, [])).toBeNull();
+  });
+
+  it('breaks an EXACT tie in favour of the last candidate — the caller orders these topmost-last', () => {
+    // Two rects can be exactly equal: a panel filling its parent, or two overlays mid-resize. Left
+    // to `<`, the winner would be whichever the DOM happened to list first, which is open order.
+    const a = at('panel.a', 0, 0, 100, 100);
+    const b = at('panel.b', 0, 0, 100, 100);
+    expect(pickTargetAt(50, 50, [a, b])).toBe('panel.b');
+    expect(pickTargetAt(50, 50, [b, a])).toBe('panel.a');
   });
 
   it('treats the rectangle as inclusive of its edges', () => {

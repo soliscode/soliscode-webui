@@ -171,8 +171,13 @@ export interface PickCandidate {
  * The tab matters more than it looks — it is the only surface a **background** panel has, and a
  * linking panel is keep-alive, so it is mounted and hidden rather than gone.
  *
- * Ties go to the SMALLEST containing rectangle. A tab sits within its group's bounds and a nested
- * panel within its parent's, so "smallest" is "most specific" — the thing the user aimed at.
+ * The winner is the SMALLEST containing rectangle. A tab sits within its group's bounds and a nested
+ * panel within its parent's, so "smallest" is "most specific" — the thing the user aimed at. An
+ * EXACT tie goes to the last candidate, which the caller orders so that means the topmost.
+ *
+ * The caller must pass only VISIBLE surfaces. Geometry cannot do that job for it: a keep-mounted
+ * background panel is hidden with `visibility: hidden`, which preserves its layout box, so its rect
+ * equals the rect of the panel in front of it and no tie-break can tell them apart.
  */
 export function pickTargetAt(
   x: number,
@@ -186,13 +191,13 @@ export function pickTargetAt(
     if (x < left || x > right || y < top || y > bottom) {
       continue;
     }
-    // A zero-area rect is a hidden or unmounted element — `getBoundingClientRect` reports 0×0 for a
-    // `display:none` panel, and every point would "contain" it under a `<=` comparison.
+    // A degenerate rect belongs to no visible thing — `getBoundingClientRect` reports 0×0 for a
+    // `display:none` element — and would otherwise win every comparison it entered.
     const area = (right - left) * (bottom - top);
     if (area <= 0) {
       continue;
     }
-    if (area < bestArea) {
+    if (area <= bestArea) {
       best = candidate;
       bestArea = area;
     }

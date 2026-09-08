@@ -473,8 +473,9 @@ rather than re-deriving a weaker one:
 Termination paths, all of which must actually end it: the pick; `Escape` in **any** window —
 **document-level and joining the claim stack** (`pushEscapeLayer`), never bound to the overlay:
 making covered content `inert` drops focus to `document.body`, so an overlay-bound listener would
-fire only in whichever window happens to hold focus, and the claim stack is what lets a menu open at
-pick start still take the key first; an
+fire only in whichever window happens to hold focus. Registering a layer is not enough on its own —
+the stack is passive, and something has to consult it from a real key event; consulting it is what
+yields Escape to anything opened INSIDE the pick, since layers pop innermost-last; an
 explicit **Cancel** affordance; the requester window dying (lease expiry — the **backstop**, correct
 for a kill but too slow for an ordinary close, so a graceful close is handled eagerly off the
 registry's host-stamped `windowClosed`, exactly as the drag does); the requesting **panel** closing

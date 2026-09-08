@@ -2350,10 +2350,83 @@ describe('AppShell — pick mode, the windows that did NOT start it (ADR-0031 sl
     expect(document.querySelector<HTMLElement>('.sc-app-shell')?.inert).toBe(false);
   });
 
-  // NOT here: "Cancel must not also pick the panel underneath it". jsdom implements neither
-  // `elementsFromPoint` nor `elementFromPoint`, so the click handler can never reach a panel in this
-  // environment and the assertion passes with the guard deleted — verified by mutation. It lives in
-  // `dev-harness/e2e/pick-mode.spec.ts`, where the hit stack is real.
+  // NOT here, and neither is "a click resolves the VISIBLE panel rather than the keep-alive one
+  // hidden behind it". Both are decided by LAYOUT, and jsdom has none: every `getBoundingClientRect`
+  // is 0×0 and `checkVisibility` answers about a page that was never laid out, so both assertions
+  // pass with the code they protect deleted — verified by mutation. Stubbing rects would pin the
+  // stub. They live in `dev-harness/e2e/pick-mode.spec.ts`, against a real layout.
+
+  it('refuses a `picked` that arrives when no pick is live — no edge, and the clicker is TOLD', async () => {
+    // The headline race: a cancel in one window and a click in another. The late `picked` carries a
+    // perfectly MATCHING pickId, so a nonce comparison alone would accept it and draw an edge for a
+    // pick the user already cancelled. The guard has to be "is there a live pick".
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+
+    conn.emitWindowMessage('w-clicker', {
+      swpPick: 'picked',
+      scope: 'dev-harness:default',
+      pickId: 'p-gone',
+      instanceId: 'i-9',
+    });
+
+    await waitFor(() => {
+      expect((conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls).toContainEqual([
+        'w-clicker',
+        expect.objectContaining({ swpPick: 'ack', pickId: 'p-gone', outcome: 'refused' }),
+      ]);
+    });
+    // …and no edge: the clicking window is told, and nothing joins the bus. `panel:` filters out
+    // the panel's own channel, which every linkable panel joins on mount regardless of any pick.
+    expect(conn.linkJoins.filter(([, channel]) => channel === 'panel:i-9')).toEqual([]);
+  });
+
+  it('a window opened MID-pick joins the mode off the heartbeat, and its Cancel works', async () => {
+    // A window that boots after the `start` was broadcast never saw it. The heartbeat is what lets
+    // it join — and its Cancel must then be a real termination, not a local dismissal that the next
+    // beat undoes.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+
+    startFrom(conn, 'p1', true); // a BEAT, not the initial start — all this window will ever see
+    const cancel = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="pick-cancel"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+    expect(broadcastsOf(conn)).toContainEqual(
+      expect.objectContaining({ swpPick: 'end', pickId: 'p1' })
+    );
+  });
+
+  it('an inbound `end` for a pick this window does not own still clears its overlay', async () => {
+    // The requester's happy-path cleanup. Guarded on the id, so a stale end cannot clear a newer
+    // pick's overlay — that half is pinned by the stale-heartbeat test below.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    startFrom(conn, 'p1');
+    await waitFor(() => {
+      expect(overlay()).not.toBeNull();
+    });
+
+    conn.emitWindowMessage('w-picker', {
+      swpPick: 'end',
+      scope: 'dev-harness:default',
+      pickId: 'p1',
+    });
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+    expect(document.querySelector<HTMLElement>('.sc-app-shell')?.inert).toBe(false);
+  });
 
   it('drops the overlay as soon as the picking window closes GRACEFULLY, not on the lease', async () => {
     // The lease would clear it in fifteen seconds. The drag already declined to ship that, and a

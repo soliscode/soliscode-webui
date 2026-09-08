@@ -389,6 +389,31 @@ function omitSources(entry: PanelFramework): PanelFramework {
 }
 
 /** True when any of a panel's views EMITS context — i.e. it is worth following (ADR-0031). */
+/**
+ * The pickable surfaces of one kind, as rectangles — VISIBLE ones only (ADR-0031 slice 5).
+ *
+ * The visibility filter is the whole correctness of the hit test, not a tidy-up. A linking panel is
+ * keep-mounted (`renderer: 'always'`), and dockview hides a background one with `visibility: hidden`
+ * — which PRESERVES its layout box. So a hidden panel's rect is exactly equal to the visible one in
+ * front of it, geometry cannot separate them, and the tie falls to DOM order: panel OPEN order,
+ * which has nothing to do with what the user is looking at. Without this, clicking the middle of the
+ * panel you can see silently links the one behind it.
+ *
+ * `checkVisibility` answers for `visibility`, `display` and `content-visibility` in one call, and
+ * consults ancestors — which is where the property is actually set.
+ */
+function pickCandidates(
+  selector: string,
+  key: 'scPanel' | 'scPanelTab'
+): { panelId: string; rect: DOMRect }[] {
+  return [...document.querySelectorAll<HTMLElement>(selector)]
+    .filter((element) => element.checkVisibility({ visibilityProperty: true }))
+    .map((element) => ({
+      panelId: element.dataset[key] ?? '',
+      rect: element.getBoundingClientRect(),
+    }));
+}
+
 function panelEmitsContext(panel: PanelModel): boolean {
   const has = (node: LayoutNode): boolean =>
     node.kind === 'view'
@@ -3581,8 +3606,9 @@ function MainShell({
     }
     // Document-level and on the claim stack, never bound to the overlay: `inert` drops focus to
     // `document.body`, so an overlay-bound listener would fire only in whichever window happened to
-    // hold focus — and "Escape in ANY window" is a termination path, not a nicety. The stack is also
-    // what lets a menu that was open when the pick started take the key first.
+    // hold focus — and "Escape in ANY window" is a termination path, not a nicety. Consulting the
+    // stack rather than acting directly is what yields to anything opened INSIDE the pick: layers
+    // pop innermost-last, so a later layer wins over this one.
     const dispose = pushEscapeLayer(() => {
       cancelPickRef.current();
     });
@@ -3611,7 +3637,9 @@ function MainShell({
     if (root !== null) {
       root.inert = true;
     }
-    // The requesting window moves focus into the overlay; the others deliberately do not.
+    // The requesting window moves focus into the overlay; the others deliberately do not — taking
+    // focus in a window whose user did not act destroys their place in it.
+    const restoreTo = pickOverlay.own ? (document.activeElement as HTMLElement | null) : null;
     if (pickOverlay.own) {
       pickCancelRef.current?.focus();
     }
@@ -3623,6 +3651,13 @@ function MainShell({
       }
       if (root !== null) {
         root.inert = false;
+      }
+      // …and give focus BACK to whatever invoked the pick. Unmounting a focused button drops focus
+      // to `document.body`, so without this the user who just acted from a panel header ends the
+      // pick standing nowhere. `isConnected` because the invoking control may itself be gone — the
+      // pick can end precisely BECAUSE its panel closed.
+      if (restoreTo?.isConnected === true) {
+        restoreTo.focus();
       }
     };
   }, [pickOverlay]);
@@ -3902,7 +3937,9 @@ function MainShell({
         if (pick.swpPick === 'ack') {
           // We are the window that CLICKED. Show a refusal; a success needs nothing said, because
           // the overlay falling and the indicator changing already say it.
-          if (pick.outcome === 'refused') {
+          // Guarded on the pick it ANSWERS: a refusal for a finished pick would otherwise surface
+          // over a newer one's overlay, telling this user their live pick was cancelled.
+          if (pick.outcome === 'refused' && pickOverlayRef.current?.pickId === pick.pickId) {
             setPickNotice(pick.reason ?? 'That panel could not be linked.');
           }
           return;
@@ -4660,6 +4697,19 @@ function MainShell({
       if (announceGiveUpRef.current !== undefined) {
         clearTimeout(announceGiveUpRef.current);
         announceGiveUpRef.current = undefined;
+      }
+      // Pick hygiene (ADR-0031): a live pick must NOT outlive the shell. Its heartbeat renews the
+      // overlay lease in every other window, and `windowBroadcast` is handled before the worker's
+      // connection gate — so an orphaned interval leaves every other window click-blocked and
+      // `inert` forever: their Cancel broadcasts an `end` no requester is left to honour, and the
+      // next beat re-installs the overlay they just dismissed. The lease can never expire, because
+      // it is being renewed. This is reachable on any session loss (`teardownShell` unmounts the
+      // shell while the page and the worker port live) under a mode that is user-paced and
+      // unbounded. `endOwnPickRef` clears the interval, drops the request and broadcasts the end.
+      endOwnPickRef.current();
+      if (pickTtlRef.current !== undefined) {
+        clearTimeout(pickTtlRef.current);
+        pickTtlRef.current = undefined;
       }
       // Drag hygiene (#102): kill the overlay TTL and a recorded drop's fallback tick.
       if (overlayTtlRef.current !== undefined) {
@@ -5575,6 +5625,30 @@ function MainShell({
           the drag's: `inert` is inherited by a whole subtree and cannot be un-set on a descendant, so
           an overlay inside the node we inert would have its own Cancel button go dead — the "state
           that looks right and is never reachable" shape this codebase keeps paying for. */}
+            {/* The pick announcement, in a region that is already MOUNTED when the text arrives.
+          A live region inserted with its content already present is generally not announced, and
+          the windows that need this most are the ones whose user did not act — they get no focus
+          move and no dialog role, so this is their only notice that the window has entered a mode
+          (ADR-0031 §Accessibility). Off-screen rather than hidden: `display:none` is invisible to
+          assistive tech too. */}
+            <div
+              aria-live="polite"
+              data-testid="pick-announcement"
+              style={{
+                position: 'absolute',
+                width: 1,
+                height: 1,
+                overflow: 'hidden',
+                clip: 'rect(0 0 0 0)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {pickOverlay === null
+                ? ''
+                : `Pick a panel for ${
+                    model.panels.get(pickOverlay.panelId)?.title ?? pickOverlay.panelId
+                  } to follow.`}
+            </div>
             {pickOverlay !== null && (
               // "Pick on screen" IS the pointer gesture — the keyboard route to the same link is the
               // `Link to…` list, which is the complete route and the reason the pick is additive.
@@ -5605,9 +5679,10 @@ function MainShell({
                   cursor: 'crosshair',
                 }}
                 onClick={(event) => {
-                  // `elementsFromPoint` returns the WHOLE hit stack, so a click on the Cancel button
-                  // would find the button, then this overlay, then the panel underneath — and would
-                  // both cancel and link. Only a click on the overlay ITSELF is a pick.
+                  // Only a click on the overlay ITSELF is a pick. The Cancel button's own
+                  // `stopPropagation` is what actually carries this today — this guard is the
+                  // structural half, and it is what keeps the property if any future child of the
+                  // overlay becomes interactive without remembering to stop the event.
                   if (event.target !== event.currentTarget) {
                     return;
                   }
@@ -5622,32 +5697,28 @@ function MainShell({
                   // that protects focus cannot ask the browser what is underneath it, and the first
                   // version of this — which did ask — could never pick anything at all. Measuring
                   // rectangles asks nothing of hit testing. The decision itself is pure and tested.
-                  const candidates = [
-                    ...document.querySelectorAll<HTMLElement>('[data-sc-panel]'),
-                  ].map((element) => ({
-                    panelId: element.dataset['scPanel'] ?? '',
-                    rect: element.getBoundingClientRect(),
-                  }));
-                  const tabs = [
-                    ...document.querySelectorAll<HTMLElement>('[data-sc-panel-tab]'),
-                  ].map((element) => ({
-                    panelId: element.dataset['scPanelTab'] ?? '',
-                    rect: element.getBoundingClientRect(),
-                  }));
                   const panelId = pickTargetAt(event.clientX, event.clientY, [
-                    ...candidates,
-                    ...tabs,
+                    ...pickCandidates('[data-sc-panel]', 'scPanel'),
+                    ...pickCandidates('[data-sc-panel-tab]', 'scPanelTab'),
                   ]);
                   if (panelId === null) {
                     return; // empty dock space is not a cancel — the user simply missed
                   }
                   const panel = modelRef.current.panels.get(panelId);
-                  if (panel === undefined || !panelEmitsContext(panel)) {
+                  if (panel === undefined) {
+                    // Not the same thing as a panel that emits nothing. The candidate list DROPS an
+                    // undeclared panel rather than naming it ("an id is not a name"); here the user
+                    // has clicked a real thing on screen, so it must be answered, but with what is
+                    // actually wrong.
+                    setPickNotice(`That panel isn’t part of this application.`);
+                    return;
+                  }
+                  if (!panelEmitsContext(panel)) {
                     // Refused HERE, where the fact lives and with no round trip. The list disables
                     // such a candidate with the reason; the overlay has no disabled state, so this
                     // is the equivalent — and saying nothing would be the "silently doesn't link"
                     // failure that rule exists to prevent.
-                    setPickNotice(`“${panel?.title ?? panelId}” has nothing to send.`);
+                    setPickNotice(`“${panel.title}” has nothing to send.`);
                     return;
                   }
                   const instanceId = panelFramework.get(panelId)?.instanceId;
@@ -5686,7 +5757,7 @@ function MainShell({
                     pointerEvents: 'none',
                   }}
                 >
-                  <span aria-live="polite">
+                  <span aria-live="polite" data-testid="pick-hint">
                     {pickNotice ??
                       `Click the panel “${
                         model.panels.get(pickOverlay.panelId)?.title ?? pickOverlay.panelId

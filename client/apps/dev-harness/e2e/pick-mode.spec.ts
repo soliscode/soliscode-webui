@@ -93,6 +93,32 @@ test('pick on screen: press the control, click a panel, and the link is drawn', 
   await expect(page.locator('.sc-app-shell')).not.toHaveAttribute('inert', '');
 });
 
+test('a content click resolves the VISIBLE panel, never the keep-alive one hidden behind it', async ({
+  page,
+}) => {
+  // The failure this pins is silent and picks the wrong panel, which is the worst shape available.
+  // A linking panel is keep-mounted (`renderer: 'always'`), and dockview hides a background one with
+  // `visibility: hidden` — which PRESERVES its layout box. So the hidden panel's rect is exactly the
+  // visible one's, geometry cannot separate them, and whichever is first in the DOM wins: panel OPEN
+  // order, nothing to do with what is in front.
+  //
+  // Here Prices is opened first and Watchlist second, and the pick is started FROM Watchlist — so
+  // Watchlist is in front, Prices is hidden behind it at the identical rect and earlier in the DOM.
+  // A click in the middle must resolve Watchlist (the sink, refused as self-link), never Prices.
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await openPanels(page, 'panel.prices', 'panel.watchlist');
+
+  await startPick(page, 'panel.watchlist');
+  await clickPanelContent(page, 'panel.watchlist');
+
+  await expect(page.getByTestId('pick-overlay')).toContainText('cannot follow itself', {
+    timeout: 15_000,
+  });
+  // And emphatically NOT a link to the panel hidden behind the one that was clicked.
+  await expect(indicatorOf(page, 'panel.watchlist')).toHaveCount(0);
+});
+
 test('the overlay Cancel ends the pick WITHOUT also picking the panel underneath it', async ({
   page,
 }) => {
@@ -233,8 +259,11 @@ test('a pick reaches ANOTHER window, and that window can cancel it for the reque
   await expect(remote).toBeHidden({ timeout: 15_000 });
   await expect(page.getByTestId('pick-overlay')).toBeHidden({ timeout: 15_000 });
   await expect(page.locator('.sc-app-shell')).not.toHaveAttribute('inert', '');
-  // It stays gone: if the requester had merely dropped its own overlay, its heartbeat would still
-  // be running and B's overlay would come back on the next beat.
-  await expect(remote).toBeHidden({ timeout: 8_000 });
+  // It stays gone — and this has to DWELL, not poll: `toBeHidden` resolves on its first successful
+  // check, so a second one straight after the first proves nothing. Waiting past one heartbeat is
+  // the whole assertion: a requester that had merely dropped its own overlay would still be beating,
+  // and B's overlay would reinstall itself (a beat installs into an empty slot by design).
+  await page.waitForTimeout(7_000);
+  await expect(remote).toBeHidden();
   await expect(indicatorOf(page, 'panel.watchlist')).toHaveCount(0);
 });
