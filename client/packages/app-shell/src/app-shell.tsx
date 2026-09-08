@@ -87,7 +87,7 @@ import { DialogWindowShell } from './dialog-window-shell.js';
 import { mountFormView } from './form-view.js';
 import {
   interpret,
-  LINK_PANEL_ACTION,
+  LINK_PANEL_FROM_LIST_ACTION,
   MOVE_TO_WINDOW_ACTION,
   panelCatalog,
   panelViews,
@@ -129,7 +129,6 @@ import {
 } from './window-move.js';
 import {
   PICK_HEARTBEAT_MS,
-  PICK_ON_SCREEN_VALUE,
   PICK_OVERLAY_TTL_MS,
   parsePickPayload,
   pickOverlayDecision,
@@ -160,7 +159,7 @@ import { collectArrayBulkValues, invokeBulkPerRow } from './bulk-invoke.js';
 import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
 import { pinnableIn, readPins, togglePin } from './pin-policy.js';
 import { PinEditor } from './pin-editor.js';
-import { DropdownOptionsProvider } from './dropdown-options.js';
+import { DropdownOptionsProvider, panelOfSurface } from './dropdown-options.js';
 import { registerThemeWidgets, ThemeEngineContext } from './theme-widgets.js';
 import { TopbarPins } from './topbar-pins.js';
 import {
@@ -2551,7 +2550,7 @@ function MainShell({
   );
 
   /**
-   * The panels "Link to…" offers in one panel's header (ADR-0031).
+   * The panels the by-name list offers in one panel's header (ADR-0031, #173).
    *
    * Read at render from the live registry, like every other framework-resolved list: the answer is
    * "which panels exist right now", and there is nothing to request and nothing to retain.
@@ -2609,30 +2608,19 @@ function MainShell({
           );
         },
       });
-      return [
-        ...candidates.map((candidate) => ({
-          value: candidate.value,
-          // The reason rides the LABEL and the option is genuinely unpickable. Folding the reason in
-          // while leaving the row selectable would let the user draw a link that can never fire — and
-          // with only an unlink-ALL control, the way out of that mistake is cutting every other link
-          // on the panel.
-          label:
-            candidate.disabledReason === undefined
-              ? candidate.label
-              : `${candidate.label} (${candidate.disabledReason})`,
-          separatorBefore: false,
-          ...(candidate.disabledReason === undefined ? {} : { disabled: true }),
-        })),
-        // The pointer route to the same link (ADR-0031 slice 5), below a rule like the move
-        // control's "New window…" — it is a different KIND of entry, not another candidate. Last
-        // rather than first: the list is the complete route and the common case, and a user who
-        // knows the panel by name should not have to read past a mode switch to find it.
-        {
-          value: PICK_ON_SCREEN_VALUE,
-          label: 'Pick on screen…',
-          separatorBefore: true,
-        },
-      ];
+      return candidates.map((candidate) => ({
+        value: candidate.value,
+        // The reason rides the LABEL and the option is genuinely unpickable. Folding the reason in
+        // while leaving the row selectable would let the user draw a link that can never fire — and
+        // with only an unlink-ALL control, the way out of that mistake is cutting every other link
+        // on the panel.
+        label:
+          candidate.disabledReason === undefined
+            ? candidate.label
+            : `${candidate.label} (${candidate.disabledReason})`,
+        separatorBefore: false,
+        ...(candidate.disabledReason === undefined ? {} : { disabled: true }),
+      }));
     },
     [panelFramework, panelLinks]
   );
@@ -5112,16 +5100,11 @@ function MainShell({
         // ADR-0031's two panel controls. Like the move control, the panel comes from the invocation
         // CONTEXT — that is what lets one global declaration serve every header — and a surface with
         // no panel (the menu bar) refuses rather than guessing.
-        if (target.kind === 'builtin' && target.action === 'link-panel') {
+        // The by-NAME route to the same edge (#173) — its own target rather than this one with a
+        // choice attached, so the two are distinguishable at the dispatch boundary.
+        if (target.kind === 'builtin' && target.action === 'link-panel-from-list') {
           const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
           if (typeof panelId !== 'string' || panelId === '') {
-            return;
-          }
-          if (choice === PICK_ON_SCREEN_VALUE) {
-            // Dispatched BY VALUE off the same list as the real candidates, which is why the
-            // sentinel is NUL-prefixed: an instance id that collided with it would start a pick
-            // instead of being followed. In the user's own gesture, so nothing here is popup-gated.
-            beginPickRef.current(panelId);
             return;
           }
           if (choice !== '') {
@@ -5194,6 +5177,19 @@ function MainShell({
       // must be handled here rather than in the pick branch above, where it would never be reached.
       // The panel comes from the invocation CONTEXT, which is what lets one global declaration serve
       // every header; a surface with no panel (the menu bar) has nothing to unlink and refuses.
+      // The PICK (#173). A BUTTON, so it must live on the button path — the branch above returns
+      // early for anything with a `choice`, and a control with no value never reaches it. This is
+      // the second time this exact placement bug has been written in this file (`unlink-panel`
+      // below was unreachable from its own control for the same reason), and both times every unit
+      // test passed: the header action strip does not render under the unit harness's metadata, so
+      // only an e2e can see it. In the user's own gesture, so nothing inside is popup-gated.
+      if (target.kind === 'builtin' && target.action === 'link-panel') {
+        const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
+        if (typeof panelId === 'string' && panelId !== '') {
+          beginPickRef.current(panelId);
+        }
+        return;
+      }
       if (target.kind === 'builtin' && target.action === 'unlink-panel') {
         const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
         if (typeof panelId === 'string' && panelId !== '') {
@@ -5551,12 +5547,13 @@ function MainShell({
         // the registry mirror at render, like every other dropdown reads its list — `notifyTargetListeners`
         // redraws the surfaces when a window comes or goes.
         localOptionsFor: (action, surface) =>
-          action.id === LINK_PANEL_ACTION
-            ? // The sink is the surface's own panel: `panel-header` sets `instance` to the panel id,
+          action.id === LINK_PANEL_FROM_LIST_ACTION
+            ? // The sink is the surface's own panel: a panel header sets `instance` to the panel id,
               // and a surface without one (the menu bar) gets an empty list rather than a guess.
-              linkCandidatesFor(
-                surface?.container === 'panel-header' ? surface.instance : undefined
-              )
+              // `panelOfSurface` rather than an exact container match — the overflow menu nests the
+              // surface as `panel-header:menu`, so an exact test answered undefined and rendered a
+              // blank submenu.
+              linkCandidatesFor(panelOfSurface(surface))
             : action.id === MOVE_TO_WINDOW_ACTION
               ? moveTargetOptions(
                   mirrorRef.current.liveEntries().map((entry) => ({
@@ -5826,10 +5823,11 @@ function MainShell({
                   } to follow.`}
             </div>
             {pickOverlay !== null && (
-              // "Pick on screen" IS the pointer gesture — the keyboard route to the same link is the
-              // `Link to…` list, which is the complete route and the reason the pick is additive.
-              // This surface still carries a focusable Cancel and a document-level Escape (below);
-              // what it cannot have is a key that means "the panel under the pointer".
+              // The pick IS a pointer gesture. The keyboard route to the same edge is the by-name
+              // list in the panel header's overflow menu (#173), which is also the only route to a
+              // panel that is not on screen. This surface still carries a focusable Cancel and a
+              // document-level Escape (below); what it cannot have is a key meaning "the panel
+              // under the pointer".
               // eslint-disable-next-line jsx-a11y/click-events-have-key-events -- pointer-only by design; see above
               <div
                 data-testid="pick-overlay"

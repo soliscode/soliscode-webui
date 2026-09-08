@@ -16,7 +16,7 @@ import type { Page } from '@playwright/test';
  * pick anything at all. Neither is visible from any other altitude.
  */
 
-/** Open the sink's `Link to…` dropdown and choose the pointer route. */
+/** Press the sink's `Link to` button — one click, and pick mode is running (#173). */
 async function startPick(page: Page, sinkPanelId: string): Promise<void> {
   const tab = page
     .locator('.sc-panel-tab')
@@ -26,12 +26,6 @@ async function startPick(page: Page, sinkPanelId: string): Promise<void> {
     .locator(`[data-panel-header="${sinkPanelId}"] [data-action="chrome.link-panel"]`)
     .first()
     .click();
-  // The VISIBLE dropdown, not `.last()`: antd keeps a closed popup mounted, so a second pick in the
-  // same test finds a stale hidden one and clicks into nothing. (Found by the Escape test below,
-  // which is the only one that opens this list twice.)
-  const list = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
-  await expect(list).toBeVisible({ timeout: 10_000 });
-  await list.getByText('Pick on screen', { exact: false }).first().click();
   await expect(page.getByTestId('pick-overlay')).toBeVisible({ timeout: 15_000 });
 }
 

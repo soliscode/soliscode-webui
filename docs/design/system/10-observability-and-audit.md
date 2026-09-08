@@ -85,7 +85,10 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
 
 - **Client capture**: the app shell instruments semantic actions — panel open/close/move, view
   open, subscribe parameters changed (sort/filter), command submitted, settings changed,
-  workspace saved/loaded, notification interactions, **panel link/unlink**
+  workspace saved/loaded, notification interactions, **entering link pick mode**
+  (`panel.pick-start`, `detail: {pickId}` — recorded when the header's `Link to` button is pressed,
+  so a `panel.pick-start` with no following `panel.link` is the ordinary shape of a pick the user
+  cancelled, not a fault), **panel link/unlink**
   (`detail: {source}` on `panel.link`; `detail: {source, by, window?}` on `panel.unlink` — ONE
   event per edge, naming the source panel's instance id, and on an unlink also the window that
   issued the cut, since a cut can arrive from another window; ADR-0016 as amended by ADR-0031, which

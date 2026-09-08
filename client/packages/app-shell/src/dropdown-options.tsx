@@ -47,6 +47,25 @@ export interface DropdownSurface {
 }
 
 /**
+ * The panel a surface belongs to, for a framework list that is answered locally — or `undefined`
+ * where there is no panel to answer for (the menu bar).
+ *
+ * The nesting is why this is a function rather than an `=== 'panel-header'` test at each call site.
+ * A dropdown rendered inside the panel header's OVERFLOW MENU sits under a nested surface whose
+ * container is `panel-header:menu` ({@link DropdownSurfaceNested}), so an exact match answers
+ * `undefined` for it and the list comes back empty — which is what shipped: the "Link to" submenu in
+ * the overflow menu has been blank since it existed, while every test drove the pinned strip copy
+ * beside it and passed. One spelling of the question, used by every framework list.
+ */
+export function panelOfSurface(surface: DropdownSurface | undefined): string | undefined {
+  if (surface === undefined) {
+    return undefined;
+  }
+  const [root] = surface.container.split(':');
+  return root === 'panel-header' ? surface.instance : undefined;
+}
+
+/**
  * The surface key for one live dropdown.
  *
  * The scope-qualified action id alone is not enough: since slice 3 the same action can be on screen
@@ -388,7 +407,27 @@ function localOptionsState(
   surface: DropdownSurface | undefined
 ): DropdownOptionsState | undefined {
   const values = runtime?.localOptionsFor?.(action, surface);
-  return values === undefined ? undefined : { values, busy: false, truncated: false };
+  if (values === undefined) {
+    return undefined;
+  }
+  // An EMPTY framework list disables the control and says why, rather than opening on nothing
+  // (#173). It became reachable when the link list stopped carrying a "Pick on screen…" row that
+  // was always present — a panel that is the only one open, or that already follows everything,
+  // now yields none. The two surfaces fail differently and both badly: a submenu opens as a blank
+  // `role="menu"` box with focus stranded in it (the shape menu-nodes documents for §7's error
+  // path), and an AntD `Select` shows its default "No data". Both read as broken rather than as
+  // "there is nothing to pick", and neither says why. The affordance already exists on both — the
+  // submenu renders `aria-disabled` + `title` from a reason, and `ActionControl` folds one into
+  // `enabled`; only the reason was missing.
+  if (values.length === 0) {
+    return {
+      values,
+      busy: false,
+      truncated: false,
+      disabledReason: 'No other panels to choose from',
+    };
+  }
+  return { values, busy: false, truncated: false };
 }
 
 /** {@link localOptionsState} against the surface's own runtime — the `ActionControl` half. */

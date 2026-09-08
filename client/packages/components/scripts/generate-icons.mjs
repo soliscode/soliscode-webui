@@ -72,6 +72,10 @@ const ALIASES = Object.freeze({
   // placeholder until the icon chunk lands, which is #163's bug in its milder form.
   link: 'link',
   'link-break': 'link-break',
+  // The link candidate LIST (#173), which sits beside the two above in the panel-header overflow.
+  // A distinct glyph rather than a second `link`: two identical icons in the one surface where all
+  // three of these appear together is exactly where the difference has to read.
+  list: 'list',
   // The "you referenced an icon that doesn't exist" glyph. It has to be a real icon, in the main
   // bundle, or the signal for a missing icon is itself a missing icon.
   unknown: 'question',

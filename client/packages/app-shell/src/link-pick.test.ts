@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   PICK_HEARTBEAT_MS,
-  PICK_ON_SCREEN_VALUE,
   PICK_OVERLAY_TTL_MS,
   parsePickPayload,
   pickOverlayDecision,
@@ -227,12 +226,5 @@ describe('pick constants', () => {
     // a TTL at or below the beat interval would drop the overlay under a user who is still deciding.
     expect(PICK_OVERLAY_TTL_MS).toBe(PICK_HEARTBEAT_MS * 3);
     expect(PICK_OVERLAY_TTL_MS).toBeGreaterThan(PICK_HEARTBEAT_MS);
-  });
-
-  it('uses a sentinel no instance id can collide with', () => {
-    // The pick is dispatched BY VALUE off the same list as the real candidates, so a source whose
-    // id equalled the sentinel would start a pick instead of being followed. Instance ids are
-    // minted by `mintInstanceId`, which never emits a leading NUL.
-    expect(PICK_ON_SCREEN_VALUE.startsWith('\0')).toBe(true);
   });
 });

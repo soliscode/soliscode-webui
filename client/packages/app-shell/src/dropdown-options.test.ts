@@ -7,9 +7,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ActionParamsResult } from '@soliscode/connection';
 import { ACTION_PARAMS_STALE_METADATA, createActionParamsLoader } from './action-params-loader.js';
+import type { DropdownSurface } from './dropdown-options.js';
 import {
   currentOptions,
   dropdownDepsFor,
+  panelOfSurface,
   dropdownSurfaceKey,
   MAX_RENDERED_OPTIONS,
   optionsFrom,
@@ -347,5 +349,38 @@ describe('a menu with no surface resolves NOTHING, rather than sharing one (#143
         }),
     });
     expect(result.current(action())).not.toBeUndefined();
+  });
+});
+
+describe('panelOfSurface — which panel a framework list answers for (#173)', () => {
+  const surface = (container: string): DropdownSurface => ({
+    container,
+    instance: 'panel.prices',
+    selectionKeys: () => [],
+  });
+
+  it('answers for a panel header', () => {
+    expect(panelOfSurface(surface('panel-header'))).toBe('panel.prices');
+  });
+
+  it('answers for a NESTED panel-header surface — the overflow menu', () => {
+    // The defect this function exists for, and it was live. `DropdownSurfaceNested` suffixes the
+    // container, so the overflow menu's copy of a header dropdown is `panel-header:menu`. The call
+    // site tested `=== 'panel-header'`, answered `undefined` for it, and rendered a BLANK submenu —
+    // invisible to every test, because they all drive the pinned strip copy beside it rather than
+    // the body-portalled popup.
+    expect(panelOfSurface(surface('panel-header:menu'))).toBe('panel.prices');
+    expect(panelOfSurface(surface('panel-header:row-inline'))).toBe('panel.prices');
+  });
+
+  it('refuses a surface with no panel to answer for, rather than guessing', () => {
+    expect(panelOfSurface(undefined)).toBeUndefined();
+    expect(panelOfSurface(surface('topbar'))).toBeUndefined();
+    expect(panelOfSurface(surface('view-toolbar'))).toBeUndefined();
+  });
+
+  it('splits on the separator rather than prefix-matching', () => {
+    // A future `panel-header-extra` would be a DIFFERENT surface; `startsWith` would claim it.
+    expect(panelOfSurface(surface('panel-header-extra'))).toBeUndefined();
   });
 });

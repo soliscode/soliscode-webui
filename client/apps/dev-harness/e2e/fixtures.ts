@@ -168,36 +168,50 @@ export async function pickTheme(
 }
 
 /**
- * Link `sinkPanelTitle`'s panel to `sourcePanelTitle`'s, through the header control (ADR-0031).
+ * Link `sinkPanelId`'s panel to the panel titled `sourcePanelTitle`, BY NAME (#173).
  *
- * `chrome.link-panel` is pinned into every panel header, so the dropdown is on the header itself
- * rather than in the overflow. Driving the real control rather than the store is the point: the whole
- * feature is "the user can say which panel this one follows", and a helper that reached past the
- * control would test everything except that.
+ * The by-name route is `chrome.link-panel-from-list`, which is `available` rather than pinned — so
+ * it lives in the panel header's overflow menu and renders there as a SUBMENU, not as the header
+ * dropdown it used to be. The pinned `chrome.link-panel` button is now the pick gesture: clicking it
+ * here would start a modal pick mode and leave it running.
+ *
+ * The candidate list is a SNAPSHOT taken when the submenu opens, built from the window registry
+ * mirror at render, so a cross-window source appears only once this window has the other's fragment.
+ * Reopening is what re-reads it; waiting on an already-open list cannot help.
  */
 export async function linkPanelTo(
-  page: import('@playwright/test').Page,
+  page: Page,
   sinkPanelId: string,
   sourcePanelTitle: string
 ): Promise<void> {
-  // Bring the sink's tab forward first. Linked panels are keep-alive, so an INACTIVE panel's header
-  // is mounted but sits behind the active one — a selector finds it, a click cannot reach it. A user
-  // reaching for a panel's own control brings that panel forward anyway, so this is the real gesture
-  // rather than a workaround.
+  // Bring the sink's tab forward first: linked panels are keep-alive, so an inactive panel's header
+  // is mounted but sits behind the active one — a selector finds it, a click cannot reach it.
   const tab = page
     .locator('.sc-panel-tab')
     .filter({ has: page.locator(`[data-testid="popout-${sinkPanelId}"]`) });
   await tab.locator('.dv-default-tab-content').click();
 
-  await page
-    .locator(`[data-panel-header="${sinkPanelId}"] [data-action="chrome.link-panel"]`)
-    .first()
-    .click();
-  // The VISIBLE dropdown: antd keeps a closed popup mounted, so `.last()` can resolve to a stale
-  // hidden one once a test opens this list more than once.
-  await page
-    .locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
-    .getByText(sourcePanelTitle, { exact: false })
-    .first()
-    .click();
+  const overflow = page
+    .locator(`[data-panel-header="${sinkPanelId}"] [data-action="panel-header-overflow"]`)
+    .first();
+  const submenu = page.locator('[data-submenu="Link to panel by name"]');
+  const option = page.getByRole('menuitem', { name: sourcePanelTitle, exact: false }).first();
+
+  for (let attempt = 0; ; attempt += 1) {
+    await overflow.click();
+    await submenu.click();
+    try {
+      await option.click({ timeout: 5_000 });
+      return;
+    } catch (error) {
+      // Close the menu on EVERY exit, the failing one included: a menu left open covers the header
+      // the next step needs, and a helper that throws mid-interaction should not also leave the UI
+      // in a state the next test inherits.
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      if (attempt >= 5) {
+        throw error;
+      }
+    }
+  }
 }

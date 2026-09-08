@@ -154,8 +154,9 @@ checks fields against the bound table schema and types against the known/declare
 - [app-shell](app-shell.md): interprets each view's `linking` metadata into emit/consume bindings;
   emits only on user selection; audits link/unlink (`ACTION_LOG`, doc 10).
 - Metadata (doc 07): per-view `linking` block; top-level `contextTypes[]`. The link and unlink
-  controls are **framework-emitted** actions (`chrome.link-panel`, `chrome.unlink-panel`), so an app
-  declares nothing to get them and the candidate list is resolved locally from the window registry.
+  controls are **framework-emitted** actions (`chrome.link-panel` — the pinned pick button;
+  `chrome.link-panel-from-list` and `chrome.unlink-panel` in the overflow menu), so an app declares
+  nothing to get them, and the candidate list is resolved locally from the window registry.
 
 ## Failure modes
 

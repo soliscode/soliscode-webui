@@ -1011,8 +1011,14 @@ function chromeThemesAction(): SettingDeclaration {
 /** The framework's own "move this panel elsewhere" action (#119). Reserved namespace: `chrome.`. */
 export const MOVE_TO_WINDOW_ACTION = 'chrome.move-to-window';
 
-/** The framework "Link to…" panel control (ADR-0031): pick the panel this one follows. */
-export const LINK_PANEL_ACTION = 'chrome.link-panel';
+/** The framework "Link to" panel control (ADR-0031/#173): press it, then click the panel to follow. */
+const LINK_PANEL_ACTION = 'chrome.link-panel';
+
+/**
+ * The by-name route to the same edge (#173). Exported because the shell resolves ITS list — the
+ * pick button beside it carries no list, which is why its own id went back to module-private.
+ */
+export const LINK_PANEL_FROM_LIST_ACTION = 'chrome.link-panel-from-list';
 
 /**
  * The framework "Unlink" panel control (ADR-0031): cut every edge touching this panel.
@@ -1033,6 +1039,7 @@ const UNLINK_PANEL_ACTION = 'chrome.unlink-panel';
 export const FRAMEWORK_ACTION_IDS: readonly string[] = [
   MOVE_TO_WINDOW_ACTION,
   LINK_PANEL_ACTION,
+  LINK_PANEL_FROM_LIST_ACTION,
   UNLINK_PANEL_ACTION,
 ];
 
@@ -1079,20 +1086,31 @@ function moveToWindowAction(schema19: boolean): ActionModel {
 }
 
 /**
- * The framework-emitted **Link to…** control (ADR-0031) — the panel picker that makes this panel
- * follow another one.
+ * The framework-emitted **Link to** control (ADR-0031, reshaped by #173) — press it, then click the
+ * panel this one should follow.
+ *
+ * A **button**, not a dropdown. It was a dropdown whose list carried a "Pick on screen…" entry, which
+ * put the gesture the feature exists for three clicks deep behind the secondary one and spent header
+ * width on a list. Pressing this starts pick mode directly: two clicks, press then point.
  *
  * Registered at **global** scope for the same reason the move control is: a container is addressable
  * from a scope at or below it, so one declaration inherits into every panel header and pins once
  * (`action:global:#chrome.link-panel`) rather than once per panel id.
  *
- * Pinned by default, unlike its sibling below: this is the control the whole feature exists for, and
- * a user reaching for it mid-analysis should not have to open a menu first. It stays unpinnable like
- * any other pin.
+ * Pinned by default: this is the control the whole feature exists for, and a user reaching for it
+ * mid-analysis should not have to open a menu first. It stays unpinnable like any other pin.
  *
- * Its choices are the open panels, resolved locally by the shell from the live window registry — so
- * it declares neither `choiceValues` nor `optionsFromServer`, and none of §7's busy/deadline
- * semantics apply.
+ * Picking from a NAMED LIST is still supported and is the right route to a panel that is not on
+ * screen — a background tab in another group, a window that is minimised — which a pointer gesture
+ * cannot reach, and it is the keyboard route. That is {@link linkPanelFromListAction}, a sibling in
+ * the overflow menu.
+ *
+ * Pressing this again is not how a pick is cancelled, and there is deliberately no "Cancel" entry
+ * anywhere: during a pick this button is under the overlay and `inert`, in every window including
+ * the one that started it. Cancel is a control INSIDE the overlay, because that is the only
+ * interactive surface a pick leaves. (ADR-0031 originally justified the same conclusion by saying
+ * the trigger was a dropdown whose press merely opened a list — a reason that dies with #173, while
+ * the conclusion stands on the `inert` argument it always really rested on.)
  */
 function linkPanelAction(schema19: boolean): ActionModel {
   return {
@@ -1102,14 +1120,55 @@ function linkPanelAction(schema19: boolean): ActionModel {
     // `satisfies`: framework chrome is drawn before the shell connects, so the icon must be a
     // built-in rather than merely a valid IconRef (ADR-0030).
     icon: 'link' satisfies BuiltinIcon,
-    description: 'Receive selection from another panel',
+    description: 'Press, then click the panel to follow',
     target: { kind: 'builtin', action: 'link-panel' },
-    control: 'dropdown',
+    control: 'button',
     menuLocation: 'Link to',
     toolbars: { 'panel-header': 'pinned' },
     // Only where there IS a panel to link. A global action is visible to every global surface, and
     // "link this panel" in a menu bar has no subject; reading `panel.id` where no panel exists is a
     // runtime type error, which a guard resolves to false — so this fails closed by construction.
+    visibleWhen: compile('panel.id'),
+    ...(schema19 ? { pinModel: true } : {}),
+  };
+}
+
+/**
+ * Linking by NAME (#173): the candidate list, as a sibling of the pick button.
+ *
+ * `available` rather than `pinned` — the list is the secondary route, and pinning it was the mistake
+ * this action exists to correct. It is not decoration, though, and must not be read as a fallback:
+ *
+ * - it is the only route to a panel that is **not on screen** — a background tab in another group,
+ *   a window that is minimised — which a pointer gesture cannot reach at all;
+ * - it is the **keyboard** route. Pick mode is inherently a pointer gesture, so without this there
+ *   would be no way to draw a link without a mouse. ADR-0031 rejected a click-to-pick-only control
+ *   for exactly that reason, and this is what keeps that rejection honest now that the pick is
+ *   primary: reachable by Tab to the overflow trigger, then arrow keys (`buildMenu` renders it as a
+ *   submenu, arrow-reachable since #119).
+ *
+ * It carries its OWN builtin target rather than sharing the button's and branching on whether a
+ * choice arrived: two actions indistinguishable at the dispatch boundary is the kind of coupling
+ * that reads fine until one of them grows a second behaviour.
+ *
+ * Its choices are the open panels, resolved locally by the shell from the live window registry — so
+ * it declares neither `choiceValues` nor `optionsFromServer`, and none of §7's busy/deadline
+ * semantics apply.
+ */
+function linkPanelFromListAction(schema19: boolean): ActionModel {
+  return {
+    id: LINK_PANEL_FROM_LIST_ACTION,
+    scopedId: formatActionId({ kind: 'global' }, LINK_PANEL_FROM_LIST_ACTION),
+    // A distinct LABEL is what tells the two apart in the overflow menu: a leaf `menuLocation`
+    // segment is never rendered — the menu shows `action.label` — so near-identical labels would
+    // read as duplicate rows.
+    label: 'Link to panel by name',
+    icon: 'list' satisfies BuiltinIcon,
+    description: 'Choose a panel to follow from a list',
+    target: { kind: 'builtin', action: 'link-panel-from-list' },
+    control: 'dropdown',
+    menuLocation: 'Link to panel by name',
+    toolbars: { 'panel-header': 'available' },
     visibleWhen: compile('panel.id'),
     ...(schema19 ? { pinModel: true } : {}),
   };
@@ -1609,6 +1668,7 @@ export function parseAppModel(json: string): AppModel {
   // so an emission after this point would be dropped from the very list it belongs in.
   actions.register({ kind: 'global' }, moveToWindowAction(gates.v19));
   actions.register({ kind: 'global' }, linkPanelAction(gates.v19));
+  actions.register({ kind: 'global' }, linkPanelFromListAction(gates.v19));
   actions.register({ kind: 'global' }, unlinkPanelAction(gates.v19));
 
   // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /

@@ -223,17 +223,3 @@ export const PICK_HEARTBEAT_MS = 5_000;
  * click-eating overlay up for fifteen seconds.
  */
 export const PICK_OVERLAY_TTL_MS = 15_000;
-
-/**
- * The sentinel the link control's list uses for "Pick on screen…".
- *
- * A NUL-prefixed value no instance id can collide with — the same convention the move control's
- * "New window…" entry uses, and for the same reason: the pick is dispatched BY VALUE, so a source
- * whose id happened to equal the sentinel would start a pick instead of being followed.
- *
- * There is deliberately no matching CANCEL sentinel. A list entry that cancels a pick would need
- * the dropdown opened, and the dropdown's trigger is in a panel header — which pick mode covers
- * with the overlay and makes `inert` in every window, its own included. Cancel is a control INSIDE
- * the overlay, because during a pick the overlay is the only interactive surface there is.
- */
-export const PICK_ON_SCREEN_VALUE = '\0pick-on-screen';
