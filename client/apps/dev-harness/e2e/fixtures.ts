@@ -193,9 +193,10 @@ export async function linkPanelTo(
     .locator(`[data-panel-header="${sinkPanelId}"] [data-action="chrome.link-panel"]`)
     .first()
     .click();
+  // The VISIBLE dropdown: antd keeps a closed popup mounted, so `.last()` can resolve to a stale
+  // hidden one once a test opens this list more than once.
   await page
-    .locator('.ant-select-dropdown')
-    .last()
+    .locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
     .getByText(sourcePanelTitle, { exact: false })
     .first()
     .click();

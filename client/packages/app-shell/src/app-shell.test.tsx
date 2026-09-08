@@ -2268,6 +2268,318 @@ describe('AppShell — cross-window drag source (#102/#104)', () => {
   });
 });
 
+describe('AppShell — pick mode, the windows that did NOT start it (ADR-0031 slice 5)', () => {
+  /**
+   * The requester's half needs a rendered panel header — the `Link to…` control is where a pick
+   * begins — and the action strip does not render under this harness's metadata, so that half is
+   * pinned at e2e altitude (`dev-harness/e2e/pick-mode.spec.ts`). What lives here is everything a
+   * window is put THROUGH by someone else's pick, which is where the mode's failures actually are:
+   * an overlay with no owner, an overlay that cannot be dismissed, and one that outlives its pick.
+   */
+  const startFrom = (
+    conn: ReturnType<typeof makeConnection>,
+    pickId: string,
+    beat = false
+  ): void => {
+    conn.emitWindowMessage('w-picker', {
+      swpPick: 'start',
+      scope: 'dev-harness:default',
+      pickId,
+      panelId: 'panel.prices',
+      ...(beat ? { beat: true } : {}),
+    });
+  };
+  const overlay = (): HTMLElement | null => document.querySelector('[data-testid="pick-overlay"]');
+  const broadcastsOf = (
+    conn: ReturnType<typeof makeConnection>
+  ): { swpPick?: string; pickId?: string }[] =>
+    (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0] as { swpPick?: string; pickId?: string }
+    );
+
+  it("raises a labelled overlay for another window's pick, and makes the shell inert", async () => {
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    expect(overlay()).toBeNull();
+
+    startFrom(conn, 'p1');
+    const el = await waitFor(() => {
+      const found = overlay();
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    // A REGION, not a dialog: focus is deliberately not moved in a window whose user did not act,
+    // and an `aria-modal` that never receives focus would be a lie about what the user can reach.
+    expect(el.getAttribute('role')).toBe('region');
+    expect(el.getAttribute('aria-modal')).toBeNull();
+    // Titled from OUR OWN catalog — the message carries a panel id, never a title.
+    expect(el.getAttribute('aria-label')).toBe('Pick a panel for Prices to follow');
+
+    // The shell root is inert, and — the half that is easy to get wrong — the OVERLAY is not, which
+    // is only true because it renders as a sibling rather than a child. `inert` is inherited by a
+    // whole subtree and cannot be un-set on a descendant, so an overlay inside the inerted node
+    // would have its own Cancel button silently dead.
+    const root = document.querySelector<HTMLElement>('.sc-app-shell');
+    expect(root?.inert).toBe(true);
+    expect(el.closest('[inert]')).toBeNull();
+  });
+
+  it('Cancel in a window that did NOT start the pick broadcasts an end — the requester honours it', async () => {
+    // The load-bearing claim of the whole termination design. A window-local dismissal would not
+    // even hold: `pickOverlayDecision` installs a heartbeat into an empty slot, so the overlay this
+    // window just closed would come back within one beat and the requester would still be waiting.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    startFrom(conn, 'p1');
+    const cancel = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="pick-cancel"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+    expect(broadcastsOf(conn)).toContainEqual(
+      expect.objectContaining({ swpPick: 'end', pickId: 'p1' })
+    );
+    // And the shell is interactive again — an `inert` that outlives the overlay is a dead window.
+    expect(document.querySelector<HTMLElement>('.sc-app-shell')?.inert).toBe(false);
+  });
+
+  // NOT here, and neither is "a click resolves the VISIBLE panel rather than the keep-alive one
+  // hidden behind it". Both are decided by LAYOUT, and jsdom has none: every `getBoundingClientRect`
+  // is 0×0 and `getComputedStyle().visibility` answers about a page that was never laid out, so both
+  // assertions pass with the code they protect deleted — verified by mutation. Stubbing rects would
+  // pin the stub. They live in `dev-harness/e2e/pick-mode.spec.ts`, against a real layout.
+
+  it('takes focus into the overlay in the REQUESTING window and gives it back when the pick ends', async () => {
+    // The ADR promises this, and it is what the previous review round found claimed-but-absent — so
+    // it gets pinned rather than trusted. `windowId()` is 'test-window' in this harness, so a start
+    // stamped with it is an OWN pick: the window that asked.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+
+    const before = document.createElement('button');
+    document.body.appendChild(before);
+    before.focus();
+    expect(document.activeElement).toBe(before);
+
+    conn.emitWindowMessage('test-window', {
+      swpPick: 'start',
+      scope: 'dev-harness:default',
+      pickId: 'p-own',
+      panelId: 'panel.prices',
+    });
+    const cancel = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="pick-cancel"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    // Focus moved IN: this user just acted, and the overlay is the only live surface. POLLED, not
+    // asserted once: the move happens in a passive effect, which flushes after the commit that put
+    // the button in the DOM — so there is a window where `waitFor` has already found it and focus
+    // has not moved yet. Asserting immediately passes alone and fails under load.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(cancel);
+    });
+    // …and it is a dialog here, not a region — modal semantics are honest only where focus goes.
+    expect(overlay()?.getAttribute('role')).toBe('dialog');
+
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+    // Focus is BACK. Without the restore, unmounting the focused button strands the user on
+    // `document.body` — in the window where they just acted from a panel header.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(before);
+    });
+    before.remove();
+  });
+
+  it('refuses a `picked` that arrives when no pick is live — no edge, and the clicker is TOLD', async () => {
+    // The headline race: a cancel in one window and a click in another. The late `picked` carries a
+    // perfectly MATCHING pickId, so a nonce comparison alone would accept it and draw an edge for a
+    // pick the user already cancelled. The guard has to be "is there a live pick".
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+
+    conn.emitWindowMessage('w-clicker', {
+      swpPick: 'picked',
+      scope: 'dev-harness:default',
+      pickId: 'p-gone',
+      instanceId: 'i-9',
+    });
+
+    await waitFor(() => {
+      expect((conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls).toContainEqual([
+        'w-clicker',
+        expect.objectContaining({ swpPick: 'ack', pickId: 'p-gone', outcome: 'refused' }),
+      ]);
+    });
+    // …and no edge: the clicking window is told, and nothing joins the bus. `panel:` filters out
+    // the panel's own channel, which every linkable panel joins on mount regardless of any pick.
+    expect(conn.linkJoins.filter(([, channel]) => channel === 'panel:i-9')).toEqual([]);
+  });
+
+  it('a window opened MID-pick joins the mode off the heartbeat, and its Cancel works', async () => {
+    // A window that boots after the `start` was broadcast never saw it. The heartbeat is what lets
+    // it join — and its Cancel must then be a real termination, not a local dismissal that the next
+    // beat undoes.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+
+    startFrom(conn, 'p1', true); // a BEAT, not the initial start — all this window will ever see
+    const cancel = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="pick-cancel"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+    expect(broadcastsOf(conn)).toContainEqual(
+      expect.objectContaining({ swpPick: 'end', pickId: 'p1' })
+    );
+  });
+
+  it('an inbound `end` for a pick this window does not own still clears its overlay', async () => {
+    // The requester's happy-path cleanup. Guarded on the id, so a stale end cannot clear a newer
+    // pick's overlay — that half is pinned by the stale-heartbeat test below.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    startFrom(conn, 'p1');
+    await waitFor(() => {
+      expect(overlay()).not.toBeNull();
+    });
+
+    conn.emitWindowMessage('w-picker', {
+      swpPick: 'end',
+      scope: 'dev-harness:default',
+      pickId: 'p1',
+    });
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+    expect(document.querySelector<HTMLElement>('.sc-app-shell')?.inert).toBe(false);
+  });
+
+  it('a heartbeat still IN FLIGHT cannot resurrect a pick this window just cancelled', async () => {
+    // `end` is authoritative, but it races the beat: the requester can broadcast `start{beat}`
+    // microseconds before it processes the cancel, so that beat lands AFTER every window cleared.
+    // `pickOverlayDecision` installs a beat into an empty slot by design — that is what lets a
+    // window opened mid-pick join — so the overlay came back up with no owner and only the 15s
+    // lease took it down. The user pressed Cancel and got the overlay back for fifteen seconds.
+    // Found by the full e2e suite under load; pinned here, where it is deterministic.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    startFrom(conn, 'p1');
+    const cancel = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="pick-cancel"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+
+    // The in-flight beat arrives now, for the pick that was just cancelled.
+    startFrom(conn, 'p1', true);
+    await flushMicrotasks();
+    expect(overlay()).toBeNull();
+
+    // …and so does a non-beat `start` for it, which a slow requester could also still emit.
+    startFrom(conn, 'p1');
+    await flushMicrotasks();
+    expect(overlay()).toBeNull();
+
+    // A genuinely NEW pick is unaffected — the guard is per-pick, not a mode-wide latch.
+    startFrom(conn, 'p2');
+    await waitFor(() => {
+      expect(overlay()).not.toBeNull();
+    });
+  });
+
+  it('drops the overlay as soon as the picking window closes GRACEFULLY, not on the lease', async () => {
+    // The lease would clear it in fifteen seconds. The drag already declined to ship that, and a
+    // click-eating overlay whose owner is provably gone is worse here: the user cannot reach the
+    // control that would cancel it, because it is under the overlay.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    startFrom(conn, 'p1');
+    await waitFor(() => {
+      expect(overlay()).not.toBeNull();
+    });
+
+    // Host-stamped sender IS the closing window — identity never comes from the payload.
+    conn.emitWindowMessage('w-picker', {
+      swpRegistry: 'windowClosed',
+      scope: 'dev-harness:default',
+      savedKey: 'w-picker-key',
+    });
+    await waitFor(() => {
+      expect(overlay()).toBeNull();
+    });
+  });
+
+  it('ignores a stale heartbeat from an older pick once a newer one owns the slot', async () => {
+    // Broadcast ordering is not guaranteed. Without this the user is told to pick a panel for a
+    // request that is no longer live, and the newer requester waits out its full lease.
+    //
+    // The second pick names `panel.top-movers`, which this window's metadata does NOT declare — so
+    // it doubles as the unknown-panel case. A pick can legitimately come from a window running
+    // ahead on metadata, and the label must degrade to the id rather than render "undefined".
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    startFrom(conn, 'p-old');
+    await waitFor(() => {
+      expect(overlay()).not.toBeNull();
+    });
+    conn.emitWindowMessage('w-second', {
+      swpPick: 'start',
+      scope: 'dev-harness:default',
+      pickId: 'p-new',
+      panelId: 'panel.top-movers',
+    });
+    await waitFor(() => {
+      expect(overlay()?.getAttribute('aria-label')).toBe(
+        'Pick a panel for panel.top-movers to follow'
+      );
+    });
+
+    // The older pick's delayed beat arrives now. It must not retarget the overlay.
+    startFrom(conn, 'p-old', true);
+    await flushMicrotasks();
+    expect(overlay()?.getAttribute('aria-label')).toBe(
+      'Pick a panel for panel.top-movers to follow'
+    );
+
+    // …and the older pick's `end` must not clear the NEWER overlay either.
+    conn.emitWindowMessage('w-picker', {
+      swpPick: 'end',
+      scope: 'dev-harness:default',
+      pickId: 'p-old',
+    });
+    await flushMicrotasks();
+    expect(overlay()).not.toBeNull();
+  });
+});
+
 describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
   const SCOPE = 'dev-harness:default';
 
