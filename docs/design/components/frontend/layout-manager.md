@@ -379,8 +379,13 @@ workspaces) must not contend:
 sibling of `windowSend`: opaque payload, no SWP frame, identical over the SharedWorker and
 ADR-0005 fallback hosts; connection.md lists both). Each window publishes its **fragment** —
 `{savedKey, windowEpoch, seq, panelIds, layout, viewState, panelFramework, bounds}` —
-debounced on every layout/link/view change, plus in reply to an `announce` request (sent by a
-newly-acceded saver to warm its mirror). Supersession is fenced by `(windowEpoch, seq)`: a
+debounced on every layout/link/view change, plus in reply to an `announce` request. Every window
+ASKS on boot, not only a newly-acceded saver (#171): publishing is one-way, and a window that has
+merely booted has had no change to publish off — so without the boot announce two windows stayed
+invisible to each other until one of them happened to open, close or move a panel, and everything
+resolving a peer's panel by NAME read blank until then. A window publishes only once it KNOWS its
+own layout: a fragment asserts *this key holds these panels*, the saver believes it over the
+retained one, so a window whose document load FAILED asks but does not tell. Supersession is fenced by `(windowEpoch, seq)`: a
 receiver keeps the fragment with the higher epoch, or the higher seq within an epoch — a
 DELAYED fragment from a dead incarnation can never replace the live one (the raw
 runtimeWindowId proves nothing about order; the lock-minted epoch does).
@@ -400,7 +405,9 @@ follow-up save — last writer within the saver, and only ever ONE saver by lock
 
 **Restore (the OQ5 decision — the provisional default, implemented).** On boot the main window
 restores its own fragment immediately (L7/L8 unchanged). If the document lists other windows,
-the shell shows a NON-MODAL prompt listing each non-live one (panel count as the label detail):
+the shell shows a NON-MODAL prompt listing each non-live one that HOLDS something (panel count as
+the label detail; a window holding no panels, no view state and no framework state is neither
+offered nor retained — see Dismiss below):
 
 - **Reopen** (per window): one click = one user gesture = one popup-safe
   `window.open(url#swpRestoreKey=<key>)`. The restored window boots, loads the SHARED workspace
@@ -410,7 +417,13 @@ the shell shows a NON-MODAL prompt listing each non-live one (panel count as the
 - **Reopen all**: best-effort from one gesture; browsers may block the 2nd+ popup — blocked
   windows simply remain listed (no all-or-nothing, per the failure mode above).
 - **Dismiss** (per window or all): records the tombstone — the fragment is PRUNED on the next
-  save (unless the window comes alive again first). Until reopened or dismissed a fragment
+  save (unless the window comes alive again first). A non-main window that holds nothing at all is
+  pruned the same way WITHOUT a tombstone: since #171 a secondary publishes on boot, so one opened,
+  left empty and closed leaves a legitimate empty fragment, and hiding it from the prompt without
+  pruning it would leave document state the user can neither see nor remove (Dismiss is reachable
+  only from the prompt). "Nothing at all" is stricter than "no panels" on purpose — a closed
+  window's entry can carry `panelFramework` with an empty layout, and that is what the ADR-0031
+  cut/replay protocol reads while the window is away. Until reopened or dismissed a fragment
   persists untouched, so declining costs nothing.
 
 **Cross-window tab DRAG (#102).** The drag UX over the same move transaction — the "drop-target

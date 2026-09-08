@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from './app-shell.js';
 import { MOVE_TIMEOUT_MS } from './window-move.js';
 import { MAIN_WINDOW_KEY } from './workspace-document.js';
+import type { WindowFragment } from './window-registry.js';
 import { parseAppModel } from './interpreter.js';
 import { DROP_FALLBACK_MS } from './window-drag.js';
 
@@ -1506,6 +1507,72 @@ describe('AppShell — multi-window restore (OQ5)', () => {
     return doc;
   }
 
+  /** The window keys in the most recently saved document. */
+  const savedKeysOf = (conn: ReturnType<typeof makeConnection>): string[] =>
+    (
+      JSON.parse(conn.saves.at(-1)?.document ?? '{"windows":[]}') as {
+        windows: { key: string }[];
+      }
+    ).windows.map((w) => w.key);
+
+  it('does NOT offer — or retain — a saved secondary that holds nothing (#171)', async () => {
+    // Now that a scratch window publishes its fragment on boot, a second window that is opened,
+    // left empty and closed leaves a legitimate zero-panel entry. Offering "Reopen — 0 panels" is
+    // an invitation to restore nothing, and merely HIDING it would be worse than showing it: the
+    // only route to `dismissWindow` is the prompt, so the document would accumulate one entry per
+    // empty-window session with no way for the user to remove any of them. So it must be pruned as
+    // well as hidden — both halves are asserted here.
+    const doc = await captureMainDocument();
+    doc.windows.push({ key: 'w-empty', layout: {}, viewState: {}, panelFramework: {} });
+
+    const second = makeConnection(JSON.stringify(doc));
+    render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
+    await waitFor(() => {
+      expect(second.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices'); // a real change, so the saver writes
+    await waitFor(
+      () => {
+        expect(second.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+
+    expect(screen.queryByTestId('restore-window-w-empty')).toBeNull();
+    expect(savedKeysOf(second)).not.toContain('w-empty');
+  });
+
+  it('RETAINS a saved secondary that holds no panels but still carries link state', async () => {
+    // The prune is "holds nothing at all", not "has no panels". A closed window's entry can carry
+    // `panelFramework` — instance ids and the edges pointing at them — with an empty layout, and
+    // that is precisely what the cut/replay protocol reads while the window is away. An earlier
+    // version of this pruned on panel count and deleted it.
+    const doc = await captureMainDocument();
+    doc.windows.push({
+      key: 'w-closed',
+      layout: {},
+      viewState: {},
+      panelFramework: { 'panel.prices': { instanceId: 'i-keep' } },
+    });
+
+    const second = makeConnection(JSON.stringify(doc));
+    render(<AppShell model={parseAppModel(METADATA)} connection={second.client} />);
+    await waitFor(() => {
+      expect(second.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(second.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+
+    expect(savedKeysOf(second)).toContain('w-closed');
+  });
+
   it('offers saved secondary windows in the prompt; dismiss tombstones and prunes on save', async () => {
     const doc = await captureMainDocument();
     const mainEntry = doc.windows[0];
@@ -2283,10 +2350,24 @@ describe('AppShell — a window that boots as a SCRATCH secondary joins the regi
     Object.defineProperty(navigator, 'locks', {
       configurable: true,
       value: {
-        request: (name: string, _options: unknown, callback: (lock: unknown) => unknown) =>
-          // Deny only the MAIN key — someone else holds it — and grant anything else, which is
-          // precisely the situation a second window boots into.
-          Promise.resolve(callback(name.endsWith(':window:w-main') ? null : {})),
+        request: (name: string, _options: unknown, callback: (lock: unknown) => unknown) => {
+          // The two lock kinds are refused DIFFERENTLY, because the code reads them differently
+          // and a stub that gets this wrong quietly grants what it means to deny:
+          //
+          //  - the identity claim asks `ifAvailable`, so a refusal is the callback being invoked
+          //    with `null` — which `claimWindowIdentity` checks;
+          //  - `acquireSaverRole` QUEUES, and calls `onAccession()` unconditionally inside its
+          //    callback without looking at the argument. A real held lock simply never invokes the
+          //    callback. So refusing the saver means never calling it — passing `null` accedes.
+          //
+          // That distinction is the whole point here: an acceding saver broadcasts its own
+          // announce, and the first version of this test was unknowingly observing THAT. It passed
+          // with the scratch announce deleted.
+          if (name.endsWith(':saver')) {
+            return new Promise<void>(() => undefined); // held elsewhere; our request just queues
+          }
+          return Promise.resolve(callback(name.endsWith(':window:w-main') ? null : {}));
+        },
       },
     });
   });
@@ -2300,6 +2381,8 @@ describe('AppShell — a window that boots as a SCRATCH secondary joins the regi
     );
 
   it('ANNOUNCES, so its peers publish back and its own mirror stops being empty', async () => {
+    // With the saver lock denied above, accession cannot fire — so the only announce this window
+    // can broadcast is the one this branch sends.
     const conn = makeConnection();
     render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
     await waitFor(() => {
@@ -2315,9 +2398,19 @@ describe('AppShell — a window that boots as a SCRATCH secondary joins the regi
     // this one existed, so "Move to window…" could not offer a freshly-opened empty window.
     const conn = makeConnection();
     render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
-    await waitFor(() => {
-      expect(broadcastsOf(conn).some((m) => m.swpRegistry === 'fragment')).toBe(true);
+    const fragment = await waitFor(() => {
+      const found = (
+        broadcastsOf(conn) as { swpRegistry?: string; fragment?: WindowFragment }[]
+      ).find((m) => m.swpRegistry === 'fragment');
+      expect(found).toBeDefined();
+      return found as { fragment: WindowFragment };
     });
+    // Under a SCRATCH key, never `w-main` — publishing an empty fragment for a key someone else
+    // holds is how a saver peer gets told to erase that window's saved layout.
+    expect(fragment.fragment.savedKey).not.toBe(MAIN_WINDOW_KEY);
+    // A real epoch: `publishFragment` gates on `epoch !== 0`, so a stub that left it at 0 would
+    // make every assertion here vacuous.
+    expect(fragment.fragment.windowEpoch).toBeGreaterThan(0);
   });
 });
 
