@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ActionParamsResult } from '@soliscode/connection';
+import type { ChoiceOption } from '@soliscode/components';
 import { ACTION_PARAMS_STALE_METADATA, createActionParamsLoader } from './action-params-loader.js';
 import type { DropdownSurface } from './dropdown-options.js';
 import {
@@ -352,6 +353,73 @@ describe('a menu with no surface resolves NOTHING, rather than sharing one (#143
   });
 });
 
+describe('an EMPTY framework list disables the control and says why (#173)', () => {
+  const runtimeWith = (values: ChoiceOption[]) => {
+    const loader = createActionParamsLoader({
+      actionParams: vi.fn().mockResolvedValue({ kind: 'unsupported' }),
+    });
+    return {
+      loader: () => loader,
+      metadataVersion: () => '1',
+      metadataEtag: () => 'e',
+      localOptionsFor: () => values,
+    };
+  };
+
+  const resolve = async (
+    values: ChoiceOption[],
+    id: string
+  ): Promise<{ values: readonly ChoiceOption[]; disabledReason?: string } | undefined> => {
+    const { renderHook } = await import('@testing-library/react');
+    const { DropdownOptionsProvider, DropdownSurfaceProvider, useMenuOptionsOf } =
+      await import('./dropdown-options.js');
+    const { result } = renderHook(() => useMenuOptionsOf(() => undefined), {
+      wrapper: ({ children }) =>
+        DropdownOptionsProvider({
+          runtime: runtimeWith(values),
+          children: DropdownSurfaceProvider({
+            surface: {
+              container: 'panel-header',
+              instance: 'panel.prices',
+              selectionKeys: () => [],
+            },
+            children,
+          }),
+        }),
+    });
+    return result.current(action({ id, optionsFromServer: false }));
+  };
+
+  it('disables an empty list, with a reason true of BOTH ways it can empty', async () => {
+    // A submenu with no rows opens as a blank `role="menu"` box with focus stranded in it — the
+    // shape `MenuNodes` documents for §7's error path — and an AntD `Select` shows "No data".
+    // Both read as broken rather than as "there is nothing to pick".
+    //
+    // The wording matters and was wrong first time round. "No other panels to choose from" is false
+    // in the most ordinary workspace there is: two panels, one linked to the other, reopen the list
+    // on the sink. There IS another panel; it is already a source.
+    const state = await resolve([], 'chrome.link-panel-from-list');
+    expect(state?.disabledReason).toBe('No panels available to follow');
+  });
+
+  it('leaves a NON-empty list enabled — the accept direction', async () => {
+    // Without this, a resolver that disabled unconditionally would satisfy the test above.
+    const state = await resolve(
+      [{ value: 'i-1', label: 'Watchlist' }],
+      'chrome.link-panel-from-list'
+    );
+    expect(state?.disabledReason).toBeUndefined();
+    expect(state?.values).toHaveLength(1);
+  });
+
+  it('gives a NEUTRAL reason to any other framework list, not one about panels', async () => {
+    // The resolver is generic; only this list is about panels. A second framework list must not
+    // inherit its sentence.
+    const state = await resolve([], 'chrome.some-future-list');
+    expect(state?.disabledReason).toBe('Nothing to choose from');
+  });
+});
+
 describe('panelOfSurface — which panel a framework list answers for (#173)', () => {
   const surface = (container: string): DropdownSurface => ({
     container,
@@ -370,7 +438,10 @@ describe('panelOfSurface — which panel a framework list answers for (#173)', (
     // invisible to every test, because they all drive the pinned strip copy beside it rather than
     // the body-portalled popup.
     expect(panelOfSurface(surface('panel-header:menu'))).toBe('panel.prices');
-    expect(panelOfSurface(surface('panel-header:row-inline'))).toBe('panel.prices');
+    // `:menu` is the only suffix anything produces today; a second one is asserted so the rule is
+    // "the root before the colon" rather than "this one string", which is what a future nested
+    // surface would rely on.
+    expect(panelOfSurface(surface('panel-header:future'))).toBe('panel.prices');
   });
 
   it('refuses a surface with no panel to answer for, rather than guessing', () => {

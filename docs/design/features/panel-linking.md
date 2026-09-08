@@ -120,8 +120,8 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 - T15. Linking works across all top-level windows: the channel bus core is hosted in the
   SharedWorker (the cross-window path used by the settings bus and window registry, ADR-0005), so a
   panel in window 2 can follow one in window 1 — pick mode raises its overlay in every window, and
-  the by-name list is drawn from the live window registry rather than from the local dock. In the no-SharedWorker fallback the elected leader carries the
-  bus (behavior identical to the user).
+  the by-name list is drawn from the live window registry rather than from the local dock. In the
+  no-SharedWorker fallback the elected leader carries the bus (behavior identical to the user).
 - T16. Closing or unlinking a panel removes it as a consumer immediately and clears its overlay; a
   moved panel ([layout-and-windowing.md](layout-and-windowing.md) T9) keeps its edges across the
   move, in **both** directions — it still follows its sources and its followers still follow it,

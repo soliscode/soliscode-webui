@@ -384,8 +384,9 @@ pins once for all panels rather than once per panel id):
 | `chrome.link-panel-from-list` | `toolbars: { 'panel-header': 'available' }` | dropdown | The same edge, chosen **by name**. In the overflow menu (#173). |
 | `chrome.unlink-panel` | `toolbars: { 'panel-header': 'available' }` | button | Unpinned by default: in the header's overflow menu, promotable by anyone who wants it. |
 
-Both declare `menuLocation` (load-bearing since 1.9: `buildMenu` omits a member with no menu path,
-so a pinnable-but-menuless action is unreachable when unpinned) and `visibleWhen: panel.id` (a
+All three declare `menuLocation` (load-bearing since 1.9: `buildMenu` omits a member with no menu
+path, so a pinnable-but-menuless action is unreachable when unpinned — and since #173 that is what
+keeps the by-name list, the keyboard route, reachable) and `visibleWhen: panel.id` (a
 global action is visible to every global surface including the menu bar, where "link this panel" has
 no subject).
 
@@ -915,6 +916,13 @@ neither.
    - a click on a panel that **emits nothing** is refused where it happened, with the reason.
 6. **Observability and docs.** `client.link.sources` server-first, the old catalog entry and
    `LINK_CHANNELS` deleted, and the doc sweep above.
+
+> **The plan record above is what was BUILT, not what now ships.** #173 swapped the two controls
+> after user feedback (see the Correction under §Controls): `chrome.link-panel` is a button that
+> starts the pick, the candidate list moved to a sibling `chrome.link-panel-from-list` in the
+> overflow menu, and the "Pick on screen…" entry that slices 4 and 5 are written around no longer
+> exists — the sentinel it needed went with it. The slices are left as they were executed, because
+> rewriting them would erase why the pick was additive at the time.
 
 *Tests the gate specifically asked for*, beyond the obvious: the **same panel id open in two
 windows**, linked to one of them, asserting the other does not follow; a **cross-window move** with

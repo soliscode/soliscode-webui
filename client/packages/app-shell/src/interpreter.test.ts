@@ -2220,6 +2220,41 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
       ).toContain('chrome.move-to-window');
     });
 
+    it('emits the by-name link list as an OVERFLOW dropdown beside the pick button (#173)', () => {
+      // The control swap: `chrome.link-panel` is the pinned BUTTON that starts pick mode, and this
+      // is its sibling — the same edge chosen from a list, `available` so it lands in the panel
+      // header's overflow menu. Both halves are asserted, because getting either wrong reproduces
+      // the shape #173 exists to fix: a list where the gesture should be, or a pick with no
+      // keyboard route.
+      const all = model().actions.atScope({ kind: 'global' });
+      const pick = all.find((a) => a.id === 'chrome.link-panel');
+      const list = all.find((a) => a.id === 'chrome.link-panel-from-list');
+
+      expect(pick?.control).toBe('button');
+      expect(pick?.toolbars?.['panel-header']).toBe('pinned');
+
+      expect(list?.control).toBe('dropdown');
+      expect(list?.toolbars?.['panel-header']).toBe('available');
+      expect(list?.scopedId).toBe('global:#chrome.link-panel-from-list');
+      // Distinct LABELS, because the overflow menu renders `action.label` and not the leaf
+      // `menuLocation` segment — near-identical labels would read as two duplicate rows.
+      expect(list?.label).not.toBe(pick?.label);
+    });
+
+    it('keeps the by-name list REACHABLE when unpinned, which is the keyboard route', () => {
+      // ADR-0031 rejected a click-to-pick-only control because it is unreachable by keyboard. The
+      // pick is now primary, so that argument rests entirely on this list being in the menu —
+      // `buildMenu` omits a member with no `menuLocation`, which would leave it pinnable but
+      // unreachable, i.e. the very regression the swap was supposed to avoid.
+      const list = model()
+        .actions.atScope({ kind: 'global' })
+        .find((a) => a.id === 'chrome.link-panel-from-list');
+      expect(list?.menuLocation).toBeDefined();
+      expect(
+        describeMenu(buildMenu(model().actions.resolveWithScope({ kind: 'panel', panelId: 'p' })))
+      ).toContain('chrome.link-panel-from-list');
+    });
+
     it('is HIDDEN where there is no panel to move', () => {
       // A global action is visible to every global surface, the menu bar among them, where "move this
       // panel" has no subject. The guard fails closed by construction: reading `panel.id` with no

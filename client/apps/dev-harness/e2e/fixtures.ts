@@ -197,14 +197,20 @@ export async function linkPanelTo(
   const submenu = page.locator('[data-submenu="Link to panel by name"]');
   const option = page.getByRole('menuitem', { name: sourcePanelTitle, exact: false }).first();
 
+  // EVERY step is bounded, and the arithmetic has to fit inside the test's own budget: an attempt
+  // costs at most 2+3+5s plus the pause, so 3 attempts is ~33s — under the 30s this spec type
+  // gets. An earlier version allowed 9, which exceeded the budget, so the loop could never reach
+  // its own `throw` and a genuinely missing candidate surfaced as a bare "Test timeout exceeded"
+  // instead of a Playwright error naming the submenu or the option. This helper is SETUP for the
+  // linking, move, drag and restore specs, so that error is the one every future flake lands on.
+  //
+  // The submenu click is the one that must be bounded: an empty candidate list DISABLES that row,
+  // and an unbounded click on a disabled element waits out the whole budget rather than retrying.
+  // Empty is the honest state for a cross-window source whose fragment has not arrived — the list
+  // is a snapshot taken when the menu opens, so the answer is to close and look again.
   for (let attempt = 0; ; attempt += 1) {
-    await overflow.click();
+    await overflow.click({ timeout: 2_000 });
     try {
-      // BOTH clicks are bounded, and the submenu one matters most: an empty candidate list DISABLES
-      // this row (`title="No other panels to choose from"`), and an unbounded click on a disabled
-      // element waits out the whole test budget instead of retrying. Empty is the honest state for a
-      // CROSS-WINDOW source that has not arrived yet — the list is a snapshot of the window registry
-      // mirror taken when the menu opens, so the answer is to close and look again, not to wait.
       await submenu.click({ timeout: 3_000 });
       await option.click({ timeout: 5_000 });
       return;
@@ -214,7 +220,7 @@ export async function linkPanelTo(
       // in a state the next test inherits.
       await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
-      if (attempt >= 8) {
+      if (attempt >= 2) {
         throw error;
       }
       await page.waitForTimeout(500);

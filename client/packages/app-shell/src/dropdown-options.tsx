@@ -19,7 +19,7 @@ import {
   type ActionParamsLoader,
   type ActionParamsQuery,
 } from './action-params-loader.js';
-import type { ActionModel } from './interpreter.js';
+import { LINK_PANEL_FROM_LIST_ACTION, type ActionModel } from './interpreter.js';
 
 /**
  * How many options a surface will draw. Mirrors the server's `MAX_OPTIONS_PER_PARAM`, deliberately:
@@ -251,9 +251,13 @@ export interface DropdownOptionsRuntime {
    *
    * A third source beside the declared enum and §7's server round trip, and deliberately not a
    * variant of the latter: there is no request, so none of §7's machinery applies — no busy row, no
-   * deadline, no retained answer, and above all no disable-on-empty latch, which would leave the
-   * control dead until "the selection, the action or the metadata changes" when the real answer is
-   * that a window closed. Undefined for every app action, which is all of them but one.
+   * deadline, no retained answer.
+   *
+   * Since #173 an empty framework list IS disabled with a reason, which reads like §7's latch and
+   * is not: it is recomputed on every render from live state, so it clears by itself the moment a
+   * window appears or a link is cut. §7's latch is the thing ruled out here — a control left dead
+   * until "the selection, the action or the metadata changes" when the real answer is that a window
+   * closed. Undefined for every app action, which is all of them but two.
    */
   localOptionsFor?: (
     action: ActionModel,
@@ -392,6 +396,23 @@ export function useDropdownDeps(action: ActionModel): DropdownOptionsDeps | unde
 }
 
 /**
+ * Why a framework list is empty, in words true of EVERY way it can be empty.
+ *
+ * "No other panels to choose from" was wrong in the most ordinary workspace there is: open two
+ * panels, link one to the other, then reopen the list on the sink. It is empty because the only
+ * candidate is ALREADY a source, not because no other panel exists — `linkCandidates` excludes the
+ * sink itself and everything it already follows. "Available to follow" is the property that ran out.
+ *
+ * Keyed by action rather than hard-coded, because this resolver is generic: a second framework list
+ * would otherwise inherit a sentence about panels. The fallback is deliberately neutral.
+ */
+function emptyFrameworkListReason(action: ActionModel): string {
+  return action.id === LINK_PANEL_FROM_LIST_ACTION
+    ? 'No panels available to follow'
+    : 'Nothing to choose from';
+}
+
+/**
  * The framework-resolved state for an action, or undefined when it has none (#119).
  *
  * Read on every render rather than requested on open, because that is what the values ARE: a live
@@ -419,12 +440,15 @@ function localOptionsState(
   // "there is nothing to pick", and neither says why. The affordance already exists on both — the
   // submenu renders `aria-disabled` + `title` from a reason, and `ActionControl` folds one into
   // `enabled`; only the reason was missing.
+  //
+  // Recomputed every render, which is what keeps it out of §7's latch territory (see the contract
+  // on `localOptionsFor` above): it clears by itself when a window appears or a link is cut.
   if (values.length === 0) {
     return {
       values,
       busy: false,
       truncated: false,
-      disabledReason: 'No other panels to choose from',
+      disabledReason: emptyFrameworkListReason(action),
     };
   }
   return { values, busy: false, truncated: false };
