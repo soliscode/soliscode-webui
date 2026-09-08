@@ -1873,21 +1873,6 @@ function MainShell({
   // True while restore() is replacing the dock tree, so its synchronous onChange events don't autosave
   // the layout we're restoring back over itself.
   const restoringRef = useRef(false);
-  /**
-   * Whether this window KNOWS what it holds — i.e. whether its layout is its own answer rather than
-   * the absence of one.
-   *
-   * A published fragment is an assertion: *this key holds these panels*. The saver believes it, and
-   * a live fragment SUPERSEDES the retained one in the document, so an empty assertion about a key
-   * that really holds something rewrites the user's saved layout to nothing. That is fine for a
-   * freshly minted scratch or adopted key, which can clobber nobody, and fine for a main window that
-   * restored (or found no document and opened defaults) — it knows. It is NOT fine for a window
-   * whose document load FAILED: `workspaces.load` rejects on a plain request timeout, so a slow boot
-   * would otherwise let a window that read nothing tell everyone that `w-main` is empty.
-   *
-   * Announcing is unaffected and stays on every path: an announce only ASKS, and asserts nothing.
-   */
-  const layoutKnownRef = useRef(false);
   // False until the initial workspace load resolves (or fails). Autosave is suppressed until then, so a
   // change in the load window (e.g. an eager open) can't overwrite the saved document with empty state
   // before we've had the chance to restore it.
@@ -2137,14 +2122,7 @@ function MainShell({
   // Publish this window's fragment to the live registry (windowBroadcast). Suppressed while a
   // move is pending — a merge must never observe the panel in neither window (design gate).
   const publishFragment = useCallback((): void => {
-    if (
-      disposedRef.current ||
-      pendingMovesRef.current.size > 0 ||
-      windowEpochRef.current === 0 ||
-      // …and never before this window knows its own layout: an empty fragment is an assertion that
-      // the key holds nothing, and the saver will believe it over the retained one.
-      !layoutKnownRef.current
-    ) {
+    if (disposedRef.current || pendingMovesRef.current.size > 0 || windowEpochRef.current === 0) {
       return;
     }
     const own = buildOwnWindow();
@@ -4520,7 +4498,6 @@ function MainShell({
             identityReleaseRef.current = (): void => {
               claim.release();
             };
-            layoutKnownRef.current = true; // freshly minted adoption key; clobbers nobody
             const announce = (): void => {
               connection.sendToWindow(adoption.opener, {
                 swpMove: 'adoptReady',
@@ -4566,8 +4543,6 @@ function MainShell({
                     scratch.release();
                   };
                   // A freshly minted key holds exactly what this window holds and can clobber
-                  // nobody's saved layout, so it may assert it.
-                  layoutKnownRef.current = true;
                   // Same warming as the plain-boot scratch branch below, and in the same place —
                   // inside the claim, after the identity it depends on. A restore that lost its
                   // claim becomes an ordinary scratch window, and an ordinary scratch window is
@@ -4617,7 +4592,6 @@ function MainShell({
                     identityReleaseRef.current = (): void => {
                       scratch.release();
                     };
-                    layoutKnownRef.current = true; // freshly minted key; clobbers nobody
                     // A restore key whose fragment is gone from the document degrades to a scratch
                     // window — the same state as the two branches below, so it warms the same way.
                     publishFragmentRef.current();
@@ -4636,8 +4610,6 @@ function MainShell({
                   restoreFragment(controller, fragment);
                 }
                 // Read the document and restored this key's own fragment: this window now knows
-                // what it holds, so it may assert it.
-                layoutKnownRef.current = true;
                 settleLoad();
                 // Announce this window to the registry NOW (not just on the next change): the
                 // main window clears its prompt entry when the fragment arrives live.
@@ -4650,7 +4622,12 @@ function MainShell({
                 connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               },
               () => {
+                // The load failed. ASK but do not TELL, exactly as the main path's rejection
+                // handler does: this window holds a saved key and has restored nothing, so a
+                // fragment from here would assert that the key is empty. An announce only asks,
+                // and leaving it out was the same #171 shape one branch over.
                 settleLoad();
+                connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               }
             );
           }
@@ -4683,7 +4660,6 @@ function MainShell({
                 identityReleaseRef.current = (): void => {
                   scratch.release();
                 };
-                layoutKnownRef.current = true; // freshly minted key; clobbers nobody
                 // WARM THE MIRROR, both ways — INSIDE the claim, because both halves depend on
                 // the identity assigned just above. `publishFragment` bails while the epoch is 0
                 // and the saved key undefined, and those are set one microtask after this branch
@@ -4718,11 +4694,6 @@ function MainShell({
             (entry) => {
               // The load has settled: autosave may proceed from here (suppressed during restore below).
               settleLoad();
-              // The document was READ. Whatever this window does with it below — restore, open
-              // first-run defaults, or deliberately start fresh over a corrupt one — its layout is
-              // now its own answer rather than the absence of one, so it may publish. The rejected
-              // branch below leaves this false on purpose.
-              layoutKnownRef.current = true;
               if (disposedRef.current || !controller.isEmpty()) {
                 return; // disposed, or the user already opened something during the load window
               }
@@ -4809,28 +4780,48 @@ function MainShell({
               if (others.length > 0) {
                 setRestorables(others);
               }
-              // ASK regardless of whether the document names any OTHER saved window. This used to
-              // sit inside the branch above, so a main window whose document named none never
-              // announced — it is looking for SAVED peers to prompt about, and a peer that is live
-              // right now need not be in the document at all. Close window 1 while a scratch
-              // window 2 stays open, then open a new window 1: it claims `w-main`, restores, and
-              // the two stay mutually invisible, since window 2 announced long before it existed.
-              // A live fragment arriving still clears its prompt entry (Codex !285), because
-              // `setRestorables` above commits before this and the reply crosses a postMessage.
+              // TELL, then ASK — both halves, because each fixes a different direction and an
+              // announce cannot substitute for a publish: it carries no `savedKey`, so a peer that
+              // receives one learns that SOMEBODY is asking, never who or what they hold.
+              //
+              // Publishing here fixes the direction an earlier round of this MR left broken while
+              // its comment claimed otherwise: close window 1 while a scratch window 2 stays open,
+              // then open a new window 1. It claims `w-main` and restores. The announce below gets
+              // window 2 to publish, so window 1 sees window 2 — and window 2 still could not see
+              // window 1, because nothing had told it. Safe from here: this runs after
+              // `restoreFragment` above, so the fragment carries the restored layout rather than an
+              // empty assertion about a key that holds something.
+              //
+              // The announce is unconditional on the document naming other saved windows. It used
+              // to sit inside the branch above, but it is looking for SAVED peers to prompt about,
+              // and a live peer need not be in the document at all. A live fragment arriving still
+              // clears its prompt entry (Codex !285): `setRestorables` commits before this, and the
+              // reply crosses a postMessage boundary.
               //
               // NOT "on every path": four early returns sit above this inside the same callback
               // (the user already opened something, no saved document, a corrupt document, a
               // document with no main fragment). Those still neither ask nor tell — the same #171
               // shape, for the main window, recorded rather than claimed fixed.
+              publishFragmentRef.current();
               connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
             },
             () => {
               // The load failed (e.g. a request TIMEOUT — `workspaces.load` rejects on one, so this
-              // is a slow boot, not an exotic state). ASK, but do not TELL: `layoutKnownRef` stays
-              // false, so `publishFragment` refuses. This window holds `w-main`'s claim and has
-              // restored nothing, so publishing would assert that `w-main` is empty — and a saver
-              // peer applies a live fragment OVER the retained one, rewriting the user's saved main
-              // layout to nothing. An announce only asks, and costs nothing to send from here.
+              // is a slow boot, not an exotic state). ASK, but do not TELL. This window holds
+              // `w-main`'s claim and has restored NOTHING, so a fragment from here would assert
+              // that `w-main` is empty — and a saver peer applies a live fragment over the retained
+              // one, rewriting the user's saved main layout to nothing. An announce only asks.
+              //
+              // Not publishing is the whole guard: an earlier round published here and added a
+              // `layoutKnownRef` gate to make it safe, which was worse in three ways — the gate was
+              // untested (deleting it left the suite green), it never un-latched, so a window whose
+              // load timed out could never publish again for the rest of its life, and that broke
+              // the pre-ack publish an adoption relies on to keep a moved panel from being in
+              // neither window. Simply not publishing needs no gate and has no failure mode.
+              //
+              // A load timeout has a SEPARATE and larger problem this MR does not address: the
+              // saver still writes, with `lastParsedRef` null, so the document collapses to this
+              // window alone and every other saved window is dropped. Filed rather than fixed here.
               settleLoad();
               connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
             }

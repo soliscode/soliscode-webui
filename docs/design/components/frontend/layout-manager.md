@@ -379,13 +379,19 @@ workspaces) must not contend:
 sibling of `windowSend`: opaque payload, no SWP frame, identical over the SharedWorker and
 ADR-0005 fallback hosts; connection.md lists both). Each window publishes its **fragment** —
 `{savedKey, windowEpoch, seq, panelIds, layout, viewState, panelFramework, bounds}` —
-debounced on every layout/link/view change, plus in reply to an `announce` request. Every window
-ASKS on boot, not only a newly-acceded saver (#171): publishing is one-way, and a window that has
-merely booted has had no change to publish off — so without the boot announce two windows stayed
-invisible to each other until one of them happened to open, close or move a panel, and everything
-resolving a peer's panel by NAME read blank until then. A window publishes only once it KNOWS its
-own layout: a fragment asserts *this key holds these panels*, the saver believes it over the
-retained one, so a window whose document load FAILED asks but does not tell. Supersession is fenced by `(windowEpoch, seq)`: a
+debounced on every layout/link/view change, plus in reply to an `announce` request. A window both
+**tells and asks** when it boots (#171) — it publishes its own fragment and broadcasts an
+`announce`, because the two carry different things: an announce has no `savedKey`, so it says only
+that somebody is asking, never who they are or what they hold. Publishing is one-way and a window
+that has merely booted has had no change to publish off, so without both halves two windows stayed
+invisible to each other until one happened to open, close or move a panel, and everything resolving
+a peer's panel by NAME read blank until then.
+
+A window whose document load **failed** asks but does not tell: it holds a saved key and has
+restored nothing, so a fragment from it would assert that the key is empty, and a saver applies a
+live fragment over the retained one. Boot paths that exit before reaching the registry — the user
+opened something during the load window, no saved document, a corrupt document, a document with no
+main fragment — currently do neither. Supersession is fenced by `(windowEpoch, seq)`: a
 receiver keeps the fragment with the higher epoch, or the higher seq within an epoch — a
 DELAYED fragment from a dead incarnation can never replace the live one (the raw
 runtimeWindowId proves nothing about order; the lock-minted epoch does).
@@ -405,9 +411,11 @@ follow-up save — last writer within the saver, and only ever ONE saver by lock
 
 **Restore (the OQ5 decision — the provisional default, implemented).** On boot the main window
 restores its own fragment immediately (L7/L8 unchanged). If the document lists other windows,
-the shell shows a NON-MODAL prompt listing each non-live one that HOLDS something (panel count as
-the label detail; a window holding no panels, no view state and no framework state is neither
-offered nor retained — see Dismiss below):
+the shell shows a NON-MODAL prompt listing each non-live one that holds at least one **panel**
+(panel count as the label detail). The saver separately PRUNES a window holding nothing at all —
+see Dismiss below. The two filters differ deliberately, and the gap is a known one: a window with
+no panels but surviving `panelFramework` (inert link state) is retained and never offered, so it
+cannot be dismissed from the prompt either.
 
 - **Reopen** (per window): one click = one user gesture = one popup-safe
   `window.open(url#swpRestoreKey=<key>)`. The restored window boots, loads the SHARED workspace
