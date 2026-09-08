@@ -4522,6 +4522,11 @@ function MainShell({
                 }
               );
               settleLoad();
+              // Same warming as the plain-boot scratch branch below, and for the same reason: a
+              // restore that lost its identity claim becomes an ordinary scratch window, and an
+              // ordinary scratch window is invisible to its peers until it says otherwise.
+              publishFragmentRef.current();
+              connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               return;
             }
             savedKeyRef.current = restoreKey;
@@ -4620,6 +4625,24 @@ function MainShell({
               }
             );
             settleLoad();
+            // WARM THE MIRROR, both ways. A scratch secondary is a full participant in the
+            // window registry, and until #171 this branch did neither half:
+            //
+            //  - PUBLISH, so the other windows know this one exists and what it holds;
+            //  - ANNOUNCE, so they publish back — publishing is one-way, and a window that has
+            //    only booted has never had a layout CHANGE to publish off, which is the only
+            //    other thing that triggers it.
+            //
+            // Without both, two windows are invisible to each other until one of them happens
+            // to open, close or move a panel. Everything that resolves a peer's panel by NAME
+            // reads blank in the meantime: the tab's link indicator, and the by-name link list,
+            // which simply offers nothing at all (probed: window 2's candidate list is empty,
+            // then shows all five of window 1's panels the instant window 1 opens one).
+            //
+            // The restore path below already does exactly this and says why; these two scratch
+            // branches were the paths nobody had walked.
+            publishFragmentRef.current();
+            connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
             return;
           }
           savedKeyRef.current = MAIN_WINDOW_KEY;
