@@ -51,12 +51,41 @@ export async function openCatalog(page: Page): Promise<Locator> {
     try {
       await addPanel.click({ timeout: 5_000 });
     } catch {
-      await dismissToasts(page); // the topbar control sits under the toast anchor too
-      await addPanel.click();
+      // TWO things sit over this topbar control, and the recovery has to clear both. Toasts anchor
+      // top-right, over it. And a DRAWER — this catalog mid-close, or the settings dialog — keeps an
+      // `.ant-drawer-body` that eats pointer events while `.sc-catalog-dialog` already reports
+      // hidden, so the visibility check above passes and the click is then blocked for the rest of
+      // the test's budget. Only the toast half existed, so a drawer interception timed out the whole
+      // spec with "subtree intercepts pointer events" — observed on three unrelated specs once the
+      // machine was slow enough for the close animation to still be running.
+      await dismissToasts(page);
+      await closeAnyDrawer(page);
+      // Bounded, so a click that still cannot land fails HERE with its own message rather than
+      // consuming the test timeout and reporting as whatever the spec was doing next.
+      await addPanel.click({ timeout: 10_000 });
     }
     await dialog.waitFor();
   }
   return dialog;
+}
+
+/**
+ * Close any open drawer and WAIT for it to be gone — including its closing animation.
+ *
+ * `.ant-drawer-open` is removed when the drawer starts closing, but the mask and body linger for the
+ * transition, still intercepting. So this waits on the drawer element itself rather than on the
+ * `-open` class, which is the distinction that makes it worth a helper.
+ */
+async function closeAnyDrawer(page: Page): Promise<void> {
+  const body = page.locator('.ant-drawer-body');
+  if ((await body.count()) === 0) {
+    return;
+  }
+  await page.keyboard.press('Escape');
+  await body
+    .first()
+    .waitFor({ state: 'hidden', timeout: 5_000 })
+    .catch(() => undefined);
 }
 
 /**
