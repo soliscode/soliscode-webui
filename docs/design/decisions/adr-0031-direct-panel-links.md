@@ -458,29 +458,79 @@ rather than re-deriving a weaker one:
 - **The reply is targeted and acknowledged.** `sendToWindow` to an unknown target is a silent drop
   whose only failure signal is the caller's timeout, so the pick reply — which carries the source's
   existing instance id, never a newly minted one — is answered, and a timeout surfaces "couldn't link" rather than
-  leaving nothing.
+  leaving nothing. The acknowledgement is a **fourth message**, `ack{outcome, reason?}`, sent back
+  to the window that clicked. It is not ceremony: the window whose user is waiting cannot evaluate
+  most of the refusals itself. "This panel emits nothing" is checkable where the click happened, but
+  *self-link*, *already a source*, and *the requesting panel is gone* are facts only the requester
+  holds — and `panelLinks.link` no-ops silently on the first two. Without the ack, a pick that
+  refuses looks exactly like a pick that worked, which is the "silently doesn't link" failure the
+  candidate list's disabled-with-reason rule exists to prevent, reintroduced on the other surface.
 - **The requesting window enters pick mode locally.** `windowBroadcast` **excludes the sender**, and
   the common case is linking two panels *in the same window*: an implementer who wires only the
   broadcast path ships a picker that works across windows and does nothing in the one you are
   looking at.
 
-Termination paths, all of which must actually end it: the pick; `Escape` in **any** window; an
-explicit **Cancel** affordance; the requester window dying (lease expiry, which subsumes both
-graceful and abrupt); the requesting **panel** closing or moving while its window lives; and a
-**second pick superseding this one** — the drag's overlay slot is latest-wins, so a superseded
-requester must end locally rather than sit rendering "Cancel pick" against an overlay that is now
-someone else's. Note
-that "press the link button again" is *not* one — the button is a dropdown, and pressing its trigger
-opens the list. While a pick is active the trigger renders as **Cancel pick**, which is the
-affordance that actually exists.
+Termination paths, all of which must actually end it: the pick; `Escape` in **any** window —
+**document-level and joining the claim stack** (`pushEscapeLayer`), never bound to the overlay:
+making covered content `inert` drops focus to `document.body`, so an overlay-bound listener would
+fire only in whichever window happens to hold focus, and the claim stack is what lets a menu open at
+pick start still take the key first; an
+explicit **Cancel** affordance; the requester window dying (lease expiry — the **backstop**, correct
+for a kill but too slow for an ordinary close, so a graceful close is handled eagerly off the
+registry's host-stamped `windowClosed`, exactly as the drag does); the requesting **panel** closing
+or moving while its window lives — keyed on the panel's **instance id**, not its id, since a
+close-and-reopen would otherwise look like the panel never left; and a **second pick superseding
+this one** — the drag's overlay slot is latest-wins, so a superseded requester must end locally
+rather than sit behind another window's overlay, still heart-beating and still willing to accept a
+`picked`. For that to fire at all, the requester's own overlay must occupy the **same single slot**
+as a remote one, stamped with its own window id; a separate local overlay would render twice and
+never be superseded.
+
+Note that "press the link button again" is *not* a termination path — the button is a dropdown, and
+pressing its trigger opens the list.
+
+> **Correction (design gate, before slice 5).** An earlier draft ended that paragraph "while a pick
+> is active the trigger renders as **Cancel pick**, which is the affordance that actually exists."
+> It does not exist and cannot be built, for three independent reasons: the trigger lives in a panel
+> header, which is *inside* the panel's own `data-sc-panel` container and therefore under the
+> overlay and `inert` — in the requesting window too, since that window enters pick mode locally;
+> `chrome.link-panel` is one static global `ActionModel` inherited into every header, so relabelling
+> it relabels all of them and there is no per-surface label state to relabel just one; and headers
+> repaint off `toolbarRerendersRef`, which has no pick-state subscription. **Cancel is a control
+> inside the overlay**, in every window — which is what the "explicit Cancel affordance" path above
+> already promised. During a pick the overlay is the only interactive surface there is, so it is the
+> only place a cancel control can live. For the same reason there is no "Cancel" entry in the list.
+
+**Refusals reach the user who clicked.** The list disables a candidate that cannot help and says
+why; the overlay has no disabled state, so the equivalent is split by where the fact lives. "Emits
+nothing" is evaluated **in the clicking window**, which refuses on the spot with the reason and no
+round trip. Everything else — self-link, already-followed, the requesting panel gone — travels back
+in the `ack`. Sending regardless and letting the requester quietly no-op is the one option
+explicitly rejected: that is the failure this rule exists to prevent.
 
 **Accessibility.** The overlay is a labelled `role="region"` with a non-color cue, mirroring the
 drag overlay — **not** `aria-hidden`. An `aria-hidden` full-viewport layer over focusable content is
 an `aria-hidden-focus` violation, and it would leave a screen-reader user in a window they did not
 put into pick mode with a window that has silently stopped responding to the mouse and no
-announcement. Covered content is `inert` so focus cannot wander into it, and entering pick mode is
-announced in each window. The keyboard path is the list — but the list is in the *requesting*
-window, so it cannot be the answer for the others.
+announcement. Entering pick mode is announced in each window. The keyboard path is the list — but
+the list is in the *requesting* window, so it cannot be the answer for the others.
+
+`inert` needs its nodes named, because the obvious reading disables the Cancel button it is supposed
+to protect: `inert` is inherited by the whole subtree and **cannot be un-set on a descendant**, and
+the drag overlay this one mirrors is a *child* of `.sc-app-shell`. So the pick overlay is rendered
+as a **sibling** of the shell root, and `inert` goes on the shell root alone — one node, covering
+the topbar, the dock and every panel, with the overlay outside it. Surfaces that portal to
+`document.body` are outside both: the row action menu is dismissed on pick start, and the choice
+popup that started the pick closes on select. A modal dialog or a toast open at pick start stays
+interactive — a recorded residual, not a claim.
+
+Role follows where focus goes, which differs by window. In the **requesting** window focus moves
+into the overlay, so it is a `role="dialog" aria-modal="true"` with a label and the focus-containment
+contract that implies; focus returns to the invoking control when the pick ends. In **other**
+windows focus is deliberately *not* moved — destroying a user's focus position in a window they did
+not act in is its own harm — so the overlay is a labelled `role="region"` and the announcement rides
+a polite live region. An `aria-modal` that never receives focus would be a lie; a region that is the
+only non-inert thing in the document is honest.
 
 ### Unlink-all
 
@@ -709,6 +759,17 @@ core keeps its shape apart from the enumerated set-valued changes.
   panel on the channel a third-party app is on, and App Channels require both sides to agree a name
   out of band, which a user cannot do from this UI. Phase 3 will therefore need a separate "join
   system channel" control. That is a real residual cost, recorded here rather than argued away.
+- **The candidate list disables on `emits`, not on type intersection.** This document asks for a
+  candidate that "emits only types this sink does not consume" to be disabled too; `linkCandidates`
+  implements the coarser `emits: boolean` and nothing else. The narrower rule needs each side's
+  `linking` block resolved through the window registry, which the mirror does not carry today. A
+  recorded deferral rather than a rediscovered one: today the list can offer a source that will
+  visibly do nothing, which is the failure the disabled-with-reason rule exists to prevent — just at
+  a granularity coarser than specified.
+- **`inert` does not reach outside the shell root.** A modal dialog or a toast open when a pick
+  starts stays interactive during the pick. The row action menu is dismissed on pick start and the
+  choice popup that started the pick closes on select, so the reachable cases are narrow, but they
+  are not empty.
 
 **Follow-up obligations**
 
@@ -796,7 +857,21 @@ neither.
    within a slice is a promise the UI cannot keep, and the list is a complete route to a link without
    it.
 5. **Pick mode.** The lease/nonce protocol, the labelled overlay and `inert`, the six termination
-   paths, the intra-window local path; the list entry is enabled.
+   paths, the intra-window local path; the list entry is enabled. Acceptance, since six termination
+   paths and a cross-window modal mode do not fit in one sentence:
+   - `Cancel` in a **non-requesting** window ends the **requester's** pick — an inbound `end` naming
+     a live pick is authoritative, not cosmetic. (Dismissing locally does not even hold: a heartbeat
+     installs into an empty slot, so the overlay returns within 5s.)
+   - a `picked` arriving **after** an `end` creates **no** edge. The nonce alone does not cover this
+     — a cancel in window C and a click in window B race, and the late `picked` carries a *matching*
+     `pickId`. The guard is "is there a live pick", the drag's `consumed` shape.
+   - a pick whose **sink** panel closed or moved mid-pick creates no edge and refuses in the `ack`;
+     the sink is re-identified by `instanceId`, not by panel id.
+   - the overlay's Cancel does **not** also pick the panel beneath it (`elementsFromPoint` returns
+     the whole hit stack).
+   - a window **opened mid-pick** joins the mode off the heartbeat, and its Cancel works.
+   - an **intra-window** pick — the case the sender-excluded broadcast does not cover.
+   - a click on a panel that **emits nothing** is refused where it happened, with the reason.
 6. **Observability and docs.** `client.link.sources` server-first, the old catalog entry and
    `LINK_CHANNELS` deleted, and the doc sweep above.
 

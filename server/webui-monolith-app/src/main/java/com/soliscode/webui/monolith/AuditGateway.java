@@ -88,7 +88,8 @@ public final class AuditGateway implements CommandAudit {
      * (client), so a drift on either side fails a test.
      */
     private static final Set<String> CLIENT_ACTIONS = Set.of(
-            "panel.open", "panel.reload", "panel.link", "panel.unlink", "intent.raise",
+            "panel.open", "panel.reload", "panel.link", "panel.unlink", "panel.pick-start",
+            "intent.raise",
             "panel.moveToWindow", "panel.moveToWindow.adopted",
             "workspace.save", "workspace.load", "workspace.dismissWindow",
             "theme.select", "theme.create", "theme.copy", "theme.save", "theme.delete",

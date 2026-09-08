@@ -259,7 +259,13 @@ export function LabeledAction({
       size={size === 'large' ? 'large' : 'small'}
       disabled={disabled}
       aria-label={label}
-      value={choice.value}
+      // `?? null`, and it is load-bearing. AntD reads `value === undefined` as "uncontrolled" and
+      // then keeps its OWN selection, so picking the same option twice fires no `onChange` at all —
+      // an action dropdown is a command list, and re-issuing the same command silently did nothing.
+      // `null` is the explicit "controlled, and empty", which is what every action dropdown wants:
+      // no surface sets `choice.value` (there is no state source for one), and a command list should
+      // not sit there displaying the last command as though it were a setting.
+      value={choice.value ?? null}
       loading={choice.busy === true}
       aria-busy={choice.busy === true}
       onOpenChange={(open: boolean) => {

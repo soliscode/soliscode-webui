@@ -19,7 +19,9 @@ import {
   createAntdToastNotifier,
   createAudioContextPlayer,
   createNotificationRuntime,
+  claimEscape,
   isSafeAssetRef,
+  pushEscapeLayer,
   type BuiltinIcon,
   type LabelStyle,
   type NotificationRuntime,
@@ -125,6 +127,14 @@ import {
   windowDirectivesHash,
   type MoveCapture,
 } from './window-move.js';
+import {
+  PICK_HEARTBEAT_MS,
+  PICK_ON_SCREEN_VALUE,
+  PICK_OVERLAY_TTL_MS,
+  parsePickPayload,
+  pickOverlayDecision,
+  pickTargetAt,
+} from './link-pick.js';
 import { parseRegistryPayload, WindowMirror, type WindowFragment } from './window-registry.js';
 import {
   DRAG_HEARTBEAT_MS,
@@ -1943,6 +1953,58 @@ function MainShell({
     dragOverlayRef.current = null;
     setDragOverlay(null);
   }, []);
+  // ---- Pick mode (ADR-0031 slice 5) ------------------------------------------------------------
+  //
+  // The same shape as the drag above, and deliberately so: one overlay slot per window arbitrated by
+  // `pickOverlayDecision`, a lease the heartbeat renews, and identity from the host stamp. The
+  // REQUESTER's own overlay goes through the same slot stamped with its own window id — `windowBroadcast`
+  // excludes the sender, and the common case is linking two panels in ONE window, so a shell that
+  // wired only the broadcast path would ship a picker that works across windows and does nothing in
+  // the one you are looking at. Using the same slot is also what makes "a second pick supersedes
+  // this one" fire in the window that started the first.
+  const [pickOverlay, setPickOverlay] = useState<{
+    sourceWindowId: string;
+    pickId: string;
+    panelId: string;
+    /** True when THIS window started the pick — it gets focus and modal semantics; others do not. */
+    own: boolean;
+  } | null>(null);
+  const pickOverlayRef = useRef<typeof pickOverlay>(null);
+  const pickTtlRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pickEscapeRef = useRef<(() => void) | undefined>(undefined);
+  /**
+   * The pick THIS window is requesting. `instanceId` is the sink's identity captured at start: a
+   * pick is user-paced, so the panel can close, reopen or move to another window before the reply
+   * arrives, and re-checking the panel id alone cannot tell a survivor from a namesake. Writing to a
+   * panel this window no longer owns would land in a `panelFramework` entry that the next save
+   * prunes — a link that appears to work and silently vanishes.
+   */
+  const activePickRef = useRef<
+    | {
+        pickId: string;
+        panelId: string;
+        instanceId: string;
+        beat: ReturnType<typeof setInterval>;
+      }
+    | undefined
+  >(undefined);
+  /** A refusal to show the user who CLICKED — the window that acted is the one owed an answer. */
+  const [pickNotice, setPickNotice] = useState<string | null>(null);
+  const clearPickOverlay = useCallback((): void => {
+    if (pickTtlRef.current !== undefined) {
+      clearTimeout(pickTtlRef.current);
+      pickTtlRef.current = undefined;
+    }
+    // The escape layer is disposed on EVERY termination path, not just the Escape one: a layer left
+    // on the stack swallows every later Escape in the app (escape-layers.ts's own warning).
+    pickEscapeRef.current?.();
+    pickEscapeRef.current = undefined;
+    pickOverlayRef.current = null;
+    setPickOverlay(null);
+  }, []);
+  /** Stop the pick this window is requesting, and tell everyone so their overlays fall. */
+  const endOwnPickRef = useRef<() => void>(() => undefined);
+
   // Execute a validated drop: the EXISTING move transaction — every guarantee applies unchanged.
   const executeDropRef = useRef<(panelId: string, targetWindowId: string) => void>(() => undefined);
   const saverRef = useRef(false);
@@ -2423,7 +2485,7 @@ function MainShell({
           ),
         })),
       ];
-      return linkCandidates(windows, {
+      const candidates = linkCandidates(windows, {
         ownInstanceId: panelFramework.get(panelId)?.instanceId,
         existingSources: panelLinks.sources(panelId),
         titleOf: (id) => modelRef.current.panels.get(id)?.title,
@@ -2453,19 +2515,31 @@ function MainShell({
             (id) => modelRef.current.panels.get(id)?.title
           );
         },
-      }).map((candidate) => ({
-        value: candidate.value,
-        // The reason rides the LABEL and the option is genuinely unpickable. Folding the reason in
-        // while leaving the row selectable would let the user draw a link that can never fire — and
-        // with only an unlink-ALL control, the way out of that mistake is cutting every other link
-        // on the panel.
-        label:
-          candidate.disabledReason === undefined
-            ? candidate.label
-            : `${candidate.label} (${candidate.disabledReason})`,
-        separatorBefore: false,
-        ...(candidate.disabledReason === undefined ? {} : { disabled: true }),
-      }));
+      });
+      return [
+        ...candidates.map((candidate) => ({
+          value: candidate.value,
+          // The reason rides the LABEL and the option is genuinely unpickable. Folding the reason in
+          // while leaving the row selectable would let the user draw a link that can never fire — and
+          // with only an unlink-ALL control, the way out of that mistake is cutting every other link
+          // on the panel.
+          label:
+            candidate.disabledReason === undefined
+              ? candidate.label
+              : `${candidate.label} (${candidate.disabledReason})`,
+          separatorBefore: false,
+          ...(candidate.disabledReason === undefined ? {} : { disabled: true }),
+        })),
+        // The pointer route to the same link (ADR-0031 slice 5), below a rule like the move
+        // control's "New window…" — it is a different KIND of entry, not another candidate. Last
+        // rather than first: the list is the complete route and the common case, and a user who
+        // knows the panel by name should not have to read past a mode switch to find it.
+        {
+          value: PICK_ON_SCREEN_VALUE,
+          label: 'Pick on screen…',
+          separatorBefore: true,
+        },
+      ];
     },
     [panelFramework, panelLinks]
   );
@@ -3350,6 +3424,228 @@ function MainShell({
     };
   }, [connection, registryScope]);
 
+  // ---- Pick mode lifecycle -----------------------------------------------------------------
+  //
+  // Ending is one function because every termination path must do the same four things, and a path
+  // that forgets one is exactly the bug this mode invites: stop the heartbeat (or every window keeps
+  // being told the pick is live), clear the local request (or a late `picked` still creates an edge),
+  // tell the other windows (or their overlays sit until the lease expires), and drop our own overlay.
+  useEffect(() => {
+    endOwnPickRef.current = (): void => {
+      const active = activePickRef.current;
+      if (active === undefined) {
+        return;
+      }
+      clearInterval(active.beat);
+      activePickRef.current = undefined;
+      connection.broadcastToWindows({
+        swpPick: 'end',
+        scope: registryScope,
+        pickId: active.pickId,
+      });
+      const overlay = pickOverlayRef.current;
+      if (overlay !== null && overlay.pickId === active.pickId) {
+        clearPickOverlay();
+      }
+    };
+  }, [clearPickOverlay, connection, registryScope]);
+
+  /** Raise (or renew) this window's single overlay slot for a pick. */
+  const showPickOverlay = useCallback(
+    (sourceWindowId: string, pickId: string, panelId: string, beat: boolean): void => {
+      const decision = pickOverlayDecision(pickOverlayRef.current, {
+        sourceWindowId,
+        pickId,
+        beat,
+      });
+      if (decision === 'ignore') {
+        return;
+      }
+      if (decision === 'install') {
+        // A newcomer installing over OUR pick supersedes it (termination path 6). End locally rather
+        // than keep heart-beating behind someone else's overlay — and note this broadcasts an `end`
+        // for OUR pickId only, which every window matches on, so it cannot clear the new pick.
+        const active = activePickRef.current;
+        if (active !== undefined && active.pickId !== pickId) {
+          endOwnPickRef.current();
+        }
+        pickOverlayRef.current = {
+          sourceWindowId,
+          pickId,
+          panelId,
+          own: sourceWindowId === connection.windowId(),
+        };
+        setPickOverlay(pickOverlayRef.current);
+        setPickNotice(null);
+        // Surfaces that portal to `document.body` are outside the shell root AND outside the
+        // overlay, so the `inert` below never reaches them. The row menu is the one that can
+        // plausibly be open; the choice popup that started the pick closed on select. Dismissed
+        // HERE — in the gesture or the message handler that raises the overlay — rather than in the
+        // effect that follows, because a setState inside that effect is a cascading render.
+        setRowMenu(null);
+      }
+      if (pickTtlRef.current !== undefined) {
+        clearTimeout(pickTtlRef.current);
+      }
+      pickTtlRef.current = setTimeout(clearPickOverlay, PICK_OVERLAY_TTL_MS);
+    },
+    [clearPickOverlay, connection]
+  );
+
+  /**
+   * Start a pick for `panelId` (the SINK — the panel that will follow whatever is clicked).
+   *
+   * The overlay is raised locally through the same slot as a remote one, because the broadcast will
+   * not come back to us and the most common pick is between two panels in this very window.
+   */
+  const beginPick = useCallback(
+    (panelId: string): void => {
+      const instanceId = panelFramework.get(panelId)?.instanceId;
+      if (instanceId === undefined) {
+        return; // a panel with no identity cannot hold an edge; nothing to pick FOR
+      }
+      endOwnPickRef.current(); // starting over supersedes our own previous pick, cleanly
+      const pickId = mintSavedKey(); // same mint as saved keys and drag ids
+      const broadcastStart = (beat: boolean): void => {
+        connection.broadcastToWindows({
+          swpPick: 'start',
+          scope: registryScope,
+          pickId,
+          panelId,
+          ...(beat ? { beat: true } : {}),
+        });
+      };
+      // A real interval, unlike the drag's heartbeat: the drag rides the browser's continuous
+      // `drag` events, and a pick has no event stream of its own — a user staring at the screen
+      // deciding produces nothing to throttle off.
+      const beat = setInterval(() => {
+        broadcastStart(true);
+        // Renew our OWN lease too. The local overlay is on the same TTL as everyone else's, so
+        // without this the window that started the pick is the first to lose its overlay.
+        const overlay = pickOverlayRef.current;
+        if (overlay !== null && overlay.pickId === pickId) {
+          showPickOverlay(connection.windowId(), pickId, panelId, true);
+        }
+      }, PICK_HEARTBEAT_MS);
+      activePickRef.current = { pickId, panelId, instanceId, beat };
+      showPickOverlay(connection.windowId(), pickId, panelId, false);
+      broadcastStart(false);
+      connection.recordAction('panel.pick-start', { panelId, detail: { pickId } });
+    },
+    [connection, panelFramework, registryScope, showPickOverlay]
+  );
+  const beginPickRef = useRef(beginPick);
+  useEffect(() => {
+    beginPickRef.current = beginPick;
+  }, [beginPick]);
+
+  // Termination path 5: the requesting PANEL closes or moves while its window lives. Keyed on the
+  // captured INSTANCE id, not the panel id — a close-and-reopen mints a new identity, and a panel id
+  // that came back would look to a panel-id check like a panel that never left, leaving the pick
+  // pointed at a sink that no longer exists.
+  const cancelPickOnPanelCloseRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    cancelPickOnPanelCloseRef.current = () => {
+      const active = activePickRef.current;
+      if (active === undefined) {
+        return;
+      }
+      const controller = controllerRef.current;
+      const stillHere =
+        controller !== undefined &&
+        controller.panels().some((panel) => panel.id === active.panelId) &&
+        panelFramework.get(active.panelId)?.instanceId === active.instanceId;
+      if (!stillHere) {
+        endOwnPickRef.current();
+      }
+    };
+  }, [panelFramework]);
+
+  /**
+   * Cancel from THIS window — Escape, or the overlay's Cancel button.
+   *
+   * A window that is not the requester broadcasts an `end` for the pick it is showing, and the
+   * requester honours it. That is the same authority the design already grants Escape in any window,
+   * and it is not optional: a window-local dismissal does not even hold, because a heartbeat installs
+   * into an empty slot and the overlay would return within one beat.
+   */
+  const cancelPickRef = useRef<() => void>(() => undefined);
+  /** The overlay's Cancel button, so focus can be placed and restored around the mode. */
+  const pickCancelRef = useRef<HTMLButtonElement>(null);
+
+  // Escape, and the `inert` that makes the overlay the only live surface. Both are keyed off the
+  // overlay rather than off "am I the requester", because a pick blocks EVERY window it reaches.
+  useEffect(() => {
+    if (pickOverlay === null) {
+      return undefined;
+    }
+    // Document-level and on the claim stack, never bound to the overlay: `inert` drops focus to
+    // `document.body`, so an overlay-bound listener would fire only in whichever window happened to
+    // hold focus — and "Escape in ANY window" is a termination path, not a nicety. The stack is also
+    // what lets a menu that was open when the pick started take the key first.
+    const dispose = pushEscapeLayer(() => {
+      cancelPickRef.current();
+    });
+    pickEscapeRef.current = dispose;
+    // The stack is PASSIVE — `pushEscapeLayer` only registers a claim; something has to consult it
+    // from a real key event, and at shell level nothing did. Registering the layer and stopping
+    // there is the exact "state that looks right and is never reached" shape: the layer sat on the
+    // stack for the whole pick and Escape did nothing (caught by e2e, not by any unit test).
+    // Bound for the LIFETIME OF THE OVERLAY only, so it can never swallow an Escape outside a pick.
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      // `claimEscape` pops the INNERMOST layer, which is ours only if nothing opened inside the
+      // pick. That is the point of the stack rather than a bare listener.
+      if (claimEscape()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    // ONE node. `inert` is inherited by the whole subtree and cannot be un-set on a descendant, so
+    // inerting a node that CONTAINS the overlay would disable the Cancel button too — which is why
+    // the overlay renders as a sibling of the shell root rather than inside it, like the drag's.
+    const root = rootRef.current;
+    if (root !== null) {
+      root.inert = true;
+    }
+    // The requesting window moves focus into the overlay; the others deliberately do not.
+    if (pickOverlay.own) {
+      pickCancelRef.current?.focus();
+    }
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      dispose();
+      if (pickEscapeRef.current === dispose) {
+        pickEscapeRef.current = undefined;
+      }
+      if (root !== null) {
+        root.inert = false;
+      }
+    };
+  }, [pickOverlay]);
+
+  useEffect(() => {
+    cancelPickRef.current = () => {
+      const overlay = pickOverlayRef.current;
+      if (overlay === null) {
+        return;
+      }
+      if (activePickRef.current?.pickId === overlay.pickId) {
+        endOwnPickRef.current();
+        return;
+      }
+      connection.broadcastToWindows({
+        swpPick: 'end',
+        scope: registryScope,
+        pickId: overlay.pickId,
+      });
+      clearPickOverlay();
+    };
+  }, [clearPickOverlay, connection, registryScope]);
+
   // SOURCE side of a cross-window drag (#102): broadcast intent on a native-DragEvent tab drag,
   // broadcast end on the native dragend, and honour a recorded drop after dragend (or a short
   // fallback tick if dragend never fires — never mid-native-drag).
@@ -3568,9 +3864,106 @@ function MainShell({
         if (dragOverlayRef.current?.sourceWindowId === fromWindowId) {
           clearDragOverlay();
         }
+        // Same for a pick (ADR-0031): the lease would clear it eventually, but fifteen seconds of
+        // click-eating overlay after an ordinary window close is a bug the drag already declined to
+        // ship. Expiry stays the backstop for the case that sends nothing at all — a killed window.
+        if (pickOverlayRef.current?.sourceWindowId === fromWindowId) {
+          clearPickOverlay();
+        }
         mirrorRef.current.remove(registry.savedKey);
         notifyTargetListeners(); // move-target observers refresh (retained for #119)
         scheduleMergeSaveRef.current();
+        return;
+      }
+      const pick = parsePickPayload(payload, registryScope);
+      if (pick !== null) {
+        if (pick.swpPick === 'start') {
+          // Identity from the HOST STAMP, never the payload — the same trust rule the drag applies.
+          showPickOverlay(fromWindowId, pick.pickId, pick.panelId, pick.beat);
+          return;
+        }
+        if (pick.swpPick === 'end') {
+          // AUTHORITATIVE, not cosmetic. Escape and Cancel work in any window, and a window that is
+          // not the requester has no other way to stop the mode. Guarded on OUR live pick id so a
+          // stale end cannot cancel a newer pick.
+          if (activePickRef.current?.pickId === pick.pickId) {
+            const active = activePickRef.current;
+            clearInterval(active.beat);
+            activePickRef.current = undefined;
+            // No re-broadcast: the sender already told everyone, and echoing would be one more
+            // message racing the next pick.
+          }
+          const overlay = pickOverlayRef.current;
+          if (overlay !== null && overlay.pickId === pick.pickId) {
+            clearPickOverlay();
+          }
+          return;
+        }
+        if (pick.swpPick === 'ack') {
+          // We are the window that CLICKED. Show a refusal; a success needs nothing said, because
+          // the overlay falling and the indicator changing already say it.
+          if (pick.outcome === 'refused') {
+            setPickNotice(pick.reason ?? 'That panel could not be linked.');
+          }
+          return;
+        }
+        // 'picked' — REQUESTER side. The guard is "is there a live pick", not "does the id match":
+        // a cancel in one window and a click in another race, and a `picked` that arrives after the
+        // end carries a perfectly matching pickId. Matching alone would create an edge for a pick
+        // the user already cancelled — the drag's `consumed` flag exists for the same reason.
+        const active = activePickRef.current;
+        const answer = (outcome: 'linked' | 'refused', reason?: string): void => {
+          connection.sendToWindow(fromWindowId, {
+            swpPick: 'ack',
+            scope: registryScope,
+            pickId: pick.pickId,
+            outcome,
+            ...(reason !== undefined ? { reason } : {}),
+          });
+        };
+        if (active === undefined || active.pickId !== pick.pickId) {
+          answer('refused', 'That link request was already cancelled.');
+          return;
+        }
+        // The sink must still be OURS and still be the same panel. A pick is user-paced, so it can
+        // close, reopen (a new identity under the same id) or move to another window in between —
+        // and a write to a panel we no longer own is pruned by the next save, which looks exactly
+        // like a link that worked and then vanished.
+        const controller = controllerRef.current;
+        const stillOurs =
+          controller !== undefined &&
+          controller.panels().some((panel) => panel.id === active.panelId) &&
+          panelFramework.get(active.panelId)?.instanceId === active.instanceId;
+        if (!stillOurs) {
+          endOwnPickRef.current();
+          answer('refused', 'The panel that asked for the link is no longer here.');
+          return;
+        }
+        // These two are MIS-CLICKS, not failures: the pick stays live and the clicking window is
+        // told why, exactly as it is for a panel that emits nothing. Ending the mode here would make
+        // the user restart it for aiming badly — and the panel they actually wanted is one click
+        // away under the overlay they would have just lost.
+        if (pick.instanceId === active.instanceId) {
+          answer('refused', 'A panel cannot follow itself.');
+          return;
+        }
+        if (panelLinks.sources(active.panelId).includes(pick.instanceId)) {
+          answer('refused', 'That panel is already a source.');
+          return;
+        }
+        panelLinks.link(active.panelId, pick.instanceId);
+        // The same discharge the list path performs: re-linking answers an outstanding cut, and a
+        // cut that outlived its purpose would undo the answer at the next replay.
+        pendingCutsRef.current.delete(pick.instanceId);
+        connection.broadcastToWindows({
+          swpLink: 'relink',
+          scope: registryScope,
+          instanceId: pick.instanceId,
+          at: Date.now(),
+        });
+        scheduleSave();
+        answer('linked');
+        endOwnPickRef.current();
         return;
       }
       const drag = parseDragPayload(payload, registryScope);
@@ -3943,6 +4336,11 @@ function MainShell({
         scheduleReconcile();
         scheduleSave();
         cancelDragOnPanelCloseRef.current(); // a panel close mid-drag cancels the drag (#102)
+        // …and mid-PICK ends the pick (ADR-0031 termination path 5). Same stream, same reason: a
+        // polled check would leave a close-and-reopen movable inside the polling gap. The pick's
+        // own check is keyed on the captured instance id, so a reopen under the same panel id reads
+        // as gone rather than as never having left.
+        cancelPickOnPanelCloseRef.current();
       });
 
       const queued = pendingViewsRef.current;
@@ -4492,7 +4890,17 @@ function MainShell({
         // no panel (the menu bar) refuses rather than guessing.
         if (target.kind === 'builtin' && target.action === 'link-panel') {
           const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
-          if (typeof panelId === 'string' && panelId !== '' && choice !== '') {
+          if (typeof panelId !== 'string' || panelId === '') {
+            return;
+          }
+          if (choice === PICK_ON_SCREEN_VALUE) {
+            // Dispatched BY VALUE off the same list as the real candidates, which is why the
+            // sentinel is NUL-prefixed: an instance id that collided with it would start a pick
+            // instead of being followed. In the user's own gesture, so nothing here is popup-gated.
+            beginPickRef.current(panelId);
+            return;
+          }
+          if (choice !== '') {
             panelLinks.link(panelId, choice);
             // Re-linking DISCHARGES any outstanding cut naming that source: the user has answered
             // the predicate, and a cut that outlived its purpose would undo the answer. Broadcast,
@@ -5163,6 +5571,148 @@ function MainShell({
                 </main>
               </div>
             </div>
+            {/* Pick mode's overlay (ADR-0031 slice 5). A SIBLING of `.sc-app-shell`, not a child like
+          the drag's: `inert` is inherited by a whole subtree and cannot be un-set on a descendant, so
+          an overlay inside the node we inert would have its own Cancel button go dead — the "state
+          that looks right and is never reachable" shape this codebase keeps paying for. */}
+            {pickOverlay !== null && (
+              // "Pick on screen" IS the pointer gesture — the keyboard route to the same link is the
+              // `Link to…` list, which is the complete route and the reason the pick is additive.
+              // This surface still carries a focusable Cancel and a document-level Escape (below);
+              // what it cannot have is a key that means "the panel under the pointer".
+              // eslint-disable-next-line jsx-a11y/click-events-have-key-events -- pointer-only by design; see above
+              <div
+                data-testid="pick-overlay"
+                className="sc-pick-overlay"
+                // Role follows where focus goes. In the REQUESTING window focus moves in, so modal
+                // semantics are accurate; elsewhere focus is deliberately left where the user put it
+                // — destroying someone's focus position in a window they did not act in is its own
+                // harm — so it is a labelled region and the announcement rides the live region below.
+                // An `aria-modal` that never receives focus would simply be a lie.
+                role={pickOverlay.own ? 'dialog' : 'region'}
+                {...(pickOverlay.own ? { 'aria-modal': true } : {})}
+                aria-label={`Pick a panel for ${
+                  model.panels.get(pickOverlay.panelId)?.title ?? pickOverlay.panelId
+                } to follow`}
+                style={{
+                  position: 'fixed',
+                  inset: 0,
+                  zIndex: 1000,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'var(--sc-color-overlay)',
+                  cursor: 'crosshair',
+                }}
+                onClick={(event) => {
+                  // `elementsFromPoint` returns the WHOLE hit stack, so a click on the Cancel button
+                  // would find the button, then this overlay, then the panel underneath — and would
+                  // both cancel and link. Only a click on the overlay ITSELF is a pick.
+                  if (event.target !== event.currentTarget) {
+                    return;
+                  }
+                  const overlay = pickOverlayRef.current;
+                  if (overlay === null) {
+                    return;
+                  }
+                  // GEOMETRY, not hit testing. `inert` — which the overlay puts on the shell root
+                  // so focus cannot wander into covered content — removes that whole subtree from
+                  // `document.elementsFromPoint`: probed in Chromium, where the stack collapses from
+                  // `[overlay, panel, root, BODY, HTML]` to `[overlay, BODY, HTML]`. So an overlay
+                  // that protects focus cannot ask the browser what is underneath it, and the first
+                  // version of this — which did ask — could never pick anything at all. Measuring
+                  // rectangles asks nothing of hit testing. The decision itself is pure and tested.
+                  const candidates = [
+                    ...document.querySelectorAll<HTMLElement>('[data-sc-panel]'),
+                  ].map((element) => ({
+                    panelId: element.dataset['scPanel'] ?? '',
+                    rect: element.getBoundingClientRect(),
+                  }));
+                  const tabs = [
+                    ...document.querySelectorAll<HTMLElement>('[data-sc-panel-tab]'),
+                  ].map((element) => ({
+                    panelId: element.dataset['scPanelTab'] ?? '',
+                    rect: element.getBoundingClientRect(),
+                  }));
+                  const panelId = pickTargetAt(event.clientX, event.clientY, [
+                    ...candidates,
+                    ...tabs,
+                  ]);
+                  if (panelId === null) {
+                    return; // empty dock space is not a cancel — the user simply missed
+                  }
+                  const panel = modelRef.current.panels.get(panelId);
+                  if (panel === undefined || !panelEmitsContext(panel)) {
+                    // Refused HERE, where the fact lives and with no round trip. The list disables
+                    // such a candidate with the reason; the overlay has no disabled state, so this
+                    // is the equivalent — and saying nothing would be the "silently doesn't link"
+                    // failure that rule exists to prevent.
+                    setPickNotice(`“${panel?.title ?? panelId}” has nothing to send.`);
+                    return;
+                  }
+                  const instanceId = panelFramework.get(panelId)?.instanceId;
+                  if (instanceId === undefined) {
+                    setPickNotice(`“${panel.title}” cannot be followed yet.`);
+                    return;
+                  }
+                  // Point-to-point, and the SAME path when we are the requester: `windowSend` has no
+                  // self-exclusion, so the intra-window pick — the common case — runs the identical
+                  // code rather than a shortcut that could rot while the cross-window path works.
+                  connection.sendToWindow(overlay.sourceWindowId, {
+                    swpPick: 'picked',
+                    scope: registryScope,
+                    pickId: overlay.pickId,
+                    instanceId,
+                  });
+                }}
+              >
+                <div
+                  style={{
+                    padding: '16px 24px',
+                    borderRadius: '8px',
+                    border: '2px dashed var(--sc-color-primary)',
+                    background: 'var(--sc-color-bg-elevated)',
+                    color: 'var(--sc-color-text)',
+                    fontSize: '14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                    alignItems: 'center',
+                    // The hint sits in the MIDDLE of the screen, which is where a user aims at a
+                    // panel. Without this it is the click target for every centre click and the
+                    // overlay's own handler never runs — the pick simply does nothing, in the most
+                    // natural place to click. (Found by e2e; the drag's hint is transparent to the
+                    // pointer for the same reason.) The Cancel button opts back IN below.
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <span aria-live="polite">
+                    {pickNotice ??
+                      `Click the panel “${
+                        model.panels.get(pickOverlay.panelId)?.title ?? pickOverlay.panelId
+                      }” should follow`}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="pick-cancel"
+                    // Focused imperatively (below) only in the window that STARTED the pick, which
+                    // is where the user is looking and where they just acted. In the others, Tab
+                    // reaches it in one press because everything else in the document is inert —
+                    // and moving focus there would destroy the user's place in a window they did
+                    // not act in. `autoFocus` would say all of that as a boolean the linter cannot
+                    // read; the effect can also put focus BACK where it came from when the pick ends.
+                    ref={pickCancelRef}
+                    style={{ pointerEvents: 'auto' }}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      cancelPickRef.current();
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
             {/* Form/notification panels render here (issue #49): portalled into their Dockview container's host,
           but their React fibers live under this ConfigProvider, so AntD is themed and there's one root. */}
             {[...portalMounts].map(([key, { host, node }]) => createPortal(node, host, key))}

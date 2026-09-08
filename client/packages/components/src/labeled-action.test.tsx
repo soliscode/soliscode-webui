@@ -213,6 +213,43 @@ describe('a Select dropdown is a dismissable like any other (ADR-0029 §7, #152)
     fireEvent.mouseDown(screen.getByRole('combobox'));
   };
 
+  it('re-picking the SAME value fires onSelect again — a command list, not a setting', () => {
+    // AntD reads `value === undefined` as "uncontrolled" and keeps its own selection, so the second
+    // pick of an option it believes is already selected fires nothing. Every action dropdown is a
+    // COMMAND list (no surface sets `choice.value`; there is no state source for one), so that made
+    // re-issuing a command a silent no-op — found when a second "Pick on screen…" did nothing at
+    // all, and invisible to every test that picked once.
+    const onSelect = vi.fn();
+    render(
+      <LabeledAction
+        action={choiceAction({ choice: { values: plainOptions(['BUY']), onSelect } })}
+        labelStyle="text"
+      />
+    );
+    openIt();
+    fireEvent.click(screen.getByTitle('BUY'));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    openIt();
+    fireEvent.click(screen.getByTitle('BUY'));
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(onSelect).toHaveBeenLastCalledWith('BUY');
+  });
+
+  it('shows no retained value after a pick — the list does not read as a setting', () => {
+    const onSelect = vi.fn();
+    render(
+      <LabeledAction
+        action={choiceAction({ choice: { values: plainOptions(['BUY']), onSelect } })}
+        labelStyle="text"
+      />
+    );
+    openIt();
+    fireEvent.click(screen.getByTitle('BUY'));
+    // The closed face stays empty: a command that has been issued is not a current selection.
+    expect(screen.getByRole('combobox').closest('.ant-select')?.textContent).not.toContain('BUY');
+  });
+
   it('shows each option by its LABEL and reports the VALUE that was picked', () => {
     // A framework dropdown picks an id and reads as a name (#119: window ids, window names). Every
     // other list's values are their own labels, which is why this went unnoticed as a distinction —

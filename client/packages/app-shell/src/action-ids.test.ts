@@ -15,11 +15,15 @@ import { describe, expect, it } from 'vitest';
 //   theme-editor.tsx        → theme.create, theme.copy, theme.save, theme.delete (via ThemeEditor onAction)
 //   settings-dialog.tsx     → setting.change, setting.reset (via SettingsDialog onAction)
 //   panel-links.ts          → panel.link, panel.unlink (both directions of a cut)
+//   app-shell.tsx           → panel.pick-start (entering pick mode, ADR-0031 slice 5 — the START is
+//                             the user's action; the resulting edge is audited as panel.link like
+//                             any other, so a pick and a list pick leave the same trail)
 //   app-shell.tsx           → panel.unlink (the saver replaying a cut over a retained window)
 const CLIENT_RECORD_ACTION_IDS = [
   'panel.open',
   'panel.reload',
   'panel.link',
+  'panel.pick-start',
   'panel.unlink',
   'intent.raise',
   'panel.moveToWindow',

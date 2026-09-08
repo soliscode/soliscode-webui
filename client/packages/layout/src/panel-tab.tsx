@@ -163,6 +163,11 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
   return (
     <div
       className="sc-panel-tab"
+      // The panel this tab stands for. `data-sc-panel` is on the panel's CONTENT container, which a
+      // tab is not inside — so without this, pick mode (ADR-0031 slice 5) could not resolve a click
+      // on a tab, and a tab is both the most natural "that one" gesture and the ONLY way to indicate
+      // a panel that is a background tab of its group.
+      data-sc-panel-tab={panelId}
       // height 100% so the row fills the density-sized strip (#134) — dockview's React adapter
       // wraps this in a `.dv-react-part` that carries an inline height:100%, so the percentage
       // chain resolves against `.dv-tab`'s stretched cross size. Gap follows density; the controls
