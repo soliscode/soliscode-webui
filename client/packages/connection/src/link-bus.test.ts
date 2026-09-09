@@ -436,3 +436,75 @@ describe('LinkBusCore — several channels at once (ADR-0031)', () => {
     expect(listener.messages[0]?.origin).toBe('loner');
   });
 });
+
+describe('panel events — the non-retained delivery class (ADR-0032)', () => {
+  const ctx = (row: string) => ({
+    type: 'chrome.panel.selection',
+    origin: { panelId: 'panel.prices' },
+    row: { key: row },
+  });
+
+  it('delivers TWO events for two identical clicks — the de-dupe that must not apply', () => {
+    // The whole point of the class. `broadcast` drops a context equal by type + canonical JSON to
+    // the retained one, which is right for "the current instrument" and wrong for "a click
+    // happened": the repetition is the thing being observed.
+    const bus = new LinkBusCore<FakePort>();
+    const sink = new FakePort();
+    bus.join(W1, 'sink', 'panel:i-src', sink);
+
+    bus.event(W2, 'src', 'panel:i-src', ctx('r1'));
+    bus.event(W2, 'src', 'panel:i-src', ctx('r1'));
+
+    expect(sink.messages).toHaveLength(2);
+  });
+
+  it('is NOT replayed to a joiner — a fresh log must not open on a stale click', () => {
+    // Retention's replay-on-join is correct for state and wrong here: linking a log to a panel
+    // clicked ten minutes ago should show nothing until the next click.
+    const bus = new LinkBusCore<FakePort>();
+    const early = new FakePort();
+    bus.join(W1, 'early', 'panel:i-src', early);
+    bus.event(W2, 'src', 'panel:i-src', ctx('r1'));
+
+    const late = new FakePort();
+    bus.join(W1, 'late', 'panel:i-src', late);
+
+    expect(late.messages).toEqual([]);
+    // …and it left nothing behind that a `current()` reader could find.
+    expect(bus.current('panel:i-src', 'chrome.panel.selection')).toBeUndefined();
+  });
+
+  it('creates NO channel when nobody is listening — the leak this class exists to avoid', () => {
+    // `broadcast` ensures the channel, and the idle-drop needs BOTH members and retained context
+    // empty, so a channel that has ever retained is never reclaimed. With a framework event on every
+    // table selection that would be one permanent ChannelState per clicked panel, keyed by an
+    // instance id re-minted on every reopen, in a worker that outlives every window.
+    const bus = new LinkBusCore<FakePort>();
+    bus.event(W2, 'src', 'panel:i-nobody', ctx('r1'));
+    expect(bus.hasChannel('panel:i-nobody')).toBe(false);
+
+    // The contrast, so this asserts the DIFFERENCE rather than that nothing ever creates a channel.
+    bus.broadcast(W2, 'src', 'panel:i-nobody', { type: 'fdc3.instrument' }, 'c1');
+    expect(bus.hasChannel('panel:i-nobody')).toBe(true);
+  });
+
+  it('excludes the origin panel and refuses the unlinked sentinel, exactly as broadcast does', () => {
+    const bus = new LinkBusCore<FakePort>();
+    const port = new FakePort();
+    bus.join(W1, 'self', 'panel:i-self', port);
+
+    // Origin exclusion is per (window, panel): the emitting panel does not hear itself.
+    bus.event(W1, 'self', 'panel:i-self', ctx('r1'));
+    // The port IS pushed and the message carries `origin`, so the WINDOW filters the emitting panel
+    // out — the same split `broadcast` uses, rather than a second exclusion rule living here.
+    expect(port.messages).toHaveLength(1);
+    expect(port.messages[0]?.origin).toBe('self');
+    // `originWindow` is load-bearing, not decoration: the window proxy treats its ABSENCE as "an old
+    // worker" and falls back to excluding by panel id alone — which would wrongly suppress the event
+    // at a same-id panel in another window, the #58 case the broadcast path exists to handle.
+    expect(port.messages[0]?.originWindow).toBe(W1);
+
+    bus.event(W2, 'src', CHANNEL_NONE, ctx('r1'));
+    expect(bus.hasChannel(CHANNEL_NONE)).toBe(false);
+  });
+});

@@ -10,12 +10,14 @@ import { createPanelSelection, type SelectionEvent } from './panel-selection.js'
 function fakeConnection() {
   let contextCb: ((context: Context, cause: string, channel: string) => void) | undefined;
   const broadcast = vi.fn();
+  const event = vi.fn();
   const recordMetric = vi.fn();
   const connection = {
     linkBus: {
       join: vi.fn(),
       leave: vi.fn(),
       broadcast,
+      event,
       onContext: (
         _panelId: string,
         cb: (context: Context, cause: string, channel: string) => void
@@ -31,6 +33,7 @@ function fakeConnection() {
   return {
     connection,
     broadcast,
+    event,
     recordMetric,
     /** Deliver a context AS a named source, the way the bus stamps the channel it arrived on. */
     deliver: (context: Context, source = 'i-source') =>
@@ -464,5 +467,174 @@ describe('link coordinator + wireViewLinking', () => {
     expect(() => {
       dispose();
     }).not.toThrow();
+  });
+});
+
+describe('framework panel events (ADR-0032)', () => {
+  const ORIGIN = { viewId: 'grid', tableRef: 'prices', keyColumns: ['sym'] };
+  const row = (sym: string): PanelRow => ({ key: `s3:${sym}`, index: 0, fields: { sym } });
+
+  it('emits for a view that declares NO linking at all — the panel this feature exists to observe', () => {
+    // The gate that had to move. `wireViewLinking` returned immediately for a view with no
+    // `linking` block, and a panel with no declared emits is exactly the one a developer is trying
+    // to diagnose. Wiring the framework event inside that early return would have made the feature
+    // work only where it was least needed.
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator, ORIGIN);
+
+    selection.report({ rowKey: 's3:AAPL', row: row('AAPL') });
+
+    expect(event).toHaveBeenCalledTimes(1);
+    const [, , context] = event.mock.calls[0] as [string, string, Record<string, unknown>];
+    expect(context['type']).toBe('chrome.panel.selection');
+    expect(context['origin']).toEqual({
+      panelId: 'panel.prices',
+      viewId: 'grid',
+      tableRef: 'prices',
+    });
+  });
+
+  it('reads the declared key columns back, so the payload is not only an opaque encoding', () => {
+    // `row.key` is server-internal (`s6:Energy` for an aggregate; a 0x01 delimiter in the SQL
+    // plugin). Under "the log shows exactly the payload" a key-only event would teach the reader an
+    // encoding rather than a fact.
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator, ORIGIN);
+
+    selection.report({ rowKey: 's3:AAPL', row: row('AAPL') });
+
+    const [, , context] = event.mock.calls[0] as [string, string, Record<string, unknown>];
+    expect(context['row']).toEqual({ key: 's3:AAPL', fields: { sym: 'AAPL' } });
+  });
+
+  it('omits a key column ABSENT from the row rather than guessing it', () => {
+    // An aggregate drops a null group column while the key encoding still renders it, so the two
+    // genuinely disagree. `row.fields` is a best-effort READING; `row.key` stays the identity.
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator, {
+      ...ORIGIN,
+      keyColumns: ['sym', 'sector'],
+    });
+
+    selection.report({ rowKey: 's3:AAPLs0:', row: row('AAPL') });
+
+    const [, , context] = event.mock.calls[0] as [string, string, { row: { fields: unknown } }];
+    expect(context.row.fields).toEqual({ sym: 'AAPL' });
+  });
+
+  it('omits a BYTES key column, which has no readable representation', () => {
+    // ADR-0032 names this case, and it was unpinned. The coercion is an allow-list shared with the
+    // context path rather than a `!(x instanceof Uint8Array)` deny-list, so a future `FieldVal`
+    // member is omitted rather than rendered as "null" or "[object Object]".
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator, {
+      ...ORIGIN,
+      keyColumns: ['sym', 'blob'],
+    });
+
+    selection.report({
+      rowKey: 'k',
+      row: { key: 'k', index: 0, fields: { sym: 'AAPL', blob: new Uint8Array([1, 2]) } },
+    });
+
+    const [, , context] = event.mock.calls[0] as [string, string, { row: { fields: unknown } }];
+    expect(context.row.fields).toEqual({ sym: 'AAPL' });
+  });
+
+  it('does NOT emit for a link-origin selection — the loop this would otherwise create', () => {
+    // `applyLink` never reaches `onReport`, so a linked pair cannot emit at each other forever.
+    // That property is structural rather than a check, which is exactly why it needs a test: a
+    // refactor that sourced this from the selection SET would echo a panel's own reactions.
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator, ORIGIN);
+
+    selection.applyLink({ rowKey: 's3:AAPL', row: row('AAPL') });
+
+    expect(event).not.toHaveBeenCalled();
+  });
+
+  it('is not counted by client.link.broadcasts — an event is not a broadcast', () => {
+    // Doc 10 carries a note explaining that counter's ONE meaning change at ADR-0031. Folding a
+    // much larger population into it would make the note wrong rather than merely incomplete.
+    const { connection, event, recordMetric } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator, ORIGIN);
+
+    selection.report({ rowKey: 's3:AAPL', row: row('AAPL') });
+
+    expect(event).toHaveBeenCalledTimes(1);
+    // Named rather than "no metric at all": a legitimate `client.link.events` counter in a later
+    // slice must not fail this test for the wrong reason.
+    expect(recordMetric).not.toHaveBeenCalledWith('client.link.broadcasts', expect.anything());
+  });
+
+  it('emits NOTHING when the view is not a table — no origin, no event', () => {
+    // The accept direction's mirror: chart and form views pass no origin, and must stay silent
+    // rather than emit an event with an empty tableRef.
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.chart', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator);
+
+    selection.report({ rowKey: 's3:AAPL', row: row('AAPL') });
+
+    expect(event).not.toHaveBeenCalled();
+  });
+});
+
+describe('panel-event teardown and surface (ADR-0032)', () => {
+  const ORIGIN2 = { viewId: 'grid', tableRef: 'prices', keyColumns: ['sym'] };
+  const row2 = (sym: string): PanelRow => ({ key: `s3:${sym}`, index: 0, fields: { sym } });
+
+  it('stops emitting after dispose, even for a view with NO linking block', () => {
+    // The `!binding` path now registers a disposer where it used to return `() => undefined`, so
+    // there is something to tear down that there was not before — and nothing tested it.
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    const dispose = wireViewLinking(
+      undefined,
+      selection,
+      createPanelLinkOverlay(),
+      coordinator,
+      ORIGIN2
+    );
+
+    selection.report({ rowKey: 's3:AAPL', row: row2('AAPL') });
+    expect(event).toHaveBeenCalledTimes(1);
+
+    dispose();
+    selection.report({ rowKey: 's3:MSFT', row: row2('MSFT') });
+    expect(event).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an exact row key even when the ROW is absent', () => {
+    // An off-window selection (LOCATE/RANGE) has a key and no row. `row.fields` is a best-effort
+    // READING of the key; `row.key` is the key, and must not degrade with it.
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator, ORIGIN2);
+
+    selection.report({ rowKey: 's6:Energy' });
+
+    const [, , context] = event.mock.calls[0] as [
+      string,
+      string,
+      { row: { key: string; fields: unknown } },
+    ];
+    expect(context.row.key).toBe('s6:Energy');
+    expect(context.row.fields).toEqual({});
   });
 });

@@ -175,22 +175,79 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
       return;
     }
     state.contextByType.set(context.type, context);
+    this.fanOut(state, {
+      kind: 'linkContext',
+      channel,
+      contextType: context.type,
+      context,
+      cause,
+      origin: panelId,
+      originWindow: windowId,
+    });
+  }
+
+  /**
+   * Deliver a panel EVENT: fan out to the channel's existing members and do nothing else (ADR-0032).
+   *
+   * A strict subset of {@link broadcast}, and every line it omits is omitted on purpose, because
+   * context is STATE and an event is not:
+   *
+   * - `channels.get`, never {@link ensure} — broadcasting to nobody must create nothing. `broadcast`
+   *   ensures, and the idle-drop in {@link removeMembership} requires BOTH members and retained
+   *   context to be empty, so a channel that has ever retained is never reclaimed. Today that leak
+   *   is bounded by app metadata (only a declared `emits` retains); a retained framework event would
+   *   have made every table panel a user ever clicks leak a `ChannelState` keyed by an instance id
+   *   re-minted on every reopen, in a worker that outlives every window.
+   * - no `contextByType` write — so nothing to retain, supersede, or REPLAY to a joiner. A log that
+   *   showed a stale click at the top the moment it linked would be worse than showing nothing.
+   * - no de-dupe — two identical clicks are two events. That is the entire point, and it is why the
+   *   payload does NOT carry a nonce to defeat de-dupe: a nonce would work by side effect, leave
+   *   retention and the leak untouched, and die silently the day someone tidied the field away.
+   *
+   * `cause` is fixed rather than a parameter: an event is never a replay, and there is no other
+   * cause it could carry.
+   */
+  event(windowId: string, panelId: string, channel: ChannelId, context: Context): void {
+    // No CHANNEL_NONE guard here, unlike `broadcast`: `join` refuses the sentinel and `broadcast`
+    // returns before `ensure`, so `channels` can never hold a `'none'` entry — the `.get` below IS
+    // the refusal. An explicit guard would be a branch no test could take, which is
+    // indistinguishable from a branch that works.
+    const state = this.channels.get(channel);
+    if (state === undefined) {
+      return; // nobody is listening, and asking who would create the channel
+    }
+    this.fanOut(state, {
+      kind: 'linkContext',
+      channel,
+      contextType: context.type,
+      context,
+      cause: 'event',
+      origin: panelId,
+      originWindow: windowId,
+    });
+  }
+
+  /**
+   * Push one message to each member PORT exactly once.
+   *
+   * Shared by both delivery classes rather than copied: the per-port de-duplication and the message
+   * shape are precisely the parts that must stay identical, and a second copy is how the next field
+   * added reaches one class and not the other.
+   */
+  private fanOut(state: ChannelState<P>, message: LinkContextMessage): void {
     const fanned = new Set<P>();
     for (const port of state.members.values()) {
       if (fanned.has(port)) {
         continue; // a window with several panels on this channel gets one push, filtered per-panel
       }
       fanned.add(port);
-      port.postMessage({
-        kind: 'linkContext',
-        channel,
-        contextType: context.type,
-        context,
-        cause,
-        origin: panelId,
-        originWindow: windowId,
-      });
+      port.postMessage(message);
     }
+  }
+
+  /** Whether a channel exists at all — the seam that makes "an event creates nothing" assertable. */
+  hasChannel(channel: ChannelId): boolean {
+    return this.channels.has(channel);
   }
 
   /** The channel's retained context for a type (worker-internal / test accessor; FDC3 current-context). */

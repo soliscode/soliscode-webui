@@ -100,6 +100,7 @@ import {
   type ViewModel,
   type DialogPresentation,
   FRAMEWORK_PINNABLE_IDS,
+  viewEmitsPanelEvents,
 } from './interpreter.js';
 import { moveTargetOptions, NEW_WINDOW_VALUE, windowLabelFor } from './move-window-options.js';
 import { ensureInstanceId, ensureInstanceIds, NOTIFICATIONS_PANEL_ID } from './panel-instance.js';
@@ -976,8 +977,31 @@ function mountViewContent(
       rowInline?.(viewKey, view)
     );
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its
-    // metadata `linking`.
-    return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
+    // metadata `linking` — and, since ADR-0032, emit a framework PANEL EVENT on user selection
+    // regardless of whether this view declares any linking at all. That is the whole point: the
+    // panel a developer wants to observe is usually the one that declares nothing.
+    //
+    // Table views only. A chart's selection has no row key to report, and form views have no
+    // selection; extending the surface is a decision, not an omission (#177 covers the cell half).
+    return wire(
+      mounted,
+      wireViewLinking(
+        view.linking,
+        host.selection,
+        host.link,
+        coordinator,
+        // `viewEmitsPanelEvents` rather than an inline `type === 'table'`: slice 3's capability
+        // intersection must answer the same question, and two spellings of "which views emit" is
+        // how a chart-only panel becomes an offered-but-silent source.
+        viewEmitsPanelEvents(view)
+          ? {
+              viewId: view.id,
+              tableRef: view.table ?? '',
+              ...(view.keyColumns === undefined ? {} : { keyColumns: view.keyColumns }),
+            }
+          : undefined
+      )
+    );
   }
   if (view.type === 'form') {
     if (!tracker) {

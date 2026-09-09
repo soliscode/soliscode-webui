@@ -150,6 +150,14 @@ function viewBroke(
   if (linkingBroke(before.linking, after.linking)) {
     return true; // emit/consume wiring is captured at mount (wireViewLinking) and isn't readopted (#75)
   }
+  if (JSON.stringify(before.keyColumns ?? null) !== JSON.stringify(after.keyColumns ?? null)) {
+    // The panel-event origin (ADR-0032) rides the SAME `wireViewLinking` call and is captured
+    // identically, so it needs the same rule. Without this, re-keying a table while leaving its
+    // columns alone slips through: `tableColumnsBroke` does not look at the key, so the change
+    // classifies as additive, the view is adopted rather than remounted, and it reports the OLD key
+    // columns in every event for the rest of its life.
+    return true;
+  }
   return false;
 }
 

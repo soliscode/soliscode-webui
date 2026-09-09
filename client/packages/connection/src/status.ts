@@ -229,6 +229,10 @@ export type PortRequest =
   // `channel` is the emitter's, supplied by the window rather than inferred from its memberships:
   // from ADR-0031 a panel broadcasts on its OWN channel, which it is not a member of.
   | { type: 'linkBroadcast'; panelId: string; channel: ChannelId; context: Context; cause: string }
+  // A panel EVENT (ADR-0032): the non-retained, non-de-duped class. Carries no `cause` — an event is
+  // never a replay and has no other cause to carry. Client-only, like its siblings: no SWP frame, so
+  // no protocol version moves.
+  | { type: 'linkEvent'; panelId: string; channel: ChannelId; context: Context }
   // The window is going away (`pagehide`): drop all of this port's link members so a closed/reloaded window
   // does not leave stale (windowId, panelId) entries fanning to a dead port (issue #58). Best-effort — a
   // crash skips it; a future heartbeat would reap those. Sent before unload while the port can still post.

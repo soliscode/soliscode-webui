@@ -44,6 +44,11 @@ interface LinkBus {
   // panel broadcasts on its OWN channel, which it is not a member of. Creates the channel, so a
   // source with no listeners yet still retains and the first panel to link syncs at once.
   broadcast(panelId: string, channel: ChannelId, ctx: Context, cause?: string): void;
+  // A panel EVENT (ADR-0032): the NON-RETAINED, non-de-duped class. Fans out to existing members
+  // and nothing else — no `ensure` (broadcasting to nobody creates no channel), no retention, no
+  // replay-on-join, no de-dupe. Context is state; an event is not, and every property that makes
+  // retention right for "the current instrument" makes it wrong for "a click happened".
+  event(panelId: string, channel: ChannelId, ctx: Context): void;
   current(channel: ChannelId, type: string): Context | undefined; // retained latest PER TYPE
   // The callback is given the SOURCE channel — how a panel following several sources tells them apart.
   onContext(panelId: string, cb: (ctx: Context, cause: string, channel: ChannelId) => void): Unsubscribe;
@@ -81,6 +86,13 @@ that port** (not trusted per link message) and reaps the window's members when i
 `portClosing` on the window's `pagehide`; a crash is a rare leak a heartbeat would later reap). Window
 code (`@soliscode/data` for consume, `@soliscode/app-shell` for emit, `@soliscode/layout` for the
 control) uses a thin proxy; only connection touches the worker (modules/README.md).
+
+**Two delivery classes (ADR-0032).** Everything below describes context as **state**, which is what
+`broadcast` carries. A **panel event** — a table reporting that a user acted on a row — travels the
+same channels and members but is retained by nothing, de-duped against nothing, and replayed to
+nobody: repeats and order are its content, and a freshly-linked panel must not open on a stale one.
+The framework's own `chrome.` context namespace is reserved at publish so an app cannot bind a
+reaction to one.
 
 **Per-type retention (T3, FDC3-correct).** Retention is **per context type**: a channel holds the
 latest context of each type independently (an `fdc3.instrument` and an `fdc3.timeRange` coexist).

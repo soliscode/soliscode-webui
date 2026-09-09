@@ -326,6 +326,7 @@ function makeConnection(
       join: (panelId: string, channel: string) => linkJoins.push([panelId, channel]),
       leave: (panelId: string, channel?: string) => linkLeaves.push([panelId, channel]),
       broadcast: vi.fn(),
+      event: vi.fn(),
       onContext: () => () => {},
     },
     windowId: () => 'test-window',

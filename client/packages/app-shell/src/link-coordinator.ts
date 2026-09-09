@@ -38,8 +38,18 @@ interface LinkConsumer {
 export interface LinkCoordinator {
   /** Broadcast a context on the panel's channel; no-op (no wire traffic) when the panel is unlinked. */
   emit(context: Context): void;
+  /**
+   * Deliver a panel EVENT on the panel's channel — non-retained, non-de-duped (ADR-0032).
+   *
+   * Separate from {@link emit} rather than a flag on it, because the difference is what they MEAN:
+   * `emit` publishes the channel's current state, this reports that something happened. Only the
+   * latter may repeat, and only the former should reach a panel that links in afterwards.
+   */
+  event(context: Context): void;
   /** Register a per-view consumer; the coordinator fans each incoming context (and clears) to all. */
   registerConsumer(consumer: LinkConsumer): () => void;
+  /** The panel this coordinator speaks for — stamped into a panel event's `origin` (ADR-0032). */
+  readonly panelId: string;
   /** Drop the bus subscription + membership subscription + all consumers (panel close). */
   dispose(): void;
 }
@@ -73,6 +83,7 @@ export function createLinkCoordinator(
     }
   });
   return {
+    panelId,
     emit: (context) => {
       // UNGATED on whether anyone is listening (ADR-0031). Under channels this returned early for an
       // unlinked panel; under direct links a panel's memberships are its INBOUND sources, so the
@@ -86,6 +97,17 @@ export function createLinkCoordinator(
       connection.linkBus.broadcast(panelId, channel, context);
       connection.recordMetric('client.link.broadcasts', 1);
     },
+    event: (context) => {
+      // The non-retained class (ADR-0032). Same ownChannel, same identity guard — and deliberately
+      // NOT counted by `client.link.broadcasts`: an event is not a broadcast, and doc 10 already
+      // carries a note explaining that counter's ONE meaning change at ADR-0031. Folding a second,
+      // much larger population into it would make that note wrong rather than merely incomplete.
+      const channel = links.ownChannel(panelId);
+      if (channel === undefined) {
+        return; // no identity yet (mid-open): nothing to emit on
+      }
+      connection.linkBus.event(panelId, channel, context);
+    },
     registerConsumer: (consumer) => {
       consumers.add(consumer);
       return () => consumers.delete(consumer);
@@ -96,6 +118,49 @@ export function createLinkCoordinator(
       consumers.clear();
     },
   };
+}
+
+/**
+ * The framework's own context type (ADR-0032). `chrome.` is reserved: an app cannot declare it in
+ * `contextTypes[]`, and therefore cannot bind an `emits`/`consumes` rule to it — which is what stops
+ * a `highlight` reaction resolving a row key minted for one table as a field value in another.
+ *
+ * Module-private until slice 4's log panel needs to recognise it; an export with no importer is
+ * what `pnpm knip` refuses, and rightly.
+ */
+const PANEL_SELECTION_EVENT = 'chrome.panel.selection';
+
+/**
+ * Read the declared key columns back off a selected row.
+ *
+ * `row.key` is a server-internal encoding — an aggregate's composite key renders as `s6:Energy`, and
+ * the SQL plugin uses a different delimiter entirely — so a payload carrying only the key would tell
+ * a reader the encoding rather than the fact. This is the readable half, and it is free: a
+ * subscription has no column projection, so a row already carries every table column.
+ *
+ * A key column ABSENT from the row is omitted rather than guessed: an aggregate drops a null group
+ * column while the key encoding still renders it, so the two genuinely disagree, and `row.key`
+ * remains the exact identity. `row.fields` is a best-effort READING of the key, never the key.
+ */
+function keyFieldsOf(
+  keyColumns: readonly string[] | undefined,
+  row: PanelRow | undefined
+): Record<string, string> {
+  const fields: Record<string, string> = {};
+  if (!keyColumns || !row) {
+    return fields;
+  }
+  for (const column of keyColumns) {
+    // `fieldToString` rather than a `!(value instanceof Uint8Array)` deny-list: the same coercion
+    // already exists in this file for context values, and the two must not drift. A deny-list is
+    // also the wrong polarity for a union that can grow — a future `FieldVal` member would land in
+    // `row.fields` as `"null"` instead of being omitted.
+    const text = fieldToString(row.fields[column]);
+    if (text !== undefined) {
+      fields[column] = text;
+    }
+  }
+  return fields;
 }
 
 /** Recover the source instance id from the channel a context arrived on. */
@@ -115,12 +180,51 @@ export function wireViewLinking(
   binding: LinkBinding | undefined,
   selection: PanelSelection,
   overlay: PanelLinkOverlay,
-  coordinator: LinkCoordinator
+  coordinator: LinkCoordinator,
+  /**
+   * What a panel EVENT reports about where the user acted (ADR-0032). Absent for a view that is not
+   * a table — chart and form selection are out of scope for the first cut.
+   */
+  origin?: { viewId: string; tableRef: string; keyColumns?: readonly string[] }
 ): () => void {
-  if (!binding) {
-    return () => undefined;
-  }
   const offs: Array<() => void> = [];
+
+  // The FRAMEWORK event, wired before every gate below and deliberately outside all three of them:
+  // outside `!binding` (the panel this feature exists to observe is precisely one that declares no
+  // linking), outside `emits.length > 0` (same reason), and outside `!sel.row` (an event needs only
+  // a key). Those gates are about the app's DECLARED context; this is not that.
+  //
+  // It rides `onReport`, which fires for USER-initiated selection only — `applyLink` never reaches
+  // it. That is what keeps a linked pair from emitting at each other forever, and it is the same
+  // property ADR-0031's cycle-inertness argument depends on, so it is structural rather than a
+  // check: sourcing this from the selection SET would echo a panel's own reactions back onto the bus.
+  if (origin) {
+    offs.push(
+      selection.onReport((sel) => {
+        if (sel.rowKey === undefined) {
+          return; // a point/keyless selection has no coordinates to report
+        }
+        coordinator.event({
+          type: PANEL_SELECTION_EVENT,
+          origin: {
+            panelId: coordinator.panelId,
+            viewId: origin.viewId,
+            tableRef: origin.tableRef,
+          },
+          row: { key: sel.rowKey, fields: keyFieldsOf(origin.keyColumns, sel.row) },
+          at: Date.now(),
+        });
+      })
+    );
+  }
+
+  if (!binding) {
+    return () => {
+      for (const off of offs) {
+        off();
+      }
+    };
+  }
   if (binding.emits.length > 0) {
     offs.push(
       selection.onReport((sel) => {

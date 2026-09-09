@@ -6,6 +6,7 @@ import { changedViewIds, classifyPanelChange } from './model-diff.js';
 /** A minimal Application Definition with one source table `t` and one table panel `p` over it. */
 function def(opts: {
   columns?: { id: string; type: string }[];
+  key?: string[];
   view?: unknown;
   panels?: unknown[];
   commands?: unknown[];
@@ -24,7 +25,7 @@ function def(opts: {
   return parseAppModel(
     JSON.stringify({
       app: { id: 'a', version: '1.0.0', title: 'A' },
-      tables: [{ id: 't', type: 'source', columns, key: ['symbol'] }],
+      tables: [{ id: 't', type: 'source', columns, key: opts.key ?? ['symbol'] }],
       panels,
       commands: opts.commands ?? [],
     })
@@ -109,6 +110,17 @@ describe('classifyPanelChange', () => {
   const emitInstrument = {
     emits: [{ trigger: 'selection', type: 'fdc3.instrument', fields: { 'id.ticker': 'symbol' } }],
   };
+
+  it('breaking when the bound table is RE-KEYED, though its columns are unchanged', () => {
+    // ADR-0032: the panel-event origin rides the same `wireViewLinking` call as the emit/consume
+    // wiring and is captured identically at mount. Re-keying a table without touching its columns
+    // is invisible to `tableColumnsBroke`, so without an explicit rule this classifies as additive,
+    // the view is adopted rather than remounted, and it reports the OLD key columns in every event
+    // for the rest of its life.
+    const a = def({ key: ['symbol'] });
+    const b = def({ key: ['symbol', 'price'] });
+    expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('breaking');
+  });
 
   it('breaking when linking is ADDED to a view', () => {
     const a = def({});

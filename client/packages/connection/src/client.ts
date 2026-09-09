@@ -238,6 +238,15 @@ export interface LinkBus {
    */
   broadcast(panelId: string, channel: ChannelId, context: Context, cause?: string): void;
   /**
+   * Deliver a panel EVENT on `channel` — the non-retained, non-de-duped class (ADR-0032).
+   *
+   * Not a variant of `broadcast` with a flag, because the two differ in what they MEAN rather than
+   * in a parameter: a context is the channel's current state, an event is something that happened.
+   * So an event is not retained, not replayed to a joiner, not de-duped, and does not bring a
+   * channel into existence. No `cause` — an event is never a replay.
+   */
+  event(panelId: string, channel: ChannelId, context: Context): void;
+  /**
    * Receive contexts for every channel this panel is on (excluding its own broadcasts). The callback
    * is given the SOURCE channel, which is how a panel following several sources tells them apart.
    * Returns an unsubscribe.
@@ -1168,6 +1177,9 @@ export function createConnectionClient(
           context,
           cause: cause ?? `${panelId}:${String(++linkCauseCounter)}`,
         });
+      },
+      event(panelId, channel, context) {
+        send({ type: 'linkEvent', panelId, channel, context });
       },
       onContext(panelId, cb) {
         // One listener per panel (one host owns a panel). Unsubscribe only removes our own cb, so a
