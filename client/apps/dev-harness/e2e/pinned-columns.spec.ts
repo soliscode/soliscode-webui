@@ -27,7 +27,15 @@ test('pins the symbol column during horizontal scroll', async ({ page }) => {
   await page.locator('.sc-grid-body').evaluate((el) => {
     el.scrollLeft = 500;
   });
-  await page.waitForTimeout(100);
+  // Wait for the MIRROR, not for a duration. This was a fixed 100 ms sleep, and it fails on a loaded
+  // machine: the body scroll lands and the header's mirroring scroll handler has simply not run yet,
+  // so the header cell is still at its unscrolled x and the test reads that as "the column did not
+  // move". Measured while chasing it: body `scrollLeft` 200 (the clamped maximum), header
+  // `scrollLeft` 200, cell x 900 → 700 — everything correct, just later than the budget. Polling the
+  // condition removes the budget rather than widening one, which would only make the flake rarer.
+  await expect
+    .poll(async () => (await askHeader.boundingBox())?.x ?? 0, { timeout: 5_000 })
+    .toBeLessThan((askBefore?.x ?? 0) - 50);
 
   const symbolAfter = await symbolHeader.boundingBox();
   const askAfter = await askHeader.boundingBox();

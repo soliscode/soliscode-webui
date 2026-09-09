@@ -65,6 +65,15 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   a panel an app has wired for nothing is still observable. These are events, not state: they repeat,
   they are ordered, they are retained by nothing and replayed to nobody. They ride a reserved
   `chrome.` context type an app may not declare, so no app reaction can bind to one.
+- T2b. **The panel-event log** (ADR-0032 §5) — a framework panel, **off by default** and enabled per
+  application (`AppShellProps.builtinEventLog`; the dev-harness turns it on). It follows other panels
+  like any sink and lists what arrives, newest first: time, source panel, context type, view, table
+  and payload. It lists **both** delivery classes, which is the point — seeing a declared
+  `fdc3.instrument` land beside the framework event is what separates "the source never emitted" from
+  "the sink's reaction did not match", and those are indistinguishable from outside today. It is an
+  ordinary panel (header, link controls, instance id, keep-alive, settings), consumes by construction
+  and emits nothing, so it is offered everywhere as a sink and disabled everywhere as a source. Its
+  buffer is bounded and the cap is shown, not silent; it does not survive the panel being closed.
 - T3. **Context retention (per type)**: a panel's channel holds the latest context of **each type**
   independently (FDC3 current-context is type-aware — an instrument and a time-range coexist), and
   retains even with no followers. Linking delivers each retained type at once, so a new link syncs

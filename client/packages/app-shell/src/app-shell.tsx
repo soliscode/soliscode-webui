@@ -172,6 +172,12 @@ import {
 
 import { inertReasonFor, linkCandidates } from './link-candidates.js';
 import {
+  EVENT_LOG_VIEW_TYPE,
+  mountEventLogView,
+  mountsEventLog,
+  withEventLog,
+} from './event-log-view.js';
+import {
   coalesceReconcile,
   createPanelLinks,
   LINK_CUT_TTL_MS,
@@ -367,6 +373,14 @@ export interface AppShellProps {
    * Pass a stable ref.
    */
   defaultLinks?: Record<string, string[]>;
+  /**
+   * Add the framework's panel-event log to the catalog (ADR-0032 §5, #176). Default **off**.
+   *
+   * Flag-gated because a builtin panel is otherwise injected into every app's catalog — including a
+   * customer's — with no docs, no role gating and no publish validation. It is a testing surface for
+   * the framework's own linking, so the dev-harness turns it on and nothing else does.
+   */
+  builtinEventLog?: boolean;
 }
 
 /**
@@ -476,13 +490,26 @@ function panelEmitTypes(panel: PanelModel): ReadonlySet<string> {
   return types;
 }
 
-/** The context types a panel CONSUMES — declared `consumes` across its views (ADR-0032). */
+/**
+ * The context types a panel CONSUMES — declared `consumes` across its views, plus what a BUILTIN
+ * view consumes by construction (ADR-0032 §4/§5).
+ *
+ * The event log has no `linking` block and cannot have one: `ConsumeRule.reaction` is required and
+ * enumerated (`filter | resubscribe | highlight`), all three grid overlays the log does not perform,
+ * so "consumes-only, reacts by listing" is not expressible in metadata. It does not need to be —
+ * capability is a function the SHELL supplies, and for a framework panel the shell answers from the
+ * panel's own definition. This is that answer, and the reason it is one line here rather than a
+ * synthetic declaration the interpreter would have to invent and the validator to tolerate.
+ */
 function panelConsumeTypes(panel: PanelModel): ReadonlySet<string> {
   const types = new Set<string>();
   const walk = (node: LayoutNode): void => {
     if (node.kind === 'view') {
       for (const rule of node.view.linking?.consumes ?? []) {
         types.add(rule.type);
+      }
+      if (node.view.type === EVENT_LOG_VIEW_TYPE) {
+        types.add(PANEL_SELECTION_EVENT);
       }
       return;
     }
@@ -504,7 +531,11 @@ function panelConsumeTypes(panel: PanelModel): ReadonlySet<string> {
 function panelHasLinking(panel: PanelModel): boolean {
   const has = (node: LayoutNode): boolean =>
     node.kind === 'view'
-      ? node.view.linking !== undefined
+      ? // A builtin CONSUMING view counts, and must: the event log is the one panel whose whole job
+        // is to keep recording while it is not the panel you are looking at (ADR-0032 §5). It
+        // declares no `linking` block, so reading only that would un-keep-mount exactly the panel
+        // that needs it most.
+        node.view.linking !== undefined || node.view.type === EVENT_LOG_VIEW_TYPE
       : node.children.some((child) => has(child.node));
   return has(panel.layout);
 }
@@ -803,7 +834,9 @@ function mountPanel(
    * A view's scoped actions (#158), for deciding whether a one-view panel has a toolbar worth
    * folding. A factory for the same reason `rowInline` is one: this function has no action registry.
    */
-  viewToolbarActions?: (panelId: string, viewId: string) => ScopedAction[]
+  viewToolbarActions?: (panelId: string, viewId: string) => ScopedAction[],
+  /** Panel id → title, forwarded to a builtin view that names other panels (the event log). */
+  panelTitleOf?: (panelId: string) => string | undefined
 ): () => void {
   const disposers: Array<() => void> = [];
   // Captions name the REGIONS of a multi-view panel; a single-view panel is named by its tab (T15).
@@ -858,7 +891,8 @@ function mountPanel(
         openRowMenu,
         regionLabel,
         rowInline,
-        foldedHost
+        foldedHost,
+        panelTitleOf
       )
     );
   };
@@ -962,7 +996,15 @@ function mountViewContent(
    * two stacked ones. Absent (a multi-view panel), the strip stays here, above this view's content,
    * because the actions act on THIS view and a panel-level bar cannot say which.
    */
-  foldedToolbarHost?: HTMLElement
+  foldedToolbarHost?: HTMLElement,
+  /**
+   * Panel id → title, for a builtin view that names OTHER panels (the event log's `From` column).
+   *
+   * An accessor rather than a captured map, for the same reason `editing.getCommand` is one: a live
+   * metadata update replaces the model, and a log opened before it would keep naming panels from the
+   * catalog it was mounted against.
+   */
+  panelTitleOf?: (panelId: string) => string | undefined
 ): () => void {
   // Split the leaf into a view-toolbar strip (ADR-0019 Phase B) above the view content: the toolbar and
   // the imperatively-mounted grid/form/chart get SEPARATE hosts so they never fight for the same
@@ -1079,6 +1121,23 @@ function mountViewContent(
     // subscription to the linked instrument through the host's link overlay.
     return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
   }
+  if (mountsEventLog(view.type, coordinator.panelId)) {
+    // Gated on the PANEL, not just the view type. `sc-event-log` is a framework type the shell
+    // injects and never parses, but nothing physically stops a document from naming it, and the
+    // client has no publish step to refuse one (the same gap the `chrome.` context reservation
+    // exists for). Without this an app could mount the log inside its own panel with
+    // `builtinEventLog` off — reaching a flag-gated framework surface by writing a string. An app
+    // that names it gets `mountViewContent`'s "not yet supported" placeholder, which is the truth.
+    //
+    // No `makeHost`: the log has no subscription, no selection to report and no filter overlay to
+    // receive. It reads the panel's coordinator directly — `registerConsumer` is a coordinator
+    // method, not something `wireViewLinking` gates — so the "no `linking` block" early return that
+    // would drop a metadata view's wiring never applies to it.
+    return wire(
+      mountEventLogView(contentHost, coordinator, (id) => panelTitleOf?.(id)),
+      () => {}
+    );
+  }
   // editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
   contentHost.textContent = `View "${view.title ?? view.id}" uses type "${view.type}", which is not yet supported.`;
   return () => {
@@ -1172,16 +1231,22 @@ function MainShell({
   notificationBackends,
   defaultPanels,
   defaultLinks,
+  builtinEventLog,
 }: AppShellProps): ReactElement {
   // The interpreted model is state, not just a prop: the shell adopts metadata changes live (doc 05)
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
   // reload. Open panels **re-adopt additive** changes to their own definition in place (O8, ADR-0021),
   // and a **breaking** change badges the panel for reload while it keeps running on the prior version.
-  const [model, setModel] = useState<AppModel>(initialModel);
+  // ONE place the framework's own panels join the model (ADR-0032 §5), applied to the initial
+  // definition here and to every live refresh below — the log is an ORDINARY model panel, so the
+  // catalog entry, the header's link controls, the instance-id mint, keep-alive and panel settings
+  // all follow from that and none of them is a special case.
+  const eventLogOn = builtinEventLog === true;
+  const [model, setModel] = useState<AppModel>(() => withEventLog(initialModel, eventLogOn));
   // Latest model behind a ref so an already-open editable grid's command lookup stays current after a
   // live metadata update (the editing services read this, not a captured model snapshot). Set eagerly in
   // the refresh below (before the render effect) so re-adoption resolves against the new catalog.
-  const modelRef = useRef<AppModel>(initialModel);
+  const modelRef = useRef<AppModel>(model);
   useEffect(() => {
     modelRef.current = model;
   }, [model]);
@@ -2797,6 +2862,16 @@ function MainShell({
 
   // A view's scoped actions, for the fold decision (#158). Reads `modelRef` so it never captures a
   // stale registry, exactly as the surfaces that render those actions do.
+  /**
+   * Panel id → title, read through the REF so a live metadata update renames what a mounted view
+   * shows (the event log's `From` column). Stable identity: it closes over nothing that changes, so
+   * adding it to the mount closures' deps cannot churn them.
+   */
+  const panelTitleOf = useCallback(
+    (id: string): string | undefined => modelRef.current.panels.get(id)?.title,
+    []
+  );
+
   const viewToolbarActions = useCallback(
     (panelId: string, viewId: string): ScopedAction[] =>
       modelRef.current.actions.resolveWithScope({ kind: 'view', panelId, viewId }),
@@ -3131,7 +3206,8 @@ function MainShell({
             openRowMenu,
             captionSeam,
             rowInline,
-            viewToolbarActions
+            viewToolbarActions,
+            panelTitleOf
           ),
       });
     },
@@ -3205,7 +3281,8 @@ function MainShell({
               openRowMenu,
               captionSeam,
               rowInline,
-              viewToolbarActions
+              viewToolbarActions,
+              panelTitleOf
             )
         : undefined;
     },
@@ -5525,8 +5602,9 @@ function MainShell({
             const prev = modelRef.current;
             // Set the ref eagerly (the [model] effect lags a render) so re-adoption's fresh accessors —
             // editing.getCommand, the form readopt — resolve against the new catalog.
-            modelRef.current = next;
-            setModel(next);
+            const adopted = withEventLog(next, eventLogOn);
+            modelRef.current = adopted;
+            setModel(adopted);
             // Close any open row menu / command modal / intent picker (ADR-0019 B4b/B5a, #69): a breaking
             // update may badge the panel + change its rows' actions / the command / the intent handlers, so a
             // transient surface must never leave a stale action clickable, a form bound to an out-of-date
@@ -5548,7 +5626,10 @@ function MainShell({
               });
             }
             setIntentModal(null);
-            orchestrateReadoption(prev, next);
+            // The ADOPTED model, not the raw one: `prev` was itself adopted, so re-adopting against
+            // `next` would read the framework's own panels as REMOVED — the log would badge for
+            // reload, then be classified as gone, on every metadata refresh.
+            orchestrateReadoption(prev, adopted);
           }
         })
         .catch((e: unknown) => {
