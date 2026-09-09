@@ -2747,8 +2747,13 @@ const LINK_REACTIONS = new Set(['filter', 'resubscribe', 'highlight']);
 
 /**
  * Parse a view's `linking` block (ADR-0016) into emit/consume rules; undefined when absent or empty.
- * Lenient (the server validated at publish time): drops a rule missing a `type`/`fields`, and a consume
- * with an unknown `reaction`.
+ * Lenient (the server validated at publish time): drops a rule missing a `type`/`fields`, a consume
+ * with an unknown `reaction`, and a rule whose `type` is in the reserved `chrome.` namespace (see
+ * {@link isReservedContextType}).
+ *
+ * It drops the RULE, never the block. A whole-block drop reads as tidier and is not: `linking`
+ * becoming undefined also un-keep-mounts the panel and removes it from the link candidate list, so
+ * one reserved rule would silently kill a legitimate `fdc3.instrument` link sitting beside it.
  */
 function interpretLinking(value: unknown): LinkBinding | undefined {
   if (value === undefined) {
@@ -2757,7 +2762,12 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
   const block = obj(value);
   const emits: EmitRule[] = arr(block['emits'])
     .map(obj)
-    .filter((e) => str(e['type']) !== '' && strRecord(e['fields']) !== undefined)
+    .filter(
+      (e) =>
+        str(e['type']) !== '' &&
+        !isReservedContextType(str(e['type'])) &&
+        strRecord(e['fields']) !== undefined
+    )
     .map((e) => ({
       trigger: str(e['trigger'], 'selection'),
       type: str(e['type']),
@@ -2768,6 +2778,7 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
     .filter(
       (c) =>
         str(c['type']) !== '' &&
+        !isReservedContextType(str(c['type'])) &&
         LINK_REACTIONS.has(str(c['reaction'])) &&
         strRecord(c['fields']) !== undefined
     )
@@ -2777,6 +2788,32 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
       fields: strRecord(c['fields']) ?? {},
     }));
   return emits.length > 0 || consumes.length > 0 ? { emits, consumes } : undefined;
+}
+
+/** The framework's reserved context-type prefix (ADR-0032) — named so nothing repeats the literal. */
+const RESERVED_CONTEXT_PREFIX = 'chrome.';
+
+/**
+ * The context-type namespace the FRAMEWORK owns (ADR-0032), mirroring `chrome.` for action ids.
+ *
+ * The server REJECTS a `chrome.`-prefixed entry in `contextTypes[]` at publish, which is sufficient
+ * there: a type an app cannot declare is a type it cannot bind, because the validator already
+ * refuses any `emits`/`consumes` type that is neither `fdc3.*` nor declared. The client has no
+ * publish step and today accepts any non-empty type, so its half is a DROP rather than a rejection —
+ * a narrower contract on this side, which is why the shared fixture pins a different expectation per
+ * language rather than one rule twice.
+ *
+ * Module-private until a later slice needs the predicate outside interpretation; exporting it now
+ * would be an export with no importer, which `pnpm knip` correctly refuses.
+ *
+ * Why it matters that the client drops rather than trusts the server: a `consumes` rule bound to a
+ * framework type would FIRE. Consume matching is by `type` alone, and a `highlight` reaction
+ * resolves the incoming value against the CONSUMING table's column — so a row key minted for one
+ * table would be looked up as a field value in another. The server gate is the guarantee; this is
+ * the one that holds when a document predates the gate.
+ */
+function isReservedContextType(type: string): boolean {
+  return type.startsWith(RESERVED_CONTEXT_PREFIX);
 }
 
 function interpretView(
