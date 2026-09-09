@@ -70,18 +70,41 @@ test('a panel whose view has NO toolbar actions folds nothing — and shows no e
   await expect(header).toHaveCount(1); // it still has its gear
   await expect(header.locator('.sc-view-toolbar')).toHaveCount(0);
   await expect(header.locator('[data-panel-settings-trigger="panel.memory"]')).toHaveCount(1);
-  // EXACT child count, not "nothing visible". The folded slot is `display: contents`, so an
-  // unnecessary one has zero width and hides from any measurement that filters on size — the first
-  // version of this assertion did exactly that and could not tell the two apart.
+  // EXACT children, not "nothing visible". The folded slot is `display: contents`, so an unnecessary
+  // one has zero width and hides from any measurement that filters on size — the first version of
+  // this assertion did exactly that and could not tell the two apart.
   //
-  // THREE children since #119: the spacer, the overflow, and the gear. Every panel header now has at
-  // least one action — the framework's "Move to window…", which inherits into every one of them —
-  // so the overflow is present even on a panel whose own view declares nothing. That is the point of
-  // it rather than a side effect: a panel with no affordances of its own is exactly where being
-  // unable to move it without a drag would hurt most.
-  const kids = await header.evaluate((el) => el.children.length);
-  expect(kids).toBe(3);
-  await expect(header.locator('[data-action="panel-header-overflow"]')).toHaveCount(1);
+  // By IDENTITY, not by count. This assertion was `toBe(3)` and went stale the moment #173 pinned
+  // the "Link to" button into every panel header: it then failed with `Expected 3, Received 4`,
+  // which says a child appeared and refuses to say which — and the MR that added it did not run this
+  // suite, so nobody read the number for two milestones. Naming them makes the next addition a diff
+  // a reader can act on, and makes the intended-vs-accidental distinction visible in the failure.
+  //
+  // Every one of these is here because a panel with NO affordances of its own is exactly where the
+  // framework's own affordances matter most: "Move to window…" (#119) and "Link to" (#173) inherit
+  // into every header, which is why the overflow and the pinned button are present even though this
+  // panel's view declares nothing. What is NOT here is the folded view-toolbar slot — which is the
+  // claim this test is named for.
+  // Self-OR-descendant, because an action renders inside a wrapper element that carries no marker
+  // of its own — reading `dataset` off the child alone reports every one of them as the spacer,
+  // which is a mapping that agrees with itself and describes nothing.
+  const kids = await header.evaluate((el) =>
+    [...el.children].map((child) => {
+      const action = child.matches('[data-action]') ? child : child.querySelector('[data-action]');
+      if (action !== null) {
+        return (action as HTMLElement).dataset['action'];
+      }
+      const gear = child.matches('[data-panel-settings-trigger]')
+        ? child
+        : child.querySelector('[data-panel-settings-trigger]');
+      return gear !== null ? 'settings-gear' : 'spacer';
+    })
+  );
+  // The order is the layout, and the layout is the shell topbar's (#158): the surface MENU on the
+  // left, a spacer, then the pinned actions, then the gear last. Asserting the sequence rather than a
+  // set means a control that moves sides fails here too, which is the change a screenshot would catch
+  // and a count never would.
+  expect(kids).toEqual(['panel-header-overflow', 'spacer', 'chrome.link-panel', 'settings-gear']);
 });
 
 test('a MULTI-view panel keeps its per-view strips', async ({ page }) => {
