@@ -794,13 +794,14 @@ core keeps its shape apart from the enumerated set-valued changes.
   panel on the channel a third-party app is on, and App Channels require both sides to agree a name
   out of band, which a user cannot do from this UI. Phase 3 will therefore need a separate "join
   system channel" control. That is a real residual cost, recorded here rather than argued away.
-- **The candidate list disables on `emits`, not on type intersection.** This document asks for a
-  candidate that "emits only types this sink does not consume" to be disabled too; `linkCandidates`
-  implements the coarser `emits: boolean` and nothing else. The narrower rule needs each side's
-  `linking` block resolved through the window registry, which the mirror does not carry today. A
-  recorded deferral rather than a rediscovered one: today the list can offer a source that will
-  visibly do nothing, which is the failure the disabled-with-reason rule exists to prevent — just at
-  a granularity coarser than specified.
+- ~~**The candidate list disables on `emits`, not on type intersection.**~~ **Discharged by
+  [ADR-0032](adr-0032-panel-events.md) §4** (#176 slice 3): capability is now the intersection of the
+  source's emitted types with the sink's consumed types, at both the list and the pick. The stated
+  reason for the deferral — that the narrower rule "needs each side's `linking` block resolved
+  through the window registry, which the mirror does not carry" — was **false**, and the code already
+  showed it: the list builds its windows from mirror fragments (panel **ids**) and resolves both title
+  and capability from the **local** app model, which is identical in every window. The mirror never
+  needed to carry a `linking` block.
 - **The panel-header overflow popup is body-portalled**, so it is outside both the shell root and
   the overlay. It closes itself when an action is invoked, so starting a pick from the menu leaves
   nothing interactive behind — but it is outside `inert` by construction, not by argument.

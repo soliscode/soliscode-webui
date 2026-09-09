@@ -166,10 +166,11 @@ import { TopbarPins } from './topbar-pins.js';
 import {
   createLinkCoordinator,
   wireViewLinking,
+  PANEL_SELECTION_EVENT,
   type LinkCoordinator,
 } from './link-coordinator.js';
 
-import { linkCandidates } from './link-candidates.js';
+import { inertReasonFor, linkCandidates } from './link-candidates.js';
 import {
   coalesceReconcile,
   createPanelLinks,
@@ -444,14 +445,53 @@ function pickCandidates(
   return out;
 }
 
-/** True when any of a panel's views EMITS context — i.e. it is worth following (ADR-0031). */
+/** One shared empty set, so "this panel is not in the model" allocates nothing per candidate row. */
+const EMPTY_TYPES: ReadonlySet<string> = new Set<string>();
 
-function panelEmitsContext(panel: PanelModel): boolean {
-  const has = (node: LayoutNode): boolean =>
-    node.kind === 'view'
-      ? (node.view.linking?.emits.length ?? 0) > 0
-      : node.children.some((child) => has(child.node));
-  return has(panel.layout);
+/**
+ * The context types a panel EMITS — declared `emits` across its views, plus the framework panel
+ * event for any view that emits one (ADR-0032).
+ *
+ * This replaced a `panelEmitsContext: boolean`, which could not survive framework events: read as
+ * "declared emits" it disables every plain table, so the event log could follow nothing it exists
+ * to observe; read as "emits anything" it is true of every table and stops discriminating at all.
+ */
+function panelEmitTypes(panel: PanelModel): ReadonlySet<string> {
+  const types = new Set<string>();
+  const walk = (node: LayoutNode): void => {
+    if (node.kind === 'view') {
+      for (const rule of node.view.linking?.emits ?? []) {
+        types.add(rule.type);
+      }
+      if (viewEmitsPanelEvents(node.view)) {
+        types.add(PANEL_SELECTION_EVENT);
+      }
+      return;
+    }
+    for (const child of node.children) {
+      walk(child.node);
+    }
+  };
+  walk(panel.layout);
+  return types;
+}
+
+/** The context types a panel CONSUMES — declared `consumes` across its views (ADR-0032). */
+function panelConsumeTypes(panel: PanelModel): ReadonlySet<string> {
+  const types = new Set<string>();
+  const walk = (node: LayoutNode): void => {
+    if (node.kind === 'view') {
+      for (const rule of node.view.linking?.consumes ?? []) {
+        types.add(rule.type);
+      }
+      return;
+    }
+    for (const child of node.children) {
+      walk(child.node);
+    }
+  };
+  walk(panel.layout);
+  return types;
 }
 
 /**
@@ -2585,6 +2625,7 @@ function MainShell({
         return [];
       }
       const ownKey = savedKeyRef.current ?? MAIN_WINDOW_KEY;
+      const sinkPanel = modelRef.current.panels.get(panelId);
       const windows = [
         {
           savedKey: ownKey,
@@ -2605,13 +2646,15 @@ function MainShell({
         ownInstanceId: panelFramework.get(panelId)?.instanceId,
         existingSources: panelLinks.sources(panelId),
         titleOf: (id) => modelRef.current.panels.get(id)?.title,
-        // A view that declares no `emits` is a guaranteed-silent source (ADR-0016: "an unmapped view
-        // simply doesn't link"), and capability is the union over the panel's VIEWS — emits are
-        // declared per view, while candidates are panels.
-        emits: (id) => {
+        // Capability is the INTERSECTION of what the source emits with what this sink consumes
+        // (ADR-0032 §4), and each side is the union over that panel's VIEWS — linking is declared
+        // per view, while candidates are panels. A source the model no longer declares emits
+        // nothing, which is also what `titleOf` above has already dropped it for.
+        emitsTypes: (id) => {
           const panel = modelRef.current.panels.get(id);
-          return panel !== undefined && panelEmitsContext(panel);
+          return panel === undefined ? EMPTY_TYPES : panelEmitTypes(panel);
         },
+        sinkConsumes: sinkPanel === undefined ? EMPTY_TYPES : panelConsumeTypes(sinkPanel),
         // The SAME naming rule the move picker uses, called rather than re-implemented: a copy of it
         // drifted within one MR (it dropped the `+N` tail, so two windows whose first two panels
         // matched produced the same suffix and the disambiguator stopped disambiguating).
@@ -5912,12 +5955,22 @@ function MainShell({
                     setPickNotice(`That panel isn’t part of this application.`);
                     return;
                   }
-                  if (!panelEmitsContext(panel)) {
+                  // The SAME verdict the by-name list reaches, from the same function (ADR-0032
+                  // §4): the sink is the panel that STARTED the pick, whose id the `start` message
+                  // already carries, and the app model is identical in every window so a foreign
+                  // requester resolves here. Two spellings of "can this source help this sink" is
+                  // how a panel reads disabled in the list and links from the overlay.
+                  const sink = modelRef.current.panels.get(overlay.panelId);
+                  const inertReason = inertReasonFor(
+                    panelEmitTypes(panel),
+                    sink === undefined ? EMPTY_TYPES : panelConsumeTypes(sink)
+                  );
+                  if (inertReason !== undefined) {
                     // Refused HERE, where the fact lives and with no round trip. The list disables
                     // such a candidate with the reason; the overlay has no disabled state, so this
                     // is the equivalent — and saying nothing would be the "silently doesn't link"
                     // failure that rule exists to prevent.
-                    setPickNotice(`“${panel.title}” has nothing to send.`);
+                    setPickNotice(`“${panel.title}” ${inertReason}.`);
                     return;
                   }
                   const instanceId = panelFramework.get(panelId)?.instanceId;

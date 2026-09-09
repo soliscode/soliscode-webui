@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { linkCandidates, type WindowPanels } from './link-candidates.js';
+import { inertReasonFor, linkCandidates, type WindowPanels } from './link-candidates.js';
 
 const titles: Record<string, string> = {
   'panel.prices': 'Prices',
@@ -13,11 +13,15 @@ const titles: Record<string, string> = {
   'panel.blotter': 'Blotter',
 };
 
+/** The type every panel in the fixtures speaks, so the default sink can follow every default source. */
+const SHARED = 'fdc3.instrument';
+
 const base = {
   ownInstanceId: 'i-self',
   existingSources: [] as string[],
   titleOf: (id: string): string | undefined => titles[id],
-  emits: (): boolean => true,
+  emitsTypes: (): ReadonlySet<string> => new Set([SHARED]),
+  sinkConsumes: new Set([SHARED]) as ReadonlySet<string>,
   windowLabel: (key: string): string => (key === 'w-main' ? 'Main window' : `Window ${key}`),
 };
 
@@ -128,10 +132,71 @@ describe('linkCandidates', () => {
     // silently would offer a link that can never do anything.
     const candidates = linkCandidates([here({ 'panel.blotter': 'i-b' })], {
       ...base,
-      emits: (id) => id !== 'panel.blotter',
+      emitsTypes: (id) => (id === 'panel.blotter' ? new Set<string>() : new Set([SHARED])),
     });
     expect(candidates).toEqual([
       { value: 'i-b', label: 'Blotter', disabledReason: 'emits nothing to follow' },
     ]);
+  });
+
+  it('disables a TALKATIVE source the sink does not consume — the intersection, not the emit side', () => {
+    // The case the old `emits: boolean` could not see: the source emits plenty, all of it in a
+    // language this sink does not speak. Offering it enabled is the link that draws, renders, and
+    // never fires — the failure ADR-0032 §4 removes.
+    const candidates = linkCandidates([here({ 'panel.blotter': 'i-b' })], {
+      ...base,
+      emitsTypes: () => new Set(['org.soliscode.account']),
+    });
+    expect(candidates).toEqual([
+      { value: 'i-b', label: 'Blotter', disabledReason: 'emits nothing this panel consumes' },
+    ]);
+  });
+
+  it('enables a source whose types OVERLAP the sink only in part', () => {
+    // One shared type is enough. Requiring containment either way would disable a watchlist that
+    // emits an instrument and an account into a sink that only understands instruments.
+    const candidates = linkCandidates([here({ 'panel.blotter': 'i-b' })], {
+      ...base,
+      emitsTypes: () => new Set(['org.soliscode.account', SHARED]),
+      sinkConsumes: new Set([SHARED, 'org.soliscode.order']),
+    });
+    expect(candidates).toEqual([{ value: 'i-b', label: 'Blotter' }]);
+  });
+
+  it('disables every source when the SINK consumes nothing', () => {
+    // A fact about the sink, not the source. Reported with the same "does not consume" wording,
+    // because from the user's side the pair is what does not work.
+    const candidates = linkCandidates([here({ 'panel.blotter': 'i-b' })], {
+      ...base,
+      sinkConsumes: new Set<string>(),
+    });
+    expect(candidates[0]?.disabledReason).toBe('emits nothing this panel consumes');
+  });
+});
+
+describe('inertReasonFor', () => {
+  // Exported and tested directly because the PICK REFUSAL calls it too, and the two surfaces must
+  // agree. A test that only went through `linkCandidates` would leave the shared predicate pinned
+  // by one caller.
+  const set = (...types: string[]): ReadonlySet<string> => new Set(types);
+
+  it('separates "emits nothing" from "emits nothing you consume"', () => {
+    // Two different problems for the user: one says the source is silent, the other says the pair
+    // does not speak the same language. Collapsing them into one message loses the fix.
+    expect(inertReasonFor(set(), set('a'))).toBe('emits nothing to follow');
+    expect(inertReasonFor(set('b'), set('a'))).toBe('emits nothing this panel consumes');
+  });
+
+  it('is intersection, not subset, in either direction', () => {
+    expect(inertReasonFor(set('a', 'b'), set('a'))).toBeUndefined();
+    expect(inertReasonFor(set('a'), set('a', 'b'))).toBeUndefined();
+  });
+
+  it('matches by exact type — a prefix is not a match', () => {
+    // Types are opaque identifiers. `fdc3.instrument` and `fdc3.instrumentList` are different
+    // contexts with different payloads, and a startsWith would link them.
+    expect(inertReasonFor(set('fdc3.instrument'), set('fdc3.instrumentList'))).toBe(
+      'emits nothing this panel consumes'
+    );
   });
 });

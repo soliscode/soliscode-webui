@@ -168,7 +168,10 @@ checks fields against the bound table schema and types against the known/declare
 - Metadata (doc 07): per-view `linking` block; top-level `contextTypes[]`. The link and unlink
   controls are **framework-emitted** actions (`chrome.link-panel` — the pinned pick button;
   `chrome.link-panel-from-list` and `chrome.unlink-panel` in the overflow menu), so an app declares
-  nothing to get them, and the candidate list is resolved locally from the window registry.
+  nothing to get them, and the candidate list is resolved locally from the window registry. What a
+  candidate is offered FOR is the intersection of its emitted types (declared `emits` ∪ the framework
+  `chrome.panel.*` events) with the sink's consumed types — one predicate (`inertReasonFor`) shared by
+  the list and the pick refusal, so the two surfaces cannot disagree (ADR-0032 §4).
 
 ## Failure modes
 

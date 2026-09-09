@@ -54,9 +54,10 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   Picking **by name** is the same edge from a list of every open panel across all windows,
   disambiguated by window only where a title repeats; that list is a separate action in the header's
   overflow menu, and it is both the keyboard route and the only route to a panel that is not on
-  screen. A candidate that emits no context is shown **disabled with the reason** rather than
-  hidden: a panel the user can see, absent with no explanation, is worse than one that says why it
-  would not help. `Unlink` sits in the same overflow menu and cuts **every** edge touching the
+  screen. A candidate that cannot help **this** sink — it emits nothing, or emits only types this
+  sink does not consume (ADR-0032 §4) — is shown **disabled with the reason** rather than hidden: a
+  panel the user can see, absent with no explanation, is worse than one that says why it would not
+  help. The pick refuses the same candidates, with the same reason, where the click happened. `Unlink` sits in the same overflow menu and cuts **every** edge touching the
   panel — the sources it follows and the panels following it — so the panel is genuinely inert
   rather than still driving three others.
 - T2a. **Panel events** (ADR-0032). A table view reports that a user acted on a row — panel, view,

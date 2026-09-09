@@ -334,7 +334,7 @@
     },
     {
       "name": "a reserved rule is dropped and its ORDINARY siblings survive \u2014 the rule, not the block",
-      "comment": "The case that separates 'drops the reserved rule' from 'drops the whole linking block'. The block-drop is not a near-miss: `linking === undefined` also un-keepMounts the panel (`panelHasLinking`) and removes it from the link candidate list (`panelEmitsContext` reads `emits.length`), so a legitimate fdc3.instrument link would die silently alongside the reserved one. The server half here asserts only the pre-existing unknown-type rule; the CLIENT half is the one doing the work.",
+      "comment": "The case that separates 'drops the reserved rule' from 'drops the whole linking block'. The block-drop is not a near-miss: `linking === undefined` also un-keepMounts the panel (`panelHasLinking`) and removes it from the link candidate list (`panelEmitTypes` reads the declared `emits` types), so a legitimate fdc3.instrument link would die silently alongside the reserved one. The server half here asserts only the pre-existing unknown-type rule; the CLIENT half is the one doing the work.",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {

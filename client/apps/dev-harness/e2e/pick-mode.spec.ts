@@ -152,21 +152,35 @@ test('Escape ends the pick, and the shell is usable again', async ({ page }) => 
   await expect(page.getByTestId('pick-overlay')).toBeHidden();
 });
 
-test('a panel that emits nothing is refused where the click happened, with the reason', async ({
+test('a source that cannot help THIS sink is refused where the click happened, with the reason', async ({
   page,
 }) => {
   // The list disables such a candidate and says why; the overlay has no disabled state, so the
   // equivalent is refusing on the spot. Saying nothing would be the "silently doesn't link" failure
-  // the disabled-with-reason rule exists to prevent, reintroduced on the other surface. "Emits
-  // nothing" is the one refusal checkable in the window that clicked, so it needs no round trip.
+  // the disabled-with-reason rule exists to prevent, reintroduced on the other surface. Capability
+  // is checkable in the window that clicked — the app model is the same everywhere — so it needs no
+  // round trip.
+  //
+  // BOTH inert reasons are exercised, because ADR-0032 made them different facts and the intersection
+  // is what separates them. `panel.tree` is a table, so since slice 2 it emits `chrome.panel.selection`
+  // — it is NOT silent; it simply speaks a language `panel.prices` does not consume. `panel.candle-chart`
+  // is chart-only, and emits nothing at all. A single assertion on either one passes against a
+  // predicate that ignores the sink entirely.
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await openPanels(page, 'panel.prices', 'panel.tree', 'panel.watchlist');
+  await openPanels(page, 'panel.prices', 'panel.tree', 'panel.candle-chart', 'panel.watchlist');
 
   await startPick(page, 'panel.prices');
   await clickPanelTab(page, 'panel.tree');
 
-  await expect(page.getByTestId('pick-overlay')).toContainText('has nothing to send', {
+  await expect(page.getByTestId('pick-overlay')).toContainText(
+    'emits nothing this panel consumes',
+    { timeout: 15_000 }
+  );
+  await expect(page.getByTestId('pick-overlay')).toBeVisible();
+
+  await clickPanelTab(page, 'panel.candle-chart');
+  await expect(page.getByTestId('pick-overlay')).toContainText('emits nothing to follow', {
     timeout: 15_000,
   });
   // Still picking — a refusal is not a cancellation, and the user has not been dropped out of the
