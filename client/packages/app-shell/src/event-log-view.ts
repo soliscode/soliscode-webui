@@ -45,6 +45,9 @@ export const EVENT_LOG_VIEW_TYPE = 'sc-event-log';
  */
 export const EVENT_LOG_PANEL_ID = 'chrome.event-log';
 
+/** The framework's reserved context-type prefix (ADR-0032 §3) — what makes a payload a FRAMEWORK one. */
+const FRAMEWORK_CONTEXT_PREFIX = 'chrome.';
+
 /**
  * How many events one log panel keeps. Oldest are evicted; the footer says when that has happened.
  *
@@ -81,6 +84,22 @@ export function eventLogPanel(): PanelModel {
     requiredRoles: [],
     intents: [],
   };
+}
+
+/**
+ * Whether this leaf is the framework's log — the rule `mountViewContent` dispatches on.
+ *
+ * BOTH halves, and the panel half is the one that matters. `sc-event-log` is a type the shell
+ * injects and never parses, but nothing physically stops a document from naming it, and the client
+ * has no publish step to refuse one — the same gap the `chrome.` context reservation exists for. On
+ * the view type alone, an app could mount the log inside its own panel with `builtinEventLog` off,
+ * reaching a flag-gated framework surface by writing a string.
+ *
+ * A predicate rather than an inline `&&`, because the rule is the thing worth pinning: the call site
+ * is one line of wiring, and a test that reconstructs the wiring pins the wiring, not the rule.
+ */
+export function mountsEventLog(viewType: string, panelId: string): boolean {
+  return viewType === EVENT_LOG_VIEW_TYPE && panelId === EVENT_LOG_PANEL_ID;
 }
 
 /** One row of the log, as rendered. Column ids are internal — nothing persists or publishes them. */
@@ -127,7 +146,12 @@ function formatAt(at: unknown, receivedAt: number): string {
  * unbounded payload in a grid cell.
  */
 function formatPayload(context: Context): string {
-  const row = (context as unknown as Record<string, unknown>)['row'];
+  // Branch on the TYPE, not on the shape. The three suppressed keys below (`origin`, `at`, `row`)
+  // are framework-event fields with columns of their own; treating them as framework fields in an
+  // ORDINARY context would silently hide an app's payload because it happened to use one of those
+  // names — a debugging surface losing exactly the field you came to look at.
+  const framework = context.type.startsWith(FRAMEWORK_CONTEXT_PREFIX);
+  const row = framework ? (context as unknown as Record<string, unknown>)['row'] : undefined;
   if (typeof row === 'object' && row !== null) {
     const record = row as Record<string, unknown>;
     const fields = record['fields'];
@@ -146,8 +170,11 @@ function formatPayload(context: Context): string {
   }
   const pairs: string[] = [];
   for (const [key, value] of Object.entries(context as unknown as Record<string, unknown>)) {
-    if (key === 'type' || key === 'origin' || key === 'at' || key === 'row') {
-      continue; // already in their own columns — repeating them here is noise, not information
+    if (key === 'type') {
+      continue; // its own column, on every row
+    }
+    if (framework && (key === 'origin' || key === 'at' || key === 'row')) {
+      continue; // also their own columns — but only when this context is the one that defines them
     }
     if (typeof value === 'object' && value !== null) {
       for (const [inner, nested] of Object.entries(value as Record<string, unknown>)) {
@@ -228,10 +255,10 @@ export function eventLogRow(
 /**
  * A bounded, newest-first row buffer.
  *
- * Bounded because the log records while HIDDEN behind another tab (it is keep-alive, which is the
- * workflow it exists for) — an unbounded one would grow for as long as the panel is open, with
- * nobody looking at it. The eviction is visible in the footer rather than silent: a log that quietly
- * drops what you were looking for is worse than one that says it did.
+ * Bounded because the log keeps recording while HIDDEN behind another tab — the workflow it exists
+ * for — so an unbounded one would grow for as long as the panel is open, with nobody looking at it.
+ * The eviction is visible in the footer rather than silent: a log that quietly drops what you were
+ * looking for is worse than one that says it did.
  */
 export class EventLogBuffer {
   private readonly rows: PanelRow[] = [];

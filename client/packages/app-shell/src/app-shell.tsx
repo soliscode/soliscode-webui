@@ -171,7 +171,12 @@ import {
 } from './link-coordinator.js';
 
 import { inertReasonFor, linkCandidates } from './link-candidates.js';
-import { EVENT_LOG_VIEW_TYPE, mountEventLogView, withEventLog } from './event-log-view.js';
+import {
+  EVENT_LOG_VIEW_TYPE,
+  mountEventLogView,
+  mountsEventLog,
+  withEventLog,
+} from './event-log-view.js';
 import {
   coalesceReconcile,
   createPanelLinks,
@@ -1116,7 +1121,14 @@ function mountViewContent(
     // subscription to the linked instrument through the host's link overlay.
     return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
   }
-  if (view.type === EVENT_LOG_VIEW_TYPE) {
+  if (mountsEventLog(view.type, coordinator.panelId)) {
+    // Gated on the PANEL, not just the view type. `sc-event-log` is a framework type the shell
+    // injects and never parses, but nothing physically stops a document from naming it, and the
+    // client has no publish step to refuse one (the same gap the `chrome.` context reservation
+    // exists for). Without this an app could mount the log inside its own panel with
+    // `builtinEventLog` off — reaching a flag-gated framework surface by writing a string. An app
+    // that names it gets `mountViewContent`'s "not yet supported" placeholder, which is the truth.
+    //
     // No `makeHost`: the log has no subscription, no selection to report and no filter overlay to
     // receive. It reads the panel's coordinator directly — `registerConsumer` is a coordinator
     // method, not something `wireViewLinking` gates — so the "no `linking` block" early return that

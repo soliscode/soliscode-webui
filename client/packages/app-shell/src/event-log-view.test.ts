@@ -17,6 +17,7 @@ import {
   eventLogPanel,
   eventLogRow,
   mountEventLogView,
+  mountsEventLog,
   withEventLog,
 } from './event-log-view.js';
 import type { LinkCoordinator } from './link-coordinator.js';
@@ -99,14 +100,48 @@ describe('eventLogRow', () => {
   it('stamps RECEIPT time when the payload carries no clock of its own', () => {
     // An ordinary context has no `at`. A blank cell on half the rows would order nothing, which is
     // the one thing the column is for.
+    //
+    // The expectation is DERIVED from the supplied timestamp rather than matched against a shape:
+    // a `/\d\d:\d\d:\d\d\.\d\d\d/` regex passes just as well when `receivedAt` is ignored and the
+    // formatter falls back to `Date.now()`. Local-time getters, so this holds in any timezone.
+    const received = Date.UTC(2026, 0, 1, 12, 34, 56) + 789;
+    const clock = new Date(received);
+    const pad = (n: number, width = 2): string => String(n).padStart(width, '0');
     const noClock = eventLogRow(
       { type: 'fdc3.instrument', id: { ticker: 'AAPL' } },
       'i-src',
       0,
       titles,
-      Date.UTC(2026, 0, 1, 0, 0, 0) + 12 * 3_600_000 // midday UTC, so no timezone lands on a blank
+      received
     );
-    expect(noClock.fields['at']).toMatch(/^\d\d:\d\d:\d\d\.\d\d\d$/);
+    expect(noClock.fields['at']).toBe(
+      `${pad(clock.getHours())}:${pad(clock.getMinutes())}:${pad(clock.getSeconds())}.789`
+    );
+  });
+
+  it('prefers the emitter clock over receipt when the payload HAS one', () => {
+    // Both directions, so "always uses receipt" cannot pass either. A panel event's `at` is the
+    // emitter's, and it is the more accurate of the two.
+    const emitted = Date.UTC(2026, 0, 1, 8, 0, 0) + 111;
+    const clock = new Date(emitted);
+    const pad = (n: number, width = 2): string => String(n).padStart(width, '0');
+    const row = eventLogRow(event({ at: emitted }), 'i-src', 0, titles, emitted + 5_000);
+    expect(row.fields['at']).toBe(
+      `${pad(clock.getHours())}:${pad(clock.getMinutes())}:${pad(clock.getSeconds())}.111`
+    );
+  });
+
+  it("does not suppress an ORDINARY context's fields just because they are named like framework ones", () => {
+    // `origin`, `at` and `row` have their own columns — but only for a framework event, which is
+    // what defines them. Suppressing them everywhere would silently hide an app's payload because
+    // it happened to pick one of those names: a debugging surface losing the field you came for.
+    const row = eventLogRow(
+      { type: 'org.soliscode.trade', row: 'block', origin: 'desk-3', at: 'open' },
+      'i-src',
+      0,
+      titles
+    );
+    expect(row.fields['row']).toBe('row=block, origin=desk-3, at=open');
   });
 
   it('does not repeat the columns it already has in the payload cell', () => {
@@ -203,6 +238,18 @@ describe('withEventLog', () => {
   });
 });
 
+describe('mountsEventLog', () => {
+  it('needs the framework PANEL as well as the view type', () => {
+    // The panel half is the security-shaped one: `sc-event-log` is a type the shell injects and
+    // never parses, but the client has no publish step to refuse a document that names it — the same
+    // gap the `chrome.` context reservation exists for. On the type alone, an app reaches a
+    // flag-gated framework surface by writing a string into its own panel.
+    expect(mountsEventLog(EVENT_LOG_VIEW_TYPE, EVENT_LOG_PANEL_ID)).toBe(true);
+    expect(mountsEventLog(EVENT_LOG_VIEW_TYPE, 'panel.mine')).toBe(false);
+    expect(mountsEventLog('table', EVENT_LOG_PANEL_ID)).toBe(false);
+  });
+});
+
 describe('mountEventLogView', () => {
   let host: HTMLElement;
   beforeEach(() => {
@@ -237,11 +284,17 @@ describe('mountEventLogView', () => {
     };
   };
 
-  it('records an arriving event, and the SAME event twice as two rows', () => {
+  it('records an arriving event into the GRID, and the same event twice as two rows', () => {
     const { coordinator: coord, deliver } = coordinator();
     const mounted = mountEventLogView(host, coord, titles, 10);
     deliver(event(), 'i-src');
     deliver(event(), 'i-src'); // byte-identical, same `at` — a repeat is the point
+    // The rendered grid, not just the footer: a footer count is computed from the buffer, so it
+    // reads exactly the same if the grid was never handed the row source at all.
+    expect(host.querySelectorAll('.sc-grid-body .sc-row')).toHaveLength(2);
+    expect(host.querySelector('.sc-grid-body .sc-row [data-col="type"]')?.textContent).toBe(
+      'chrome.panel.selection'
+    );
     expect(host.querySelector('[data-testid="event-log-footer"]')?.textContent).toContain(
       '2 events'
     );
