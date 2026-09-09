@@ -577,7 +577,14 @@ initiator-side auditing would silently omit exactly the cuts nobody else is watc
 ### What changes in the bus, and what does not
 
 **Unchanged**: per-type retention, replay-on-join, `(windowId, panelId)` member keying, origin
-exclusion, de-dupe, member reap on window close, and the leader-fallback bridge. **No SWP frame and
+exclusion, de-dupe, member reap on window close, and the leader-fallback bridge.
+
+> **Amended by [ADR-0032](adr-0032-panel-events.md).** Retention, replay-on-join and de-dupe stay
+> unchanged for every context type this ADR is about — they are how context-as-STATE behaves. They
+> do not hold for a **panel event**, which is delivered on a non-retained, non-de-duped class of the
+> same bus. That ADR also closes a leak this list did not notice: `broadcast` `ensure()`s a channel
+> and the idle-drop needs both members and retained context empty, so the `destroy` signal planned
+> in slice 3 below was never implemented and channels are never reclaimed. **No SWP frame and
 no metadata change**: the per-view `linking` block (`emits[]`/`consumes[]`) and `contextTypes[]`
 describe what a view *says and hears*, independently of who it is wired to.
 

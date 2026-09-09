@@ -40,6 +40,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0029](adr-0029-action-controls-pinning-and-servicing.md) | Action controls, pinning and servicing | Accepted |
 | [ADR-0030](adr-0030-open-icon-set.md) | The whole Phosphor icon set, generated + lazily chunked | Accepted |
 | [ADR-0031](adr-0031-direct-panel-links.md) | Direct panel-to-panel links replace user-facing color channels (amends ADR-0016) | Accepted |
+| [ADR-0032](adr-0032-panel-events.md) | Panel events as a non-retained delivery class on the link bus (amends ADR-0016, ADR-0031) | Accepted |
 
 ## Format
 
