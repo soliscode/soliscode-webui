@@ -125,10 +125,11 @@ export function createLinkCoordinator(
  * `contextTypes[]`, and therefore cannot bind an `emits`/`consumes` rule to it — which is what stops
  * a `highlight` reaction resolving a row key minted for one table as a field value in another.
  *
- * Module-private until slice 4's log panel needs to recognise it; an export with no importer is
- * what `pnpm knip` refuses, and rightly.
+ * Exported for the capability intersection (ADR-0032 §4): a panel's emitted type-set is its
+ * declared `emits` plus THIS, and the shell must name the same string the coordinator publishes. A
+ * second literal in the shell is how a source reads pickable and then delivers nothing.
  */
-const PANEL_SELECTION_EVENT = 'chrome.panel.selection';
+export const PANEL_SELECTION_EVENT = 'chrome.panel.selection';
 
 /**
  * Read the declared key columns back off a selected row.

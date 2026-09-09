@@ -30,6 +30,37 @@ export interface LinkCandidate {
 }
 
 /**
+ * Why following this source would do nothing, or undefined when it would do something (ADR-0032).
+ *
+ * The INTERSECTION of what the source emits with what the sink consumes, replacing the old
+ * `emits: boolean`. That boolean could not survive framework panel events: read as "declared emits"
+ * it disables every plain table, so a sink that consumes panel events — the event log — can follow
+ * NOTHING it exists to observe; read as "emits anything" it is true of every table, so it stops
+ * discriminating at all and a chart that consumes only `fdc3.instrument` happily offers a source
+ * that will never speak to it.
+ *
+ * Exported because the pick refusal must reach the same verdict as the list. Two spellings of "can
+ * this source help this sink" is how a candidate reads disabled in one surface and links in the other.
+ */
+export function inertReasonFor(
+  emits: ReadonlySet<string>,
+  sinkConsumes: ReadonlySet<string>
+): string | undefined {
+  if (emits.size === 0) {
+    return 'emits nothing to follow';
+  }
+  for (const type of emits) {
+    if (sinkConsumes.has(type)) {
+      return undefined;
+    }
+  }
+  // Distinguished from "emits nothing" on purpose: the two are different problems for the user. One
+  // says the source is silent; this says the pair does not speak the same language, which is a fact
+  // about the SINK as much as the source.
+  return 'emits nothing this panel consumes';
+}
+
+/**
  * Build the candidate list for one sink.
  *
  * Excluded: the sink itself (a panel following itself receives nothing — origin exclusion — and
@@ -47,15 +78,26 @@ export function linkCandidates(
     existingSources: readonly string[];
     /** Panel title, or undefined when the app no longer declares that panel. */
     titleOf: (panelId: string) => string | undefined;
-    /** Whether this panel emits any context at all; a `false` candidate is listed disabled. */
-    emits: (panelId: string) => boolean;
+    /**
+     * The context types a panel EMITS — its declared `emits`, plus the framework panel-event types
+     * for a panel with at least one table view (ADR-0032).
+     */
+    emitsTypes: (panelId: string) => ReadonlySet<string>;
+    /** The context types the SINK consumes. A candidate emitting none of them is listed disabled. */
+    sinkConsumes: ReadonlySet<string>;
     /** A human name for a window, used only when a title needs disambiguating. */
     windowLabel: (savedKey: string) => string;
   }
 ): LinkCandidate[] {
   const already = new Set(options.existingSources);
-  const rows: { value: string; title: string; savedKey: string; local: boolean; emits: boolean }[] =
-    [];
+  const rows: {
+    value: string;
+    title: string;
+    savedKey: string;
+    local: boolean;
+    /** Why this candidate cannot help, or undefined when it can. */
+    inertReason: string | undefined;
+  }[] = [];
   for (const window of windows) {
     for (const [panelId, instanceId] of Object.entries(window.instances)) {
       if (instanceId === undefined || instanceId === options.ownInstanceId) {
@@ -75,7 +117,7 @@ export function linkCandidates(
         title,
         savedKey: window.savedKey,
         local: window.local,
-        emits: options.emits(panelId),
+        inertReason: inertReasonFor(options.emitsTypes(panelId), options.sinkConsumes),
       });
     }
   }
@@ -96,7 +138,7 @@ export function linkCandidates(
       return {
         value: row.value,
         label,
-        ...(row.emits ? {} : { disabledReason: 'emits nothing to follow' }),
+        ...(row.inertReason === undefined ? {} : { disabledReason: row.inertReason }),
       };
     })
     .sort((a, b) => a.label.localeCompare(b.label));

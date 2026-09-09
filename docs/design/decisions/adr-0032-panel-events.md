@@ -164,10 +164,13 @@ forced by the code, since the boolean reads metadata rather than runtime behavio
 is the forcing argument.)
 
 So capability becomes the intersection of the source's emitted types (declared ∪ `chrome.panel.*`)
-with the sink's consumed types, supplied to `linkCandidates` as functions — `emitsTypes(panelId)`
-and `consumesTypes(panelId)` — replacing today's `emits: (panelId) => boolean`. The same predicate
-runs at **both** call sites, which must agree: the candidate list and the pick refusal. At the pick
-the sink is the requesting panel, whose id the `start` message already carries.
+with the sink's consumed types, replacing today's `emits: (panelId) => boolean`. `linkCandidates`
+takes `emitsTypes(panelId)` as a function — it is asked once per candidate — and the sink's consumed
+types as a *set*, since a list is built for exactly one sink; the predicate itself is exported
+(`inertReasonFor`) so the pick refusal reaches its verdict by calling it rather than restating it.
+The same predicate runs at **both** call sites, which must agree: the candidate list and the pick
+refusal. At the pick the sink is the requesting panel, whose id the `start` message already carries,
+and the app model is identical in every window, so a foreign requester's sink resolves locally.
 
 **No new `ConsumeRule` reaction.** `reaction` is required and enumerated (`filter | resubscribe |
 highlight`), all three grid overlays the log does not perform, so "the log declares consumes-only" is
