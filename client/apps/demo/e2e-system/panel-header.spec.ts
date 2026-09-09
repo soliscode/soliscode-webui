@@ -105,6 +105,18 @@ test('a panel whose view has NO toolbar actions folds nothing — and shows no e
   // set means a control that moves sides fails here too, which is the change a screenshot would catch
   // and a count never would.
   expect(kids).toEqual(['panel-header-overflow', 'spacer', 'chrome.link-panel', 'settings-gear']);
+
+  // …and the same claim GEOMETRICALLY, because the array above reads DOM order. The header's layout
+  // comment says DOM order is visual order here — "the gap is a spacer, not `row-reverse` or
+  // `order`" — which is true today and is precisely the kind of thing a stylesheet changes without
+  // touching this file. One measurement makes the sequence above mean what it says.
+  const box = async (selector: string): Promise<{ x: number; right: number }> => {
+    const rect = await header.locator(selector).boundingBox();
+    return { x: rect?.x ?? 0, right: (rect?.x ?? 0) + (rect?.width ?? 0) };
+  };
+  const overflow = await box('[data-action="panel-header-overflow"]');
+  const link = await box('[data-action="chrome.link-panel"]');
+  expect(overflow.right).toBeLessThanOrEqual(link.x);
 });
 
 test('a MULTI-view panel keeps its per-view strips', async ({ page }) => {

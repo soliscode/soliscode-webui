@@ -49,6 +49,18 @@ const DEFAULT_PANELS_BY_APP: Record<string, string[] | undefined> = {
  * follow it. Selecting in the chart no longer re-points the watchlist, which is the behaviour a user
  * would have described as correct anyway.
  */
+/**
+ * The apps this shell adds the framework's panel-event log to (ADR-0032 §5).
+ *
+ * Keyed by app id like the two maps above, and for the same reason they are: this shell renders
+ * whatever Application Definition the monolith serves, and its own comment above says an unknown id
+ * is a case that happens. An unconditional `builtinEventLog` would inject a builtin panel into ANY
+ * definition pointed at this shell — which is exactly the audience the flag exists to protect, so
+ * the rationale "our own showcase apps have no third party to surprise" has to be enforced rather
+ * than assumed.
+ */
+const EVENT_LOG_APPS = new Set(['demo', 'demo-system']);
+
 const DEFAULT_LINKS_BY_APP: Record<string, Record<string, string[]> | undefined> = {
   demo: {
     'panel.price-chart': ['panel.watchlist'],
@@ -170,7 +182,7 @@ async function bootShell(): Promise<void> {
         connection={client}
         defaultPanels={DEFAULT_PANELS_BY_APP[model.app.id]}
         defaultLinks={DEFAULT_LINKS_BY_APP[model.app.id]}
-        builtinEventLog
+        builtinEventLog={EVENT_LOG_APPS.has(model.app.id)}
       />
     );
     rootEl.dataset['ready'] = 'true';
