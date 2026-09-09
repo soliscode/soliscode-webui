@@ -223,9 +223,12 @@ view's 1 Hz hidden throttle are both built on that belief**: filed as #178. It d
 the multi-listener change above, which is a `@soliscode/connection` contract change this ADR
 declines to make for a testing surface.
 
-**Flag-gated** (`AppShellProps`, default off, on in the dev-harness), because a builtin panel is
-otherwise injected into every app's catalog — including a customer's — with no docs, no role gating
-and no publish validation.
+**Flag-gated** (`AppShellProps.builtinEventLog`, default off, on in this repo's own apps — the
+dev-harness and the demo), because a builtin panel is otherwise injected into every app's catalog —
+including an application author's — with no docs, no role gating and no publish validation. The
+gating is about who is surprised by it, not about which app is allowed to debug: our showcase apps
+have no third party to surprise, and `demo-system` is the app where the question "what does this
+panel put on the bus?" comes up most, since its processes table declares no `linking` at all.
 
 ## Consequences
 

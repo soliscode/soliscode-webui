@@ -66,7 +66,7 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   they are ordered, they are retained by nothing and replayed to nobody. They ride a reserved
   `chrome.` context type an app may not declare, so no app reaction can bind to one.
 - T2b. **The panel-event log** (ADR-0032 §5) — a framework panel, **off by default** and enabled per
-  application (`AppShellProps.builtinEventLog`; the dev-harness turns it on). It follows other panels
+  application (`AppShellProps.builtinEventLog`; this repo's dev-harness and demo apps turn it on). It follows other panels
   like any sink and lists what arrives, newest first: time, source panel, context type, view, table
   and payload. It lists **both** delivery classes, which is the point — seeing a declared
   `fdc3.instrument` land beside the framework event is what separates "the source never emitted" from

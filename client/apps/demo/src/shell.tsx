@@ -23,6 +23,14 @@ import { readOidcConfig } from './oidc-env.js';
 //
 // `demo-system` (the OSHI host-info app): open the processes table plus the two performance charts
 // (slice 2); no link seeding (nothing to link yet).
+//
+// Both served apps get the framework's panel-event log (`builtinEventLog`, ADR-0032 §5) — available
+// from the catalog, not opened by default, so it costs a first-run user nothing. These are OUR
+// showcase apps, which is the whole of the argument: the flag exists because a builtin panel would
+// otherwise land in an APPLICATION AUTHOR's catalog with no docs, no role gating and no publish
+// validation, and here there is no third party to surprise. It is also the fastest way to see what
+// `demo-system` puts on the bus, which is a question this app raises more than the demo does — the
+// processes table declares no `linking` at all, so what it emits is entirely the framework event.
 const DEFAULT_PANELS_BY_APP: Record<string, string[] | undefined> = {
   demo: ['panel.watchlist', 'panel.price-chart', 'panel.blotter', 'panel.order'],
   'demo-system': [
@@ -162,6 +170,7 @@ async function bootShell(): Promise<void> {
         connection={client}
         defaultPanels={DEFAULT_PANELS_BY_APP[model.app.id]}
         defaultLinks={DEFAULT_LINKS_BY_APP[model.app.id]}
+        builtinEventLog
       />
     );
     rootEl.dataset['ready'] = 'true';

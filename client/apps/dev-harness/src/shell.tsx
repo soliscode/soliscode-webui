@@ -126,9 +126,10 @@ async function bootShell(): Promise<void> {
       return;
     }
     root = createRoot(rootEl);
-    // The framework's panel-event log (ADR-0032 §5), on HERE and nowhere else: it is a testing
-    // surface for the shell's own linking, and a builtin panel in a customer's catalog would arrive
-    // with no docs, no role gating and no publish validation.
+    // The framework's panel-event log (ADR-0032 §5). On in this repo's own apps — here and in the
+    // demo — and off by default everywhere else: the flag exists so a builtin panel does not land in
+    // an APPLICATION AUTHOR's catalog with no docs, no role gating and no publish validation, and
+    // these are the apps with no third party to surprise.
     root.render(<AppShell model={model} connection={client} builtinEventLog />);
     rootEl.dataset['ready'] = 'true';
   } catch (error) {
