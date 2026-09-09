@@ -499,6 +499,10 @@ describe('panel events — the non-retained delivery class (ADR-0032)', () => {
     // out — the same split `broadcast` uses, rather than a second exclusion rule living here.
     expect(port.messages).toHaveLength(1);
     expect(port.messages[0]?.origin).toBe('self');
+    // `originWindow` is load-bearing, not decoration: the window proxy treats its ABSENCE as "an old
+    // worker" and falls back to excluding by panel id alone — which would wrongly suppress the event
+    // at a same-id panel in another window, the #58 case the broadcast path exists to handle.
+    expect(port.messages[0]?.originWindow).toBe(W1);
 
     bus.event(W2, 'src', CHANNEL_NONE, ctx('r1'));
     expect(bus.hasChannel(CHANNEL_NONE)).toBe(false);

@@ -151,13 +151,14 @@ function keyFieldsOf(
     return fields;
   }
   for (const column of keyColumns) {
-    const value = row.fields[column];
-    // `FieldVal` is `string | number | boolean | Uint8Array` — never null — so absence is the only
-    // missing case, and `bytes` is the only value with no readable context representation.
-    if (value === undefined || value instanceof Uint8Array) {
-      continue;
+    // `fieldToString` rather than a `!(value instanceof Uint8Array)` deny-list: the same coercion
+    // already exists in this file for context values, and the two must not drift. A deny-list is
+    // also the wrong polarity for a union that can grow — a future `FieldVal` member would land in
+    // `row.fields` as `"null"` instead of being omitted.
+    const text = fieldToString(row.fields[column]);
+    if (text !== undefined) {
+      fields[column] = text;
     }
-    fields[column] = String(value);
   }
   return fields;
 }

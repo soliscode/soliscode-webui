@@ -26,7 +26,8 @@ peerDependencies wherever used. Architecture context:
   command, request/response, connection-state events), `ConnectionHost` interface (browser
   SharedWorker impl provided; Electron/OpenFin supply their own), `createSharedWorkerHost`,
   resume/freshness state types, and the **`LinkBus` proxy** (panel-linking context channels, one per
-  panel instance since ADR-0031 — worker-hosted core: channel registry, per-type retention,
+  panel instance since ADR-0031, carrying TWO delivery classes since ADR-0032 — retained context and
+  non-retained panel events — worker-hosted core: channel registry, per-type retention,
   echo/loop suppression, cross-window fan-out; ADR-0016, panel-linking.md). Client-only; never on
   the wire.
 - **Internal**: worker script, subscription registry (subId → windowId), link-bus channel/member

@@ -59,6 +59,11 @@ SLO IDs reference doc 03. All timers publish p50/p95/p99 histograms.
 | `client.workspace.restore_interactive_ms` / `.hydrated_ms` | L7/L8 |
 | `client.link.broadcasts`, `client.link.sources` (panel linking, ADR-0031) | — |
 
+> **`client.link.broadcasts` counts BROADCASTS only.** Framework panel events (ADR-0032) are
+> deliberately excluded: they are a much larger population — every user row action in every table
+> panel, declared linking or not — and folding them in would make the note below wrong rather than
+> merely incomplete. They carry no counter of their own today.
+>
 > **Both link metrics changed meaning at ADR-0031, in the same release.** `client.link.sources`
 > replaces `client.link.members{channel}`: it counts how many panels a panel FOLLOWS (fan-in), with no
 > dimension — a channel is now named after a panel instance, so the allow-listed `{channel}` tag had

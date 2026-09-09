@@ -2804,6 +2804,21 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
 const RESERVED_CONTEXT_PREFIX = 'chrome.';
 
 /**
+ * Whether a view emits framework PANEL EVENTS (ADR-0032).
+ *
+ * One home for the rule, because slice 3's capability intersection has to answer "does this panel
+ * emit `chrome.panel.*`?" and the only truthful answer is *iff it has at least one view that does*.
+ * Answering "every panel" there would make a chart-only or form-only panel an offered-but-silent
+ * source — the exact defect the intersection exists to remove, and one that looks correct in every
+ * unit test.
+ *
+ * Table views only for now: a chart's selection carries no row key and a form has none at all.
+ */
+export function viewEmitsPanelEvents(view: ViewModel): boolean {
+  return view.type === 'table' && view.table !== undefined;
+}
+
+/**
  * The context-type namespace the FRAMEWORK owns (ADR-0032), mirroring `chrome.` for action ids.
  *
  * The server REJECTS a `chrome.`-prefixed entry in `contextTypes[]` at publish, which is sufficient
@@ -2863,8 +2878,11 @@ function interpretView(
     type,
     table,
     // The bound table's key columns, for the panel-event emitter (ADR-0032). Resolved HERE because
-    // it is the only place that has both the view and the tables; a mount has neither.
-    ...(table !== undefined && tables.get(table) !== undefined
+    // it is the only place with both the view and the tables — a mount has neither. Gated on the
+    // view TYPE like its `tableConfig`/`chartConfig` siblings: only a table view emits panel events,
+    // so a chart carrying its table's key in `viewContentJson` would be noise the model-diff has to
+    // compare on every metadata update.
+    ...(type === 'table' && table !== undefined && tables.get(table) !== undefined
       ? { keyColumns: tables.get(table)?.key }
       : {}),
     command: str(config['command']) || str(v['command']) || undefined,

@@ -13,6 +13,7 @@ import {
   type ContextTypeDecl,
   type EmitRule,
   type LinkBinding,
+  viewEmitsPanelEvents,
 } from './interpreter.js';
 
 /** The (single) view of a single-view panel, for the common assertions. */
@@ -2195,6 +2196,79 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
     // otherwise return `chrome.move-to-window` and read as "kept".
     return model.actions.atScope(key).filter((a) => !FRAMEWORK_ACTION_IDS.includes(a.id))[0];
   }
+
+  describe('panel-event wiring on the view model (ADR-0032)', () => {
+    const doc = (over: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        app: { id: 'a' },
+        dataSources: [{ id: 's1', plugin: 'p', adapterGroup: 'g' }],
+        tables: [
+          {
+            id: 't',
+            type: 'source',
+            source: 's1',
+            key: ['acct', 'sym'],
+            columns: [
+              { id: 'acct', type: 'string' },
+              { id: 'sym', type: 'string' },
+            ],
+          },
+        ],
+        ...over,
+      });
+
+    it('resolves the bound table KEY COLUMNS onto a table view', () => {
+      // The emitter cannot reach a `TableModel` — `mountPanel` and `mountViewContent` receive a
+      // PanelModel and a ViewModel, never the app model — so this resolution is the only route by
+      // which a panel event can name the key columns it reports. Without it `row.fields` ships
+      // permanently empty, which no other test would notice.
+      const model = parseAppModel(
+        doc({
+          panels: [
+            { id: 'p', title: 'P', view: { id: 'v', type: 'table', table: 't', config: {} } },
+          ],
+        })
+      );
+      const view = model.panels.get('p')?.layout;
+      expect(view?.kind === 'view' ? view.view.keyColumns : undefined).toEqual(['acct', 'sym']);
+    });
+
+    it('leaves it absent for a view whose table is unknown, rather than inventing one', () => {
+      const model = parseAppModel(
+        doc({
+          panels: [
+            { id: 'p', title: 'P', view: { id: 'v', type: 'table', table: 'nope', config: {} } },
+          ],
+        })
+      );
+      const view = model.panels.get('p')?.layout;
+      expect(view?.kind === 'view' ? view.view.keyColumns : 'unset').toBeUndefined();
+    });
+
+    it('does not carry it on a CHART view, which emits no panel events', () => {
+      // Gated on the view type like `tableConfig`/`chartConfig`: a chart carrying its table's key
+      // would be noise in `viewContentJson`, which model-diff compares on every metadata update.
+      const model = parseAppModel(
+        doc({
+          panels: [
+            { id: 'p', title: 'P', view: { id: 'v', type: 'chart', table: 't', config: {} } },
+          ],
+        })
+      );
+      const view = model.panels.get('p')?.layout;
+      expect(view?.kind === 'view' ? view.view.keyColumns : 'unset').toBeUndefined();
+    });
+
+    it('viewEmitsPanelEvents is true for a bound TABLE view and false for the rest', () => {
+      // One home for "which views emit", because slice 3's capability intersection asks the same
+      // question. Answering "every panel" there would make a chart-only panel an offered-but-silent
+      // source — the defect the intersection exists to remove.
+      const table = { id: 'v', type: 'table', table: 't', columns: [], defaultSort: [] };
+      expect(viewEmitsPanelEvents(table)).toBe(true);
+      expect(viewEmitsPanelEvents({ ...table, type: 'chart' })).toBe(false);
+      expect(viewEmitsPanelEvents({ ...table, table: undefined })).toBe(false);
+    });
+  });
 
   describe("the framework's own actions (#119)", () => {
     const model = (over: Record<string, unknown> = {}) =>

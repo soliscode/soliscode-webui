@@ -528,6 +528,27 @@ describe('framework panel events (ADR-0032)', () => {
     expect(context.row.fields).toEqual({ sym: 'AAPL' });
   });
 
+  it('omits a BYTES key column, which has no readable representation', () => {
+    // ADR-0032 names this case, and it was unpinned. The coercion is an allow-list shared with the
+    // context path rather than a `!(x instanceof Uint8Array)` deny-list, so a future `FieldVal`
+    // member is omitted rather than rendered as "null" or "[object Object]".
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator, {
+      ...ORIGIN,
+      keyColumns: ['sym', 'blob'],
+    });
+
+    selection.report({
+      rowKey: 'k',
+      row: { key: 'k', index: 0, fields: { sym: 'AAPL', blob: new Uint8Array([1, 2]) } },
+    });
+
+    const [, , context] = event.mock.calls[0] as [string, string, { row: { fields: unknown } }];
+    expect(context.row.fields).toEqual({ sym: 'AAPL' });
+  });
+
   it('does NOT emit for a link-origin selection — the loop this would otherwise create', () => {
     // `applyLink` never reaches `onReport`, so a linked pair cannot emit at each other forever.
     // That property is structural rather than a check, which is exactly why it needs a test: a
@@ -553,7 +574,9 @@ describe('framework panel events (ADR-0032)', () => {
     selection.report({ rowKey: 's3:AAPL', row: row('AAPL') });
 
     expect(event).toHaveBeenCalledTimes(1);
-    expect(recordMetric).not.toHaveBeenCalled();
+    // Named rather than "no metric at all": a legitimate `client.link.events` counter in a later
+    // slice must not fail this test for the wrong reason.
+    expect(recordMetric).not.toHaveBeenCalledWith('client.link.broadcasts', expect.anything());
   });
 
   it('emits NOTHING when the view is not a table — no origin, no event', () => {
@@ -567,5 +590,51 @@ describe('framework panel events (ADR-0032)', () => {
     selection.report({ rowKey: 's3:AAPL', row: row('AAPL') });
 
     expect(event).not.toHaveBeenCalled();
+  });
+});
+
+describe('panel-event teardown and surface (ADR-0032)', () => {
+  const ORIGIN2 = { viewId: 'grid', tableRef: 'prices', keyColumns: ['sym'] };
+  const row2 = (sym: string): PanelRow => ({ key: `s3:${sym}`, index: 0, fields: { sym } });
+
+  it('stops emitting after dispose, even for a view with NO linking block', () => {
+    // The `!binding` path now registers a disposer where it used to return `() => undefined`, so
+    // there is something to tear down that there was not before — and nothing tested it.
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    const dispose = wireViewLinking(
+      undefined,
+      selection,
+      createPanelLinkOverlay(),
+      coordinator,
+      ORIGIN2
+    );
+
+    selection.report({ rowKey: 's3:AAPL', row: row2('AAPL') });
+    expect(event).toHaveBeenCalledTimes(1);
+
+    dispose();
+    selection.report({ rowKey: 's3:MSFT', row: row2('MSFT') });
+    expect(event).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an exact row key even when the ROW is absent', () => {
+    // An off-window selection (LOCATE/RANGE) has a key and no row. `row.fields` is a best-effort
+    // READING of the key; `row.key` is the key, and must not degrade with it.
+    const { connection, event } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.prices', fakeLinks().links);
+    const selection = createPanelSelection();
+    wireViewLinking(undefined, selection, createPanelLinkOverlay(), coordinator, ORIGIN2);
+
+    selection.report({ rowKey: 's6:Energy' });
+
+    const [, , context] = event.mock.calls[0] as [
+      string,
+      string,
+      { row: { key: string; fields: unknown } },
+    ];
+    expect(context.row.key).toBe('s6:Energy');
+    expect(context.row.fields).toEqual({});
   });
 });

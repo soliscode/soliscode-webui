@@ -175,22 +175,15 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
       return;
     }
     state.contextByType.set(context.type, context);
-    const fanned = new Set<P>();
-    for (const port of state.members.values()) {
-      if (fanned.has(port)) {
-        continue; // a window with several panels on this channel gets one push, filtered per-panel
-      }
-      fanned.add(port);
-      port.postMessage({
-        kind: 'linkContext',
-        channel,
-        contextType: context.type,
-        context,
-        cause,
-        origin: panelId,
-        originWindow: windowId,
-      });
-    }
+    this.fanOut(state, {
+      kind: 'linkContext',
+      channel,
+      contextType: context.type,
+      context,
+      cause,
+      origin: panelId,
+      originWindow: windowId,
+    });
   }
 
   /**
@@ -215,28 +208,40 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
    * cause it could carry.
    */
   event(windowId: string, panelId: string, channel: ChannelId, context: Context): void {
-    if (channel === CHANNEL_NONE) {
-      return; // the unlinked sentinel is not a channel — same refusal as `broadcast`
-    }
+    // No CHANNEL_NONE guard here, unlike `broadcast`: `join` refuses the sentinel and `broadcast`
+    // returns before `ensure`, so `channels` can never hold a `'none'` entry — the `.get` below IS
+    // the refusal. An explicit guard would be a branch no test could take, which is
+    // indistinguishable from a branch that works.
     const state = this.channels.get(channel);
     if (state === undefined) {
       return; // nobody is listening, and asking who would create the channel
     }
+    this.fanOut(state, {
+      kind: 'linkContext',
+      channel,
+      contextType: context.type,
+      context,
+      cause: 'event',
+      origin: panelId,
+      originWindow: windowId,
+    });
+  }
+
+  /**
+   * Push one message to each member PORT exactly once.
+   *
+   * Shared by both delivery classes rather than copied: the per-port de-duplication and the message
+   * shape are precisely the parts that must stay identical, and a second copy is how the next field
+   * added reaches one class and not the other.
+   */
+  private fanOut(state: ChannelState<P>, message: LinkContextMessage): void {
     const fanned = new Set<P>();
     for (const port of state.members.values()) {
       if (fanned.has(port)) {
-        continue; // one push per window; the window filters per-panel
+        continue; // a window with several panels on this channel gets one push, filtered per-panel
       }
       fanned.add(port);
-      port.postMessage({
-        kind: 'linkContext',
-        channel,
-        contextType: context.type,
-        context,
-        cause: 'event',
-        origin: panelId,
-        originWindow: windowId,
-      });
+      port.postMessage(message);
     }
   }
 

@@ -59,10 +59,16 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   would not help. `Unlink` sits in the same overflow menu and cuts **every** edge touching the
   panel — the sources it follows and the panels following it — so the panel is genuinely inert
   rather than still driving three others.
+- T2a. **Panel events** (ADR-0032). A table view reports that a user acted on a row — panel, view,
+  table, row key and a reading of that key's columns — **independently of any declared `emits`**, so
+  a panel an app has wired for nothing is still observable. These are events, not state: they repeat,
+  they are ordered, they are retained by nothing and replayed to nobody. They ride a reserved
+  `chrome.` context type an app may not declare, so no app reaction can bind to one.
 - T3. **Context retention (per type)**: a panel's channel holds the latest context of **each type**
   independently (FDC3 current-context is type-aware — an instrument and a time-range coexist), and
   retains even with no followers. Linking delivers each retained type at once, so a new link syncs
   immediately; unlinking stops delivery. Retained context is in-memory and ephemeral (not persisted).
+  **Panel events (T2a) are exempt** — nothing retains them, so a new link syncs no history.
 - T4. Links are **framework-owned panel state** (`panels[panelId].framework.linkSources` in the
   Workspace, workspaces.md) — *not* the view's `viewState` — saved/restored with the Workspace and
   preserved across cross-window moves. An edge names a panel **instance id** rather than a
@@ -82,14 +88,17 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   filter/scope, position/order/portfolio (all canonical FDC3 casing).
 - T8. A **broadcast** sets the emitting panel's channel context **for that type** and fans out to
   every panel that follows it (in any window). A panel never receives its own broadcast (origin
-  exclusion); a context equal to the retained one for that type is de-duplicated. A panel only ever
+  exclusion); a context equal to the retained one for that type is de-duplicated — a panel EVENT
+  (T2a) is not, because two identical clicks are two events. A panel only ever
   broadcasts on its OWN channel, so "everyone else on the channel" is exactly its followers.
 
 ### Emitting context
 
 - T9. A view declares what it **emits** in metadata: the trigger (MVP: **user** row/point
   selection), the context `type`, and a field map from the selected row to context paths
-  (`{ "id.ticker": "symbol" }`). Selecting in an unlinked panel emits nothing.
+  (`{ "id.ticker": "symbol" }`). A panel broadcasts on its OWN channel whether or not anyone follows
+  it (ADR-0031 removed the unlinked gate; the bus retains so the first follower syncs at once), and
+  since ADR-0032 a table view also emits a framework panel event with no declaration at all.
 - T10. Selection is a first-class panel concept reported through the panel host's `SelectionApi`
   (grid row selection, [tables.md](tables.md) T15; chart point selection), tagged `user` or `link`.
   **Only `user`-origin selection emits** — a selection changed by a consume reaction (`link`
