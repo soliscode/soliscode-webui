@@ -128,7 +128,7 @@ topbar's **Add Panel** affordance (the `add-panel` builtin: label "Add Panel", i
 `plus`, description "Add a panel to the layout", a `LabeledAction` under
 `chrome.topbar.labelStyle`, fixed immediately left of Settings) — or through contextual action
 targets (`target.openPanel`, ADR-0019, unchanged). The catalog dialog lists `panels[]` (plus
-the synthetic notifications entry) with click-to-add into the active group and **net-new**
+the synthetic notifications entry, and the panel-event log when it is enabled) with click-to-add into the active group and **net-new**
 drag-out into a dock position (Dockview external DnD, dialogs.md); the fixed catalog
 **sidebar is removed** and the dock absorbs its width. Panel catalog *model*: `panels[]` keyed
 by id, each with its `layout` (a split
@@ -136,7 +136,17 @@ tree of typed views) resolved to table/command references. **Panel mounting**: a
 layout tree — split nodes become nested flex rows/columns at their declared `size`; each leaf
 **view** instantiates by its `type` from a component map
 `{table: SolisGrid, chart: SolisChart, form: CommandForm, editor: CodeEditorPanel /* Phase 2 */,
-custom: customPanels[name]}`. A single-view panel is the degenerate one-leaf tree; the user docks
+custom: customPanels[name]}`, plus the framework's own **builtin view types** — today
+`sc-event-log` (ADR-0032 §5), which an application cannot declare and the shell never parses.
+
+**Framework panels: two shapes, and the difference matters.** The notifications panel is
+*intercepted* — `openWith`/`resolveMount` recognise its id and mount the view directly, which returns
+before `mountPanel` and therefore before the panel header, the link controls, and the instance-id
+mint. The **panel-event log** is the other shape: an ordinary `PanelModel` injected into
+`model.panels` whose leaf declares a builtin view TYPE. It takes the normal path and gets the header,
+the link controls, an instance id, keep-alive and panel settings for free. A framework panel that
+must be *linkable* has to be the second shape — the first cannot be linked at all, and a pick cannot
+even start without an identity (ADR-0032 §5, partially reversing ADR-0028). A single-view panel is the degenerate one-leaf tree; the user docks
 and resizes panels but cannot rearrange views within one. `custom` resolves from the **runtime
 view-type registry** — compiled-in registration today, plus metadata-referenced content-hashed
 ES-module bundles loaded by direct dynamic `import()` (self-hosted by default; Phase 3, ADR-0021,

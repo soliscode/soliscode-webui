@@ -126,7 +126,10 @@ async function bootShell(): Promise<void> {
       return;
     }
     root = createRoot(rootEl);
-    root.render(<AppShell model={model} connection={client} />);
+    // The framework's panel-event log (ADR-0032 §5), on HERE and nowhere else: it is a testing
+    // surface for the shell's own linking, and a builtin panel in a customer's catalog would arrive
+    // with no docs, no role gating and no publish validation.
+    root.render(<AppShell model={model} connection={client} builtinEventLog />);
     rootEl.dataset['ready'] = 'true';
   } catch (error) {
     rootEl.textContent = `Failed to load application definition: ${String(error)}`;

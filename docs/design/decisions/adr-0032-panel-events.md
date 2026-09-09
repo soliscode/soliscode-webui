@@ -206,8 +206,19 @@ coordinator already owns that registration — a second registration from a shel
 race it with the winner decided by mount order. A ring buffer inside the panel is what the single
 listener allows.
 
-The consequence, stated rather than discovered: a panel with a `linking` block is `keepMounted`, so
-the log **keeps recording while hidden behind another tab** — the workflow this exists for. It does
+The log **keeps recording while hidden behind another tab** — the workflow this exists for — and is
+`keepMounted` like every other linked panel.
+
+**Correction, from slice 4's mutation testing.** This ADR originally stated the second fact as the
+*cause* of the first. It is not. Verified against dockview-core 6.6.1: the default
+`renderer: 'onlyWhenVisible'` **detaches a hidden panel's element from the DOM but never disposes its
+content**, so the log records either way; `keepMounted` (`renderer: 'always'`) keeps the element
+attached and merely `visibility: hidden`. The line earns its place — an attached element keeps the
+grid's measured geometry, and a linked panel getting the same treatment as every other linked panel
+is one rule instead of two — but the recording does not depend on it, and the e2e says so rather than
+claiming a proof it does not have. Two comments elsewhere still assert the tear-down that does not
+happen (`layout-controller.ts`, `app-shell.tsx`), and **charts.md's visibility gating and the table
+view's 1 Hz hidden throttle are both built on that belief**: filed as #178. It does
 **not** survive being closed, and that is accepted: an event log that outlives the panel would need
 the multi-listener change above, which is a `@soliscode/connection` contract change this ADR
 declines to make for a testing surface.

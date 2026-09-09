@@ -79,7 +79,13 @@ notification panel).
 `critical` severity bypasses the bucket but still groups beyond 3 simultaneous. Toasts show only
 in the focused window (worker tells who's focused) to avoid 8-window toast storms.
 
-**Notification panel.** A framework-registered panel (`panel.sc-notifications`, a `table` view) — the standard [grid](grid.md) bound to a **local table adapter**: an in-window
+**Notification panel.** A framework-registered panel (`panel.sc-notifications`, a `table` view),
+mounted by INTERCEPTION: `openWith`/`resolveMount` recognise the id and mount the view directly,
+returning before `mountPanel` — so it has no panel header, no link controls and no instance id, and
+cannot be linked. That is fine for this panel and **not** the only shape a framework panel can take:
+ADR-0032's panel-event log is an ordinary model panel with a builtin view type, precisely because it
+must be linkable. See [app-shell](app-shell.md) §Framework panels. The panel itself is the standard
+[grid](grid.md) bound to a **local table adapter**: an in-window
 implementation of the `SubscriptionChannel`/PanelStore feed over the store contents (no server
 subscription; sort/filter run locally since the table is small and bounded). Columns: ts,
 severity (icon cell renderer), title, eventClass, ack state; severity filter and ack/ack-all in
