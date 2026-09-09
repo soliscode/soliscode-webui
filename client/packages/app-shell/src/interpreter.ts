@@ -2747,8 +2747,13 @@ const LINK_REACTIONS = new Set(['filter', 'resubscribe', 'highlight']);
 
 /**
  * Parse a view's `linking` block (ADR-0016) into emit/consume rules; undefined when absent or empty.
- * Lenient (the server validated at publish time): drops a rule missing a `type`/`fields`, and a consume
- * with an unknown `reaction`.
+ * Lenient (the server validated at publish time): drops a rule missing a `type`/`fields`, a consume
+ * with an unknown `reaction`, and a rule whose `type` is in the reserved `chrome.` namespace (see
+ * {@link isReservedContextType}).
+ *
+ * It drops the RULE, never the block. A whole-block drop reads as tidier and is not: `linking`
+ * becoming undefined also un-keep-mounts the panel and removes it from the link candidate list, so
+ * one reserved rule would silently kill a legitimate `fdc3.instrument` link sitting beside it.
  */
 function interpretLinking(value: unknown): LinkBinding | undefined {
   if (value === undefined) {
@@ -2785,6 +2790,9 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
   return emits.length > 0 || consumes.length > 0 ? { emits, consumes } : undefined;
 }
 
+/** The framework's reserved context-type prefix (ADR-0032) — named so nothing repeats the literal. */
+const RESERVED_CONTEXT_PREFIX = 'chrome.';
+
 /**
  * The context-type namespace the FRAMEWORK owns (ADR-0032), mirroring `chrome.` for action ids.
  *
@@ -2805,7 +2813,7 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
  * the one that holds when a document predates the gate.
  */
 function isReservedContextType(type: string): boolean {
-  return type.startsWith('chrome.');
+  return type.startsWith(RESERVED_CONTEXT_PREFIX);
 }
 
 function interpretView(

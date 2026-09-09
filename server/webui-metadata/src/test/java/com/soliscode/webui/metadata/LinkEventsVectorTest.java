@@ -56,6 +56,13 @@ final class LinkEventsVectorTest {
         return DynamicTest.dynamicTest(name, () -> {
             final List<MetadataError> errors = validator.validate(vector.get("metadata").toString());
             final JsonNode server = vector.path("server");
+            // A MISSING `server` key must fail loudly rather than fall through: `asBoolean()` on a
+            // missing node is false, so the case would silently assert "invalid" — and this corpus's
+            // whole premise is that the two languages pin DIFFERENT contracts, so a future
+            // client-only case would fail here for a reason that has nothing to do with it. The
+            // TS half deliberately SKIPS a case with no `client` key; the asymmetry is intended.
+            assertFalse(server.isMissingNode(),
+                    () -> name + ": every case must carry a 'server' expectation");
             if (server.path("valid").asBoolean()) {
                 assertTrue(errors.isEmpty(), () -> name + ": expected valid but got " + errors);
                 return;

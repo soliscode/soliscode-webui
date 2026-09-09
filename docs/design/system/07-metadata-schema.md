@@ -311,7 +311,11 @@ top level:
 ```
 
 Validated at publish time: emitted/consumed `fields` exist on the view's bound table schema, and
-each `type` is FDC3-standard or declared in `contextTypes[]`. Channel **membership** is
+each `type` is FDC3-standard or declared in `contextTypes[]` — so a `chrome.`-prefixed type, which
+cannot be declared, cannot be bound to a rule either. The **client** enforces its own half: its
+lenient parse DROPS a reserved rule (never the whole `linking` block), which is what holds for a
+document written before this gate existed. The two are pinned together by
+`metadata/vectors/link-events/`. Channel **membership** is
 framework-owned panel state in the Workspace (`panels[p].framework.linkSources`), not view
 `viewState` and not Application Definition content.
 

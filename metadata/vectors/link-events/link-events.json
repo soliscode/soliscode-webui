@@ -331,6 +331,96 @@
         "emitTypes": ["chromeAnalytics.event"],
         "consumeTypes": []
       }
+    },
+    {
+      "name": "a reserved rule is dropped and its ORDINARY siblings survive \u2014 the rule, not the block",
+      "comment": "The case that separates 'drops the reserved rule' from 'drops the whole linking block'. The block-drop is not a near-miss: `linking === undefined` also un-keepMounts the panel (`panelHasLinking`) and removes it from the link candidate list (`panelEmitsContext` reads `emits.length`), so a legitimate fdc3.instrument link would die silently alongside the reserved one. The server half here asserts only the pre-existing unknown-type rule; the CLIENT half is the one doing the work.",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.soliscode.account"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {},
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "org.soliscode.account",
+                    "fields": {
+                      "id.acct": "sym"
+                    }
+                  },
+                  {
+                    "trigger": "selection",
+                    "type": "chrome.panel.selection",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ],
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "filter",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  },
+                  {
+                    "type": "chrome.panel.selection",
+                    "reaction": "highlight",
+                    "fields": {
+                      "sym": "row.key"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown context type"]
+      },
+      "client": {
+        "emitTypes": ["org.soliscode.account"],
+        "consumeTypes": ["fdc3.instrument"]
+      }
     }
   ]
 }

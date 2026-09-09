@@ -64,13 +64,26 @@ public final class MetadataValidator {
     private static final Set<String> AGGREGATE_FNS =
             Set.of("sum", "count", "avg", "last", "min", "max");
     private static final Set<String> INDEXED_AGGREGATE_FNS = Set.of("last", "min", "max");
+
+    private static final Set<String> PIPELINE_OPS =
+            Set.of("filter", "project", "derive", "join", "aggregate", "union");
+    // Panel-linking consume reactions (ADR-0016); the picker joins are client-only (no SWP change).
+    private static final Set<String> LINK_REACTIONS = Set.of("filter", "resubscribe", "highlight");
+
     /**
      * The context-type namespace the FRAMEWORK owns (ADR-0032), mirroring {@code chrome.} for action ids.
      *
-     * Enforced in {@code validateContextTypes} and NOWHERE else, which is sufficient: the linking-rule
-     * check already refuses any {@code emits}/{@code consumes} type that is neither {@code fdc3.*} nor
-     * declared, so a type an app cannot declare is a type it cannot bind. A second guard at those sites
-     * could not fail, which reads exactly like a guard that passes.
+     * Enforced in {@code validateContextTypes} and NOWHERE else, which is sufficient FOR LINKING: the
+     * linking-rule check already refuses any {@code emits}/{@code consumes} type that is neither
+     * {@code fdc3.*} nor declared, so a type an app cannot declare is a type it cannot BIND A REACTION
+     * TO. A second guard at those sites could not fail, which reads exactly like a guard that passes.
+     *
+     * Deliberately not universal: an {@code intent} action target's {@code context.type} is validated
+     * only as a non-empty string, so an app may NAME a reserved type there. That is inert — #69's
+     * resolver opens the handler panel and audits the type, and delivery of the context into the view
+     * is explicitly deferred — so there is nothing for a reserved type to reach. If that delivery ever
+     * lands, this reservation has to grow a second site; the claim is scoped here so the next reader
+     * finds the gap rather than the reassurance.
      *
      * It must not be an {@code fdc3.} prefix: that check short-circuits before consulting the declared
      * set, so an {@code fdc3.}-prefixed framework type would bypass this entirely. And not
@@ -81,11 +94,6 @@ public final class MetadataValidator {
      * syntactic rule applied unconditionally.
      */
     private static final String RESERVED_CONTEXT_PREFIX = "chrome.";
-
-    private static final Set<String> PIPELINE_OPS =
-            Set.of("filter", "project", "derive", "join", "aggregate", "union");
-    // Panel-linking consume reactions (ADR-0016); the picker joins are client-only (no SWP change).
-    private static final Set<String> LINK_REACTIONS = Set.of("filter", "resubscribe", "highlight");
     // Action target keys (ADR-0019, doc 07); a target declares EXACTLY ONE. `command`/`intent` are Phase B
     // (accepted here, dropped by a Phase-A client); `openPanel`/`builtin` are resolved now.
     private static final Set<String> ACTION_TARGET_KEYS = Set.of("command", "builtin", "openPanel", "intent");
