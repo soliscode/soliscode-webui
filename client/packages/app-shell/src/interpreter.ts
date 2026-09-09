@@ -126,6 +126,16 @@ export interface ViewModel {
   type: string;
   /** The bound table id (table views). */
   table?: string;
+  /**
+   * The bound table's declared KEY columns (table views), resolved at interpret time.
+   *
+   * Carried on the view because the emitter needs it and cannot reach a `TableModel`: `mountPanel`
+   * and `mountViewContent` receive a `PanelModel` and a `ViewModel`, never the app model. A panel
+   * event reports `row.fields` — the key columns paired with their values — because `row.key` is a
+   * server-internal encoding (ADR-0032), and knowing WHICH columns form the key is the only way to
+   * read one back.
+   */
+  keyColumns?: readonly string[];
   /** The bound command id (form views). */
   command?: string;
   columns: ViewColumn[];
@@ -2852,6 +2862,11 @@ function interpretView(
     title: declaredTitle === '' ? undefined : declaredTitle,
     type,
     table,
+    // The bound table's key columns, for the panel-event emitter (ADR-0032). Resolved HERE because
+    // it is the only place that has both the view and the tables; a mount has neither.
+    ...(table !== undefined && tables.get(table) !== undefined
+      ? { keyColumns: tables.get(table)?.key }
+      : {}),
     command: str(config['command']) || str(v['command']) || undefined,
     columns,
     defaultSort,

@@ -1891,6 +1891,13 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           request.cause
         );
         return;
+      case 'linkEvent':
+        // The non-retained class (ADR-0032). A window running NEW code against an OLDER worker or
+        // leader falls into `default: break;` below and its events vanish silently — the stale-bundle
+        // hazard #121 tracks. Recorded here so the event log is never the only signal that linking
+        // works; a link that fires a reaction still proves the bus.
+        linkBus.event(windowIdOf(port), request.panelId, request.channel, request.context);
+        return;
       case 'portClosing':
         // The window is going away (its `pagehide`, non-bfcache — or, in leader-fallback mode, the
         // host detaching a follower whose liveness pings stopped). Full detach, per connection.md

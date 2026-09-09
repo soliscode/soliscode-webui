@@ -976,8 +976,20 @@ function mountViewContent(
       rowInline?.(viewKey, view)
     );
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its
-    // metadata `linking`.
-    return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
+    // metadata `linking` — and, since ADR-0032, emit a framework PANEL EVENT on user selection
+    // regardless of whether this view declares any linking at all. That is the whole point: the
+    // panel a developer wants to observe is usually the one that declares nothing.
+    //
+    // Table views only. A chart's selection has no row key to report, and form views have no
+    // selection; extending the surface is a decision, not an omission (#177 covers the cell half).
+    return wire(
+      mounted,
+      wireViewLinking(view.linking, host.selection, host.link, coordinator, {
+        viewId: view.id,
+        tableRef: view.table ?? '',
+        ...(view.keyColumns === undefined ? {} : { keyColumns: view.keyColumns }),
+      })
+    );
   }
   if (view.type === 'form') {
     if (!tracker) {
