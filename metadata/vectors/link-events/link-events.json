@@ -1,0 +1,336 @@
+{
+  "description": "ADR-0032 \u2014 the `chrome.` context-type namespace is reserved for the framework. Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`). The two sides pin DIFFERENT contracts on purpose, which is why this fixture exists rather than two independent tests: the server REJECTS a reserved declaration at publish; the client has no publish step and today accepts any non-empty type, so its half is a DROP from the interpreted model. The client's is the narrower contract, and the one that still holds for a document written before the server gate existed.",
+  "cases": [
+    {
+      "name": "a chrome.-prefixed contextTypes entry is refused at publish, and its rules never reach the client",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "chrome.panel.selection"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {},
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "chrome.panel.selection",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["reserved for the framework"]
+      },
+      "client": {
+        "emitTypes": [],
+        "consumeTypes": []
+      }
+    },
+    {
+      "name": "the client drops a reserved emit even when the document predates the server gate",
+      "comment": "No `contextTypes[]` at all, so the server rejects on the pre-existing unknown-type rule rather than the reservation \u2014 and the CLIENT still has to drop it. This is the case the client half exists for: a stored document written before the gate, or one that reached a client by some path that never published.",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {},
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "chrome.panel.selection",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown context type"]
+      },
+      "client": {
+        "emitTypes": [],
+        "consumeTypes": []
+      }
+    },
+    {
+      "name": "a reserved CONSUME rule is dropped \u2014 the hazard the reservation exists for",
+      "comment": "A consume rule bound to a framework type would FIRE: matching is by `type` alone, and a `highlight` reaction resolves the incoming value against the CONSUMING table's column. So a row key minted for one table would be looked up as a field value in another. This is the case that must never resolve.",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {},
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "chrome.panel.selection",
+                    "reaction": "highlight",
+                    "fields": {
+                      "sym": "row.key"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown context type"]
+      },
+      "client": {
+        "emitTypes": [],
+        "consumeTypes": []
+      }
+    },
+    {
+      "name": "an ordinary app-declared type is UNAFFECTED \u2014 the accept direction",
+      "comment": "Without this the fixture would pass against an interpreter that dropped every linking rule, and against a validator that rejected every document.",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.soliscode.account"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {},
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "org.soliscode.account",
+                    "fields": {
+                      "id.acct": "sym"
+                    }
+                  }
+                ],
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "filter",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "emitTypes": ["org.soliscode.account"],
+        "consumeTypes": ["fdc3.instrument"]
+      }
+    },
+    {
+      "name": "`chrome` without the dot is an ordinary app type, not a reserved one",
+      "comment": "The rule is a PREFIX including the separator. A type merely starting with the letters would otherwise be swept up, which would make the reservation wider than stated and break an app that happened to name something `chromeAnalytics`.",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "chromeAnalytics.event"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {},
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "chromeAnalytics.event",
+                    "fields": {
+                      "id.x": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "emitTypes": ["chromeAnalytics.event"],
+        "consumeTypes": []
+      }
+    }
+  ]
+}

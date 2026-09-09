@@ -64,6 +64,23 @@ public final class MetadataValidator {
     private static final Set<String> AGGREGATE_FNS =
             Set.of("sum", "count", "avg", "last", "min", "max");
     private static final Set<String> INDEXED_AGGREGATE_FNS = Set.of("last", "min", "max");
+    /**
+     * The context-type namespace the FRAMEWORK owns (ADR-0032), mirroring {@code chrome.} for action ids.
+     *
+     * Enforced in {@code validateContextTypes} and NOWHERE else, which is sufficient: the linking-rule
+     * check already refuses any {@code emits}/{@code consumes} type that is neither {@code fdc3.*} nor
+     * declared, so a type an app cannot declare is a type it cannot bind. A second guard at those sites
+     * could not fail, which reads exactly like a guard that passes.
+     *
+     * It must not be an {@code fdc3.} prefix: that check short-circuits before consulting the declared
+     * set, so an {@code fdc3.}-prefixed framework type would bypass this entirely. And not
+     * {@code org.soliscode.*}, which doc 07 advertises to apps as theirs.
+     *
+     * Ungated by {@code metadataVersion}: it adds no metadata surface and cannot break an existing
+     * document, since binding a type required declaring it here first. ADR-0026 is the precedent for a
+     * syntactic rule applied unconditionally.
+     */
+    private static final String RESERVED_CONTEXT_PREFIX = "chrome.";
 
     private static final Set<String> PIPELINE_OPS =
             Set.of("filter", "project", "derive", "join", "aggregate", "union");
@@ -435,6 +452,10 @@ public final class MetadataValidator {
                 final String type = array.get(i).path("type").asText("");
                 if (type.isEmpty()) {
                     err("/contextTypes/" + i + "/type", "a context type requires a 'type'");
+                } else if (type.startsWith(RESERVED_CONTEXT_PREFIX)) {
+                    err("/contextTypes/" + i + "/type",
+                            "context types starting with '" + RESERVED_CONTEXT_PREFIX
+                                    + "' are reserved for the framework: " + type);
                 } else {
                     declaredContextTypes.add(type);
                 }

@@ -279,7 +279,11 @@ parameters.
 A view declares how it participates in context channels (ADR-0016,
 [../features/panel-linking.md](../features/panel-linking.md)) via a `linking` block: what it
 **emits** on selection and how it **consumes** incoming context. Omit the block and the view never
-links. Context types are FDC3 (`fdc3.*`) or app-defined (`org.soliscode.*`).
+links. Context types are FDC3 (`fdc3.*`) or app-defined (`org.soliscode.*`). **`chrome.` is reserved
+for the framework** (ADR-0032) and is rejected in `contextTypes[]` at publish — one enforcement
+point, because a type an app cannot declare is a type it cannot bind: the rule below already refuses
+any `emits`/`consumes` type that is neither `fdc3.*` nor declared. The reservation is deliberately
+not an `fdc3.` prefix, which would short-circuit that check and bypass it entirely.
 
 ```json
 "linking": {
