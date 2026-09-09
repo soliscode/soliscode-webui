@@ -1,7 +1,8 @@
 # ADR-0016 — Panel Linking via FDC3-Aligned Context Channels
 
 **Status**: Accepted (user-facing model amended by
-[ADR-0031](adr-0031-direct-panel-links.md) — colored channels are gone; a panel links DIRECTLY to the
+[ADR-0031](adr-0031-direct-panel-links.md); retention/de-dupe scoped to context-as-state by
+[ADR-0032](adr-0032-panel-events.md) — colored channels are gone; a panel links DIRECTLY to the
 panel it follows. This ADR's context model, bus placement, per-type retention, emit/consume metadata
 and FDC3 alignment all stand.)
 **Date**: 2026-06-14
@@ -55,6 +56,11 @@ Channels**~~, with payloads modeled as **FDC3 Context Data**:
 - **Channels retain context per type.** A channel holds the latest context of each type
   independently (FDC3 current-context is type-aware — an `fdc3.instrument` and an `fdc3.timeRange`
   coexist). Joining a channel immediately delivers each retained type, so the panel syncs at once.
+  > **Amended by [ADR-0032](adr-0032-panel-events.md).** Retention, replay-on-join and de-dupe are
+  > correct for context as STATE, and remain the behaviour for every context type here. They are not
+  > universal: a **panel event** is delivered on a non-retained, non-de-duped class of the same bus,
+  > because every property that makes them right for "the current instrument" makes them wrong for
+  > "a click happened" — repeats and order are the point, and a late joiner must not see a stale one.
 - **Emit/consume is metadata-declared per view.** A view declares what context it **emits** (e.g.
   "on **user** row selection broadcast `fdc3.instrument` from column `symbol`") and how it
   **consumes** each context type (re-filter / re-subscribe / scroll-to-highlight). Emit fires only

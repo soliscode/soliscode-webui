@@ -234,6 +234,12 @@ Two edges the obvious reading gets wrong:
 - **Framework panels are not metadata panels.** `panel.sc-notifications` is special-cased and never
   goes through `mountPanel`/`PanelHeaderBar`, so it has no panel settings at all; and its synthetic
   catalog entry carries `type: 'table'`, which must not be read as "this panel hosts a grid".
+  > **Amended by [ADR-0032](adr-0032-panel-events.md).** True of the notifications panel, and no
+  > longer true of framework panels as a class. The event-log panel goes through `mountPanel` with a
+  > builtin VIEW TYPE, precisely so it inherits the header — and with it the link controls and the
+  > instance-id mint, without which it could not be linked at all and a pick could not even start.
+  > It therefore does have panel settings, like any hosted panel. The special-casing above is the
+  > shape being moved away from, not a rule to extend to the next framework panel.
 
 The predicate stays where §3's already is — the trigger is hidden when a panel has no applicable
 declaration — so a chart panel keeps its gear for the chrome setting and simply does not offer the
