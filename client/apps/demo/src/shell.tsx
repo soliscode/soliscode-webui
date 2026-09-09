@@ -23,6 +23,14 @@ import { readOidcConfig } from './oidc-env.js';
 //
 // `demo-system` (the OSHI host-info app): open the processes table plus the two performance charts
 // (slice 2); no link seeding (nothing to link yet).
+//
+// Both served apps get the framework's panel-event log (`builtinEventLog`, ADR-0032 §5) — available
+// from the catalog, not opened by default, so it costs a first-run user nothing. These are OUR
+// showcase apps, which is the whole of the argument: the flag exists because a builtin panel would
+// otherwise land in an APPLICATION AUTHOR's catalog with no docs, no role gating and no publish
+// validation, and here there is no third party to surprise. It is also the fastest way to see what
+// `demo-system` puts on the bus, which is a question this app raises more than the demo does — the
+// processes table declares no `linking` at all, so what it emits is entirely the framework event.
 const DEFAULT_PANELS_BY_APP: Record<string, string[] | undefined> = {
   demo: ['panel.watchlist', 'panel.price-chart', 'panel.blotter', 'panel.order'],
   'demo-system': [
@@ -41,6 +49,18 @@ const DEFAULT_PANELS_BY_APP: Record<string, string[] | undefined> = {
  * follow it. Selecting in the chart no longer re-points the watchlist, which is the behaviour a user
  * would have described as correct anyway.
  */
+/**
+ * The apps this shell adds the framework's panel-event log to (ADR-0032 §5).
+ *
+ * Keyed by app id like the two maps above, and for the same reason they are: this shell renders
+ * whatever Application Definition the monolith serves, and its own comment above says an unknown id
+ * is a case that happens. An unconditional `builtinEventLog` would inject a builtin panel into ANY
+ * definition pointed at this shell — which is exactly the audience the flag exists to protect, so
+ * the rationale "our own showcase apps have no third party to surprise" has to be enforced rather
+ * than assumed.
+ */
+const EVENT_LOG_APPS = new Set(['demo', 'demo-system']);
+
 const DEFAULT_LINKS_BY_APP: Record<string, Record<string, string[]> | undefined> = {
   demo: {
     'panel.price-chart': ['panel.watchlist'],
@@ -162,6 +182,7 @@ async function bootShell(): Promise<void> {
         connection={client}
         defaultPanels={DEFAULT_PANELS_BY_APP[model.app.id]}
         defaultLinks={DEFAULT_LINKS_BY_APP[model.app.id]}
+        builtinEventLog={EVENT_LOG_APPS.has(model.app.id)}
       />
     );
     rootEl.dataset['ready'] = 'true';
