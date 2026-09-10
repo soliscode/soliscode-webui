@@ -93,7 +93,13 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
    * selection is keyed by row, so reading it after the click is the only account of what happened.
    */
   const selectRow = async (index: number): Promise<{ pid: string; name: string }> => {
-    await rows.nth(index).locator('[data-col="pid"]').click();
+    // Scroll it into view first. The grid is virtualized, so a row can be in the DOM (overscan) and
+    // outside the scroll viewport — Playwright reports that as "element is not visible" against a
+    // cell it just resolved, which reads as a broken grid rather than as a row that needs scrolling
+    // to. Row 0 is always in view, so this only ever bit the SECOND selection.
+    const cell = rows.nth(index).locator('[data-col="pid"]');
+    await cell.scrollIntoViewIfNeeded();
+    await cell.click();
     const selected = page.locator(`${PROCESSES} .sc-row.sc-selected`);
     await expect(selected).toHaveCount(1);
     return {
@@ -117,6 +123,12 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
   // Every column of the bound table, not just the mapped one — "all the process info" is the point.
   await expect(page.locator(`${DETAIL} [data-value="state"]`)).toBeVisible();
   await expect(page.locator(`${DETAIL} [data-value="threadCount"]`)).toBeVisible();
+  // …including the DETAIL columns the list view does not show (#180 slice 3). `commandLine` is the
+  // one worth asserting has CONTENT rather than merely existing: it is the field the whole slice is
+  // for, and an empty string would render an empty definition that `toBeVisible` still passes.
+  await expect(page.locator(`${DETAIL} [data-value="path"]`)).toBeVisible();
+  await expect(page.locator(`${DETAIL} [data-value="parentPid"]`)).toBeVisible();
+  await expect(page.locator(`${DETAIL} [data-value="commandLine"]`)).not.toBeEmpty();
 
   // A SECOND selection re-points it — the param is a live scope, not a one-shot seed.
   await showProcesses();

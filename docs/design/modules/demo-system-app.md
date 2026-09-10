@@ -114,7 +114,38 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
   | `threadCount` | int64 | `threadCount` |
   | `startTime` | timestamp | `startTimeMs × 1000` — the metadata `timestamp` type's carrier is int64 **microseconds** (the `FieldMap` convention; OSHI reports ms) |
 
-  `commandLine` and executable `path` are **deliberately excluded** (exposure, below).
+- **Detail columns** (#180 slice 3), for the `record` view that shows ONE process — the list view
+  does not render them:
+
+  | Column | Type | Source (via `ProcessSample`) |
+  |---|---|---|
+  | `parentPid` | int64 | `parentPid` |
+  | `priority` | int64 | `priority` |
+  | `virtualBytes` | int64 | `virtualBytes` |
+  | `openFiles` | int64 | `openFiles` — `-1` where the platform does not report it (OSHI's convention: a zero would be a measurement) |
+  | `commandLine` | string | `commandLine` — **empty unless opted in**, see exposure |
+  | `path` | string | `path` — likewise |
+  | `workingDirectory` | string | `workingDirectory` — likewise |
+
+  They ride the **same table and the same sweep**, not a second one, and cost no extra syscalls:
+  OSHI populates all seven on the `OSProcess` objects returned by the single `getProcesses` batch
+  the sweep already makes.
+
+  On the wire, split by which kind of column it is — the claim is narrower than "one seed and nothing
+  after", which is true only of the identifying three:
+
+  - `commandLine`, `path`, `workingDirectory` and `parentPid` never change for the life of a pid, so
+    they cost **one seed** and appear in no patch afterwards;
+  - `openFiles` and `virtualBytes` move constantly, so they **do** patch — including for list
+    subscribers that render neither. The marginal cost is small rather than absent, and it is worth
+    stating why: `cpuPercent` changes almost every sweep, so nearly every live process is already
+    sending a patch, and these add two int64 fields to a message that exists rather than a message
+    that does not. A second table would instead stream every process again to serve a panel that
+    shows one.
+
+  Pinned by `detailColumnsSeedOnceAndPatchONLYWhenTheyMove`, which asserts the static columns are
+  ABSENT from the patch rather than present-and-equal — so the cheap half cannot quietly become the
+  expensive one.
 - **Testing**: TCK subclass + unit tests driving `SystemInfoPlugin` through the SPI against
   fake samplers (deterministic pid churn, CPU tick sequences, cap eviction, pid reuse); one
   opt-in smoke test exercises the real OSHI sampler (`assumeTrue` non-empty; a skipped test
@@ -142,7 +173,33 @@ entitled session — host introspection, not business data. Posture:
   Running the source in a production assembly is a deliberate operator act (drop the plugin
   jar into `webui.plugins.dir` on an adapter) and inherits the standard doc-09 entitlement
   path; the design endorses no production use.
-- The column set is minimized (no command lines, no paths, no environment).
+- The column set is minimized **by default**, and the three identifying columns are **opt-in**
+  (#180 slice 3). `commandLine`, `path` and `workingDirectory` are published EMPTY unless the data
+  source's config sets `includeProcessCommandLines: true`; no environment is published at all.
+
+  The original posture excluded them outright. What changed is that a detail panel exists to show
+  what a process IS, and on a developer's own machine the command line is most of that answer. What
+  did **not** change is the risk that motivated the exclusion, so it decides the default rather than
+  the feature: `processes` publishes to any entitled session, and a command line routinely carries
+  secrets — a token or password passed as a flag is visible in argv to anything that can read the
+  process list. `demo-system.json` opts in, because it is a demo of the framework against the
+  machine it runs on; a plugin dropped into a production adapter does not, unless an operator says so.
+
+  Suppression happens **twice, on purpose, at two different altitudes**:
+
+  - the **sampler is not asked to read them** (`SystemSampler.processes(includeIdentifying)`). Reading
+    argv and blanking it afterwards would still have materialised a secret on the heap, where a later
+    log line, audit record or heap dump could reach it. A value that was never read cannot leak;
+  - the **plugin blanks them again** on the way in (`redact()`), at the one boundary every sample
+    passes through — including the kill command's identity lookup. A sampler is a seam, and a seam is
+    not a guarantee: the seed builder and the patch differ do not know the rule and must not, because
+    a redaction applied at each writer is one the next writer forgets.
+
+  Blanked rather than omitted, so the served schema keeps matching the published metadata. All of it
+  is pinned, and the tests that matter assert the DEFAULT — the half a feature's own tests never
+  cover: `identifyingColumnsAreEMPTYUnlessTheDeploymentOptsIn` (the seed),
+  `aRedactedFieldCannotESCAPETHROUGHAPATCHEITHER` (the diff, where a re-read field would escape after
+  the row is already on screen), and the real-OSHI smoke test (that the getters are not called).
 
 ## Metadata: `demo-system.json`
 

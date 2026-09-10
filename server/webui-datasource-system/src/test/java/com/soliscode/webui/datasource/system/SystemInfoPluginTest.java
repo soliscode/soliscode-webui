@@ -24,6 +24,7 @@ import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -70,6 +71,100 @@ class SystemInfoPluginTest {
         assertEquals(0.0, row.getDouble(SystemInfoPlugin.COL_CPU_PERCENT));
         // startTime carrier is epoch MICROseconds (the sampler reports ms).
         assertEquals(50_000_000L * 1000, row.getLong(SystemInfoPlugin.COL_START_TIME));
+    }
+
+    @Test
+    void identifyingColumnsAreEMPTYUnlessTheDeploymentOptsIn() {
+        // demo-system-app.md §Exposure: "the column set is minimized — no command lines, no paths, no
+        // environment", because `processes` publishes to any entitled session and a command line
+        // routinely carries secrets (a token passed as a flag is visible in argv to anything that can
+        // read the process list). #180 slice 3 adds the columns for the detail panel and keeps that
+        // posture as the DEFAULT — so this asserts the default, which is the half a feature's own
+        // tests never cover.
+        final ScriptedSampler sampler = new ScriptedSampler().processes(List.of(
+                List.of(detailed(1, 100, 100, 1_000, "/bin/proc --token=hunter2", 7))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+        subscribeProcesses(plugin);
+
+        scheduler.runOnce();
+
+        final FieldMap row = listener.rows.get(PID_1);
+        assertEquals("", row.getString(SystemInfoPlugin.COL_COMMAND_LINE));
+        assertEquals("", row.getString(SystemInfoPlugin.COL_PATH));
+        assertEquals("", row.getString(SystemInfoPlugin.COL_WORKING_DIR));
+        // EMPTY, not absent: a table's schema is its metadata's, so a column that came and went with
+        // a config key would make the served schema disagree with the published document.
+        assertTrue(row.has(SystemInfoPlugin.COL_COMMAND_LINE), "the column exists, redacted");
+        // …and the columns that identify nothing are published either way.
+        assertEquals(1L, row.getLong(SystemInfoPlugin.COL_PARENT_PID));
+        assertEquals(7L, row.getLong(SystemInfoPlugin.COL_OPEN_FILES));
+    }
+
+    @Test
+    void aRedactedFieldCannotESCAPETHROUGHAPATCHEITHER() {
+        // The review's question, and a fair one: the default test above asserts the SEED. A field
+        // suppressed on the way in but re-read on a later sweep would escape through the patch path
+        // instead — a leak that the seed assertion cannot see, because by then the row is already on
+        // screen and only the diff is on the wire.
+        final ScriptedSampler sampler = new ScriptedSampler().processes(List.of(
+                List.of(detailed(1, 100, 100, 1_000, "/bin/proc --token=hunter2", 7)),
+                // The command line CHANGES between sweeps, which is the only way a patch for it could
+                // be generated at all — so if redaction were skipped, this is the sweep that shows it.
+                List.of(detailed(1, 250, 250, 2_000, "/bin/proc --token=rotated", 9))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+        subscribeProcesses(plugin);
+
+        scheduler.runOnce();
+        listener.events.clear();
+        scheduler.runOnce();
+
+        // The moving column still patches — the panel must not show a stale open-file count…
+        final FieldMap patch = listener.patches.get(PID_1);
+        assertEquals(9L, patch.getLong(SystemInfoPlugin.COL_OPEN_FILES));
+        // …and the suppressed one is not in the diff, because it never differed: both sweeps were
+        // blanked at the boundary, so there is nothing to send and nothing to leak.
+        assertFalse(patch.has(SystemInfoPlugin.COL_COMMAND_LINE), "argv must not escape via a patch");
+        assertFalse(patch.has(SystemInfoPlugin.COL_PATH));
+        assertFalse(patch.has(SystemInfoPlugin.COL_WORKING_DIR));
+        // And the plugin ASKED the sampler not to read them — the half that keeps a secret off the
+        // heap rather than merely off the wire.
+        assertEquals(Boolean.FALSE, sampler.lastIncludeIdentifying);
+    }
+
+    @Test
+    void detailColumnsSeedOnceAndPatchONLYWhenTheyMove() {
+        // The whole argument for putting the detail fields on THIS table rather than a second one
+        // (#180 slice 3): the plugin seeds full rows and then patches changed fields only, so a
+        // command line — which never changes for the life of a pid — costs one seed and nothing
+        // afterwards, while a second table would stream every process again to serve a panel that
+        // shows one. If that ever stopped being true, the cheap choice would silently become the
+        // expensive one, and nothing else in this suite would notice.
+        final ScriptedSampler sampler = new ScriptedSampler().processes(List.of(
+                List.of(detailed(1, 100, 100, 1_000, "/bin/proc --serve", 7)),
+                // Same command line, MORE open files: the moving column must patch, the static one
+                // must not — and the counters are advanced so the sweep has something to send at all.
+                List.of(detailed(1, 250, 250, 2_000, "/bin/proc --serve", 9))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of("includeProcessCommandLines", "true"));
+        subscribeProcesses(plugin);
+
+        scheduler.runOnce();
+        final FieldMap seeded = listener.rows.get(PID_1);
+        assertEquals("/bin/proc --serve", seeded.getString(SystemInfoPlugin.COL_COMMAND_LINE));
+        assertEquals("/bin/proc-1", seeded.getString(SystemInfoPlugin.COL_PATH));
+        assertEquals(1L, seeded.getLong(SystemInfoPlugin.COL_PARENT_PID));
+        assertEquals(7L, seeded.getLong(SystemInfoPlugin.COL_OPEN_FILES));
+
+        listener.events.clear();
+        scheduler.runOnce();
+        // The PATCH map, not the row map: a row is a full record, and asserting a column's absence
+        // from a full record would be asserting the wrong thing entirely.
+        final FieldMap patch = listener.patches.get(PID_1);
+        assertEquals(9L, patch.getLong(SystemInfoPlugin.COL_OPEN_FILES), "openFiles moved");
+        // The static columns are ABSENT from the patch — not present-and-equal. A patch carrying an
+        // unchanged command line every second is the cost this design claims not to pay.
+        assertFalse(patch.has(SystemInfoPlugin.COL_COMMAND_LINE), "commandLine must not re-send");
+        assertFalse(patch.has(SystemInfoPlugin.COL_PATH), "path must not re-send");
+        assertFalse(patch.has(SystemInfoPlugin.COL_WORKING_DIR), "workingDirectory must not re-send");
     }
 
     @Test
@@ -141,7 +236,8 @@ class SystemInfoPluginTest {
         final ScriptedSampler sampler = new ScriptedSampler().processes(List.of(
                 List.of(sample(1, 100, 100, 1_000)),
                 // Same pid, different startTime: a different process — never a patch, cpu resets to 0.
-                List.of(new ProcessSample(1, "proc-1b", "u", "RUNNING", 999, 999, 999, 42, 1, 60_000_000))));
+                List.of(new ProcessSample(1, "proc-1b", "u", "RUNNING", 999, 999, 999, 42, 1,
+                        60_000_000, "", "", "", 0, 0, 0, -1))));
         final SystemInfoPlugin plugin = plugin(sampler, Map.of());
         subscribeProcesses(plugin);
 
@@ -462,7 +558,7 @@ class SystemInfoPluginTest {
         sweeps.add(List.of(sample(1, 0, 0, 1_000)));
         final ScriptedSampler sampler = new ScriptedSampler() {
             @Override
-            public List<ProcessSample> processes() {
+            public List<ProcessSample> processes(final boolean includeIdentifying) {
                 if (sweeps.isEmpty()) {
                     throw new IllegalStateException("sweep failed");
                 }
@@ -603,8 +699,18 @@ class SystemInfoPluginTest {
     /** A live process: busy/uptime counters in ms, fixed name/user/state, startTime 50_000_000ms. */
     private static ProcessSample sample(final long pid, final long kernelMs, final long userMs,
             final long upMs) {
+        return detailed(pid, kernelMs, userMs, upMs, "/bin/proc-" + pid + " --run", 7);
+    }
+
+    /**
+     * The same process with its DETAIL fields set (#180 slice 3), so a test can vary a static column
+     * (the command line) or a moving one (open files) independently of the counters.
+     */
+    private static ProcessSample detailed(final long pid, final long kernelMs, final long userMs,
+            final long upMs, final String commandLine, final long openFiles) {
         return new ProcessSample(pid, "proc-" + pid, "user", "RUNNING", kernelMs, userMs, upMs,
-                1024 * pid, 2, 50_000_000);
+                1024 * pid, 2, 50_000_000, commandLine, "/bin/proc-" + pid, "/tmp",
+                1, 20, 4096 * pid, openFiles);
     }
 
     /**
@@ -612,6 +718,9 @@ class SystemInfoPluginTest {
      * domain throws (which doubles as the "failing sampler" fixture for health tests).
      */
     private static class ScriptedSampler implements SystemSampler {
+
+        /** What the plugin last ASKED for, so a test can assert the flag reaches the sampler. */
+        Boolean lastIncludeIdentifying;
 
         private final Deque<List<ProcessSample>> processSweeps = new ArrayDeque<>();
         private final Deque<List<CpuSample>> cpuSweeps = new ArrayDeque<>();
@@ -636,7 +745,8 @@ class SystemInfoPluginTest {
         }
 
         @Override
-        public List<ProcessSample> processes() {
+        public List<ProcessSample> processes(final boolean includeIdentifying) {
+            lastIncludeIdentifying = includeIdentifying;
             if (!processSweeps.isEmpty()) {
                 lastProcesses = processSweeps.pop();
             }
@@ -672,9 +782,9 @@ class SystemInfoPluginTest {
     /** Captures deliveries in order as {@code kind:key} plus the last row/patch per key. */
     private static final class CapturingListener implements SubscriptionListener {
 
-        private final List<String> events = new ArrayList<>();
-        private final Map<String, FieldMap> rows = new HashMap<>();
-        private final Map<String, FieldMap> patches = new HashMap<>();
+        final List<String> events = new ArrayList<>();
+        final Map<String, FieldMap> rows = new HashMap<>();
+        final Map<String, FieldMap> patches = new HashMap<>();
         private boolean throwOnNextRecord;
         private boolean throwOnNextDelete;
 

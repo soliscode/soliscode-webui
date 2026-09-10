@@ -17,7 +17,8 @@
       "adapterGroup": "monolith",
       "config": {
         "sampleIntervalMs": "1000",
-        "historyWindowMs": "600000"
+        "historyWindowMs": "600000",
+        "includeProcessCommandLines": "true"
       }
     }
   ],
@@ -60,6 +61,34 @@
         {
           "id": "startTime",
           "type": "timestamp"
+        },
+        {
+          "id": "commandLine",
+          "type": "string"
+        },
+        {
+          "id": "path",
+          "type": "string"
+        },
+        {
+          "id": "workingDirectory",
+          "type": "string"
+        },
+        {
+          "id": "parentPid",
+          "type": "int64"
+        },
+        {
+          "id": "priority",
+          "type": "int64"
+        },
+        {
+          "id": "virtualBytes",
+          "type": "int64"
+        },
+        {
+          "id": "openFiles",
+          "type": "int64"
         }
       ]
     },
@@ -401,6 +430,55 @@
               "fields": {
                 "pid": "id.pid"
               }
+            }
+          ]
+        },
+        "config": {
+          "columns": [
+            {
+              "ref": "pid"
+            },
+            {
+              "ref": "name"
+            },
+            {
+              "ref": "user"
+            },
+            {
+              "ref": "state"
+            },
+            {
+              "ref": "cpuPercent"
+            },
+            {
+              "ref": "rssBytes"
+            },
+            {
+              "ref": "virtualBytes"
+            },
+            {
+              "ref": "threadCount"
+            },
+            {
+              "ref": "openFiles"
+            },
+            {
+              "ref": "priority"
+            },
+            {
+              "ref": "parentPid"
+            },
+            {
+              "ref": "startTime"
+            },
+            {
+              "ref": "path"
+            },
+            {
+              "ref": "workingDirectory"
+            },
+            {
+              "ref": "commandLine"
             }
           ]
         }

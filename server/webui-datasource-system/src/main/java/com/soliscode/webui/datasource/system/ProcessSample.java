@@ -19,5 +19,26 @@ package com.soliscode.webui.datasource.system;
  */
 public record ProcessSample(long pid, String name, String user, String state,
         long kernelTimeMs, long userTimeMs, long upTimeMs,
-        long rssBytes, long threadCount, long startTimeMs) {
+        long rssBytes, long threadCount, long startTimeMs,
+        String commandLine, String path, String workingDirectory,
+        long parentPid, long priority, long virtualBytes, long openFiles) {
+
+    /**
+     * The DETAIL fields (#180 slice 3): everything the list view does not show, for the record view
+     * that shows one process.
+     *
+     * <p>They live on the same table rather than a second one, and on the same sweep rather than a
+     * slower one, because of how this plugin streams: it seeds full rows and then sends PATCHES for
+     * changed fields only. A command line or an executable path never changes for the life of a pid,
+     * so these columns cost one seed and nothing afterwards — while a second table would stream every
+     * process again to serve a panel that shows one.
+     *
+     * <p>They cost no extra syscalls either: OSHI populates all seven on the {@code OSProcess}
+     * objects returned by the single {@code getProcesses} batch the sweep already makes.
+     *
+     * <p>{@code openFiles} is {@code -1} where the platform does not report it, which is OSHI's own
+     * convention and is left as it is: a zero would be a measurement, and this is the absence of one.
+     */
+    public ProcessSample {
+    }
 }
