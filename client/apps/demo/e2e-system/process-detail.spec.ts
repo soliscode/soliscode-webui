@@ -19,7 +19,27 @@ import { linkPanelTo } from '../e2e/helpers';
  */
 
 const DETAIL = '[data-sc-panel="panel.process-detail"]';
+
+/** Process names contain `+`, `.` and parentheses; a raw name in a RegExp would match the wrong thing. */
+const escapeForRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const PROCESSES = '[data-sc-panel="panel.processes"]';
+
+/**
+ * Bring a panel forward and WAIT for it, rather than clicking its tab and assuming.
+ *
+ * A tab click can be swallowed — by a menu overlay still closing, by a panel still mounting — and the
+ * next step then acts on a panel that is in the DOM and not on screen. Playwright reports that as
+ * "element is not visible" against the row you asked for, which reads as a broken grid rather than as
+ * a tab switch that never happened. Waiting on the panel makes the failure name the right thing, and
+ * removes the race rather than budgeting for it.
+ */
+async function show(page: Page, title: string, panel: string): Promise<void> {
+  await page
+    .locator('.sc-panel-tab', { hasText: title })
+    .locator('.dv-default-tab-content')
+    .click();
+  await expect(page.locator(panel)).toBeVisible({ timeout: 15_000 });
+}
 
 async function boot(page: Page): Promise<void> {
   await page.goto('/shell.html');
@@ -59,10 +79,7 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
 
   // Bring Processes forward and click a row. The detail panel is keep-alive behind it — it declares
   // linking — so it keeps its subscription while hidden.
-  await page
-    .locator('.sc-panel-tab', { hasText: 'Processes' })
-    .locator('.dv-default-tab-content')
-    .click();
+  await show(page, 'Processes', PROCESSES);
   const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(1);
 
@@ -84,18 +101,8 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
       name: ((await selected.locator('[data-col="name"]').textContent()) ?? '').trim(),
     };
   };
-  const showDetail = async (): Promise<void> => {
-    await page
-      .locator('.sc-panel-tab', { hasText: 'Process Detail' })
-      .locator('.dv-default-tab-content')
-      .click();
-  };
-  const showProcesses = async (): Promise<void> => {
-    await page
-      .locator('.sc-panel-tab', { hasText: 'Processes' })
-      .locator('.dv-default-tab-content')
-      .click();
-  };
+  const showDetail = async (): Promise<void> => show(page, 'Process Detail', DETAIL);
+  const showProcesses = async (): Promise<void> => show(page, 'Processes', PROCESSES);
 
   const first = await selectRow(0);
   expect(first.pid).not.toBe('');
@@ -125,4 +132,73 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
     timeout: 20_000,
   });
   await expect(page.locator(`${DETAIL} [data-value="name"]`)).toHaveText(second.name);
+});
+
+test('the dropdown sets the process, and a LINK moves the dropdown', async ({ page }) => {
+  // The claim ADR-0033 is built around, and the only place it can be checked: one slot, written by a
+  // control and by a `parameter` reaction, and RENDERED by that control. If the two were ever kept in
+  // step rather than being the same state, this is where it would show — a dropdown reading one
+  // process while the record below it reads another.
+  await boot(page);
+  await openDetail(page);
+
+  const combo = page.locator(`${DETAIL} [data-param-control="Process"] .ant-select`);
+  await expect(combo).toBeVisible({ timeout: 20_000 });
+
+  // Pick from the list: the control writes the param, which scopes the subscription.
+  await combo.click();
+  const dropdown = page.locator('.ant-select-dropdown:visible');
+  const firstOption = dropdown.locator('.ant-select-item-option').first();
+  await expect(firstOption).toBeVisible({ timeout: 20_000 });
+  const pickedLabel = ((await firstOption.textContent()) ?? '').trim();
+  await firstOption.click();
+
+  const record = page.locator(`${DETAIL} [data-testid="record-view"]`);
+  await expect(record).toHaveAttribute('data-state', 'found', { timeout: 20_000 });
+  await expect(page.locator(`${DETAIL} [data-value="name"]`)).toHaveText(pickedLabel);
+  const pickedPid = (
+    (await page.locator(`${DETAIL} [data-value="pid"]`).textContent()) ?? ''
+  ).trim();
+
+  // Now drive the SAME slot from a link, and assert the CONTROL moved — not merely the record.
+  await linkPanelTo(page, 'panel.process-detail', 'Processes');
+  await show(page, 'Processes', PROCESSES);
+  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
+  await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(3);
+  let linked = { pid: '', name: '' };
+  for (const index of [0, 1, 2, 3]) {
+    await rows.nth(index).locator('[data-col="pid"]').click();
+    const selected = page.locator(`${PROCESSES} .sc-row.sc-selected`);
+    const pid = ((await selected.locator('[data-col="pid"]').textContent()) ?? '').trim();
+    if (pid !== pickedPid) {
+      linked = {
+        pid,
+        name: ((await selected.locator('[data-col="name"]').textContent()) ?? '').trim(),
+      };
+      break;
+    }
+  }
+  expect(linked.pid).not.toBe('');
+
+  await show(page, 'Process Detail', DETAIL);
+  await expect(page.locator(`${DETAIL} [data-value="pid"]`)).toHaveText(linked.pid, {
+    timeout: 20_000,
+  });
+  // THE assertion: the control's own rendered value followed the link. The record moving proves the
+  // subscription re-scoped; only this proves the control is reading the same slot rather than
+  // holding one of its own.
+  //
+  // Either the option's LABEL or the raw VALUE, because both are correct and which one appears is a
+  // fact about the live machine: the option list is the top 200 by CPU, and a linked process outside
+  // it is injected labelled by its pid (ADR-0033 §2). Asserting only the name would fail whenever
+  // the row clicked happens to be a quiet process — a test that depends on the CPU load of the
+  // machine running it. The injected branch is pinned exactly, where it can be constructed, in
+  // `record-view.test.ts`.
+  // The CONTROL's own element, not an antd internal class: the selected text lives in
+  // `.ant-select-selection-item` in some modes and not others, and a test pinned to that renders
+  // "element(s) not found" for a control that is on screen showing the right thing — which is what
+  // this assertion did first.
+  await expect(page.locator(`${DETAIL} [data-param-control="Process"]`)).toContainText(
+    new RegExp(`${escapeForRegExp(linked.name)}|${escapeForRegExp(linked.pid)}`)
+  );
 });

@@ -1125,7 +1125,12 @@ function mountViewContent(
   }
   if (view.type === RECORD_VIEW_TYPE) {
     const host = makeHost(viewKey);
-    const mounted = mountRecordView(contentHost, view, connection, frames, host);
+    const mounted = mountRecordView(contentHost, view, connection, frames, host, {
+      // The view TOOLBAR host, so a param control folds into the panel header on a one-view panel
+      // exactly as #158 folds the toolbar — one strip, not a second one under it.
+      toolbarHost,
+      mountPortal,
+    });
     // The view's own param sink is handed straight to `wireViewLinking`, which is the whole
     // one-state property in one argument: a `parameter` reaction writes exactly the state the view
     // reads, so "the link moves the control" is not wired, it is what one slot does (ADR-0033 §1).

@@ -28,12 +28,16 @@ import {
   type SubscribeSpec,
 } from '@soliscode/connection';
 
-import type { ViewModel, ViewParam } from './interpreter.js';
+import type { ParamChoiceSource, ViewModel, ViewParam } from './interpreter.js';
 import type { ParamSink } from './link-coordinator.js';
 import type { MountedView, PanelHost } from './panel-host.js';
+import { createElement } from 'react';
+
+import { ParamControl, type ParamChoice } from './param-control.js';
+import type { MountPortal } from './portal-mount.js';
 
 /** What the view is showing, which is not the same question as what its store holds. */
-type RecordState = 'unset' | 'loading' | 'found' | 'not-found';
+type RecordState = 'unset' | 'loading' | 'found' | 'not-found' | 'refused';
 
 /** A record view's persisted state (ADR-0033 §1): the param values, so a reload comes back where it was. */
 interface RecordViewState {
@@ -48,6 +52,25 @@ const EMPTY_CONFIG: TableViewConfig = {
   search: false,
   defaultSort: [],
 };
+
+/**
+ * A field value as text.
+ *
+ * Not `String(value)`: a `FieldVal` may be a `Uint8Array`, which stringifies to its comma-joined
+ * bytes — text that looks like data and is not. A binary column is not a sensible option label or
+ * record field, so it renders empty rather than as noise.
+ */
+function text(value: PanelRow['fields'][string] | undefined): string {
+  switch (typeof value) {
+    case 'string':
+      return value;
+    case 'number':
+    case 'boolean':
+      return String(value);
+    default:
+      return '';
+  }
+}
 
 /**
  * The param values a view starts with, read from persisted view state (ADR-0033 §1).
@@ -86,7 +109,13 @@ export function mountRecordView(
   view: ViewModel,
   connection: ConnectionClient,
   frames: FrameScheduler,
-  host?: PanelHost
+  host?: PanelHost,
+  /**
+   * Where a param's control renders (1.12): the view TOOLBAR strip, so a one-view panel folds it into
+   * the panel header exactly as #158 folds the toolbar. Absent ⇒ params are link-driven only, which
+   * is also what a view declaring no control gets.
+   */
+  controls?: { toolbarHost: HTMLElement; mountPortal: MountPortal }
 ): MountedView & { params: ParamSink } {
   const declared = view.params ?? {};
   const table = view.table;
@@ -103,6 +132,7 @@ export function mountRecordView(
   const storeFrame = frames.member();
   const store = new PanelStore(storeFrame.raf);
   let state: RecordState = 'unset';
+  let refusal = '';
   let schemaIds: string[] = [];
   let channel: ReturnType<ConnectionClient['subscribe']> | undefined;
   /**
@@ -117,6 +147,16 @@ export function mountRecordView(
    * delta from the previous generation puts the old record back on screen.
    */
   let generation = 0;
+  /**
+   * Re-render the controls when the VALUES change, not only when their option feed ticks.
+   *
+   * Without this the control renders the value it was mounted with for as long as the panel is open:
+   * the record follows a link and the dropdown does not, which is the two-state symptom this design
+   * exists to make impossible — arriving not through two pieces of state, but through one piece of
+   * state and one surface that never re-reads it. Caught twice at once: by the e2e assertion on the
+   * control's own text, and by the unit test for the injected value.
+   */
+  let onValuesChanged: () => void = () => undefined;
   const offs: Array<() => void> = [];
 
   /** The scope every param composes to: `column = value`, ANDed. Empty when any param is unset. */
@@ -142,6 +182,15 @@ export function mountRecordView(
     }
     if (state === 'loading') {
       body.replaceChildren(message('Loading…', ''));
+      return;
+    }
+    if (state === 'refused') {
+      // A FIFTH state, and ADR-0033 named four. The four are answers about the data; a refused
+      // subscription is not an answer at all, and without this it is indistinguishable from
+      // `loading` — the panel simply says "Loading…" forever, which is the one outcome a
+      // four-state view was supposed to make impossible. Found when a flaky run left the panel
+      // loading and nothing on screen could say whether it was slow or refused.
+      body.replaceChildren(message('Cannot show this record', refusal));
       return;
     }
     if (state === 'not-found') {
@@ -201,8 +250,7 @@ export function mountRecordView(
       const dd = document.createElement('dd');
       dd.style.cssText = 'margin:0;font-variant-numeric:tabular-nums';
       dd.dataset['value'] = column.id;
-      const value = row.fields[column.id];
-      dd.textContent = value === undefined ? '' : String(value);
+      dd.textContent = text(row.fields[column.id]);
       list.append(dt, dd);
     }
     return list;
@@ -265,6 +313,14 @@ export function mountRecordView(
         state = info.totalRows === 0 ? 'not-found' : 'found';
         render();
       }),
+      opened.onReject((rejection) => {
+        if (mine !== generation) {
+          return;
+        }
+        refusal = rejection.message || 'The server refused this subscription.';
+        state = 'refused';
+        render();
+      }),
       opened.onDelta((delta) => {
         if (mine !== generation) {
           return;
@@ -308,14 +364,175 @@ export function mountRecordView(
     }
     values = complete;
     host?.setViewState({ params: values } satisfies RecordViewState);
+    onValuesChanged();
     resubscribe();
   };
+
+  /**
+   * The choice feed behind a param's control: a SECOND subscription, over the option table.
+   *
+   * Bounded by the declared `limit` and ordered by the declared `orderBy`, both required by the
+   * schema — an unbounded list over a 10 000-row table is a data-plane cost hidden inside a UI
+   * control, and the data layer has no column projection, so these rows arrive whole.
+   */
+  const mountControls = (): (() => void) => {
+    if (controls === undefined) {
+      return () => undefined;
+    }
+    const withControl = Object.entries(declared).filter(([, param]) => param.control !== undefined);
+    if (withControl.length === 0) {
+      return () => undefined;
+    }
+    const strip = document.createElement('div');
+    strip.className = 'sc-param-controls';
+    strip.style.cssText = 'display:flex;align-items:center;gap:12px;padding:2px 8px';
+    // FIRST child of the toolbar host, so the control sits before the actions (ADR-0033 §2). The
+    // action toolbar renders through a React portal into the same host and leaves siblings it did not
+    // create alone, so position is decided here rather than by which of us renders first.
+    controls.toolbarHost.insertBefore(strip, controls.toolbarHost.firstChild);
+    const portal = controls.mountPortal(`${view.id}:params`, strip);
+
+    /** Per-param option state, fed by that param's own subscription. */
+    const feeds = new Map<
+      string,
+      { rows: PanelRow[]; busy: boolean; truncated: boolean; refused?: string }
+    >();
+    const offs: Array<() => void> = [];
+
+    const renderControls = (): void => {
+      portal.render(
+        withControl.map(([name, param]) => {
+          const source = param.control?.from;
+          const feed = feeds.get(name);
+          const current = values[name];
+          const choices: ParamChoice[] = [];
+          const seen = new Set<string>();
+          for (const row of feed?.rows ?? []) {
+            const value = text(row.fields[source?.value ?? '']);
+            // First wins, in `orderBy` order, so the list is a function of the data rather than of
+            // arrival timing.
+            if (value === '' || seen.has(value)) {
+              continue;
+            }
+            seen.add(value);
+            choices.push({ value, label: text(row.fields[source?.label ?? '']) || value });
+          }
+          if (current !== undefined && !seen.has(current)) {
+            // The case that would otherwise break the one-state claim: a list capped at the top N,
+            // and a link delivering a value outside it. Without this the record renders the process
+            // while the control renders nothing — two states for one fact, in the one place this ADR
+            // promised that could not happen. Labelled BY THE VALUE, because `from.label` is a column
+            // on the OPTION table, which need not exist on the view's own.
+            choices.unshift({ value: current, label: current, injected: true });
+          }
+          // `createElement`, not a direct call: calling a component returns its OUTPUT, so the
+          // element React (and a test) sees carries the rendered span's props rather than the ones
+          // passed in — and `key` would mean nothing. This file is `.ts`, so this is the JSX.
+          return createElement(ParamControl, {
+            key: name,
+            label: param.control?.label ?? name,
+            choices,
+            value: current,
+            busy: feed?.busy ?? true,
+            ...(feed?.refused === undefined ? {} : { refused: feed.refused }),
+            ...(feed?.truncated === true && source !== undefined
+              ? { truncatedAt: source.limit }
+              : {}),
+            onPick: (picked: string) => {
+              // The WHOLE set with this one change: a write is an answer, not a patch (§1), and for a
+              // composite key "the user changed this field" means the others still stand.
+              setParams({ ...values, [name]: picked });
+            },
+          });
+        })
+      );
+    };
+
+    for (const [name, param] of withControl) {
+      const source = param.control?.from;
+      if (source === undefined) {
+        continue;
+      }
+      feeds.set(name, { rows: [], busy: true, truncated: false });
+      offs.push(openChoiceFeed(name, source, feeds, renderControls));
+    }
+    renderControls();
+    onValuesChanged = renderControls;
+    return () => {
+      onValuesChanged = () => undefined;
+      for (const off of offs) {
+        off();
+      }
+      portal.dispose();
+      strip.remove();
+    };
+  };
+
+  /** One param's option subscription. Returns its disposer. */
+  const openChoiceFeed = (
+    name: string,
+    source: ParamChoiceSource,
+    feeds: Map<string, { rows: PanelRow[]; busy: boolean; truncated: boolean; refused?: string }>,
+    onChange: () => void
+  ): (() => void) => {
+    const feedFrame = frames.member();
+    const feedStore = new PanelStore(feedFrame.raf);
+    const channelOfFeed = connection.subscribe({
+      tableRef: source.table,
+      sort: [{ column: source.orderBy.column, dir: source.orderBy.direction }],
+      first: 0,
+      last: source.limit - 1,
+      cadenceMs: 250, // a choice list is read at open, not watched — a slower cadence is honest
+    });
+    const apply = (): void => {
+      feeds.set(name, {
+        rows: feedStore.rows(),
+        busy: false,
+        // A later answer clears a refusal: a re-subscribe after a transient rejection should leave
+        // the control usable rather than latched on the failure.
+        // `total` is the SERVER's count for the whole table, so this says "there is more than you can
+        // see" rather than "the array is full", which would also be true of a table with exactly N rows.
+        truncated: feedStore.total() > source.limit,
+      });
+      onChange();
+    };
+    const offSubscribed = channelOfFeed.onSubscribed(apply);
+    // The SAME gap the record itself had one level up, and it took a review to see that fixing it
+    // there had not fixed it here: a refused option subscription leaves the dropdown `busy` forever,
+    // which reads as "still loading" for as long as the panel is open. A control that cannot offer
+    // choices has to say so — an empty list that never resolves is the shape of a working control
+    // with nothing in it.
+    const offReject = channelOfFeed.onReject((rejection) => {
+      feeds.set(name, {
+        rows: [],
+        busy: false,
+        truncated: false,
+        refused: rejection.message || 'The server refused this list.',
+      });
+      onChange();
+    });
+    const offDelta = channelOfFeed.onDelta((delta) => {
+      feedStore.applyDelta(delta);
+    });
+    const offChange = feedStore.onChange(apply);
+    return () => {
+      offSubscribed();
+      offReject();
+      offDelta();
+      offChange();
+      channelOfFeed.unsubscribe();
+      feedFrame.dispose();
+    };
+  };
+
+  const disposeControls = mountControls();
 
   resubscribe();
 
   return {
     params: { set: setParams },
     dispose: () => {
+      disposeControls();
       for (const off of offs) {
         off();
       }

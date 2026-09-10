@@ -19,6 +19,8 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mountRecordView } from './record-view.js';
+import type { ParamChoice } from './param-control.js';
+import type { MountPortal } from './portal-mount.js';
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
 
@@ -30,6 +32,7 @@ interface Harness {
   emitSubscribed: (info: SubscribedInfo) => void;
   emitDelta: (delta: DecodedDelta) => void;
   emitResnapshot: () => void;
+  emitReject: (rejection: { message: string }) => void;
   generations: {
     subscribed?: (info: SubscribedInfo) => void;
     delta?: (delta: DecodedDelta) => void;
@@ -49,6 +52,7 @@ function harness(): Harness {
   let subscribedCb: ((info: SubscribedInfo) => void) | undefined;
   let deltaCb: ((delta: DecodedDelta) => void) | undefined;
   let resnapshotCb: (() => void) | undefined;
+  let rejectCb: ((rejection: { message: string }) => void) | undefined;
   const specs: SubscribeSpec[] = [];
   const updateFilter = vi.fn();
   const unsubscribe = vi.fn();
@@ -66,7 +70,10 @@ function harness(): Harness {
       resnapshotCb = cb;
       return () => undefined;
     },
-    onReject: () => () => undefined,
+    onReject: (cb: (rejection: { message: string }) => void) => {
+      rejectCb = cb;
+      return () => undefined;
+    },
     onStatus: () => () => undefined,
     updateFilter,
     updateSort: vi.fn(),
@@ -112,6 +119,7 @@ function harness(): Harness {
     emitSubscribed: (info) => subscribedCb?.(info),
     emitDelta: (delta) => deltaCb?.(delta),
     emitResnapshot: () => resnapshotCb?.(),
+    emitReject: (rejection) => rejectCb?.(rejection),
     generations,
   };
 }
@@ -122,6 +130,14 @@ const SCHEMA: SubscribedInfo['schema'] = [
 ];
 
 const subscribed = (totalRows: number): SubscribedInfo => ({ schema: SCHEMA, totalRows });
+
+const rows = (pairs: [string, string][], total = pairs.length): DecodedDelta => ({
+  upserts: pairs.map(([pid, name], index) => ({ key: pid, index, fields: { pid, name } })),
+  patches: [],
+  deletes: [],
+  moves: [],
+  totalRows: total,
+});
 
 const row = (pid: string, name: string): DecodedDelta => ({
   upserts: [{ key: pid, index: 0, fields: { pid, name } }],
@@ -175,6 +191,203 @@ const state = (): string | undefined =>
   container.querySelector<HTMLElement>('[data-testid="record-view"]')?.dataset['state'];
 const valueOf = (column: string): string | undefined =>
   container.querySelector(`[data-value="${column}"]`)?.textContent ?? undefined;
+
+/** A record view whose param carries a dropdown fed from another table (ADR-0033 §2, 1.12). */
+function controlledView(limit = 3): ViewModel {
+  return recordView({
+    params: {
+      pid: {
+        scopes: 'pid',
+        control: {
+          kind: 'dropdown',
+          label: 'Process',
+          from: {
+            table: 'processes',
+            value: 'pid',
+            label: 'name',
+            orderBy: { column: 'cpuPercent', direction: 'desc' },
+            limit,
+          },
+        },
+      },
+    },
+  });
+}
+
+/** A portal that records what was rendered, so the control's props can be asserted directly. */
+function portalSpy(): { mountPortal: MountPortal; rendered: () => unknown } {
+  let last: unknown;
+  return {
+    mountPortal: () => ({
+      render: (node: unknown) => {
+        last = node;
+      },
+      dispose: () => undefined,
+    }),
+    rendered: () => last,
+  };
+}
+
+/** The choices the control was last handed, flattened for assertion. */
+function choicesOf(rendered: unknown): ParamChoice[] {
+  const first = (rendered as { props?: { choices?: ParamChoice[] } }[] | undefined)?.[0];
+  return first?.props?.choices ?? [];
+}
+
+describe('the param control choice feed (ADR-0033 §2)', () => {
+  it('opens a SECOND subscription, ordered and bounded as declared', () => {
+    // The option list is a real subscription, and its cost is authored rather than defaulted: the
+    // data layer has no column projection, so an unbounded list over a large table would arrive
+    // whole, inside what looks like a UI control.
+    const h = harness();
+    const toolbarHost = document.createElement('div');
+    const spy = portalSpy();
+    const mounted = mountRecordView(container, controlledView(3), h.connection, frames, undefined, {
+      toolbarHost,
+      mountPortal: spy.mountPortal,
+    });
+    expect(h.specs).toHaveLength(1); // the feed; the record itself has no param value yet
+    expect(h.specs[0]?.tableRef).toBe('processes');
+    expect(h.specs[0]?.sort).toEqual([{ column: 'cpuPercent', dir: 'desc' }]);
+    expect(h.specs[0]?.last).toBe(2); // limit 3 → viewport 0..2
+    expect(h.specs[0]?.filter).toBeUndefined();
+    mounted.dispose();
+  });
+
+  it('renders the CURRENT value even when the bounded list lacks it, marked as injected', () => {
+    // The case that would otherwise break the one-state claim, and the one e2e cannot reach on
+    // demand: a list capped at the top N, and a link delivering a value outside it. Without the
+    // injection the record renders a process while the control renders nothing — two states for one
+    // fact, in the one place ADR-0033 promised that could not happen.
+    const h = harness();
+    const toolbarHost = document.createElement('div');
+    const spy = portalSpy();
+    const mounted = mountRecordView(container, controlledView(2), h.connection, frames, undefined, {
+      toolbarHost,
+      mountPortal: spy.mountPortal,
+    });
+    h.emitDelta(
+      rows([
+        ['10', 'java'],
+        ['11', 'node'],
+      ])
+    );
+    h.emitSubscribed(subscribed(2));
+    mounted.params.set({ pid: '999' }); // outside the list
+
+    const choices = choicesOf(spy.rendered());
+    expect(choices[0]).toEqual({ value: '999', label: '999', injected: true });
+    // Labelled BY THE VALUE, deliberately: `from.label` names a column on the OPTION table, which
+    // need not exist on the view's own, so anything cleverer is a cross-table guess.
+    expect(choices.map((c) => c.value)).toEqual(['999', '10', '11']);
+    mounted.dispose();
+  });
+
+  it('does NOT inject a value the list already has', () => {
+    const h = harness();
+    const toolbarHost = document.createElement('div');
+    const spy = portalSpy();
+    const mounted = mountRecordView(container, controlledView(2), h.connection, frames, undefined, {
+      toolbarHost,
+      mountPortal: spy.mountPortal,
+    });
+    h.emitDelta(
+      rows([
+        ['10', 'java'],
+        ['11', 'node'],
+      ])
+    );
+    h.emitSubscribed(subscribed(2));
+    mounted.params.set({ pid: '11' });
+    const choices = choicesOf(spy.rendered());
+    expect(choices.filter((c) => c.injected === true)).toEqual([]);
+    expect(choices.map((c) => c.value)).toEqual(['10', '11']);
+    mounted.dispose();
+  });
+
+  it('de-duplicates first-wins, so the list is a function of the data not of arrival order', () => {
+    const h = harness();
+    const toolbarHost = document.createElement('div');
+    const spy = portalSpy();
+    const mounted = mountRecordView(container, controlledView(4), h.connection, frames, undefined, {
+      toolbarHost,
+      mountPortal: spy.mountPortal,
+    });
+    // DISTINCT row keys with a repeated VALUE: same-keyed rows are ONE row to the store, so a
+    // fixture reusing the key would be testing the store's upsert rather than this de-duplication.
+    h.emitDelta({
+      upserts: [
+        { key: 'a', index: 0, fields: { pid: '10', name: 'java' } },
+        { key: 'b', index: 1, fields: { pid: '10', name: 'java-again' } },
+        { key: 'c', index: 2, fields: { pid: '11', name: 'node' } },
+      ],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 3,
+    });
+    h.emitSubscribed(subscribed(3));
+    const choices = choicesOf(spy.rendered());
+    expect(choices.map((c) => c.label)).toEqual(['java', 'node']);
+    mounted.dispose();
+  });
+
+  it("says the list was CUT SHORT, from the server's total rather than the array length", () => {
+    // "The array is full" is also true of a table with exactly `limit` rows. The server's count is
+    // what distinguishes "there is more than you can see" from "that is all there is".
+    const h = harness();
+    const toolbarHost = document.createElement('div');
+    const spy = portalSpy();
+    const mounted = mountRecordView(container, controlledView(2), h.connection, frames, undefined, {
+      toolbarHost,
+      mountPortal: spy.mountPortal,
+    });
+    h.emitDelta(
+      rows(
+        [
+          ['10', 'java'],
+          ['11', 'node'],
+        ],
+        50
+      )
+    );
+    h.emitSubscribed(subscribed(50));
+    const props = (spy.rendered() as { props?: { truncatedAt?: number } }[])[0]?.props;
+    expect(props?.truncatedAt).toBe(2);
+    mounted.dispose();
+  });
+
+  it('says the choice list was REFUSED rather than spinning forever', () => {
+    // The same gap the record itself had one level up — and fixing it there did not fix it here,
+    // which is what a review is for. A refused option subscription left the dropdown `busy` for as
+    // long as the panel was open, and an empty list that never resolves looks exactly like a working
+    // control with nothing in it.
+    const h = harness();
+    const toolbarHost = document.createElement('div');
+    const spy = portalSpy();
+    const mounted = mountRecordView(container, controlledView(3), h.connection, frames, undefined, {
+      toolbarHost,
+      mountPortal: spy.mountPortal,
+    });
+    h.emitReject({ message: 'unknown table: opts' });
+    const props = (spy.rendered() as { props?: { busy?: boolean; refused?: string } }[])[0]?.props;
+    expect(props?.refused).toBe('unknown table: opts');
+    expect(props?.busy).toBe(false);
+    mounted.dispose();
+  });
+
+  it('a param with NO control opens no second subscription', () => {
+    const h = harness();
+    const toolbarHost = document.createElement('div');
+    const spy = portalSpy();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames, undefined, {
+      toolbarHost,
+      mountPortal: spy.mountPortal,
+    });
+    expect(h.specs).toHaveLength(0);
+    mounted.dispose();
+  });
+});
 
 describe('mountRecordView', () => {
   it('opens NO subscription with an unset param, and says so', () => {
@@ -381,6 +594,22 @@ describe('mountRecordView', () => {
     h.generations[0]?.delta?.(row('4821', 'java'));
     h.emitSubscribed(subscribed(1));
     expect(valueOf('pid')).not.toBe('4821');
+    mounted.dispose();
+  });
+
+  it('says a subscription was REFUSED rather than loading forever', () => {
+    // ADR-0033 named four states, all of them answers about the data. A refused subscription is not
+    // an answer, and without a state of its own it is indistinguishable from a slow one: the panel
+    // says "Loading…" for as long as it is open, which is the single outcome a four-state view was
+    // meant to make impossible. Found when a flaky run left a panel loading with nothing on screen
+    // able to say whether it was slow or refused.
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    expect(state()).toBe('loading');
+    h.emitReject({ message: 'unknown column: pid' });
+    expect(state()).toBe('refused');
+    expect(container.textContent).toContain('unknown column: pid');
     mounted.dispose();
   });
 
