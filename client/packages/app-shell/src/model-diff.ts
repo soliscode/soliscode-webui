@@ -150,6 +150,14 @@ function viewBroke(
   if (linkingBroke(before.linking, after.linking)) {
     return true; // emit/consume wiring is captured at mount (wireViewLinking) and isn't readopted (#75)
   }
+  if (JSON.stringify(before.params ?? null) !== JSON.stringify(after.params ?? null)) {
+    // Same rule, same reason as `keyColumns` below (ADR-0033): a record view's params are captured at
+    // MOUNT — the sink handed to `wireViewLinking`, the scope its subscription was opened with, the
+    // set `viewState` is persisted under. Re-scoping a live view without a remount would leave the
+    // reaction writing a param the subscription no longer reads, which is precisely the two-state
+    // failure the ADR is built to prevent, arriving through the back door of a metadata update.
+    return true;
+  }
   if (JSON.stringify(before.keyColumns ?? null) !== JSON.stringify(after.keyColumns ?? null)) {
     // The panel-event origin (ADR-0032) rides the SAME `wireViewLinking` call and is captured
     // identically, so it needs the same rule. Without this, re-keying a table while leaving its

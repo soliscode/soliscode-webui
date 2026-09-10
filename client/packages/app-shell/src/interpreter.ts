@@ -98,10 +98,35 @@ export interface EmitRule {
 /** A panel-linking consume rule (ADR-0016): on an incoming `type`, apply `reaction` over `fields`. */
 export interface ConsumeRule {
   type: string;
-  /** How the view reacts to the context (non-persistent overlay). */
-  reaction: 'filter' | 'resubscribe' | 'highlight';
-  /** Table-column ← context-path map (e.g. `{ 'symbol': 'id.ticker' }`). */
+  /**
+   * How the view reacts to the context.
+   *
+   * `filter`/`resubscribe`/`highlight` are non-persistent overlays over the view's own data. The
+   * fourth, `parameter` (ADR-0033), writes the view's declared {@link ViewModel.params} instead —
+   * which is why its `fields` map reads in a different NAMESPACE, and why the reaction name is what
+   * says so.
+   */
+  reaction: 'filter' | 'resubscribe' | 'highlight' | 'parameter';
+  /**
+   * Target ← context-path.
+   *
+   * The left-hand side is a table COLUMN for the three overlay reactions (`{ 'symbol': 'id.ticker' }`)
+   * and a declared PARAM name for `parameter` (`{ 'pid': 'id.pid' }`). Same direction, different
+   * namespace; publish-time validation checks each against the right one.
+   */
   fields: Record<string, string>;
+}
+
+/**
+ * One declared view PARAMETER (ADR-0033): named state that scopes the view's subscription.
+ *
+ * `scopes` names a column on the view's own bound table; the param's value scopes the subscription
+ * to `<column> = <value>` through the same `SUBSCRIBE_UPDATE` path the `resubscribe` reaction uses.
+ * There is deliberately no `default`: an arbitrary starting row is a wrong answer that looks like a
+ * right one. A control (`params.<name>.control`) arrives at metadataVersion 1.12.
+ */
+export interface ViewParam {
+  scopes: string;
 }
 
 /** A view's panel-linking bindings (ADR-0016): what it emits and how it consumes context. */
@@ -158,6 +183,15 @@ export interface ViewModel {
    * undefined, mirroring the server's publish reject (doc 07).
    */
   title?: string;
+  /**
+   * The view's declared PARAMETERS (ADR-0033, metadataVersion 1.11) — named state that scopes this
+   * view's subscription, written by a `parameter` consume reaction (and, from 1.12, by a control).
+   *
+   * `record` views only, which is a publish-time rule and a parse-time one: a param on a `table`
+   * view would have to compose with that view's user filter, its search box and its link overlays,
+   * and the composition is deliberately not specified until something needs it (ADR-0033 §5).
+   */
+  params?: Record<string, ViewParam>;
   /** Panel-linking bindings (ADR-0016): emit/consume context. Undefined when the view declares none. */
   linking?: LinkBinding;
   /**
@@ -1438,6 +1472,8 @@ interface SchemaGates {
   v18: boolean;
   /** 1.9+: the pin model — `toolbars` replaces `primary`/`placement: toolbar|overflow` (ADR-0029 §6). */
   v19: boolean;
+  /** 1.11+: the `record` view type, `params`, and the `parameter` reaction (ADR-0033, #180). */
+  v111: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -1554,6 +1590,9 @@ export function parseAppModel(json: string): AppModel {
     v18: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 8,
     // 1.9 (ADR-0029 §6): `toolbars` replaces `primary` and the two toolbar placements.
     v19: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 9,
+    // 1.11 (ADR-0033): `record`, `params`, `parameter`. NUMERIC compare, as every gate here does —
+    // `'1.10' < '1.9'` lexically, which #158 already paid for once.
+    v111: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 11,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -2752,8 +2791,40 @@ function interpretPanel(
   };
 }
 
-/** The MVP consume reactions; the server validates the authoritative set at publish time. */
-const LINK_REACTIONS = new Set(['filter', 'resubscribe', 'highlight']);
+/**
+ * Parse a view's `params` block (ADR-0033) — `record` views only, 1.11+.
+ *
+ * Lenient like every other parse here: an entry whose `scopes` is missing or blank is dropped, and a
+ * block that ends up empty yields undefined rather than an empty map, so "declares none" and
+ * "declared some and all were junk" are the same downstream state. The VIEW-TYPE restriction is
+ * enforced by the caller, not here, because dropping the params of a `table` view silently is
+ * exactly right — the server rejected that document, and a client holding one predates the gate.
+ *
+ * The key-coverage rule (every key column of the bound table scoped by exactly one param) is a
+ * PUBLISH rule and is not re-implemented here: the client cannot fail a document, and a partial
+ * re-check would be a second implementation of a rule that must not drift. What the client does with
+ * an under-scoped record view is render its empty state, which is what an unmatched scope means
+ * anyway.
+ */
+function interpretViewParams(
+  value: unknown,
+  enabled: boolean
+): Record<string, ViewParam> | undefined {
+  if (!enabled || value === undefined) {
+    return undefined;
+  }
+  const out: Record<string, ViewParam> = {};
+  for (const [name, raw] of Object.entries(obj(value))) {
+    const scopes = str(obj(raw)['scopes']);
+    if (name !== '' && scopes !== '') {
+      out[name] = { scopes };
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** The consume reactions; the server validates the authoritative set at publish time. */
+const LINK_REACTIONS = new Set(['filter', 'resubscribe', 'highlight', 'parameter']);
 
 /**
  * Parse a view's `linking` block (ADR-0016) into emit/consume rules; undefined when absent or empty.
@@ -2799,6 +2870,15 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
     }));
   return emits.length > 0 || consumes.length > 0 ? { emits, consumes } : undefined;
 }
+
+/**
+ * The `record` view type (ADR-0033, 1.11): one row of a table rendered as label/value pairs.
+ *
+ * Exported because three places outside the interpreter dispatch on it — the mount, the keep-alive
+ * predicate, and the model diff — and a fourth spelling of a string literal is how one view type
+ * becomes two.
+ */
+export const RECORD_VIEW_TYPE = 'record';
 
 /** The framework's reserved context-type prefix (ADR-0032) — named so nothing repeats the literal. */
 const RESERVED_CONTEXT_PREFIX = 'chrome.';
@@ -2888,6 +2968,10 @@ function interpretView(
     command: str(config['command']) || str(v['command']) || undefined,
     columns,
     defaultSort,
+    // `record` views only (ADR-0033 §1). A `table` view carrying params is a document the server
+    // rejected; interpreting them here would give it a behaviour on the client that publish denies,
+    // which is how the two ends of one rule start to disagree.
+    params: interpretViewParams(v['params'], gates.v111 && type === RECORD_VIEW_TYPE),
     tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
     chartConfig: chartConfig,
     chartHistory:

@@ -117,11 +117,23 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 ### Consuming context
 
 - T11. A view declares how it **consumes** each context type: a reaction of **filter**, **resubscribe**
-  (link-scoped key, e.g. switch the chart's instrument), or **highlight** (scroll-to + flash). A
+  (link-scoped key, e.g. switch the chart's instrument), **highlight** (scroll-to + flash), or
+  **parameter** (ADR-0033 — writes a `record` view's declared params, which scope its subscription;
+  see T11a). The first three are overlays over the view's own data; `parameter` is not, which is why
+  its `fields` map reads *param* ← context-path rather than *column* ← context-path. A
   consume reaction is a **non-persistent overlay** over the user's own view state — `filter`
   composes as `userFilter AND linkFilter`; the link's filter/key is **never written into the
   panel's saved `viewState`**. Reactions use the existing data-layer subscription path
   ([data-layer.md](../components/frontend/data-layer.md)); no new server protocol.
+- T11a. **View parameters** (ADR-0033, metadataVersion 1.11). A `record` view — one row of a table as
+  label/value pairs — declares `params`: named state that scopes its subscription. One slot, written
+  by a `parameter` reaction and (from 1.12) by a control, and read back by that control, so "the link
+  moves the control" is not wiring but what one piece of state does. A param is **source-agnostic**:
+  cutting the link leaves the record on screen, and the value persists in `viewState` across a
+  reload, where a replayed context overwrites it. With any param unset the view subscribes to nothing
+  and says so; four states — nothing selected, loading, found, no longer available — because
+  streaming makes "no rows" ambiguous and a param change must clear the previous row rather than show
+  it under the new value.
 - T12. Consumption is **opt-in per edge** — a panel reacts only to the sources it follows.
   **Cutting an edge drops that source's contribution to the overlay**: with other sources still
   linked the overlay falls back to what they last said (T5), and with none left it clears and the

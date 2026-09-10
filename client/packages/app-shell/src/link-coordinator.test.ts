@@ -470,6 +470,135 @@ describe('link coordinator + wireViewLinking', () => {
   });
 });
 
+describe('the `parameter` reaction (ADR-0033)', () => {
+  const consumeParam = (fields: Record<string, string>) => ({
+    emits: [],
+    consumes: [{ type: 'org.soliscode.process', reaction: 'parameter' as const, fields }],
+  });
+  /** A sink that records every write, so a test can assert what arrived AND how many times. */
+  const sink = (): {
+    set: (v: Readonly<Record<string, string>>) => void;
+    writes: Record<string, string>[];
+  } => {
+    const writes: Record<string, string>[] = [];
+    return { set: (v) => writes.push({ ...v }), writes };
+  };
+
+  it('writes the mapped params from an arriving context', () => {
+    const { connection, deliver } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks().links);
+    const params = sink();
+    wireViewLinking(
+      consumeParam({ pid: 'id.pid' }),
+      createPanelSelection(),
+      createPanelLinkOverlay(),
+      coordinator,
+      undefined,
+      params
+    );
+
+    deliver({ type: 'org.soliscode.process', id: { pid: '4821' } });
+    expect(params.writes).toEqual([{ pid: '4821' }]);
+  });
+
+  it('reads a NUMERIC context value — a pid arrives as a number in any honest payload', () => {
+    const { connection, deliver } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks().links);
+    const params = sink();
+    wireViewLinking(
+      consumeParam({ pid: 'id.pid' }),
+      createPanelSelection(),
+      createPanelLinkOverlay(),
+      coordinator,
+      undefined,
+      params
+    );
+
+    // Cast because `Context.id` is typed `Record<string, string>` — the wire is JSON and a producer
+    // that writes a number is well within it, which is the case this test exists for.
+    deliver({ type: 'org.soliscode.process', id: { pid: 4821 } } as unknown as Context);
+    expect(params.writes).toEqual([{ pid: '4821' }]);
+  });
+
+  it('applies EVERY mapped param in ONE write — a composite key changes together', () => {
+    // Two writes would open a subscription scoped to a half-updated key between them, which matches
+    // nothing or, worse, matches the wrong record for one frame.
+    const { connection, deliver } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks().links);
+    const params = sink();
+    wireViewLinking(
+      consumeParam({ pid: 'id.pid', started: 'id.startTime' }),
+      createPanelSelection(),
+      createPanelLinkOverlay(),
+      coordinator,
+      undefined,
+      params
+    );
+
+    deliver({ type: 'org.soliscode.process', id: { pid: '4821', startTime: '1000' } });
+    expect(params.writes).toEqual([{ pid: '4821', started: '1000' }]);
+  });
+
+  it('leaves EVERY param unchanged when ONE is unmappable', () => {
+    // All-or-nothing, unlike the `filter` reaction beside it, which skips an unreadable field and
+    // applies the rest. A filter clause missing from an overlay narrows less; a param missing from a
+    // composite key composes a scope out of two different contexts — half of what just arrived and
+    // half of what was there before, which is a record that never existed.
+    const { connection, deliver } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks().links);
+    const params = sink();
+    wireViewLinking(
+      consumeParam({ pid: 'id.pid', started: 'id.startTime' }),
+      createPanelSelection(),
+      createPanelLinkOverlay(),
+      coordinator,
+      undefined,
+      params
+    );
+
+    deliver({ type: 'org.soliscode.process', id: { pid: '4821' } });
+    expect(params.writes).toEqual([]);
+  });
+
+  it('does NOT withdraw a param when the source that set it goes away', () => {
+    // The param is source-agnostic and outlives the link (ADR-0033 §1): cutting a source must not
+    // blank the record the user is reading. The overlay reactions beside it do the opposite, and
+    // deliberately — this asserts the difference rather than assuming it.
+    const { connection, deliver } = fakeConnection();
+    const links = fakeLinks();
+    const coordinator = createLinkCoordinator(connection, 'p', links.links);
+    const params = sink();
+    wireViewLinking(
+      consumeParam({ pid: 'id.pid' }),
+      createPanelSelection(),
+      createPanelLinkOverlay(),
+      coordinator,
+      undefined,
+      params
+    );
+
+    deliver({ type: 'org.soliscode.process', id: { pid: '4821' } });
+    links.setSources([], 'p');
+    expect(params.writes).toEqual([{ pid: '4821' }]); // one write, and nothing withdrawing it
+  });
+
+  it('is inert when the view supplies no sink — a param rule with nothing to write', () => {
+    // The shape a document the server rejected takes on a client that has it anyway: parsed, and
+    // then unable to do anything.
+    const { connection, deliver } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'p', fakeLinks().links);
+    expect(() => {
+      wireViewLinking(
+        consumeParam({ pid: 'id.pid' }),
+        createPanelSelection(),
+        createPanelLinkOverlay(),
+        coordinator
+      );
+      deliver({ type: 'org.soliscode.process', id: { pid: '4821' } });
+    }).not.toThrow();
+  });
+});
+
 describe('framework panel events (ADR-0032)', () => {
   const ORIGIN = { viewId: 'grid', tableRef: 'prices', keyColumns: ['sym'] };
   const row = (sym: string): PanelRow => ({ key: `s3:${sym}`, index: 0, fields: { sym } });

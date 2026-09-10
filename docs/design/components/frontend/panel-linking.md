@@ -68,7 +68,7 @@ interface SelectionEvent { rowKey?: RowKey; row?: Row; point?: unknown; }
 // What app-shell wires from each view's metadata `linking` block (one shape, doc 07):
 interface LinkBinding {
   emits:    EmitRule[];    // { trigger:'selection', type, fields: { '<ctxPath>': '<column>' } }
-  consumes: ConsumeRule[]; // { type, reaction:'filter'|'resubscribe'|'highlight',
+  consumes: ConsumeRule[]; // { type, reaction:'filter'|'resubscribe'|'highlight'|'parameter',
                            //   fields: { '<column>': '<ctxPath>' } }
 }
 ```
@@ -122,6 +122,12 @@ view state, via `@soliscode/data`:
   reverted to the unscoped subscription on unlink — not a literal tableRef/key swap; observationally
   equivalent and reuses the existing wire op.)
 - `highlight` → `PanelStore` scroll-to + flash, no server change.
+- `parameter` (ADR-0033) → writes a `record` view's declared params, which scope its subscription via
+  the same `SUBSCRIBE_UPDATE` path `resubscribe` uses. Unlike the three above it is not an overlay
+  over the view's own data, so it has no standing per-source state and nothing is withdrawn when a
+  source goes away. Its field map is applied **atomically** — every mapped param or none — because a
+  composite key half-updated from one context and half from another scopes to a record that never
+  existed.
 Cutting an edge drops **that source's** contribution: the overlay is recomputed from the sources
 that remain and only clears when the last one goes, restoring the panel's own state. That is why the
 overlay is a table keyed `(type, source)` rather than one value per type — clearing on any unlink

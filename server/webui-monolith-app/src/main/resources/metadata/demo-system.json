@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.10",
+  "metadataVersion": "1.11",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -352,7 +352,44 @@
             "menuGroup": "1_process",
             "menuOrder": 20
           }
-        ]
+        ],
+        "linking": {
+          "emits": [
+            {
+              "trigger": "selection",
+              "type": "org.soliscode.process",
+              "fields": {
+                "id.pid": "pid"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.process-detail",
+      "title": "Process Detail",
+      "description": "Everything the processes table knows about one process. Link it to Processes and select a row.",
+      "view": {
+        "id": "detail",
+        "type": "record",
+        "table": "processes",
+        "params": {
+          "pid": {
+            "scopes": "pid"
+          }
+        },
+        "linking": {
+          "consumes": [
+            {
+              "type": "org.soliscode.process",
+              "reaction": "parameter",
+              "fields": {
+                "pid": "id.pid"
+              }
+            }
+          ]
+        }
       }
     },
     {
@@ -541,6 +578,14 @@
           "title": "Started at (epoch micros)"
         }
       ]
+    }
+  ],
+  "contextTypes": [
+    {
+      "type": "org.soliscode.process",
+      "fields": {
+        "pid": "string"
+      }
     }
   ]
 }

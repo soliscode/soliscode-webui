@@ -100,6 +100,7 @@ import {
   type ViewModel,
   type DialogPresentation,
   FRAMEWORK_PINNABLE_IDS,
+  RECORD_VIEW_TYPE,
   viewEmitsPanelEvents,
 } from './interpreter.js';
 import { moveTargetOptions, NEW_WINDOW_VALUE, windowLabelFor } from './move-window-options.js';
@@ -177,6 +178,7 @@ import {
   mountsEventLog,
   withEventLog,
 } from './event-log-view.js';
+import { mountRecordView } from './record-view.js';
 import {
   coalesceReconcile,
   createPanelLinks,
@@ -1120,6 +1122,24 @@ function mountViewContent(
     // Panel linking (ADR-0016): a chart consumes context via `resubscribe` — re-scoping its
     // subscription to the linked instrument through the host's link overlay.
     return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
+  }
+  if (view.type === RECORD_VIEW_TYPE) {
+    const host = makeHost(viewKey);
+    const mounted = mountRecordView(contentHost, view, connection, frames, host);
+    // The view's own param sink is handed straight to `wireViewLinking`, which is the whole
+    // one-state property in one argument: a `parameter` reaction writes exactly the state the view
+    // reads, so "the link moves the control" is not wired, it is what one slot does (ADR-0033 §1).
+    return wire(
+      mounted,
+      wireViewLinking(
+        view.linking,
+        host.selection,
+        host.link,
+        coordinator,
+        undefined,
+        mounted.params
+      )
+    );
   }
   if (mountsEventLog(view.type, coordinator.panelId)) {
     // Gated on the PANEL, not just the view type. `sc-event-log` is a framework type the shell

@@ -135,9 +135,10 @@ by id, each with its `layout` (a split
 tree of typed views) resolved to table/command references. **Panel mounting**: a panel mounts its
 layout tree — split nodes become nested flex rows/columns at their declared `size`; each leaf
 **view** instantiates by its `type` from a component map
-`{table: SolisGrid, chart: SolisChart, form: CommandForm, editor: CodeEditorPanel /* Phase 2 */,
-custom: customPanels[name]}`, plus the framework's own **builtin view types** — today
-`sc-event-log` (ADR-0032 §5), which an application cannot declare and the shell never parses.
+`{table: SolisGrid, chart: SolisChart, form: CommandForm, record: RecordView (ADR-0033),
+editor: CodeEditorPanel /* Phase 2 */, custom: customPanels[name]}`, plus the framework's own
+**builtin view types** — today `sc-event-log` (ADR-0032 §5), which an application cannot declare and
+the shell never parses.
 
 **Framework panels: two shapes, and the difference matters.** The notifications panel is
 *intercepted* — `openWith`/`resolveMount` recognise its id and mount the view directly, which returns
