@@ -64,6 +64,9 @@ final class LinkRules {
                 err.accept(rbase + "/fields", "a linking rule requires a non-empty 'fields' map");
                 continue;
             }
+            if (!isEmit && ViewParams.PARAMETER_REACTION.equals(reaction)) {
+                ViewParams.checkParamCoverage(view, fields, rbase, err);
+            }
             // param ← context-path, not column ← context-path (see ViewParams.checkParamRef).
             final boolean toParams = !isEmit && ViewParams.PARAMETER_REACTION.equals(reaction);
             // emit maps context-path ← column (value is the column); consume maps column ←

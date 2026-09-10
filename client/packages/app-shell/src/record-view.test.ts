@@ -30,8 +30,21 @@ interface Harness {
   emitSubscribed: (info: SubscribedInfo) => void;
   emitDelta: (delta: DecodedDelta) => void;
   emitResnapshot: () => void;
+  generations: {
+    subscribed?: (info: SubscribedInfo) => void;
+    delta?: (delta: DecodedDelta) => void;
+    released: boolean;
+  }[];
 }
 
+/**
+ * Each `subscribe` hands back an INDEPENDENT channel, as the real client does.
+ *
+ * Sharing one channel object across subscriptions is a harness lie that hides exactly what this
+ * view's re-subscribe path could get wrong: the second registration would silently displace the
+ * first, so a stale callback could never be observed firing — the failure mode would be invisible
+ * because the harness had already made it impossible.
+ */
 function harness(): Harness {
   let subscribedCb: ((info: SubscribedInfo) => void) | undefined;
   let deltaCb: ((delta: DecodedDelta) => void) | undefined;
@@ -61,10 +74,34 @@ function harness(): Harness {
     setViewport: vi.fn(),
     unsubscribe,
   } as unknown as SubscriptionChannel;
+  /** Every generation's callbacks, so a test can fire a STALE one deliberately. */
+  const generations: {
+    subscribed?: (info: SubscribedInfo) => void;
+    delta?: (delta: DecodedDelta) => void;
+    released: boolean;
+  }[] = [];
   const connection = {
     subscribe: (spec: SubscribeSpec) => {
       specs.push(spec);
-      return channel;
+      const gen: (typeof generations)[number] = { released: false };
+      generations.push(gen);
+      return {
+        ...channel,
+        onSubscribed: (cb: (info: SubscribedInfo) => void) => {
+          gen.subscribed = cb;
+          subscribedCb = cb;
+          return () => {
+            gen.released = true;
+          };
+        },
+        onDelta: (cb: (delta: DecodedDelta) => void) => {
+          gen.delta = cb;
+          deltaCb = cb;
+          return () => {
+            gen.released = true;
+          };
+        },
+      };
     },
   } as unknown as ConnectionClient;
   return {
@@ -75,6 +112,7 @@ function harness(): Harness {
     emitSubscribed: (info) => subscribedCb?.(info),
     emitDelta: (delta) => deltaCb?.(delta),
     emitResnapshot: () => resnapshotCb?.(),
+    generations,
   };
 }
 
@@ -252,19 +290,33 @@ describe('mountRecordView', () => {
     mounted.dispose();
   });
 
-  it('scopes on NOTHING until every param has a value — a partial key is unset, not broader', () => {
-    // A composite key with one part known matches many rows. Subscribing on the half we have would
-    // render the first of them, which is the one-row invariant failing quietly.
+  it('IGNORES a write that is not a whole answer — never composing a key from two of them', () => {
+    // A write is an answer, not a patch. Accumulating `pid` from one context and `startTime` from
+    // another would scope a composite key that no single context ever asserted — a record the user is
+    // looking at that never existed. Publish makes such a `parameter` rule unpublishable; this is the
+    // same rule at the sink, which can see it. A control writing one field of a composite key sends
+    // the whole set with its one change, which is what "the user changed this field" means.
     const h = harness();
     const view = recordView({
       params: { pid: { scopes: 'pid' }, started: { scopes: 'startTime' } },
     });
     const mounted = mountRecordView(container, view, h.connection, frames);
+
     mounted.params.set({ pid: '4821' });
     expect(h.specs).toHaveLength(0);
     expect(state()).toBe('unset');
-    mounted.params.set({ started: '1000' });
+    // …and the partial write leaves NOTHING behind: a later complete one is the only thing that
+    // scopes, and it scopes on its own values rather than on a merge with the ignored half.
+    mounted.params.set({ pid: '4821', started: '1000' });
     expect(h.specs).toHaveLength(1);
+    expect(h.specs[0]?.filter).toBe(
+      serialize({
+        clauses: [
+          { column: 'pid', op: 'eq', values: ['4821'] },
+          { column: 'startTime', op: 'eq', values: ['1000'] },
+        ],
+      })
+    );
     mounted.dispose();
   });
 
@@ -304,6 +356,31 @@ describe('mountRecordView', () => {
     expect(h.specs[0]?.filter).toBe(
       serialize({ clauses: [{ column: 'pid', op: 'eq', values: ['4821'] }] })
     );
+    mounted.dispose();
+  });
+
+  it("RELEASES the previous generation's callbacks when it re-subscribes", () => {
+    // Codex asked whether a late delta from the OLD scope could flip the new one to `found` and
+    // render the previous record under the new params. It cannot, and this is why rather than an
+    // assertion that it does not happen: the callbacks are unregistered before the new subscribe, so
+    // the client drops a stale message rather than dispatching it. Pinning the RELEASE is what makes
+    // that argument checkable — a generation token guarding a callback that can never fire would be
+    // a check that cannot fail.
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(1));
+    h.emitDelta(row('4821', 'java'));
+    mounted.params.set({ pid: '5150' });
+    expect(h.generations).toHaveLength(2);
+    expect(h.generations[0]?.released).toBe(true);
+    expect(h.generations[1]?.released).toBe(false);
+
+    // …and if one somehow arrived anyway, the store is what it would land in — which `repoint` has
+    // already emptied, so the worst case is an empty render rather than the wrong record.
+    h.generations[0]?.delta?.(row('4821', 'java'));
+    h.emitSubscribed(subscribed(1));
+    expect(valueOf('pid')).not.toBe('4821');
     mounted.dispose();
   });
 

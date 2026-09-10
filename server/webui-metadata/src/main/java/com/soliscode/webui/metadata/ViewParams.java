@@ -1,6 +1,7 @@
 package com.soliscode.webui.metadata;
 
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -67,6 +68,14 @@ final class ViewParams {
         }
         final JsonNode params = view.path("params");
         if (params.isMissingNode() || params.isNull()) {
+            // A record view without params passes every rule below VACUOUSLY — the method returns
+            // before the key coverage is ever checked — and mounts inert, showing its
+            // "nothing selected" state forever with nothing able to change it. Publish accepting
+            // metadata that cannot behave as the view type promises is the same shape as the
+            // keyless-table case: a rule that cannot fail for the document that needs it most.
+            if (RECORD_VIEW.equals(type)) {
+                err.accept(base + "/params", "a record view must declare params");
+            }
             return;
         }
         // Params are valid on a `record` view and nowhere else (ADR-0033 §1). A param on a table view
@@ -139,6 +148,32 @@ final class ViewParams {
         if (!view.path("params").path(key).isObject()) {
             err.accept(rbase + "/fields",
                     "a parameter reaction must name a declared param; '" + key + "' is not one");
+        }
+    }
+
+    /**
+     * A {@code parameter} rule must map EVERY declared param — the other half of ADR-0033's atomicity.
+     *
+     * <p>The all-or-none rule in the reaction covers the fields one rule names; it says nothing about
+     * the params that rule leaves alone. A rule mapping only {@code pid} on a view keyed by
+     * {@code (pid, startTime)} would update one half of the key and keep the other from whatever was
+     * there before — a subscription scoped to a composite key assembled from two different contexts,
+     * which is a record that never existed. Making the partial rule unpublishable is what lets the
+     * runtime treat an arriving write as a whole answer rather than a patch.
+     */
+    static void checkParamCoverage(final JsonNode view, final JsonNode fields, final String rbase,
+            final BiConsumer<String, String> err) {
+        final JsonNode params = view.path("params");
+        if (!params.isObject()) {
+            return; // no params: `checkParamRef` already rejected every key in this rule
+        }
+        for (final Iterator<String> names = params.fieldNames(); names.hasNext();) {
+            final String name = names.next();
+            if (!fields.has(name)) {
+                err.accept(rbase + "/fields",
+                        "a parameter reaction must map every declared param; '" + name
+                                + "' is missing");
+            }
         }
     }
 

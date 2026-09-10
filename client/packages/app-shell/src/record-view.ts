@@ -105,6 +105,18 @@ export function mountRecordView(
   let state: RecordState = 'unset';
   let schemaIds: string[] = [];
   let channel: ReturnType<ConnectionClient['subscribe']> | undefined;
+  /**
+   * Which subscription generation is current. Every callback closes over the one it was registered
+   * for and returns early if it is not this.
+   *
+   * Unregistering the old callbacks (below) is what stops the CLIENT dispatching a stale message, and
+   * that is not enough to rely on: the store is shared across generations, so anything that reaches
+   * it after `repoint()` renders under the NEW scope — one record labelled as another, which is the
+   * failure this view type exists to prevent. The guard makes that a property of this file rather
+   * than an inference about another module's listener bookkeeping. Verified by test: without it, a
+   * delta from the previous generation puts the old record back on screen.
+   */
+  let generation = 0;
   const offs: Array<() => void> = [];
 
   /** The scope every param composes to: `column = value`, ANDed. Empty when any param is unset. */
@@ -210,6 +222,8 @@ export function mountRecordView(
   const resubscribe = (): void => {
     channel?.unsubscribe();
     channel = undefined;
+    generation += 1;
+    const mine = generation;
     for (const off of offs.splice(0)) {
       off();
     }
@@ -244,11 +258,17 @@ export function mountRecordView(
     channel = opened;
     offs.push(
       opened.onSubscribed((info) => {
+        if (mine !== generation) {
+          return;
+        }
         schemaIds = info.schema.map((column) => column.id);
         state = info.totalRows === 0 ? 'not-found' : 'found';
         render();
       }),
       opened.onDelta((delta) => {
+        if (mine !== generation) {
+          return;
+        }
         store.applyDelta(delta);
         // The echo's `totalRows` is the answer at subscribe time; a row can arrive or vanish after
         // it, and a record view that never revisited the question would keep saying "no longer
@@ -265,31 +285,30 @@ export function mountRecordView(
     );
   };
 
-  /** The ONE writer path: a control and a `parameter` reaction both land here (ADR-0033 §1). */
+  /**
+   * The ONE writer path: a control and a `parameter` reaction both land here (ADR-0033 §1).
+   *
+   * A write is a WHOLE ANSWER, never a patch. Merging a partial write into the values already held
+   * would scope a composite key assembled from two different contexts — half of what just arrived,
+   * half of whatever was there before, which is a record that never existed. Publish makes a partial
+   * `parameter` rule unpublishable; this is the same rule at the sink, where the sink can see it: a
+   * write that does not cover every declared param is ignored rather than half-applied.
+   */
   const setParams = (next: Readonly<Record<string, string>>): void => {
-    let changed = false;
-    for (const [name, value] of Object.entries(next)) {
-      if (declared[name] !== undefined && values[name] !== value) {
-        changed = true;
+    const complete: Record<string, string> = {};
+    for (const name of Object.keys(declared)) {
+      const value = next[name];
+      if (value === undefined) {
+        return; // not a whole answer for this view — ignore it rather than compose one
       }
+      complete[name] = value;
     }
-    if (!changed) {
+    if (Object.keys(complete).every((name) => values[name] === complete[name])) {
       return; // re-delivering the same context must not re-open a subscription
     }
-    // One assignment, one resubscribe: a composite key changes together or not at all.
-    values = { ...values, ...pickDeclared(next) };
+    values = complete;
     host?.setViewState({ params: values } satisfies RecordViewState);
     resubscribe();
-  };
-
-  const pickDeclared = (next: Readonly<Record<string, string>>): Record<string, string> => {
-    const out: Record<string, string> = {};
-    for (const [name, value] of Object.entries(next)) {
-      if (declared[name] !== undefined) {
-        out[name] = value;
-      }
-    }
-    return out;
   };
 
   resubscribe();
