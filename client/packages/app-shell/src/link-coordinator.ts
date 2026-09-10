@@ -27,6 +27,17 @@ import { PANEL_CHANNEL_PREFIX, type PanelLinks } from './panel-links.js';
 import type { PanelLinkOverlay } from './panel-link-overlay.js';
 import type { PanelSelection, SelectionEvent } from './panel-selection.js';
 
+/**
+ * Where a `parameter` reaction writes (ADR-0033): the view's declared params, as ONE atomic set.
+ *
+ * A set rather than a per-name setter, because a composite key needs every part changed together —
+ * applying `pid` and then `startTime` from one context as two writes opens a subscription scoped to a
+ * half-updated key, which matches nothing or, worse, matches the wrong record for one frame.
+ */
+export interface ParamSink {
+  set(values: Readonly<Record<string, string>>): void;
+}
+
 /** A per-view consume handler: react to incoming context, and recompute when the sources change. */
 interface LinkConsumer {
   /** A context arrived from `source` (the instance id behind the channel it came in on). */
@@ -186,7 +197,13 @@ export function wireViewLinking(
    * What a panel EVENT reports about where the user acted (ADR-0032). Absent for a view that is not
    * a table — chart and form selection are out of scope for the first cut.
    */
-  origin?: { viewId: string; tableRef: string; keyColumns?: readonly string[] }
+  origin?: { viewId: string; tableRef: string; keyColumns?: readonly string[] },
+  /**
+   * Where a `parameter` reaction writes (ADR-0033). Absent for a view that declares no params — a
+   * `parameter` rule then has nothing to write and is inert, which is what a document the server
+   * rejected should do on a client that has it anyway.
+   */
+  params?: ParamSink
 ): () => void {
   const offs: Array<() => void> = [];
 
@@ -243,7 +260,10 @@ export function wireViewLinking(
   const isOverlay = (reaction: string): boolean =>
     reaction === 'filter' || reaction === 'resubscribe';
   const hasReaction = binding.consumes.some(
-    (rule) => rule.reaction === 'highlight' || isOverlay(rule.reaction)
+    (rule) =>
+      rule.reaction === 'highlight' ||
+      isOverlay(rule.reaction) ||
+      (rule.reaction === 'parameter' && params !== undefined)
   );
   if (hasReaction) {
     const clearsOverlay = binding.consumes.some((rule) => isOverlay(rule.reaction));
@@ -302,6 +322,15 @@ export function wireViewLinking(
               const sel = contextToHighlight(consume, context);
               if (sel) {
                 selection.applyLink(sel);
+              }
+            } else if (consume.reaction === 'parameter') {
+              // Like `highlight` and unlike the overlays: applied as it arrives, with no standing
+              // per-source state and no recompute. A param is source-agnostic and outlives the link
+              // (ADR-0033 §1) — cutting a source must not blank the record the user is reading, so
+              // there is nothing to remember per source and nothing to withdraw when one leaves.
+              const values = contextToParams(consume, context);
+              if (values !== undefined) {
+                params?.set(values);
               }
             } else if (isOverlay(consume.reaction)) {
               latest.set(keyOf(context.type, source), { context, source, seq: ++seq });
@@ -383,6 +412,35 @@ function contextToFilter(consume: ConsumeRule, context: Context): GridFilterClau
     }
   }
   return clauses;
+}
+
+/**
+ * Read a `parameter` rule's params out of a context — ALL of them, or none (ADR-0033 §3).
+ *
+ * All-or-nothing, unlike {@link contextToFilter} beside it, which skips an unreadable field and
+ * applies the rest. The difference is not an inconsistency: a filter clause missing from an overlay
+ * narrows less, while a param missing from a composite key composes a scope out of two different
+ * contexts — half of what just arrived and half of what was there before. That is a record the user
+ * is looking at that never existed.
+ */
+function contextToParams(
+  consume: ConsumeRule,
+  context: Context
+): Record<string, string> | undefined {
+  const values: Record<string, string> = {};
+  for (const [param, contextPath] of Object.entries(consume.fields)) {
+    const value = getPath(context, contextPath);
+    // Numbers are read as well as strings: a pid arrives as a number in any honest payload, and
+    // refusing it would make the reaction work only for string-keyed tables.
+    if (typeof value === 'string') {
+      values[param] = value;
+    } else if (typeof value === 'number' && Number.isFinite(value)) {
+      values[param] = String(value);
+    } else {
+      return undefined; // unmappable: leave EVERY param as it was
+    }
+  }
+  return Object.keys(values).length > 0 ? values : undefined;
 }
 
 /** Set a dotted path on a plain object, creating intermediate objects (e.g. `id.ticker`). */

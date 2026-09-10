@@ -48,7 +48,8 @@ public final class MetadataValidator {
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum", "list");
     // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
-    private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "editor", "custom");
+    private static final Set<String> VIEW_TYPES =
+            Set.of("table", "chart", "form", "editor", "custom", "record");
     private static final Set<String> CHART_TYPES =
             Set.of("line", "area", "bar", "candlestick", "gauge", "pie");
     /** The x-axis kinds a cartesian chart may declare (features/charts.md T21, #137). */
@@ -68,7 +69,8 @@ public final class MetadataValidator {
     private static final Set<String> PIPELINE_OPS =
             Set.of("filter", "project", "derive", "join", "aggregate", "union");
     // Panel-linking consume reactions (ADR-0016); the picker joins are client-only (no SWP change).
-    private static final Set<String> LINK_REACTIONS = Set.of("filter", "resubscribe", "highlight");
+    private static final Set<String> LINK_REACTIONS =
+            Set.of("filter", "resubscribe", "highlight", "parameter");
 
     /**
      * The context-type namespace the FRAMEWORK owns (ADR-0032), mirroring {@code chrome.} for action ids.
@@ -103,7 +105,8 @@ public final class MetadataValidator {
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS =
-            Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10");
+            Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
+                    "1.11");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -798,6 +801,7 @@ public final class MetadataValidator {
             if ("chart".equals(type)) {
                 validateChart(view, base);
             }
+            ViewParams.check(view, base, type, tableIds, tableColumns, tableKeys, this::err);
             // A command may be named at the view top level or in its config (form views).
             final String configCommand = view.path("config").path("command").asText("");
             final String command = configCommand.isEmpty() ? view.path("command").asText("") : configCommand;
@@ -830,87 +834,14 @@ public final class MetadataValidator {
                     && !"table".equals(type) && !"chart".equals(type)) {
                 err(base + "/linking", "linking references unknown table: " + table);
             }
-            validateLinkRules(linking.path("emits"), table, base + "/linking/emits", true);
-            validateLinkRules(linking.path("consumes"), table, base + "/linking/consumes", false);
+            validateLinkRules(linking.path("emits"), table, base + "/linking/emits", true, view);
+            validateLinkRules(linking.path("consumes"), table, base + "/linking/consumes", false, view);
         }
 
         private void validateLinkRules(final JsonNode rules, final String table, final String base,
-                final boolean isEmit) {
-            if (rules.isMissingNode() || rules.isNull()) {
-                return;
-            }
-            if (!rules.isArray()) {
-                err(base, "must be an array");
-                return;
-            }
-            // null ⇒ the table is virtual or unknown (no static columns) — skip the column-existence check.
-            final Map<String, String> columns = tableColumns.get(table);
-            for (int i = 0; i < rules.size(); i++) {
-                final JsonNode rule = rules.get(i);
-                final String rbase = base + "/" + i;
-                final String type = rule.path("type").asText("");
-                if (type.isEmpty()) {
-                    err(rbase + "/type", "a linking rule requires a 'type'");
-                } else if (!type.startsWith("fdc3.") && !declaredContextTypes.contains(type)) {
-                    err(rbase + "/type", "unknown context type: " + type);
-                }
-                if (!isEmit) {
-                    final String reaction = rule.path("reaction").asText("");
-                    if (!LINK_REACTIONS.contains(reaction)) {
-                        err(rbase + "/reaction", "reaction must be one of " + LINK_REACTIONS);
-                    }
-                }
-                final JsonNode fields = rule.path("fields");
-                if (!fields.isObject() || fields.isEmpty()) {
-                    err(rbase + "/fields", "a linking rule requires a non-empty 'fields' map");
-                    continue;
-                }
-                // emit maps context-path ← column (value is the column); consume maps column ←
-                // context-path (key is the column).
-                for (final Map.Entry<String, JsonNode> entry : fields.properties()) {
-                    final String key = entry.getKey();
-                    // Reject an unusable KEY (#76), the sibling of the empty-VALUE check below. For EMIT the
-                    // key is a context PATH fed to setPath, which no-ops it when no dotted segment is
-                    // non-empty ("", ".", ".."), silently dropping the field from the broadcast context. For
-                    // CONSUME the key is a COLUMN; an empty one is only caught below for a STATIC table (as
-                    // "column not found") and slips through for a virtual one, where it would become an
-                    // empty filter/column target rather than being dropped — reject it either way.
-                    if (isEmit ? isEmptyContextPath(key) : key.isEmpty()) {
-                        err(rbase + "/fields", isEmit
-                                ? "an emit context-path key must have a non-empty segment"
-                                : "a consume column key must be a non-empty string");
-                        continue;
-                    }
-                    final String value = entry.getValue().asText("");
-                    // Reject an empty mapping value — the client's lenient parse drops such an entry, so
-                    // accepting it here would let a server-valid doc be silently altered at runtime.
-                    if (value.isEmpty()) {
-                        err(rbase + "/fields",
-                                "the mapping for '" + key + "' must be a non-empty string");
-                        continue;
-                    }
-                    // null columns ⇒ the table is virtual or unknown (no static schema) — skip existence.
-                    final String column = isEmit ? value : key;
-                    if (columns != null && !columns.containsKey(column)) {
-                        err(rbase + "/fields",
-                                "column '" + column + "' not found on table '" + table + "'");
-                    }
-                }
-            }
-        }
-
-        /**
-         * Whether an emit field-map KEY (a context path) would no-op in the client's {@code setPath}, which
-         * splits on {@code '.'} and drops empty segments — so {@code ""}, {@code "."}, {@code ".."} all
-         * resolve to no path. Mirrors {@code path.split('.').filter(p => p !== '')} being empty.
-         */
-        private static boolean isEmptyContextPath(final String key) {
-            for (final String segment : key.split("\\.", -1)) {
-                if (!segment.isEmpty()) {
-                    return false;
-                }
-            }
-            return true;
+                final boolean isEmit, final JsonNode view) {
+            LinkRules.check(rules, table, base, isEmit, view, declaredContextTypes,
+                    tableColumns.get(table), LINK_REACTIONS, this::err);
         }
 
         /**

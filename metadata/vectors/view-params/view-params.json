@@ -1,0 +1,534 @@
+{
+  "description": "ADR-0033 — view parameters and the `record` view type. Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`). The two sides pin DIFFERENT contracts on purpose: the server REJECTS at publish, while the client has no publish step and its half is a DROP from the interpreted model — the narrower contract, and the one that still holds for a document written before this gate existed.",
+  "cases": [
+    {
+      "name": "a record view scoping its whole key is valid, and the client keeps its params",
+      "comment": "The accept direction, first: without it every rejection below passes against a validator that rejects everything and a client that drops everything.",
+      "metadata": {
+        "metadataVersion": "1.11",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.soliscode.process",
+                    "reaction": "parameter",
+                    "fields": {
+                      "pid": "id.pid"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.soliscode.process",
+            "fields": {
+              "pid": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "params": {
+          "pid": "pid"
+        },
+        "consumeReactions": ["parameter"]
+      }
+    },
+    {
+      "name": "a key column left unscoped is rejected — the rule that makes 'one row' true by construction",
+      "comment": "A composite key with only one part scoped matches many rows. A record view rendering the first of them is a wrong answer that looks like a right one.",
+      "metadata": {
+        "metadataVersion": "1.11",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid", "startTime"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "startTime",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must scope every key column"]
+      }
+    },
+    {
+      "name": "two params scoping ONE column are rejected: the filter would be unsatisfiable",
+      "metadata": {
+        "metadataVersion": "1.11",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                },
+                "same": {
+                  "scopes": "pid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["already scoped by param"]
+      }
+    },
+    {
+      "name": "a keyless table is rejected rather than satisfying the key rule vacuously",
+      "comment": "The one way 'every key column is scoped' can pass while proving nothing.",
+      "metadata": {
+        "metadataVersion": "1.11",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": [],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["non-empty key"]
+      }
+    },
+    {
+      "name": "params on a NON-record view are rejected, and the client drops them",
+      "comment": "ADR-0033 §1: a param on a table view would have to compose with that view's user filter, its search box and its link overlays. The client half is the narrower contract — a stored document written before this gate still must not act on them.",
+      "metadata": {
+        "metadataVersion": "1.11",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "t",
+              "config": {},
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only a record view may declare params"]
+      },
+      "client": {
+        "params": {}
+      }
+    },
+    {
+      "name": "a parameter reaction naming something that is not a declared param is rejected",
+      "comment": "Its field map reads param <- context-path. Checking the key against the table's COLUMNS would accept this one, because `name` IS a column — which is exactly the confusion the namespace rule exists to prevent.",
+      "metadata": {
+        "metadataVersion": "1.11",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.soliscode.process",
+                    "reaction": "parameter",
+                    "fields": {
+                      "name": "id.pid"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.soliscode.process",
+            "fields": {
+              "pid": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must name a declared param"]
+      }
+    },
+    {
+      "name": "a record view may not consume with filter, resubscribe or highlight",
+      "comment": "Two mechanisms scoping one subscription have no defined composition; `highlight` presupposes a selection a record view does not have.",
+      "metadata": {
+        "metadataVersion": "1.11",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.soliscode.process",
+                    "reaction": "filter",
+                    "fields": {
+                      "pid": "id.pid"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.soliscode.process",
+            "fields": {
+              "pid": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["may only consume with the 'parameter' reaction"]
+      }
+    },
+    {
+      "name": "the `parameter` reaction survives on a client that has it, and is dropped where the type is reserved",
+      "comment": "A `chrome.`-prefixed type cannot be declared, so the pre-existing reserved-namespace drop (ADR-0032) applies to a parameter rule like any other — the two rules compose rather than one shadowing the other.",
+      "metadata": {
+        "metadataVersion": "1.11",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "chrome.panel.selection",
+                    "reaction": "parameter",
+                    "fields": {
+                      "pid": "row.key"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown context type"]
+      },
+      "client": {
+        "params": {
+          "pid": "pid"
+        },
+        "consumeReactions": []
+      }
+    }
+  ]
+}

@@ -219,6 +219,7 @@ function Submenu({
     }
     panel.style.left = '100%';
     panel.style.right = 'auto';
+    panel.style.top = '0';
     const box = anchor.getBoundingClientRect();
     const width = panel.offsetWidth;
     // Only flip when the other side actually has room: on a window too narrow for either, the right
@@ -226,6 +227,21 @@ function Submenu({
     if (box.right + width > window.innerWidth && box.left - width >= 0) {
       panel.style.left = 'auto';
       panel.style.right = '100%';
+    }
+    // …and the SAME problem on the other axis, which the horizontal fix did not generalise to.
+    // A submenu is `top: 0` of its item and grows downward, so one opened from a panel low in the
+    // dock ran off the bottom of the window — items in the DOM, focusable, reachable by keyboard,
+    // and unclickable by pointer, which is the exact shape #164 fixed on the right edge. Found by a
+    // demo-system spec whose panel happened to open into the bottom group (#180).
+    //
+    // A SHIFT rather than a flip: bottom-aligning to the item would move a long list's first entries
+    // above the pointer, while shifting keeps the list where the eye already is and only reclaims the
+    // overflow. Clamped at the top of the window, because a submenu taller than the viewport has no
+    // placement that fits and its HEAD is the part worth keeping.
+    const height = panel.offsetHeight;
+    const overflow = box.top + height - window.innerHeight;
+    if (overflow > 0) {
+      panel.style.top = `${String(-Math.min(overflow, box.top))}px`;
     }
   }, [open, busy, children, truncatedNote]);
 

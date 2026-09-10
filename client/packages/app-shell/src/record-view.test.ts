@@ -1,0 +1,317 @@
+/**
+ * The `record` view (ADR-0033, #180 slice 1).
+ *
+ * The four states are what most of this file is about, and they are four because streaming makes
+ * "no rows" ambiguous: a subscription that has not answered yet looks exactly like one that answered
+ * "nothing". Collapsing them gives a panel that says "no longer available" while it is still asking,
+ * and a param change that shows the OLD record under the NEW value — a wrong answer that looks like
+ * a right one, which is the failure this view type is shaped to prevent.
+ */
+import { createFrameScheduler } from '@soliscode/connection';
+import { serializeFilter as serialize } from '@soliscode/components';
+import type {
+  ConnectionClient,
+  DecodedDelta,
+  SubscribedInfo,
+  SubscribeSpec,
+  SubscriptionChannel,
+} from '@soliscode/connection';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { mountRecordView } from './record-view.js';
+import type { ViewModel } from './interpreter.js';
+import type { PanelHost } from './panel-host.js';
+
+interface Harness {
+  connection: ConnectionClient;
+  specs: SubscribeSpec[];
+  updateFilter: ReturnType<typeof vi.fn>;
+  unsubscribe: ReturnType<typeof vi.fn>;
+  emitSubscribed: (info: SubscribedInfo) => void;
+  emitDelta: (delta: DecodedDelta) => void;
+  emitResnapshot: () => void;
+}
+
+function harness(): Harness {
+  let subscribedCb: ((info: SubscribedInfo) => void) | undefined;
+  let deltaCb: ((delta: DecodedDelta) => void) | undefined;
+  let resnapshotCb: (() => void) | undefined;
+  const specs: SubscribeSpec[] = [];
+  const updateFilter = vi.fn();
+  const unsubscribe = vi.fn();
+  const channel = {
+    subId: 1,
+    onSubscribed: (cb: (info: SubscribedInfo) => void) => {
+      subscribedCb = cb;
+      return () => undefined;
+    },
+    onDelta: (cb: (delta: DecodedDelta) => void) => {
+      deltaCb = cb;
+      return () => undefined;
+    },
+    onResnapshot: (cb: () => void) => {
+      resnapshotCb = cb;
+      return () => undefined;
+    },
+    onReject: () => () => undefined,
+    onStatus: () => () => undefined,
+    updateFilter,
+    updateSort: vi.fn(),
+    updateExpanded: vi.fn(),
+    setViewport: vi.fn(),
+    unsubscribe,
+  } as unknown as SubscriptionChannel;
+  const connection = {
+    subscribe: (spec: SubscribeSpec) => {
+      specs.push(spec);
+      return channel;
+    },
+  } as unknown as ConnectionClient;
+  return {
+    connection,
+    specs,
+    updateFilter,
+    unsubscribe,
+    emitSubscribed: (info) => subscribedCb?.(info),
+    emitDelta: (delta) => deltaCb?.(delta),
+    emitResnapshot: () => resnapshotCb?.(),
+  };
+}
+
+const SCHEMA: SubscribedInfo['schema'] = [
+  { id: 'pid', type: 1 },
+  { id: 'name', type: 1 },
+];
+
+const subscribed = (totalRows: number): SubscribedInfo => ({ schema: SCHEMA, totalRows });
+
+const row = (pid: string, name: string): DecodedDelta => ({
+  upserts: [{ key: pid, index: 0, fields: { pid, name } }],
+  patches: [],
+  deletes: [],
+  moves: [],
+  totalRows: 1,
+});
+
+function recordView(overrides: Partial<ViewModel> = {}): ViewModel {
+  return {
+    id: 'detail',
+    type: 'record',
+    table: 'processes',
+    columns: [],
+    defaultSort: [],
+    params: { pid: { scopes: 'pid' } },
+    ...overrides,
+  };
+}
+
+/** A host whose persisted state and writes the tests can read back. */
+function host(initial?: unknown): PanelHost & { saved: unknown[] } {
+  const saved: unknown[] = [];
+  return {
+    initialViewState: initial,
+    setViewState: (state: unknown) => saved.push(state),
+    saved,
+  } as unknown as PanelHost & { saved: unknown[] };
+}
+
+let container: HTMLElement;
+// A synchronous frame clock: the store flushes in the same tick, so a test can assert what is on
+// screen without a fake timer between the delta and the DOM.
+const frames = createFrameScheduler({
+  raf: (cb: () => void) => {
+    cb();
+    return 0;
+  },
+});
+
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.append(container);
+});
+afterEach(() => {
+  container.remove();
+});
+
+const state = (): string | undefined =>
+  container.querySelector<HTMLElement>('[data-testid="record-view"]')?.dataset['state'];
+const valueOf = (column: string): string | undefined =>
+  container.querySelector(`[data-value="${column}"]`)?.textContent ?? undefined;
+
+describe('mountRecordView', () => {
+  it('opens NO subscription with an unset param, and says so', () => {
+    // Unset is a state, not a default: an arbitrary starting row is a wrong answer that looks like a
+    // right one, so the view asks for nothing until it is told what to show.
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    expect(h.specs).toHaveLength(0);
+    expect(state()).toBe('unset');
+    mounted.dispose();
+  });
+
+  it('subscribes scoped to the param, and renders the row', () => {
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    expect(h.specs).toHaveLength(1);
+    expect(h.specs[0]?.filter).toBe(
+      serialize({ clauses: [{ column: 'pid', op: 'eq', values: ['4821'] }] })
+    );
+    // A viewport of ONE: a record view shows one row, so asking for fifty is asking the server for
+    // work whose only possible use is to be discarded.
+    expect(h.specs[0]?.last).toBe(0);
+    expect(state()).toBe('loading');
+    h.emitSubscribed(subscribed(1));
+    h.emitDelta(row('4821', 'java'));
+    expect(state()).toBe('found');
+    expect(valueOf('name')).toBe('java');
+    mounted.dispose();
+  });
+
+  it('distinguishes NOT-FOUND from loading — the state streaming makes ambiguous', () => {
+    // Zero rows *observed so far* is not zero rows: before the echo the answer is unknown, and a view
+    // that says "no longer available" while it is still asking is lying to the reader.
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '9999' });
+    expect(state()).toBe('loading');
+    h.emitSubscribed(subscribed(0));
+    expect(state()).toBe('not-found');
+    // …and it names the value, because "not found" without it reads exactly like "nothing selected".
+    expect(container.textContent).toContain('9999');
+    mounted.dispose();
+  });
+
+  it('CLEARS the previous row on a param change, before the new snapshot lands', () => {
+    // The failure this view type is shaped to prevent: holding the old record under the new value
+    // shows one process labelled as another, and nothing on screen says so.
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(1));
+    h.emitDelta(row('4821', 'java'));
+    expect(valueOf('name')).toBe('java');
+
+    mounted.params.set({ pid: '5150' });
+    expect(state()).toBe('loading');
+    expect(valueOf('name')).toBeUndefined(); // the OLD row is gone, not still on screen
+
+    // …and gone from the STORE, not merely hidden behind the loading message. This half is what the
+    // first version missed: it asserted the render, which shows a message in `loading` whatever the
+    // store holds, so it passed against a "clear" that cleared nothing. The stale row then appeared
+    // the instant the new echo said `found` — before a single row of the new scope had arrived.
+    h.emitSubscribed(subscribed(1));
+    expect(valueOf('name')).toBeUndefined();
+    mounted.dispose();
+  });
+
+  it('RE-SUBSCRIBES on a param change rather than updating the live filter', () => {
+    // This test asserted the opposite first, and running it against a real server is what settled
+    // the question: `SUBSCRIBE_UPDATE` produces no fresh `SUBSCRIBED` echo (the worker emits one only
+    // for a real SUBSCRIBE, and `resnapshot` only on gap recovery), so a re-filtered view never
+    // learns that the answer for its NEW scope is complete and sits in `loading` forever. A grid does
+    // not care; a record view, which must tell loading from not-found, cannot work without it.
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    mounted.params.set({ pid: '5150' });
+    expect(h.specs).toHaveLength(2);
+    expect(h.specs[1]?.filter).toBe(
+      serialize({ clauses: [{ column: 'pid', op: 'eq', values: ['5150'] }] })
+    );
+    expect(h.updateFilter).not.toHaveBeenCalled();
+    expect(h.unsubscribe).toHaveBeenCalledTimes(1); // the old one is closed, not left running
+    mounted.dispose();
+  });
+
+  it('returns to FOUND when a row appears after an empty snapshot', () => {
+    // The echo's `totalRows` answers at subscribe time only. A process that starts after you scoped
+    // to its pid would otherwise leave the panel saying "no longer available" about something that
+    // is now on screen in the list beside it.
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(0));
+    expect(state()).toBe('not-found');
+    h.emitDelta(row('4821', 'java'));
+    expect(state()).toBe('found');
+    expect(valueOf('name')).toBe('java');
+    mounted.dispose();
+  });
+
+  it('ignores a repeat of the value it already holds', () => {
+    // A linked panel is re-delivered its source's context on every join and every recompute. Treating
+    // each as a change would tear down and re-open the subscription for a value that never moved.
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(1));
+    mounted.params.set({ pid: '4821' });
+    expect(h.updateFilter).not.toHaveBeenCalled();
+    expect(state()).toBe('found');
+    mounted.dispose();
+  });
+
+  it('scopes on NOTHING until every param has a value — a partial key is unset, not broader', () => {
+    // A composite key with one part known matches many rows. Subscribing on the half we have would
+    // render the first of them, which is the one-row invariant failing quietly.
+    const h = harness();
+    const view = recordView({
+      params: { pid: { scopes: 'pid' }, started: { scopes: 'startTime' } },
+    });
+    const mounted = mountRecordView(container, view, h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    expect(h.specs).toHaveLength(0);
+    expect(state()).toBe('unset');
+    mounted.params.set({ started: '1000' });
+    expect(h.specs).toHaveLength(1);
+    mounted.dispose();
+  });
+
+  it('persists its params, and hydrates from them on the next mount', () => {
+    // Persisted rather than reconstructed from the link: the replay that would reconstruct it does
+    // not survive the last window closing, and cannot restore a value the user picked locally.
+    const h = harness();
+    const first = host();
+    const mountedA = mountRecordView(container, recordView(), h.connection, frames, first);
+    mountedA.params.set({ pid: '4821' });
+    expect(first.saved.at(-1)).toEqual({ params: { pid: '4821' } });
+    mountedA.dispose();
+
+    const h2 = harness();
+    const mountedB = mountRecordView(
+      container,
+      recordView(),
+      h2.connection,
+      frames,
+      host({ params: { pid: '4821' } })
+    );
+    // Subscribed on mount, from persisted state alone — no context has arrived.
+    expect(h2.specs).toHaveLength(1);
+    expect(state()).toBe('loading');
+    mountedB.dispose();
+  });
+
+  it('hydrates only DECLARED params — a stale document’s leftovers are not this view’s state', () => {
+    const h = harness();
+    const mounted = mountRecordView(
+      container,
+      recordView(),
+      h.connection,
+      frames,
+      host({ params: { pid: '4821', gone: 'x' } })
+    );
+    expect(h.specs[0]?.filter).toBe(
+      serialize({ clauses: [{ column: 'pid', op: 'eq', values: ['4821'] }] })
+    );
+    mounted.dispose();
+  });
+
+  it('unsubscribes on dispose', () => {
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    mounted.dispose();
+    expect(h.unsubscribe).toHaveBeenCalled();
+  });
+});

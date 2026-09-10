@@ -155,8 +155,10 @@ more **views**; the application controls that arrangement, while the user docks 
 (icon-registry token or safe `{asset}` ref — a same-origin relative path, ADR-0026) and
 `description` — shown by the panel-catalog
 dialog (ADR-0022); absent, the catalog shows the title alone. A **view** binds one view type
-(`table | chart | form | editor | custom`; `custom` names a registered component) to a
-table/command set with configuration and contributed settings. A `custom` view names a registered
+(`table | chart | form | editor | custom | record`; `custom` names a registered component) to a
+table/command set with configuration and contributed settings. A **`record`** view (1.11, ADR-0033)
+renders ONE row of its bound table as label/value pairs, scoped by its declared `params` — see
+*View parameters* below. A `custom` view names a registered
 component; it may instead carry `bundle: { url, contractVersion, hosting }` (content-hashed `url`;
 `hosting` `self`/`proxied` same-origin by default or `external` opt-in) to load that component at
 runtime by direct dynamic `import()` (ADR-0021, Phase 3) — absent a bundle, `custom` resolves from
@@ -298,9 +300,52 @@ not an `fdc3.` prefix, which would short-circuit that check and bypass it entire
 }
 ```
 
+### View parameters (1.11, ADR-0033)
+
+A **`record`** view declares `params`: named state that scopes its subscription. Each param names a
+column on the view's own bound table; its value scopes the subscription to `<column> = <value>`.
+
+```jsonc
+{
+  "id": "detail",
+  "type": "record",
+  "table": "processes",
+  "params": { "pid": { "scopes": "pid" } },
+  "linking": {
+    "consumes": [
+      { "type": "org.soliscode.process", "reaction": "parameter", "fields": { "pid": "id.pid" } }
+    ]
+  }
+}
+```
+
+`params` is an object keyed by param name, and is valid on a **`record` view and nowhere else**: a
+param on a table view would have to compose with that view's user filter, its search box and its link
+overlays, and that composition is deliberately unspecified until something needs it.
+
+Publish rules, all of which exist to make "a record view shows exactly ONE row" true by construction
+rather than by hope — a scope on a non-key column can legitimately match many, and a view that
+rendered the first of them would be a wrong answer that looks like a right one:
+
+- the bound table declares a **non-empty** key (otherwise the coverage rule below passes vacuously);
+- **every** key column is scoped by a param, and **no two** params scope the same column (two scopes
+  on one column compose to an unsatisfiable filter);
+- a record view may consume **only** with the `parameter` reaction — `filter` and `resubscribe` are
+  second mechanisms for scoping the same subscription, and `highlight` presupposes a selection it
+  does not have;
+- no view may declare `params` **and** a `filter`/`resubscribe` reaction, at any version.
+
+A param with no value means the view has **no subscription** and renders its "nothing selected"
+state; there is deliberately no `default`. Values are persisted in the view's `viewState`, and a
+replayed context on restore overwrites the persisted one. A control that lets the user pick a value
+directly arrives at 1.12.
+
 Both `emits` and `consumes` use the same `fields` map (the direction is fixed by role: emits map
-context-path ← column; consumes map column ← context-path). Reactions are `filter` | `resubscribe` |
-`highlight` (Phase 2 adds the separate intent/`open` action). The `selection` trigger emits only on
+context-path ← column; consumes map column ← context-path). Reactions are `filter` | `resubscribe` | `highlight` | `parameter` (Phase 2 adds the separate
+intent/`open` action). The first three overlay the view's own data; **`parameter`** (1.11, ADR-0033)
+writes the view's declared `params` instead, so its `fields` map reads *param* ← context-path rather
+than *column* ← context-path — the same direction in a different namespace, which is what the
+reaction name says. A rule mapping something that is not a declared param is rejected at publish. The `selection` trigger emits only on
 **user-initiated** selection (loop safety, ADR-0016). Custom context types are declared once at the
 top level:
 
@@ -340,7 +385,7 @@ framework-owned panel state in the Workspace (`panels[p].framework.linkSources`)
 }
 ```
 
-A `list` param (1.11, ADR-0019 §bulk) carries a homogeneous, non-nested list of scalars. It **requires**
+A `list` param (ADR-0019 §bulk) carries a homogeneous, non-nested list of scalars. It **requires**
 an `items` naming the element scalar type — one of `string`, `enum`, `int64`, `float64`, `decimal`,
 `bool`, `timestamp` (never `list`) — and the element-level facets (`values`, `minimum`, `maximum`) apply
 to *each* element. The forms engine renders it as a repeatable add/remove control; on the wire it is a
@@ -598,8 +643,9 @@ contrast lint (Q5).
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
   `placement: "toolbar"|"overflow"|"menu"`, `per-row` requiring `mode: "submit"`, and identifier
-  action names — ADR-0029 §5/§5b/§6/§9b; **1.10** a `row-inline` action must declare an `icon`, #158 —
-  each extends ADR-0015): the server
+  action names — ADR-0029 §5/§5b/§6/§9b; **1.10** a `row-inline` action must declare an `icon`, #158;
+  **1.11** the `record` view type, view `params`, and the `parameter` consume reaction — ADR-0033,
+  #180 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
