@@ -130,7 +130,11 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   by a `parameter` reaction and (from 1.12) by a control, and read back by that control, so "the link
   moves the control" is not wiring but what one piece of state does. A param is **source-agnostic**:
   cutting the link leaves the record on screen, and the value persists in `viewState` across a
-  reload, where a replayed context overwrites it. With any param unset the view subscribes to nothing
+  reload, where a replayed context overwrites it. From **1.12** a param may declare a **dropdown**
+  whose choices come from a table column, bounded and ordered as the app declares; it renders the
+  param's value and writes it, and the current value is always among its options even when the
+  bounded list does not contain it — otherwise a link outside the list would leave the control blank
+  while the record showed the row. With any param unset the view subscribes to nothing
   and says so; four states — nothing selected, loading, found, no longer available — because
   streaming makes "no rows" ambiguous and a param change must clear the previous row rather than show
   it under the new value.

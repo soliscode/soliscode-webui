@@ -742,6 +742,525 @@
         },
         "consumeReactions": ["parameter"]
       }
+    },
+    {
+      "name": "a control whose choices come from ANOTHER table is valid — the normal case",
+      "comment": "A detail panel fed from a list table is why `from.table` exists; checking it against the view's own table would reject the only shape anyone wants.",
+      "metadata": {
+        "metadataVersion": "1.12",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "opts",
+            "type": "source",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Pick",
+                    "from": {
+                      "table": "opts",
+                      "value": "id",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "name",
+                        "direction": "asc"
+                      },
+                      "limit": 50
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "params": {
+          "pid": "pid"
+        },
+        "controlLabels": ["Pick"]
+      }
+    },
+    {
+      "name": "a control naming an unknown choice table is rejected",
+      "metadata": {
+        "metadataVersion": "1.12",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "opts",
+            "type": "source",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Pick",
+                    "from": {
+                      "table": "nope",
+                      "value": "id",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "name",
+                        "direction": "asc"
+                      },
+                      "limit": 50
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown table"]
+      }
+    },
+    {
+      "name": "a control whose value/label column is not on the choice table is rejected",
+      "metadata": {
+        "metadataVersion": "1.12",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "opts",
+            "type": "source",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Pick",
+                    "from": {
+                      "table": "opts",
+                      "value": "missing",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "name",
+                        "direction": "asc"
+                      },
+                      "limit": 50
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["not found on table"]
+      }
+    },
+    {
+      "name": "a control with no orderBy is rejected — the cost must be authored, not defaulted",
+      "comment": "The choice list is a real subscription and the data layer has no column projection, so its rows arrive whole. `orderBy` and `limit` are required so an unbounded list cannot hide inside a UI control.",
+      "metadata": {
+        "metadataVersion": "1.12",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "opts",
+            "type": "source",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Pick",
+                    "from": {
+                      "table": "opts",
+                      "value": "id",
+                      "label": "name",
+                      "limit": 50
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires an 'orderBy'"]
+      }
+    },
+    {
+      "name": "a limit outside 1..1000 is rejected",
+      "metadata": {
+        "metadataVersion": "1.12",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "opts",
+            "type": "source",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Pick",
+                    "from": {
+                      "table": "opts",
+                      "value": "id",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "name",
+                        "direction": "asc"
+                      },
+                      "limit": 5000
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'limit' in 1..1000"]
+      }
+    },
+    {
+      "name": "a control on a 1.11 document is DROPPED by the client, and the param survives",
+      "comment": "The version gate is a client rule as much as a server one: interpreting a field from a minor it does not know would act on data the deployed validator never checked. The param itself is 1.11, so the view stays link-driven rather than being dropped.",
+      "metadata": {
+        "metadataVersion": "1.11",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "opts",
+            "type": "source",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Pick",
+                    "from": {
+                      "table": "opts",
+                      "value": "id",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "name",
+                        "direction": "asc"
+                      },
+                      "limit": 50
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "client": {
+        "params": {
+          "pid": "pid"
+        },
+        "controlLabels": []
+      },
+      "server": {
+        "valid": true
+      }
     }
   ]
 }

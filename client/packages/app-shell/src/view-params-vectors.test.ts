@@ -32,6 +32,8 @@ interface ViewParamCase {
     params?: Record<string, string>;
     /** Every consume reaction surviving interpretation. */
     consumeReactions?: string[];
+    /** The label of every param CONTROL that survived (1.12) — empty where the gate dropped it. */
+    controlLabels?: string[];
   };
 }
 
@@ -79,6 +81,14 @@ describe('view-params vectors — the client half of ADR-0033', () => {
             }
           }
           expect(actual).toEqual(expected.params);
+        }
+        if (expected.controlLabels) {
+          const actual = views.flatMap((v) =>
+            Object.values(v.params ?? {})
+              .map((param) => param.control?.label)
+              .filter((label): label is string => label !== undefined)
+          );
+          expect(actual.sort()).toEqual([...expected.controlLabels].sort());
         }
         if (expected.consumeReactions) {
           const actual = views.flatMap((v) => (v.linking?.consumes ?? []).map((c) => c.reaction));

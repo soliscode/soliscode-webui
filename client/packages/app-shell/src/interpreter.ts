@@ -127,6 +127,45 @@ export interface ConsumeRule {
  */
 export interface ViewParam {
   scopes: string;
+  /**
+   * The control that lets a user set this param directly (ADR-0033 §2, metadataVersion 1.12).
+   *
+   * Absent ⇒ the param is **link-driven only**, which is a legitimate panel: the detail view that
+   * follows a list and offers no local choice.
+   */
+  control?: ParamControl;
+}
+
+/**
+ * A view parameter's user-facing control (ADR-0033 §2).
+ *
+ * It writes the SAME slot a `parameter` reaction writes and renders that slot's value, which is what
+ * makes "an incoming link moves the dropdown" a consequence rather than a feature — see
+ * {@link ViewParam}.
+ */
+interface ParamControl {
+  kind: 'dropdown';
+  label: string;
+  /** Where the choices come from: a column of a table, which need not be the view's own. */
+  from: ParamChoiceSource;
+}
+
+/**
+ * A control's choice list, read from a table column.
+ *
+ * `orderBy` and `limit` are REQUIRED, not optional with defaults: this is a real subscription, the
+ * data layer has no column projection so its rows arrive whole, and an unbounded list over a
+ * 10 000-row table is a data-plane cost hidden inside a UI control. Requiring both makes the cost
+ * authored rather than defaulted.
+ */
+export interface ParamChoiceSource {
+  table: string;
+  /** The column supplying each option's VALUE — what the param is set to. */
+  value: string;
+  /** The column supplying each option's LABEL — what the user reads. */
+  label: string;
+  orderBy: { column: string; direction: 'asc' | 'desc' };
+  limit: number;
 }
 
 /** A view's panel-linking bindings (ADR-0016): what it emits and how it consumes context. */
@@ -1474,6 +1513,8 @@ interface SchemaGates {
   v19: boolean;
   /** 1.11+: the `record` view type, `params`, and the `parameter` reaction (ADR-0033, #180). */
   v111: boolean;
+  /** 1.12+: a param's `control` — the dropdown and its table-backed choice list (ADR-0033 §2). */
+  v112: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -1593,6 +1634,7 @@ export function parseAppModel(json: string): AppModel {
     // 1.11 (ADR-0033): `record`, `params`, `parameter`. NUMERIC compare, as every gate here does —
     // `'1.10' < '1.9'` lexically, which #158 already paid for once.
     v111: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 11,
+    v112: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 12,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -2808,20 +2850,65 @@ function interpretPanel(
  */
 function interpretViewParams(
   value: unknown,
-  enabled: boolean
+  gates: SchemaGates
 ): Record<string, ViewParam> | undefined {
-  if (!enabled || value === undefined) {
+  if (!gates.v111 || value === undefined) {
     return undefined;
   }
   const out: Record<string, ViewParam> = {};
   for (const [name, raw] of Object.entries(obj(value))) {
     const scopes = str(obj(raw)['scopes']);
     if (name !== '' && scopes !== '') {
-      out[name] = { scopes };
+      const control = gates.v112 ? interpretParamControl(obj(raw)['control']) : undefined;
+      out[name] = control === undefined ? { scopes } : { scopes, control };
     }
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
+
+/**
+ * Parse a param's `control` (1.12). Dropped — leaving the param link-driven — when anything it needs
+ * is missing, because a control with no choice source is a widget that can only mislead: it would
+ * render, open, and offer nothing, which reads as "there is nothing to pick" rather than as the
+ * malformed declaration it is.
+ *
+ * `limit` is clamped rather than dropped. The bound is what stops a UI control opening an unbounded
+ * subscription, and honouring a smaller one than asked for is strictly safer than honouring none;
+ * publish rejects the out-of-range value, so this is what a document predating that gate gets.
+ */
+function interpretParamControl(raw: unknown): ParamControl | undefined {
+  const node = obj(raw);
+  if (str(node['kind']) !== 'dropdown') {
+    return undefined;
+  }
+  const from = obj(node['from']);
+  const order = obj(from['orderBy']);
+  const table = str(from['table']);
+  const value = str(from['value']);
+  const optionLabel = str(from['label']);
+  const orderColumn = str(order['column']);
+  const limit = Math.trunc(num(from['limit']) ?? 0);
+  if (table === '' || value === '' || optionLabel === '' || orderColumn === '' || limit <= 0) {
+    return undefined;
+  }
+  return {
+    kind: 'dropdown',
+    label: str(node['label']) || value,
+    from: {
+      table,
+      value,
+      label: optionLabel,
+      orderBy: {
+        column: orderColumn,
+        direction: str(order['direction']) === 'desc' ? 'desc' : 'asc',
+      },
+      limit: Math.min(limit, MAX_PARAM_CHOICES),
+    },
+  };
+}
+
+/** The hard cap on a control's choice list (ADR-0033 §2), mirrored by the publish rule. */
+const MAX_PARAM_CHOICES = 1000;
 
 /** The consume reactions; the server validates the authoritative set at publish time. */
 const LINK_REACTIONS = new Set(['filter', 'resubscribe', 'highlight', 'parameter']);
@@ -2971,7 +3058,7 @@ function interpretView(
     // `record` views only (ADR-0033 §1). A `table` view carrying params is a document the server
     // rejected; interpreting them here would give it a behaviour on the client that publish denies,
     // which is how the two ends of one rule start to disagree.
-    params: interpretViewParams(v['params'], gates.v111 && type === RECORD_VIEW_TYPE),
+    params: type === RECORD_VIEW_TYPE ? interpretViewParams(v['params'], gates) : undefined,
     tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
     chartConfig: chartConfig,
     chartHistory:

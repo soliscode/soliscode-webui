@@ -337,8 +337,36 @@ rendered the first of them would be a wrong answer that looks like a right one:
 
 A param with no value means the view has **no subscription** and renders its "nothing selected"
 state; there is deliberately no `default`. Values are persisted in the view's `viewState`, and a
-replayed context on restore overwrites the persisted one. A control that lets the user pick a value
-directly arrives at 1.12.
+replayed context on restore overwrites the persisted one.
+
+**A control (1.12)** lets the user set a param directly, from a table column:
+
+```jsonc
+"params": {
+  "pid": {
+    "scopes": "pid",
+    "control": {
+      "kind": "dropdown",
+      "label": "Process",
+      "from": {
+        "table": "processes",
+        "value": "pid",
+        "label": "name",
+        "orderBy": { "column": "cpuPercent", "direction": "desc" },
+        "limit": 200
+      }
+    }
+  }
+}
+```
+
+It renders in the view toolbar strip, so a one-view panel folds it into the panel header. `from.table`
+may be any declared table — a detail panel fed from a list table is the normal case. `orderBy` is
+structured `{column, direction}` and `limit` an integer in **1..1000**, both **required**: the choice
+list is a real subscription with no column projection, so requiring them makes the data-plane cost
+authored rather than defaulted. The control writes and renders the SAME param slot a `parameter`
+reaction writes, which is what makes an incoming link move it. A param with no control is
+link-driven only.
 
 Both `emits` and `consumes` use the same `fields` map (the direction is fixed by role: emits map
 context-path ← column; consumes map column ← context-path). Reactions are `filter` | `resubscribe` | `highlight` | `parameter` (Phase 2 adds the separate
@@ -644,8 +672,8 @@ contrast lint (Q5).
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
   `placement: "toolbar"|"overflow"|"menu"`, `per-row` requiring `mode: "submit"`, and identifier
   action names — ADR-0029 §5/§5b/§6/§9b; **1.10** a `row-inline` action must declare an `icon`, #158;
-  **1.11** the `record` view type, view `params`, and the `parameter` consume reaction — ADR-0033,
-  #180 — each extends ADR-0015): the server
+  **1.11** the `record` view type, view `params`, and the `parameter` consume reaction, and **1.12** a
+  param's `control` — ADR-0033, #180 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

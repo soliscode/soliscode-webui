@@ -28,6 +28,9 @@ final class ViewParams {
     /** The consume reaction that writes params rather than overlaying the view's own data. */
     static final String PARAMETER_REACTION = "parameter";
 
+    /** The hard cap on a control's choice list (ADR-0033 §2), mirrored by the client's clamp. */
+    private static final int MAX_CHOICES = 1000;
+
     /**
      * The reactions that SCOPE a view's subscription (ADR-0033 §5). None of them may coexist with
      * {@code params}: two scoping mechanisms over one subscription have no defined composition, and
@@ -126,12 +129,77 @@ final class ViewParams {
                 err.accept(pbase + "/scopes",
                         "column '" + scopes + "' is already scoped by param '" + already + "'");
             }
+            checkControl(entry.getValue().path("control"), pbase + "/control", tableColumns, err);
         }
         for (final String key : keys) {
             if (!scopedBy.containsKey(key)) {
                 err.accept(base + "/params",
                         "a record view must scope every key column; '" + key + "' is unscoped");
             }
+        }
+    }
+
+    /**
+     * A param's {@code control} (ADR-0033 §2, metadataVersion 1.12).
+     *
+     * <p>{@code orderBy} and {@code limit} are REQUIRED rather than optional-with-defaults, and the
+     * limit is bounded: the choice list is a real subscription, the data layer has no column
+     * projection so its rows arrive whole, and an unbounded list over a 10 000-row table is a
+     * data-plane cost hidden inside a UI control. Requiring both makes that cost authored.
+     */
+    private static void checkControl(final JsonNode control, final String base,
+            final Map<String, Map<String, String>> tableColumns,
+            final BiConsumer<String, String> err) {
+        if (control.isMissingNode() || control.isNull()) {
+            return; // link-driven only, which is a legitimate panel
+        }
+        if (!control.isObject()) {
+            err.accept(base, "a param control must be an object");
+            return;
+        }
+        if (!"dropdown".equals(control.path("kind").asText(""))) {
+            err.accept(base + "/kind", "a param control's kind must be 'dropdown'");
+        }
+        final JsonNode from = control.path("from");
+        if (!from.isObject()) {
+            err.accept(base + "/from", "a param control requires a 'from' choice source");
+            return;
+        }
+        final String table = from.path("table").asText("");
+        // The choice table need NOT be the view's own — a detail panel fed from a list table is the
+        // normal case, and it is why this is checked against the whole table set rather than the view.
+        final Map<String, String> columns = tableColumns.get(table);
+        if (table.isEmpty() || !tableColumns.containsKey(table)) {
+            err.accept(base + "/from/table", "unknown table: " + table);
+            return;
+        }
+        for (final String field : new String[] {"value", "label"}) {
+            final String column = from.path(field).asText("");
+            if (column.isEmpty()) {
+                err.accept(base + "/from/" + field, "a choice source requires a '" + field + "' column");
+            } else if (columns != null && !columns.containsKey(column)) {
+                err.accept(base + "/from/" + field,
+                        "column '" + column + "' not found on table '" + table + "'");
+            }
+        }
+        final JsonNode orderBy = from.path("orderBy");
+        final String orderColumn = orderBy.path("column").asText("");
+        if (!orderBy.isObject() || orderColumn.isEmpty()) {
+            err.accept(base + "/from/orderBy", "a choice source requires an 'orderBy' {column, direction}");
+        } else {
+            if (columns != null && !columns.containsKey(orderColumn)) {
+                err.accept(base + "/from/orderBy/column",
+                        "column '" + orderColumn + "' not found on table '" + table + "'");
+            }
+            final String direction = orderBy.path("direction").asText("asc");
+            if (!"asc".equals(direction) && !"desc".equals(direction)) {
+                err.accept(base + "/from/orderBy/direction", "direction must be 'asc' or 'desc'");
+            }
+        }
+        final JsonNode limit = from.path("limit");
+        if (!limit.isIntegralNumber() || limit.asInt() < 1 || limit.asInt() > MAX_CHOICES) {
+            err.accept(base + "/from/limit",
+                    "a choice source requires an integer 'limit' in 1.." + MAX_CHOICES);
         }
     }
 

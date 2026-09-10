@@ -101,6 +101,12 @@ An action's **scope is positional** — set by *where it is declared*, not by a 
 | **View** | a view's `actions[]` | the view + its **current selection** (0..N rows) | view toolbar / context menu |
 | **Row** | a table view's `config.rowActions[]` | the **one row** (`key` + `fields`) | row context menu / inline buttons |
 
+> **The view toolbar renders one thing that is not an action.** A `record` view's parameter control
+> (ADR-0033 §2, metadataVersion 1.12) mounts into that strip, before the actions, so a one-view panel
+> folds it into the panel header exactly as #158 folds the toolbar rather than growing a second bar
+> under it. It is not an `actions[]` entry, has no scope in the cascade below, and is not pinnable —
+> it belongs to its view's `params`, which is where its state lives.
+
 This is **analogous to** (not identical to) the settings scope cascade
 (`panel → view-type → app → global`, [settings-framework.md](settings-framework.md)): an
 `ActionRegistry` merges scoped declarations the way a `SettingsRegistry` merges scoped settings. The

@@ -2468,6 +2468,11 @@ describe('AppShell — pick mode, the windows that did NOT start it (ADR-0031 sl
     // whole subtree and cannot be un-set on a descendant, so an overlay inside the inerted node
     // would have its own Cancel button silently dead.
     const root = document.querySelector<HTMLElement>('.sc-app-shell');
+    // The root's EXISTENCE first. `root?.inert` is `undefined` both when the shell is not inert and
+    // when the shell is not mounted, so a teardown race between tests reads as an inert failure —
+    // which is exactly how this line failed once in a full-workspace run and passed on its own.
+    // Two assertions cost nothing and name the actual problem next time (#181).
+    expect(root).not.toBeNull();
     expect(root?.inert).toBe(true);
     expect(el.closest('[inert]')).toBeNull();
   });
