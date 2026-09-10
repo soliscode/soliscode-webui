@@ -393,7 +393,10 @@ export function mountRecordView(
     const portal = controls.mountPortal(`${view.id}:params`, strip);
 
     /** Per-param option state, fed by that param's own subscription. */
-    const feeds = new Map<string, { rows: PanelRow[]; busy: boolean; truncated: boolean }>();
+    const feeds = new Map<
+      string,
+      { rows: PanelRow[]; busy: boolean; truncated: boolean; refused?: string }
+    >();
     const offs: Array<() => void> = [];
 
     const renderControls = (): void => {
@@ -431,6 +434,7 @@ export function mountRecordView(
             choices,
             value: current,
             busy: feed?.busy ?? true,
+            ...(feed?.refused === undefined ? {} : { refused: feed.refused }),
             ...(feed?.truncated === true && source !== undefined
               ? { truncatedAt: source.limit }
               : {}),
@@ -468,7 +472,7 @@ export function mountRecordView(
   const openChoiceFeed = (
     name: string,
     source: ParamChoiceSource,
-    feeds: Map<string, { rows: PanelRow[]; busy: boolean; truncated: boolean }>,
+    feeds: Map<string, { rows: PanelRow[]; busy: boolean; truncated: boolean; refused?: string }>,
     onChange: () => void
   ): (() => void) => {
     const feedFrame = frames.member();
@@ -484,6 +488,8 @@ export function mountRecordView(
       feeds.set(name, {
         rows: feedStore.rows(),
         busy: false,
+        // A later answer clears a refusal: a re-subscribe after a transient rejection should leave
+        // the control usable rather than latched on the failure.
         // `total` is the SERVER's count for the whole table, so this says "there is more than you can
         // see" rather than "the array is full", which would also be true of a table with exactly N rows.
         truncated: feedStore.total() > source.limit,
@@ -491,12 +497,27 @@ export function mountRecordView(
       onChange();
     };
     const offSubscribed = channelOfFeed.onSubscribed(apply);
+    // The SAME gap the record itself had one level up, and it took a review to see that fixing it
+    // there had not fixed it here: a refused option subscription leaves the dropdown `busy` forever,
+    // which reads as "still loading" for as long as the panel is open. A control that cannot offer
+    // choices has to say so — an empty list that never resolves is the shape of a working control
+    // with nothing in it.
+    const offReject = channelOfFeed.onReject((rejection) => {
+      feeds.set(name, {
+        rows: [],
+        busy: false,
+        truncated: false,
+        refused: rejection.message || 'The server refused this list.',
+      });
+      onChange();
+    });
     const offDelta = channelOfFeed.onDelta((delta) => {
       feedStore.applyDelta(delta);
     });
     const offChange = feedStore.onChange(apply);
     return () => {
       offSubscribed();
+      offReject();
       offDelta();
       offChange();
       channelOfFeed.unsubscribe();

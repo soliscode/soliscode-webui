@@ -2887,8 +2887,20 @@ function interpretParamControl(raw: unknown): ParamControl | undefined {
   const value = str(from['value']);
   const optionLabel = str(from['label']);
   const orderColumn = str(order['column']);
+  const direction = str(order['direction']);
   const limit = Math.trunc(num(from['limit']) ?? 0);
-  if (table === '' || value === '' || optionLabel === '' || orderColumn === '' || limit <= 0) {
+  // `direction` is DROPPED when absent or unrecognised, not defaulted to `asc`. Defaulting it would
+  // make the client honour a document the server rejects — and honour it by guessing an order, which
+  // is the one property of a bounded list that decides WHICH rows the user is offered. The schema
+  // requires the pair; a document carrying half of it is malformed on both sides.
+  if (
+    table === '' ||
+    value === '' ||
+    optionLabel === '' ||
+    orderColumn === '' ||
+    (direction !== 'asc' && direction !== 'desc') ||
+    limit <= 0
+  ) {
     return undefined;
   }
   return {
@@ -2898,10 +2910,7 @@ function interpretParamControl(raw: unknown): ParamControl | undefined {
       table,
       value,
       label: optionLabel,
-      orderBy: {
-        column: orderColumn,
-        direction: str(order['direction']) === 'desc' ? 'desc' : 'asc',
-      },
+      orderBy: { column: orderColumn, direction },
       limit: Math.min(limit, MAX_PARAM_CHOICES),
     },
   };

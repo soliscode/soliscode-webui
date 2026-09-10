@@ -191,13 +191,21 @@ final class ViewParams {
                 err.accept(base + "/from/orderBy/column",
                         "column '" + orderColumn + "' not found on table '" + table + "'");
             }
-            final String direction = orderBy.path("direction").asText("asc");
-            if (!"asc".equals(direction) && !"desc".equals(direction)) {
+            // `asText("asc")` would have supplied the default for a MISSING or null direction, so a
+            // document carrying half the pair passed a rule that says it requires both — and passed
+            // it by inventing the order, which is what decides WHICH rows a bounded list offers.
+            final JsonNode direction = orderBy.path("direction");
+            if (!direction.isTextual()
+                    || (!"asc".equals(direction.asText()) && !"desc".equals(direction.asText()))) {
                 err.accept(base + "/from/orderBy/direction", "direction must be 'asc' or 'desc'");
             }
         }
         final JsonNode limit = from.path("limit");
-        if (!limit.isIntegralNumber() || limit.asInt() < 1 || limit.asInt() > MAX_CHOICES) {
+        // `canConvertToInt` BEFORE the range compare: `isIntegralNumber` is true of a BigInteger, and
+        // `asInt()` narrows it — so `1e20` arrives as some small int and can land inside the bound
+        // that exists to keep a UI control from opening an unbounded subscription.
+        if (!limit.isIntegralNumber() || !limit.canConvertToInt()
+                || limit.asInt() < 1 || limit.asInt() > MAX_CHOICES) {
             err.accept(base + "/from/limit",
                     "a choice source requires an integer 'limit' in 1.." + MAX_CHOICES);
         }

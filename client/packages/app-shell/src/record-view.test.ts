@@ -357,6 +357,25 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     mounted.dispose();
   });
 
+  it('says the choice list was REFUSED rather than spinning forever', () => {
+    // The same gap the record itself had one level up — and fixing it there did not fix it here,
+    // which is what a review is for. A refused option subscription left the dropdown `busy` for as
+    // long as the panel was open, and an empty list that never resolves looks exactly like a working
+    // control with nothing in it.
+    const h = harness();
+    const toolbarHost = document.createElement('div');
+    const spy = portalSpy();
+    const mounted = mountRecordView(container, controlledView(3), h.connection, frames, undefined, {
+      toolbarHost,
+      mountPortal: spy.mountPortal,
+    });
+    h.emitReject({ message: 'unknown table: opts' });
+    const props = (spy.rendered() as { props?: { busy?: boolean; refused?: string } }[])[0]?.props;
+    expect(props?.refused).toBe('unknown table: opts');
+    expect(props?.busy).toBe(false);
+    mounted.dispose();
+  });
+
   it('a param with NO control opens no second subscription', () => {
     const h = harness();
     const toolbarHost = document.createElement('div');

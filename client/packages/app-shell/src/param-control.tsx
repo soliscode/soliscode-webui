@@ -37,6 +37,12 @@ export interface ParamControlProps {
   busy: boolean;
   /** Set when the list was cut short by `limit`, for the note under the options. */
   truncatedAt?: number;
+  /**
+   * Set when the choice subscription was REFUSED. An empty list that never resolves looks exactly
+   * like a working control with nothing in it, so the refusal is shown rather than left as a
+   * permanent spinner.
+   */
+  refused?: string;
   onPick: (value: string) => void;
 }
 
@@ -46,6 +52,7 @@ export function ParamControl({
   value,
   busy,
   truncatedAt,
+  refused,
   onPick,
 }: ParamControlProps): ReactElement {
   const options = choices.map((choice) => ({
@@ -69,7 +76,9 @@ export function ParamControl({
         // a debugging session across every action dropdown in the shell.
         value={value ?? null}
         options={options}
-        loading={busy}
+        loading={busy && refused === undefined}
+        status={refused === undefined ? undefined : 'error'}
+        title={refused}
         // Search by LABEL: a user picking a process knows its name, not its pid, and the default
         // filters on `value`. The nested form, because the flat `optionFilterProp` is deprecated.
         showSearch={{ optionFilterProp: 'label' }}
@@ -80,6 +89,11 @@ export function ParamControl({
           onPick(next);
         }}
       />
+      {refused === undefined ? null : (
+        <span data-param-refused="" style={{ fontSize: 11, color: 'var(--sc-color-text-muted)' }}>
+          list unavailable
+        </span>
+      )}
       {truncatedAt === undefined ? null : (
         <span
           data-param-truncated=""

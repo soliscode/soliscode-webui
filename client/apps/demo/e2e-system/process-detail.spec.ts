@@ -24,6 +24,23 @@ const DETAIL = '[data-sc-panel="panel.process-detail"]';
 const escapeForRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const PROCESSES = '[data-sc-panel="panel.processes"]';
 
+/**
+ * Bring a panel forward and WAIT for it, rather than clicking its tab and assuming.
+ *
+ * A tab click can be swallowed — by a menu overlay still closing, by a panel still mounting — and the
+ * next step then acts on a panel that is in the DOM and not on screen. Playwright reports that as
+ * "element is not visible" against the row you asked for, which reads as a broken grid rather than as
+ * a tab switch that never happened. Waiting on the panel makes the failure name the right thing, and
+ * removes the race rather than budgeting for it.
+ */
+async function show(page: Page, title: string, panel: string): Promise<void> {
+  await page
+    .locator('.sc-panel-tab', { hasText: title })
+    .locator('.dv-default-tab-content')
+    .click();
+  await expect(page.locator(panel)).toBeVisible({ timeout: 15_000 });
+}
+
 async function boot(page: Page): Promise<void> {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 20_000 });
@@ -62,10 +79,7 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
 
   // Bring Processes forward and click a row. The detail panel is keep-alive behind it — it declares
   // linking — so it keeps its subscription while hidden.
-  await page
-    .locator('.sc-panel-tab', { hasText: 'Processes' })
-    .locator('.dv-default-tab-content')
-    .click();
+  await show(page, 'Processes', PROCESSES);
   const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(1);
 
@@ -87,18 +101,8 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
       name: ((await selected.locator('[data-col="name"]').textContent()) ?? '').trim(),
     };
   };
-  const showDetail = async (): Promise<void> => {
-    await page
-      .locator('.sc-panel-tab', { hasText: 'Process Detail' })
-      .locator('.dv-default-tab-content')
-      .click();
-  };
-  const showProcesses = async (): Promise<void> => {
-    await page
-      .locator('.sc-panel-tab', { hasText: 'Processes' })
-      .locator('.dv-default-tab-content')
-      .click();
-  };
+  const showDetail = async (): Promise<void> => show(page, 'Process Detail', DETAIL);
+  const showProcesses = async (): Promise<void> => show(page, 'Processes', PROCESSES);
 
   const first = await selectRow(0);
   expect(first.pid).not.toBe('');
@@ -158,10 +162,7 @@ test('the dropdown sets the process, and a LINK moves the dropdown', async ({ pa
 
   // Now drive the SAME slot from a link, and assert the CONTROL moved — not merely the record.
   await linkPanelTo(page, 'panel.process-detail', 'Processes');
-  await page
-    .locator('.sc-panel-tab', { hasText: 'Processes' })
-    .locator('.dv-default-tab-content')
-    .click();
+  await show(page, 'Processes', PROCESSES);
   const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(3);
   let linked = { pid: '', name: '' };
@@ -179,10 +180,7 @@ test('the dropdown sets the process, and a LINK moves the dropdown', async ({ pa
   }
   expect(linked.pid).not.toBe('');
 
-  await page
-    .locator('.sc-panel-tab', { hasText: 'Process Detail' })
-    .locator('.dv-default-tab-content')
-    .click();
+  await show(page, 'Process Detail', DETAIL);
   await expect(page.locator(`${DETAIL} [data-value="pid"]`)).toHaveText(linked.pid, {
     timeout: 20_000,
   });
