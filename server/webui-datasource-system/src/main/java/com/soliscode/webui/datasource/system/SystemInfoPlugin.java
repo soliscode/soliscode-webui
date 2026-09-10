@@ -489,7 +489,11 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         if (current == null) {
             return Optional.empty(); // not started; nothing is known to be alive
         }
-        return current.processes().stream().filter(p -> p.pid() == pid).findFirst();
+        // Redacted like every other read of the sampler. Nothing in the kill path uses the
+        // identifying fields today — it needs pid, start time, user and name — but "nothing uses it
+        // today" is not an invariant, and this is one line to make it one.
+        return redact(current.processes(includeCommandLines)).stream()
+                .filter(p -> p.pid() == pid).findFirst();
     }
 
     @Override
@@ -762,7 +766,8 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             // The null check comes FIRST: `guarded` returns null for a failed sampler, which is the
             // contract that lets a sweep fail without suspending the retention promise. Redacting
             // before checking it turned a handled failure into an NPE inside the scheduler.
-            final List<ProcessSample> sampled = guarded(sampler::processes, "process");
+            final List<ProcessSample> sampled =
+                    guarded(() -> sampler.processes(includeCommandLines), "process");
             if (sampled == null) {
                 return;
             }

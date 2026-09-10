@@ -129,10 +129,22 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
 
   They ride the **same table and the same sweep**, not a second one, and cost no extra syscalls:
   OSHI populates all seven on the `OSProcess` objects returned by the single `getProcesses` batch
-  the sweep already makes. On the wire they cost one **seed** and nothing after it — the plugin
-  patches changed fields only, and a command line never changes for the life of a pid — whereas a
-  second table would stream every process again to serve a panel that shows one. Pinned by
-  `detailColumnsSeedOnceAndPatchONLYWhenTheyMove`, so the cheap choice cannot quietly become the
+  the sweep already makes.
+
+  On the wire, split by which kind of column it is — the claim is narrower than "one seed and nothing
+  after", which is true only of the identifying three:
+
+  - `commandLine`, `path`, `workingDirectory` and `parentPid` never change for the life of a pid, so
+    they cost **one seed** and appear in no patch afterwards;
+  - `openFiles` and `virtualBytes` move constantly, so they **do** patch — including for list
+    subscribers that render neither. The marginal cost is small rather than absent, and it is worth
+    stating why: `cpuPercent` changes almost every sweep, so nearly every live process is already
+    sending a patch, and these add two int64 fields to a message that exists rather than a message
+    that does not. A second table would instead stream every process again to serve a panel that
+    shows one.
+
+  Pinned by `detailColumnsSeedOnceAndPatchONLYWhenTheyMove`, which asserts the static columns are
+  ABSENT from the patch rather than present-and-equal — so the cheap half cannot quietly become the
   expensive one.
 - **Testing**: TCK subclass + unit tests driving `SystemInfoPlugin` through the SPI against
   fake samplers (deterministic pid churn, CPU tick sequences, cap eviction, pid reuse); one
@@ -173,12 +185,21 @@ entitled session — host introspection, not business data. Posture:
   process list. `demo-system.json` opts in, because it is a demo of the framework against the
   machine it runs on; a plugin dropped into a production adapter does not, unless an operator says so.
 
-  Redaction happens at the **boundary the samples enter through**, not at each writer: the seed
-  builder and the patch differ do not know the rule and must not, because a redaction applied at each
-  writer is one the next writer forgets. Blanked rather than omitted, so the served schema keeps
-  matching the published metadata. Both halves are pinned —
-  `identifyingColumnsAreEMPTYUnlessTheDeploymentOptsIn` asserts the DEFAULT, which is the half a
-  feature's own tests never cover.
+  Suppression happens **twice, on purpose, at two different altitudes**:
+
+  - the **sampler is not asked to read them** (`SystemSampler.processes(includeIdentifying)`). Reading
+    argv and blanking it afterwards would still have materialised a secret on the heap, where a later
+    log line, audit record or heap dump could reach it. A value that was never read cannot leak;
+  - the **plugin blanks them again** on the way in (`redact()`), at the one boundary every sample
+    passes through — including the kill command's identity lookup. A sampler is a seam, and a seam is
+    not a guarantee: the seed builder and the patch differ do not know the rule and must not, because
+    a redaction applied at each writer is one the next writer forgets.
+
+  Blanked rather than omitted, so the served schema keeps matching the published metadata. All of it
+  is pinned, and the tests that matter assert the DEFAULT — the half a feature's own tests never
+  cover: `identifyingColumnsAreEMPTYUnlessTheDeploymentOptsIn` (the seed),
+  `aRedactedFieldCannotESCAPETHROUGHAPATCHEITHER` (the diff, where a re-read field would escape after
+  the row is already on screen), and the real-OSHI smoke test (that the getters are not called).
 
 ## Metadata: `demo-system.json`
 

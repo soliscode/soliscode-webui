@@ -101,6 +101,37 @@ class SystemInfoPluginTest {
     }
 
     @Test
+    void aRedactedFieldCannotESCAPETHROUGHAPATCHEITHER() {
+        // The review's question, and a fair one: the default test above asserts the SEED. A field
+        // suppressed on the way in but re-read on a later sweep would escape through the patch path
+        // instead — a leak that the seed assertion cannot see, because by then the row is already on
+        // screen and only the diff is on the wire.
+        final ScriptedSampler sampler = new ScriptedSampler().processes(List.of(
+                List.of(detailed(1, 100, 100, 1_000, "/bin/proc --token=hunter2", 7)),
+                // The command line CHANGES between sweeps, which is the only way a patch for it could
+                // be generated at all — so if redaction were skipped, this is the sweep that shows it.
+                List.of(detailed(1, 250, 250, 2_000, "/bin/proc --token=rotated", 9))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+        subscribeProcesses(plugin);
+
+        scheduler.runOnce();
+        listener.events.clear();
+        scheduler.runOnce();
+
+        // The moving column still patches — the panel must not show a stale open-file count…
+        final FieldMap patch = listener.patches.get(PID_1);
+        assertEquals(9L, patch.getLong(SystemInfoPlugin.COL_OPEN_FILES));
+        // …and the suppressed one is not in the diff, because it never differed: both sweeps were
+        // blanked at the boundary, so there is nothing to send and nothing to leak.
+        assertFalse(patch.has(SystemInfoPlugin.COL_COMMAND_LINE), "argv must not escape via a patch");
+        assertFalse(patch.has(SystemInfoPlugin.COL_PATH));
+        assertFalse(patch.has(SystemInfoPlugin.COL_WORKING_DIR));
+        // And the plugin ASKED the sampler not to read them — the half that keeps a secret off the
+        // heap rather than merely off the wire.
+        assertEquals(Boolean.FALSE, sampler.lastIncludeIdentifying);
+    }
+
+    @Test
     void detailColumnsSeedOnceAndPatchONLYWhenTheyMove() {
         // The whole argument for putting the detail fields on THIS table rather than a second one
         // (#180 slice 3): the plugin seeds full rows and then patches changed fields only, so a
@@ -527,7 +558,7 @@ class SystemInfoPluginTest {
         sweeps.add(List.of(sample(1, 0, 0, 1_000)));
         final ScriptedSampler sampler = new ScriptedSampler() {
             @Override
-            public List<ProcessSample> processes() {
+            public List<ProcessSample> processes(final boolean includeIdentifying) {
                 if (sweeps.isEmpty()) {
                     throw new IllegalStateException("sweep failed");
                 }
@@ -688,6 +719,9 @@ class SystemInfoPluginTest {
      */
     private static class ScriptedSampler implements SystemSampler {
 
+        /** What the plugin last ASKED for, so a test can assert the flag reaches the sampler. */
+        Boolean lastIncludeIdentifying;
+
         private final Deque<List<ProcessSample>> processSweeps = new ArrayDeque<>();
         private final Deque<List<CpuSample>> cpuSweeps = new ArrayDeque<>();
         private final Deque<List<MemorySample>> memorySweeps = new ArrayDeque<>();
@@ -711,7 +745,8 @@ class SystemInfoPluginTest {
         }
 
         @Override
-        public List<ProcessSample> processes() {
+        public List<ProcessSample> processes(final boolean includeIdentifying) {
+            lastIncludeIdentifying = includeIdentifying;
             if (!processSweeps.isEmpty()) {
                 lastProcesses = processSweeps.pop();
             }

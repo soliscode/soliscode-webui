@@ -12,8 +12,16 @@ import java.util.List;
  */
 public interface SystemSampler {
 
-    /** One sweep of the host's process table. A thrown RuntimeException fails that sweep only. */
-    List<ProcessSample> processes();
+    /**
+     * One sweep of the host's process table. A thrown RuntimeException fails that sweep only.
+     *
+     * @param includeIdentifying whether to read the IDENTIFYING fields — command line, executable
+     *     path, working directory. When false a sampler must leave them empty and <b>must not read
+     *     them at all</b>: redacting them afterwards would still have materialised argv, which is
+     *     what the deployment asked not to happen (demo-system-app.md §Exposure). The plugin blanks
+     *     them again on the way in, because a sampler is a seam and a seam is not a guarantee.
+     */
+    List<ProcessSample> processes(boolean includeIdentifying);
 
     /** Cumulative per-core tick counters plus the {@code total} aggregate. */
     List<CpuSample> cpu();

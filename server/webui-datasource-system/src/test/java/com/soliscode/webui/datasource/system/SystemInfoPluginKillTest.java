@@ -256,7 +256,7 @@ class SystemInfoPluginKillTest {
         final Process victim = new ProcessBuilder("sleep", "30").start();
         try {
             final long jdkMs = realStartMs(victim.pid());
-            final ProcessSample oshi = new OshiSystemSampler().processes().stream()
+            final ProcessSample oshi = new OshiSystemSampler().processes(true).stream()
                     .filter(p -> p.pid() == victim.pid())
                     .findFirst()
                     .orElseThrow(() -> new AssertionError("OSHI did not see the spawned process"));
@@ -310,7 +310,7 @@ class SystemInfoPluginKillTest {
             final ProcessSample sample = realProcess(victim.pid(), currentUser());
             final SystemInfoPlugin plugin = plugin(new SystemSampler() {
                 @Override
-                public List<ProcessSample> processes() {
+                public List<ProcessSample> processes(final boolean includeIdentifying) {
                     inSampler.countDown();
                     try {
                         releaseSampler.await();
@@ -488,7 +488,7 @@ class SystemInfoPluginKillTest {
         final List<ProcessSample> listing = List.of(processes);
         return new SystemSampler() {
             @Override
-            public List<ProcessSample> processes() {
+            public List<ProcessSample> processes(final boolean includeIdentifying) {
                 return listing;
             }
 

@@ -40,7 +40,7 @@ final class OshiSystemSampler implements SystemSampler {
     }
 
     @Override
-    public List<ProcessSample> processes() {
+    public List<ProcessSample> processes(final boolean includeIdentifying) {
         final List<OSProcess> processes = os.getProcesses(null, null, 0);
         final List<ProcessSample> samples = new ArrayList<>(processes.size());
         for (final OSProcess process : processes) {
@@ -55,11 +55,16 @@ final class OshiSystemSampler implements SystemSampler {
                     process.getResidentSetSize(),
                     process.getThreadCount(),
                     process.getStartTime(),
-                    // All seven come off the SAME `getProcesses` batch above — no extra syscall per
+                    // The four below come off the SAME `getProcesses` batch — no extra syscall per
                     // process, which is what makes the detail columns affordable on every sweep.
-                    orEmpty(process.getCommandLine()),
-                    orEmpty(process.getPath()),
-                    orEmpty(process.getCurrentWorkingDirectory()),
+                    //
+                    // The three identifying ones are not READ at all when the deployment opted out.
+                    // Blanking them downstream would still have materialised argv on the heap, and a
+                    // secret that was never read cannot be leaked by a later change to a log line, an
+                    // audit record, or a heap dump.
+                    includeIdentifying ? orEmpty(process.getCommandLine()) : "",
+                    includeIdentifying ? orEmpty(process.getPath()) : "",
+                    includeIdentifying ? orEmpty(process.getCurrentWorkingDirectory()) : "",
                     process.getParentProcessID(),
                     process.getPriority(),
                     process.getVirtualSize(),

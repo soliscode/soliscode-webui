@@ -20,7 +20,7 @@ class OshiSystemSamplerSmokeTest {
 
     @Test
     void aRealProcessSweepYieldsSaneSamples() {
-        final List<ProcessSample> samples = sampler.processes();
+        final List<ProcessSample> samples = sampler.processes(true);
         assumeTrue(!samples.isEmpty(), "OSHI returned no processes on this host; skipping");
 
         for (final ProcessSample sample : samples) {
@@ -28,6 +28,14 @@ class OshiSystemSamplerSmokeTest {
             assertTrue(sample.kernelTimeMs() >= 0, "kernel time is non-negative");
             assertTrue(sample.userTimeMs() >= 0, "user time is non-negative");
             assertTrue(sample.threadCount() >= 0, "thread count is non-negative");
+        }
+        // The opted-OUT sweep reads the identifying fields not at all — asserted against the REAL
+        // sampler, because "we do not call the getter" is a claim about this class and not about the
+        // record it builds (#180 slice 3).
+        for (final ProcessSample sample : sampler.processes(false)) {
+            assertTrue(sample.commandLine().isEmpty(), "command line must not be read when opted out");
+            assertTrue(sample.path().isEmpty(), "path must not be read when opted out");
+            assertTrue(sample.workingDirectory().isEmpty(), "cwd must not be read when opted out");
         }
         assertTrue(samples.stream().anyMatch(sample -> !sample.name().isEmpty()),
                 "at least one process has a readable name");
