@@ -78,6 +78,27 @@ describe('type defaults', () => {
     expect(resolveFormatter(COLUMN_TYPE.bool).text(true)).toBe('true');
   });
 
+  it('floors a NEGATIVE timestamp rather than truncating toward the epoch', () => {
+    // `new Date(-0.5)` truncates toward zero, so an instant 1µs before the epoch would render as the
+    // epoch itself — a second in the wrong direction, on exactly the values nobody has test data for.
+    const f = resolveFormatter(COLUMN_TYPE.timestamp);
+    const justBefore = f.text(-1); // 1µs before the epoch
+    const epoch = f.text(0);
+    expect(justBefore).not.toBe(epoch);
+    expect(new Date(justBefore.replace(' ', 'T')).getTime()).toBeLessThan(
+      new Date(epoch.replace(' ', 'T')).getTime()
+    );
+  });
+
+  it('renders a very small FLOAT in exponent form rather than as a false zero', () => {
+    // The six-fraction-digit rule has one deliberate escape: `(1e-7).toFixed(6)` is `0.000000`, and a
+    // price that is small is not a price that is zero. Stated in the ADR because it is a rule with an
+    // exception, and an exception nobody wrote down is a bug waiting to be "fixed".
+    const f = resolveFormatter(COLUMN_TYPE.float64);
+    expect(f.text(1e-7)).toBe('1e-7');
+    expect(f.text(0)).toBe('0'); // an actual zero still reads as one
+  });
+
   it('renders `undefined` as empty for every type, and never `NaN`', () => {
     // A renderer is not the place to discover a missing value, and `NaN` in a price column is worse
     // than a blank.
@@ -119,6 +140,24 @@ describe('expandDecimal', () => {
     expect(expandDecimal('1.2.3E5')).toBe('1.2.3E5');
     expect(expandDecimal('1E5x')).toBe('1E5x');
     expect(expandDecimal('abcE5')).toBe('abcE5');
+  });
+
+  it('REFUSES to expand a carrier that would allocate without bound', () => {
+    // `'0'.repeat(n)` throws RangeError past the maximum string length, and this function is fed
+    // values straight off the wire — so `1e999999999999` would take out the cell, and with it the
+    // clipboard and search paths that share the call. Bounded at the input AND at the output, since a
+    // modest exponent with a long mantissa expands just as far.
+    expect(() => expandDecimal('1e999999999999')).not.toThrow();
+    expect(expandDecimal('1e999999999999')).toBe('1e999999999999');
+    expect(expandDecimal(`1e${'9'.repeat(7)}`)).toBe(`1e${'9'.repeat(7)}`);
+    expect(expandDecimal('1e5000')).toBe('1e5000'); // within the digit bound, past the length one
+    // …and something genuinely long but bounded still expands, so the guard is a bound and not a ban.
+    expect(expandDecimal('1e900')).toHaveLength(901);
+  });
+
+  it('keeps an explicit leading plus — "otherwise untouched" includes the sign', () => {
+    expect(expandDecimal('+1e2')).toBe('+100');
+    expect(expandDecimal('-1e2')).toBe('-100');
   });
 
   it('leaves a plain decimal, and a non-number, exactly as received', () => {

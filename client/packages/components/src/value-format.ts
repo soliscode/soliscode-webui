@@ -58,7 +58,10 @@ function defaultTimestamp(micros: number): string {
   if (!Number.isFinite(micros)) {
     return '';
   }
-  const d = new Date(micros / 1000);
+  // FLOOR, not the truncation `Date` does implicitly: JS TimeClip truncates a negative fractional
+  // millisecond toward zero, so an instant 1µs before the epoch renders as the epoch itself — a
+  // second in the wrong direction, on exactly the values nobody has test data for.
+  const d = new Date(Math.floor(micros / 1000));
   if (Number.isNaN(d.getTime())) {
     return '';
   }
@@ -118,6 +121,14 @@ export function expandDecimal(carrier: string): string {
   if (exponentDigits === '' || !isDigits(exponentDigits)) {
     return carrier; // not a number we recognise; the renderer is not the place to fail
   }
+  // BOUND before parsing, let alone allocating. `'0'.repeat(n)` throws RangeError past the maximum
+  // string length, so `1e999999999999` — a string a wire can carry, fed straight to a renderer —
+  // would take out the cell, and with it the clipboard and search paths that share this call. The
+  // digit-count check comes first so the parse cannot be handed an unbounded number, and a carrier
+  // too extreme to expand is shown as it came rather than not at all.
+  if (exponentDigits.length > MAX_EXPONENT_DIGITS) {
+    return carrier;
+  }
   const negative = mantissa.startsWith('-');
   const unsigned = negative || mantissa.startsWith('+') ? mantissa.slice(1) : mantissa;
   const dot = unsigned.indexOf('.');
@@ -132,7 +143,13 @@ export function expandDecimal(carrier: string): string {
   }
   const digits = `${intPart}${fracPart}`;
   const exponent = Number(exponentText) - fracPart.length; // where the point lands, in digits
-  const sign = negative ? '-' : '';
+  // A second bound, on the OUTPUT rather than the input: a modest exponent with many mantissa digits
+  // still expands without limit. A number too long to read is not made readable by rendering it.
+  if (Math.abs(exponent) + digits.length > MAX_EXPANDED_LENGTH) {
+    return carrier;
+  }
+  // A leading `+` is part of the carrier, and "otherwise untouched" includes it.
+  const sign = negative ? '-' : mantissa.startsWith('+') ? '+' : '';
   if (exponent >= 0) {
     return `${sign}${digits}${'0'.repeat(exponent)}`;
   }
@@ -142,6 +159,15 @@ export function expandDecimal(carrier: string): string {
   }
   return `${sign}0.${'0'.repeat(-shift)}${digits}`;
 }
+
+/**
+ * How much exponent this will expand — at the input, and at the output.
+ *
+ * Both are refusals to render rather than errors: an expansion that cannot fit in a cell has no
+ * reading, and the carrier itself is the most honest thing left to show.
+ */
+const MAX_EXPONENT_DIGITS = 6;
+const MAX_EXPANDED_LENGTH = 1_000;
 
 /** Every character a digit, and at least one — the only test the parse above needs. */
 function isDigits(text: string): boolean {

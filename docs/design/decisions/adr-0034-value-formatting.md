@@ -63,6 +63,11 @@ double and is not what anyone means to display. It is a bound on **fraction digi
 digits** — a significant-digit bound would round `123456.789` to `123457`, destroying the integer part
 to suppress noise in the fractional one. Any column wanting a different answer says so.
 
+It has one **deliberate escape, at both ends of the scale**: below `1e-6` and at or above `1e21` the
+value keeps JS's own rendering (`1e-7`). Six fraction digits would render `1e-7` as `0`, and that is
+not a rounding but a false statement — a price that is small is not a price that is zero. Written down
+because an exception nobody records is a bug waiting to be "fixed".
+
 ### 2. `format` names a FORMAT, or spells one out
 
 ```jsonc
@@ -88,20 +93,43 @@ to suppress noise in the fractional one. Any column wanting a different answer s
 symbol" is the commonest financial column there is. `byteSize` is named for what it formats — a number
 of bytes — and not `bytes`, which is the name of a column TYPE and would read as its renderer.
 
-**A structured format** is the flexible path, and its fields are deliberately the shape of the
-platform's own formatting options rather than a new vocabulary:
+**A structured format** is the flexible path, and it is not a hand-picked field list. A `number` (or
+`currency`) format is an **allow-listed pass-through of `Intl.NumberFormat` options**, plus the three
+things Intl has no opinion about:
 
 ```jsonc
-{ "kind": "number",   "decimals": 1, "grouping": false, "prefix": "$", "suffix": "%", "scale": 0.01 }
-{ "kind": "currency", "currency": "USD", "decimals": 2, "accounting": true, "signDisplay": "auto" }
-{ "kind": "time",     "style": "medium", "timeZone": "UTC", "seconds": true }
-{ "kind": "byteSize", "binary": true }
+{ "kind": "number", "signDisplay": "always", "maximumFractionDigits": 1 }   // +12.4 / -12.4
+{ "kind": "number", "minimumIntegerDigits": 4, "useGrouping": false }        // 0042
+{ "kind": "number", "notation": "compact" }                                  // 1.2M
+{ "kind": "number", "style": "unit", "unit": "megabyte", "unitDisplay": "short" }
+{ "kind": "currency", "currency": "USD", "currencySign": "accounting" }      // (1,234.56)
+{ "kind": "number", "maximumFractionDigits": 2, "prefix": "≈", "scale": 0.01 }
 ```
 
-`currency` is its own kind rather than a `prefix`, because a currency is not a prefix: placement,
-grouping, the negative form (`(1,234.56)` under `accounting`) and the symbol itself are all
-locale-and-code dependent, and `Intl.NumberFormat` already knows every one of them. A `prefix` that
-happened to be `"$"` would be right in one locale and wrong in the next.
+| passed through to `Intl.NumberFormat` | added by us |
+|---|---|
+| `style`, `unit`, `unitDisplay`, `currency`, `currencySign`, `signDisplay`, `notation`, `compactDisplay`, `useGrouping`, `roundingMode`, `minimumIntegerDigits`, `minimumFractionDigits`, `maximumFractionDigits`, `minimumSignificantDigits`, `maximumSignificantDigits` | `prefix`, `suffix`, `scale` |
+
+An **allow-list**, not a spread: an unknown key is rejected at publish rather than handed to a
+constructor that would throw at render time, and the list is what publish validates against. `decimals`
+survives as sugar for the min/max pair, because "two decimal places" is the request an app actually
+has.
+
+This is what makes the answer to *"how do I express a format you did not anticipate?"* be **"in the
+metadata"** for anything `Intl` can already do — a sign on every value, zero padding, compact notation,
+scientific notation, a unit, accounting negatives, a rounding mode. None of it needs a front-end change,
+and none of it needed us to guess the list in advance.
+
+**The boundary, stated rather than discovered.** A format that `Intl` cannot express — interleaved
+literal text, a per-value conditional, a bespoke digit grouping — is a framework change: a new key on
+the allow-list or a new `kind`, with a version bump. That is the price of having no pattern grammar,
+and it is the trade this ADR makes deliberately: a grammar would move that boundary but put a parser
+in two languages that must agree forever.
+
+`currency` stays its own kind rather than a `prefix`, because a currency is not a prefix: placement,
+grouping, the negative form and the symbol itself are all locale-and-code dependent, and Intl knows
+every one of them. A `prefix` that happened to be `"$"` would be right in one locale and wrong in the
+next.
 
 **No pattern grammar.** `"#,##0.0"` and `"yyyy-MM-dd HH:mm"` are familiar, and they are a language: one
 that publish must parse to validate, that the client must parse to render, and that the two must agree
@@ -156,7 +184,12 @@ The observable rules are contract regardless of implementation:
   and `1.50` is hard to read down a page.
 - **Grouping** applies to the integer part, by locale.
 - **A malformed carrier, an empty string, or `undefined`** renders **empty** — not `NaN`, not the raw
-  text, and not a thrown error. A renderer is not the place to discover a bad value, and `NaN` in a
+  text, and not a thrown error.
+- **An expansion is bounded**, at the exponent's digit count and at the expanded length. `'0'.repeat(n)`
+  throws past the maximum string length, and this code is fed values straight off the wire — so
+  `1e999999999999` would take out the cell, and with it the clipboard and search that share the call.
+  A carrier too extreme to expand is shown **as it came**: refusing to expand is a rendering decision,
+  and it beats refusing to render. A renderer is not the place to discover a bad value, and `NaN` in a
   price column is worse than a blank.
 
 `scale` is **rejected at publish for a decimal column**: multiplying by a float is precisely the
@@ -251,8 +284,10 @@ for it today.
 ### 6. Validation
 
 **At publish**, where the table's declared column types are known: a named format is in the closed set;
-a structured format's `kind` is known and its fields are of the right type and range (`decimals` 0..10,
-a valid IANA `timeZone`, a well-formed ISO-4217 `currency`); `scale` is absent on a decimal column; and
+a structured format's `kind` is known, **every key is on the allow-list** (§2 — an unknown one is
+rejected here rather than thrown by a constructor at render time), and its fields are of the right type
+and range (fraction digits 0..20 as `Intl` allows, an enumerated `signDisplay`/`notation`/`style`, a
+valid IANA `timeZone`, a well-formed ISO-4217 `currency`); `scale` is absent on a decimal column; and
 the format is compatible with the column's type, by this matrix rather than by each implementation's
 reading of "compatible":
 
