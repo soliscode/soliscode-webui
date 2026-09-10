@@ -127,6 +127,9 @@ function harness(): Harness {
 const SCHEMA: SubscribedInfo['schema'] = [
   { id: 'pid', type: 1 },
   { id: 'name', type: 1 },
+  // A TYPED column, so a test can tell a formatted value from a stringified carrier. Type 6 is
+  // TIMESTAMP (doc 08), whose carrier is epoch microseconds.
+  { id: 'startTime', type: 6 },
 ];
 
 const subscribed = (totalRows: number): SubscribedInfo => ({ schema: SCHEMA, totalRows });
@@ -610,6 +613,30 @@ describe('mountRecordView', () => {
     h.emitReject({ message: 'unknown column: pid' });
     expect(state()).toBe('refused');
     expect(container.textContent).toContain('unknown column: pid');
+    mounted.dispose();
+  });
+
+  it('renders a TYPED column through the shared formatter, not its own stringifier', () => {
+    // This view had its own `String(value)` and so repeated the grid's defect independently: a
+    // `timestamp` rendered as `1757520220197000` here too (#182). One implementation now, and this
+    // asserts the record view is actually calling it rather than agreeing with it by coincidence —
+    // which every string-valued fixture in this file does.
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(1));
+    const micros = Date.UTC(2026, 8, 10, 17, 43, 40) * 1000;
+    h.emitDelta({
+      upserts: [
+        { key: '4821', index: 0, fields: { pid: '4821', name: 'java', startTime: micros } },
+      ],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 1,
+    });
+    expect(valueOf('startTime')).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+    expect(valueOf('startTime')).not.toBe(String(micros));
     mounted.dispose();
   });
 

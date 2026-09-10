@@ -16,7 +16,9 @@
  */
 import {
   resolveColumnModel,
+  resolveFormatter,
   serializeFilter,
+  type ColumnFormatter,
   type GridFilterClause,
   type TableViewConfig,
 } from '@soliscode/components';
@@ -36,6 +38,21 @@ import { createElement } from 'react';
 import { ParamControl, type ParamChoice } from './param-control.js';
 import type { MountPortal } from './portal-mount.js';
 
+/**
+ * One param control's option feed.
+ *
+ * Named once rather than spelled inline at each use: the two spellings had already drifted apart
+ * within this file, which is how a field added to one of them fails to exist on the other.
+ */
+interface ChoiceFeed {
+  rows: PanelRow[];
+  busy: boolean;
+  truncated: boolean;
+  refused?: string;
+  /** The OPTION table's formatters — a different table from the view's, with its own schema. */
+  formatters?: Map<string, ColumnFormatter>;
+}
+
 /** What the view is showing, which is not the same question as what its store holds. */
 type RecordState = 'unset' | 'loading' | 'found' | 'not-found' | 'refused';
 
@@ -52,25 +69,6 @@ const EMPTY_CONFIG: TableViewConfig = {
   search: false,
   defaultSort: [],
 };
-
-/**
- * A field value as text.
- *
- * Not `String(value)`: a `FieldVal` may be a `Uint8Array`, which stringifies to its comma-joined
- * bytes — text that looks like data and is not. A binary column is not a sensible option label or
- * record field, so it renders empty rather than as noise.
- */
-function text(value: PanelRow['fields'][string] | undefined): string {
-  switch (typeof value) {
-    case 'string':
-      return value;
-    case 'number':
-    case 'boolean':
-      return String(value);
-    default:
-      return '';
-  }
-}
 
 /**
  * The param values a view starts with, read from persisted view state (ADR-0033 §1).
@@ -134,6 +132,13 @@ export function mountRecordView(
   let state: RecordState = 'unset';
   let refusal = '';
   let schemaIds: string[] = [];
+  /**
+   * One formatter per column (ADR-0034 §4), rebuilt with the schema it was resolved from.
+   *
+   * This view kept only column IDS before: enough to name a field, not enough to render one — which
+   * is why it repeated the grid's defect independently, rendering a `timestamp` as an epoch here too.
+   */
+  let formatters = new Map<string, ColumnFormatter>();
   let channel: ReturnType<ConnectionClient['subscribe']> | undefined;
   /**
    * Which subscription generation is current. Every callback closes over the one it was registered
@@ -250,7 +255,11 @@ export function mountRecordView(
       const dd = document.createElement('dd');
       dd.style.cssText = 'margin:0;font-variant-numeric:tabular-nums';
       dd.dataset['value'] = column.id;
-      dd.textContent = text(row.fields[column.id]);
+      // The SHARED formatter, not this file's own stringifier — which is how the grid's defect
+      // reached this view in the first place (ADR-0034).
+      dd.textContent = (formatters.get(column.id) ?? resolveFormatter(undefined)).text(
+        row.fields[column.id]
+      );
       list.append(dt, dd);
     }
     return list;
@@ -310,6 +319,9 @@ export function mountRecordView(
           return;
         }
         schemaIds = info.schema.map((column) => column.id);
+        formatters = new Map(
+          info.schema.map((column) => [column.id, resolveFormatter(column.type)])
+        );
         state = info.totalRows === 0 ? 'not-found' : 'found';
         render();
       }),
@@ -393,10 +405,7 @@ export function mountRecordView(
     const portal = controls.mountPortal(`${view.id}:params`, strip);
 
     /** Per-param option state, fed by that param's own subscription. */
-    const feeds = new Map<
-      string,
-      { rows: PanelRow[]; busy: boolean; truncated: boolean; refused?: string }
-    >();
+    const feeds = new Map<string, ChoiceFeed>();
     const offs: Array<() => void> = [];
 
     const renderControls = (): void => {
@@ -407,15 +416,24 @@ export function mountRecordView(
           const current = values[name];
           const choices: ParamChoice[] = [];
           const seen = new Set<string>();
+          const optionFormatter = (columnId: string): ColumnFormatter =>
+            feed?.formatters?.get(columnId) ?? resolveFormatter(undefined);
           for (const row of feed?.rows ?? []) {
-            const value = text(row.fields[source?.value ?? '']);
+            // The VALUE is the raw carrier: it is written into the param and scopes a subscription,
+            // so a formatted one would filter on text the server has never stored. The LABEL is the
+            // formatted text, because it is the only part a person reads.
+            const value = optionFormatter(source?.value ?? '').raw(row.fields[source?.value ?? '']);
             // First wins, in `orderBy` order, so the list is a function of the data rather than of
             // arrival timing.
             if (value === '' || seen.has(value)) {
               continue;
             }
             seen.add(value);
-            choices.push({ value, label: text(row.fields[source?.label ?? '']) || value });
+            choices.push({
+              value,
+              label:
+                optionFormatter(source?.label ?? '').text(row.fields[source?.label ?? '']) || value,
+            });
           }
           if (current !== undefined && !seen.has(current)) {
             // The case that would otherwise break the one-state claim: a list capped at the top N,
@@ -472,11 +490,12 @@ export function mountRecordView(
   const openChoiceFeed = (
     name: string,
     source: ParamChoiceSource,
-    feeds: Map<string, { rows: PanelRow[]; busy: boolean; truncated: boolean; refused?: string }>,
+    feeds: Map<string, ChoiceFeed>,
     onChange: () => void
   ): (() => void) => {
     const feedFrame = frames.member();
     const feedStore = new PanelStore(feedFrame.raf);
+    let feedFormatters = new Map<string, ColumnFormatter>();
     const channelOfFeed = connection.subscribe({
       tableRef: source.table,
       sort: [{ column: source.orderBy.column, dir: source.orderBy.direction }],
@@ -487,6 +506,7 @@ export function mountRecordView(
     const apply = (): void => {
       feeds.set(name, {
         rows: feedStore.rows(),
+        formatters: feedFormatters,
         busy: false,
         // A later answer clears a refusal: a re-subscribe after a transient rejection should leave
         // the control usable rather than latched on the failure.
@@ -496,7 +516,12 @@ export function mountRecordView(
       });
       onChange();
     };
-    const offSubscribed = channelOfFeed.onSubscribed(apply);
+    const offSubscribed = channelOfFeed.onSubscribed((info) => {
+      feedFormatters = new Map(
+        info.schema.map((column) => [column.id, resolveFormatter(column.type)])
+      );
+      apply();
+    });
     // The SAME gap the record itself had one level up, and it took a review to see that fixing it
     // there had not fixed it here: a refused option subscription leaves the dropdown `busy` forever,
     // which reads as "still loading" for as long as the panel is open. A control that cannot offer

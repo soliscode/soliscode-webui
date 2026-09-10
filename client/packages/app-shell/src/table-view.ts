@@ -499,8 +499,15 @@ export function mountTableView(
         if (editableIds.has(leaf.id)) {
           column.editable = true; // a preflighted binding made this column editable
         }
+        // The runtime type, so the grid can resolve this column's formatter (ADR-0034). The same
+        // route `filterKind` takes below and for the same reason: the type is known here, once, at
+        // column-build time — never per cell.
+        const columnType = schemaTypeById.get(leaf.id);
+        if (columnType !== undefined) {
+          column.type = columnType;
+        }
         if (userFilterEnabled) {
-          const kind = filterKindFor(schemaTypeById.get(leaf.id));
+          const kind = filterKindFor(columnType);
           if (kind) {
             column.filterKind = kind; // renders this column's filter input
           }

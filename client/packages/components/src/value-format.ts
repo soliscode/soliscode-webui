@@ -1,0 +1,207 @@
+/**
+ * Turning a cell's value into text (ADR-0034).
+ *
+ * Before this existed, every surface stringified values itself — `String(value)` in the grid, and a
+ * second copy of the same idea in the record view three weeks later. A column whose type the metadata
+ * DECLARES was rendered as though it had none: a `timestamp` showed `1757520220197000`, a `float64`
+ * showed `12.437500000000002`, and a `format` field that the schema accepts and the interpreter parses
+ * was read by nobody.
+ *
+ * So there is one implementation, and every surface that turns a value into text calls it — cells,
+ * tree labels, the clipboard, quick search, record fields. What a user sees, searches and copies
+ * cannot disagree, because there is nothing left for them to disagree about.
+ *
+ * Slice 1 (#182) implements the TYPE defaults only. A declared `format` — the named set and the
+ * structured escape hatch — arrives with metadataVersion 1.13 and widens {@link resolveFormatter}'s
+ * signature then, with its first caller. A `format` parameter here that nothing could pass would be
+ * the very shape this module exists to remove.
+ */
+import type { FieldVal } from '@soliscode/connection';
+
+/**
+ * The protocol's column-type ordinals (doc 08). Mirrored rather than imported: `@soliscode/components`
+ * may not depend on the protocol package, and these five lines have been stable since the schema was
+ * written. `table-view.ts` already mirrors the same list for its filter-input mapping.
+ */
+export const COLUMN_TYPE = {
+  string: 1,
+  int64: 2,
+  float64: 3,
+  decimal: 4,
+  bool: 5,
+  timestamp: 6,
+  enum: 7,
+  bytes: 8,
+} as const;
+
+/** What a resolved column can do with a value. */
+export interface ColumnFormatter {
+  /** What the user SEES. */
+  text(value: FieldVal | undefined): string;
+  /**
+   * The carrier as text, for MATCHING only — never displayed.
+   *
+   * Quick search matches `text` OR `raw`, which is what keeps both searches working: the one for what
+   * is on screen, and the one for the epoch or the exact decimal an external system quotes.
+   */
+  raw(value: FieldVal | undefined): string;
+  /**
+   * True when this column has no matchable text at all — a `BYTES` column, whose every cell renders
+   * the same placeholder. Search skips it: a query of `…` would match every row and anything else
+   * would match none, and a column that cannot discriminate is worse than one that is absent.
+   */
+  readonly opaque: boolean;
+}
+
+/** `2026-09-10 13:43:40` — a FIXED layout (locale-neutral) at the viewer's LOCAL time zone (ADR-0034 §5). */
+function defaultTimestamp(micros: number): string {
+  if (!Number.isFinite(micros)) {
+    return '';
+  }
+  const d = new Date(micros / 1000);
+  if (Number.isNaN(d.getTime())) {
+    return '';
+  }
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return (
+    `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    ` ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  );
+}
+
+/**
+ * At most six FRACTION digits, trailing zeros trimmed.
+ *
+ * A bound on fraction digits and not on significant ones: a significant-digit bound would round
+ * `123456.789` to `123457`, destroying the integer part in order to suppress noise in the fractional
+ * one. The noise is the point — `String(12.437500000000002)` is the exact double and is not what
+ * anyone means to display.
+ */
+function defaultFloat(value: number): string {
+  if (!Number.isFinite(value)) {
+    return String(value); // Infinity / NaN say so rather than rendering as a blank
+  }
+  // Very large or very small magnitudes render exponential from `toFixed`, and an exponent is a truer
+  // answer there than twenty digits of noise — so they keep JS's own rendering.
+  const magnitude = Math.abs(value);
+  if (magnitude !== 0 && (magnitude >= 1e21 || magnitude < 1e-6)) {
+    return String(value);
+  }
+  const fixed = value.toFixed(6);
+  return fixed.includes('.') ? fixed.replace(/0+$/, '').replace(/\.$/, '') : fixed;
+}
+
+/**
+ * Expand a decimal carrier out of exponent form, leaving everything else exactly as received.
+ *
+ * `BigDecimal.toString()` emits scientific notation at some scales, so a server that never intended it
+ * can send `1E+10`; showing that in a price column is the same defect as showing an epoch in a
+ * timestamp column. Purely textual — the carrier is a string precisely so that precision survives, and
+ * `Number()` is never called on it (ADR-0034 §3).
+ */
+export function expandDecimal(carrier: string): string {
+  // Parsed by hand rather than by one regex. The obvious pattern —
+  // `^([-+]?)(\d*)(?:\.(\d*))?[eE]([-+]?\d+)$` — has two adjacent `\d*` groups separated by an
+  // optional literal, which the security lint flags as potentially catastrophic backtracking
+  // (`security/detect-unsafe-regex`). A cell renderer is fed values from the wire, so "the linter
+  // cannot prove it is linear" is reason enough to write the four string operations instead.
+  const marker = carrier.indexOf('e') >= 0 ? carrier.indexOf('e') : carrier.indexOf('E');
+  if (marker < 0) {
+    return carrier; // no exponent — untouched, which is the whole default
+  }
+  const mantissa = carrier.slice(0, marker);
+  const exponentText = carrier.slice(marker + 1);
+  const exponentDigits =
+    exponentText.startsWith('-') || exponentText.startsWith('+')
+      ? exponentText.slice(1)
+      : exponentText;
+  if (exponentDigits === '' || !isDigits(exponentDigits)) {
+    return carrier; // not a number we recognise; the renderer is not the place to fail
+  }
+  const negative = mantissa.startsWith('-');
+  const unsigned = negative || mantissa.startsWith('+') ? mantissa.slice(1) : mantissa;
+  const dot = unsigned.indexOf('.');
+  const intPart = dot < 0 ? unsigned : unsigned.slice(0, dot);
+  const fracPart = dot < 0 ? '' : unsigned.slice(dot + 1);
+  if (
+    (intPart === '' && fracPart === '') ||
+    (intPart !== '' && !isDigits(intPart)) ||
+    (fracPart !== '' && !isDigits(fracPart))
+  ) {
+    return carrier;
+  }
+  const digits = `${intPart}${fracPart}`;
+  const exponent = Number(exponentText) - fracPart.length; // where the point lands, in digits
+  const sign = negative ? '-' : '';
+  if (exponent >= 0) {
+    return `${sign}${digits}${'0'.repeat(exponent)}`;
+  }
+  const shift = digits.length + exponent;
+  if (shift > 0) {
+    return `${sign}${digits.slice(0, shift)}.${digits.slice(shift)}`;
+  }
+  return `${sign}0.${'0'.repeat(-shift)}${digits}`;
+}
+
+/** Every character a digit, and at least one — the only test the parse above needs. */
+function isDigits(text: string): boolean {
+  for (const ch of text) {
+    if (ch < '0' || ch > '9') {
+      return false;
+    }
+  }
+  return text.length > 0;
+}
+
+/** The identity formatter a column with no known type gets — today's behaviour, unchanged. */
+const STRING_FORMATTER: ColumnFormatter = {
+  text: (value) => (value === undefined ? '' : String(value)),
+  raw: (value) => (value === undefined ? '' : String(value)),
+  opaque: false,
+};
+
+/**
+ * The formatter for a column, by its runtime SUBSCRIBED type.
+ *
+ * Called ONCE per column, where the grid assigns its column set — never per cell. A streaming grid
+ * repaints cells per frame, so anything resolved per-cell is resolved tens of thousands of times a
+ * second.
+ */
+export function resolveFormatter(columnType: number | undefined): ColumnFormatter {
+  switch (columnType) {
+    case COLUMN_TYPE.timestamp:
+      return {
+        // The carrier is int64 epoch MICROseconds (the FieldMap convention), decoded to a JS number.
+        text: (value) => (typeof value === 'number' ? defaultTimestamp(value) : ''),
+        // The epoch itself, which is what a support ticket or an external system quotes.
+        raw: (value) => (typeof value === 'number' ? String(value) : ''),
+        opaque: false,
+      };
+    case COLUMN_TYPE.float64:
+      return {
+        text: (value) => (typeof value === 'number' ? defaultFloat(value) : ''),
+        raw: (value) => (typeof value === 'number' ? String(value) : ''),
+        opaque: false,
+      };
+    case COLUMN_TYPE.decimal:
+      return {
+        text: (value) => (typeof value === 'string' ? expandDecimal(value) : ''),
+        // VERBATIM, exponent form included: `text` shows it expanded, so the two together match a
+        // user searching either way — the one case where they deliberately differ.
+        raw: (value) => (typeof value === 'string' ? value : ''),
+        opaque: false,
+      };
+    case COLUMN_TYPE.bytes:
+      return {
+        text: (value) => (value === undefined ? '' : '…'),
+        raw: () => '', // nothing to match; see `opaque`
+        opaque: true,
+      };
+    case COLUMN_TYPE.int64:
+    case COLUMN_TYPE.bool:
+    case COLUMN_TYPE.string:
+    case COLUMN_TYPE.enum:
+    default:
+      return STRING_FORMATTER;
+  }
+}

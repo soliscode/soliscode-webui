@@ -9,8 +9,10 @@ import {
   flashDirection,
   type GridRowSource,
   type GridVisibility,
+  type GridColumn,
   type SolisGridOptions,
 } from './grid.js';
+import { COLUMN_TYPE } from './value-format.js';
 
 function emptySource(): GridRowSource {
   return { rows: () => [], total: () => 0, onChange: () => () => undefined };
@@ -3787,6 +3789,133 @@ describe('a recycled row advertises no position (#166)', () => {
     set(rows(4)); // r5 leaves the window while still selected
     expect(container.querySelectorAll('.sc-row[aria-selected="true"]').length).toBe(0);
 
+    grid.destroy();
+    container.remove();
+  });
+});
+
+describe('SolisGrid value formatting (ADR-0034, #182)', () => {
+  const MICROS = Date.UTC(2026, 8, 10, 17, 43, 40) * 1000;
+  const ROWS: PanelRow[] = [
+    { index: 0, key: 'r0', fields: { when: MICROS, px: 12.437500000000002, blob: 'x' } },
+  ];
+  const rowSource = (): GridRowSource => ({
+    rows: () => ROWS,
+    total: () => ROWS.length,
+    onChange: () => () => undefined,
+  });
+  const mount = (columns: GridColumn[]): { container: HTMLElement; grid: SolisGrid } => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, rowSource(), { columns });
+    return { container, grid };
+  };
+  const cellText = (container: HTMLElement, columnId: string): string =>
+    container.querySelector(`.sc-grid-body [data-col="${columnId}"]`)?.textContent ?? '';
+
+  it('renders a cell by its column TYPE, with nothing else declared', () => {
+    // The reported defect at the surface it was reported on: a timestamp column showing its epoch.
+    const { container, grid } = mount([
+      { id: 'when', title: 'When', type: COLUMN_TYPE.timestamp },
+      { id: 'px', title: 'Px', type: COLUMN_TYPE.float64 },
+    ]);
+    expect(cellText(container, 'when')).not.toBe(String(MICROS));
+    expect(cellText(container, 'when')).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+    expect(cellText(container, 'px')).toBe('12.4375');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('renders an UNTYPED column exactly as before — a hand-built column list still works', () => {
+    // The notification panel builds its columns by hand and has no schema to draw a type from.
+    const { container, grid } = mount([{ id: 'px', title: 'Px' }]);
+    expect(cellText(container, 'px')).toBe('12.437500000000002');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('copies to the clipboard what the CELL shows, not the carrier', () => {
+    // "What a user sees, searches and copies cannot disagree" is the whole reason there is one
+    // formatter; a surface reached through a different stringifier is how that stops being true.
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, rowSource(), {
+      columns: [{ id: 'when', title: 'When', type: COLUMN_TYPE.timestamp }],
+      selectionMode: 'multiple', // a copy needs a selection to copy
+    });
+    // The CELL, as the selection handler binds it — a mousedown on the row element itself selects
+    // nothing, which is why the first version of this test captured no clipboard text at all.
+    container
+      .querySelector('.sc-row[data-key="r0"] [data-col="when"]')
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    const root = container.querySelector<HTMLElement>('.sc-grid');
+    root?.focus();
+    const captured: string[] = [];
+    const copy = Object.assign(new Event('copy', { cancelable: true }), {
+      clipboardData: {
+        setData: (_type: string, value: string): void => {
+          captured.push(value);
+        },
+      },
+    });
+    root?.dispatchEvent(copy);
+    expect(captured[0]).toContain(cellText(container, 'when'));
+    expect(captured[0]).not.toContain(String(MICROS));
+    grid.destroy();
+    container.remove();
+  });
+
+  it('resolves ONE formatter per column, not one per cell', () => {
+    // A performance property no output can reveal: the grid repaints cells per frame, and an `Intl`
+    // instance built per cell would be built tens of thousands of times a second. Counted through the
+    // column TYPE read, which is the only input resolution has.
+    //
+    // MANY rows, and an EXACT count. The first version used one row and asserted "at most 2", which
+    // per-cell resolution satisfies just as well — a bound loose enough to hold either way is not a
+    // measurement, and it let the mutation through.
+    const manyRows: PanelRow[] = Array.from({ length: 40 }, (_, i) => ({
+      index: i,
+      key: `r${String(i)}`,
+      fields: { when: MICROS + i, px: i + 0.5 },
+    }));
+    let typeReads = 0;
+    const columns: GridColumn[] = [
+      {
+        id: 'when',
+        title: 'When',
+        get type(): number {
+          typeReads += 1;
+          return COLUMN_TYPE.timestamp;
+        },
+      },
+      {
+        id: 'px',
+        title: 'Px',
+        get type(): number {
+          typeReads += 1;
+          return COLUMN_TYPE.float64;
+        },
+      },
+    ];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(
+      container,
+      {
+        rows: () => manyRows,
+        total: () => manyRows.length,
+        onChange: () => () => undefined,
+      },
+      { columns }
+    );
+    expect(typeReads).toBe(columns.length); // one per column, not forty rows' worth
+    const afterMount = typeReads;
+    grid.refreshDensity(); // repaints every visible cell
+    expect(typeReads).toBe(afterMount);
+    // …and re-assigning the column set DOES re-resolve: the formatter's lifetime is the column set's,
+    // which is what makes a live metadata update or a fresh schema pick up a changed type.
+    grid.setColumns(columns);
+    expect(typeReads).toBe(afterMount + columns.length);
     grid.destroy();
     container.remove();
   });

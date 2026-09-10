@@ -13,11 +13,21 @@ import type { FieldVal, PanelRow } from '@soliscode/connection';
 import type { ColumnDescriptor, HeaderRow } from './column-model.js';
 import type { GridFilter, GridFilterClause } from './grid-filter.js';
 import { MIN_COLUMN_WIDTH } from './grid-view-state.js';
+import { resolveFormatter, type ColumnFormatter } from './value-format.js';
 
 export interface GridColumn {
   id: string;
   title: string;
   flashOnChange?: boolean;
+  /**
+   * The column's runtime SUBSCRIBED type ordinal (doc 08), which decides how its values render
+   * (ADR-0034). Absent ⇒ the values render as strings, which is what a hand-built column list gets
+   * and what every column got before formatting existed.
+   *
+   * The column carries the TYPE rather than a formatter: a caller supplies data, the grid resolves
+   * behaviour once per column, and there is no way for the two to disagree about when to rebuild it.
+   */
+  type?: number;
   /** Fixed width in px; when absent the column flexes to share the remaining space equally. */
   width?: number;
   /** Cell text alignment; defaults to start (left) when absent. */
@@ -371,12 +381,11 @@ export function flashDirection(
   return null;
 }
 
-function formatCell(value: FieldVal | undefined): string {
-  if (value === undefined) {
-    return '';
-  }
-  return value instanceof Uint8Array ? '…' : String(value);
-}
+/**
+ * A column with no declared type renders as a string — today's behaviour for every column, kept for
+ * hand-built column lists (the notification panel) that have no schema to draw a type from.
+ */
+const UNTYPED = resolveFormatter(undefined);
 
 /** True when {@code text} is a non-empty, finite numeric literal (a guard before building a clause). */
 function isFiniteNumber(text: string): boolean {
@@ -616,6 +625,16 @@ export class SolisGrid {
   private readonly store: GridRowSource;
   // Mutable so setColumns can swap the column set (reorder/visibility); the elements are the grid's own.
   private columns: GridColumn[];
+  /**
+   * One formatter per column (ADR-0034 §4), rebuilt at the two places the column set is assigned —
+   * construction and {@link setColumns} — and nowhere else.
+   *
+   * Its lifetime is the column set's, which is the point: a formatter with a lifetime of its own is
+   * one that outlives the type it was built for. A live metadata re-adoption, a fresh SUBSCRIBED
+   * schema, a virtual table whose derived schema changed and a column-layout change all arrive here
+   * as a new column set, so there is no separate cache to invalidate.
+   */
+  private readonly formatters = new Map<string, ColumnFormatter>();
 
   /** Inline row affordances (ADR-0029 §2 amendment); absent ⇒ no synthetic column at all. */
   private readonly rowActions?: RowActionColumn;
@@ -800,6 +819,7 @@ export class SolisGrid {
     this.store = store;
     this.rowActions = options.rowActions;
     this.columns = this.withActionColumn(options.columns);
+    this.resolveFormatters();
     // Density-driven by default (--sc-row-height); an explicit option pins it (overrides density).
     this.fixedRowHeight = options.rowHeight !== undefined;
     this.rowHeight = options.rowHeight ?? readDensityRowHeight(container) ?? 24;
@@ -1393,7 +1413,20 @@ export class SolisGrid {
     if (needle !== '') {
       for (const row of this.store.rows()) {
         for (const column of this.columns) {
-          if (formatCell(row.fields[column.id]).toLowerCase().includes(needle)) {
+          // Formatted text OR the raw carrier (ADR-0034 §4). Matching only the formatted text
+          // breaks the searches people actually run — the epoch a ticket quotes, the exact figure
+          // behind a rounded price — and matching only the carrier means you cannot search for what
+          // is on your screen. An OPAQUE column is skipped: every cell renders the same placeholder,
+          // so a query of it matches every row and anything else matches none.
+          const formatter = this.formatterFor(column.id);
+          if (formatter.opaque) {
+            continue;
+          }
+          const value = row.fields[column.id];
+          if (
+            formatter.text(value).toLowerCase().includes(needle) ||
+            formatter.raw(value).toLowerCase().includes(needle)
+          ) {
             this.quickMatches.push({ rowKey: row.key, columnId: column.id });
           }
         }
@@ -1596,7 +1629,10 @@ export class SolisGrid {
     const startIndex = cycle ? rows.findIndex((row) => row.key === this.focusCell?.rowKey) + 1 : 0;
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[(startIndex + i) % rows.length];
-      if (row && formatCell(row.fields[column]).startsWith(query)) {
+      // The RAW carrier, not the formatted text: this search falls back to a server-side LOCATE over
+      // the same column, and the server matches the value it stores. Matching formatted text locally
+      // would make the local hit and the remote one disagree about the same keystrokes.
+      if (row && this.formatterFor(column).raw(row.fields[column]).startsWith(query)) {
         this.setFocusCell({ rowKey: row.key, columnId: column }, { scroll: true });
         return true;
       }
@@ -1700,7 +1736,10 @@ export class SolisGrid {
     this.selected.clear();
     let firstIndex = -1;
     for (const row of this.store.rows()) {
-      if (formatCell(row.fields[field]) === value) {
+      // RAW: this compares a cell against a value that arrived over panel linking, which is data
+      // rather than display. Comparing formatted text would make a link stop matching the moment its
+      // column gained a format.
+      if (this.formatterFor(field).raw(row.fields[field]) === value) {
         this.selected.add(row.key);
         if (firstIndex < 0) {
           firstIndex = row.index;
@@ -1946,7 +1985,9 @@ export class SolisGrid {
     const escape = (text: string): string => text.replace(/[\t\n\r]+/g, ' ');
     const header = this.columns.map((c) => escape(c.title)).join('\t');
     const body = rows
-      .map((row) => this.columns.map((c) => escape(formatCell(row.fields[c.id]))).join('\t'))
+      .map((row) =>
+        this.columns.map((c) => escape(this.formatterFor(c.id).text(row.fields[c.id]))).join('\t')
+      )
       .join('\n');
     return `${header}\n${body}`;
   }
@@ -2908,6 +2949,7 @@ export class SolisGrid {
       this.columnMenu = columnMenu;
     }
     this.columns = this.withActionColumn(columns);
+    this.resolveFormatters();
     this.columnIndexById.clear();
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
     this.computePinLayout();
@@ -3138,6 +3180,7 @@ export class SolisGrid {
    */
   private paintTreeCell(
     cell: HTMLElement,
+    columnId: string,
     value: FieldVal | undefined,
     rowKey: string,
     depth: number,
@@ -3153,7 +3196,10 @@ export class SolisGrid {
     }
     const label = document.createElement('span');
     label.className = 'sc-tree-label';
-    label.textContent = formatCell(value);
+    // The column is passed rather than assumed to be `columns[0]`: it IS the first column today,
+    // and a formatter looked up by position is one that silently formats the wrong column the day a
+    // tree renders its expander anywhere else.
+    label.textContent = this.formatterFor(columnId).text(value);
     cell.append(caret, label);
   }
 
@@ -3265,9 +3311,9 @@ export class SolisGrid {
       const value = row.fields[column.id];
       if (cell) {
         if (i === 0 && tree) {
-          this.paintTreeCell(cell, value, row.key, tree.depth, tree.hasChildren);
+          this.paintTreeCell(cell, column.id, value, row.key, tree.depth, tree.hasChildren);
         } else {
-          cell.textContent = formatCell(value);
+          cell.textContent = this.formatterFor(column.id).text(value);
         }
         // A pooled cell may carry a stale flash/edit/quick-match/focus state from its previous key —
         // clear on rebind, then re-apply this row's keyed pending/rejected state (it follows the data,
@@ -3332,14 +3378,15 @@ export class SolisGrid {
           if (this.activeEditor?.rowKey === row.key && this.activeEditor.columnId === column.id) {
             this.cancelEdit();
           }
-          this.paintTreeCell(cell, next, row.key, tree.depth, tree.hasChildren);
+          this.paintTreeCell(cell, column.id, next, row.key, tree.depth, tree.hasChildren);
           if (next !== prev) {
             if (
               this.keyboardNav &&
               this.focusCell?.rowKey === row.key &&
               this.focusCell.columnId === column.id
             ) {
-              this.announce(`${column.title}: ${formatCell(next)}`); // focused tree cell value changed (Q5)
+              // The announcement is what the user PERCEIVES, so it is the formatted text (Q5).
+              this.announce(`${column.title}: ${this.formatterFor(column.id).text(next)}`);
             }
             if (this.cellStates.get(row.key)?.get(column.id)?.kind === 'rejected') {
               this.setCellState(row.key, column.id, null); // an authoritative DELTA clears a reject mark
@@ -3363,7 +3410,7 @@ export class SolisGrid {
       if (this.activeEditor?.rowKey === row.key && this.activeEditor.columnId === column.id) {
         this.cancelEdit();
       }
-      cell.textContent = formatCell(next);
+      cell.textContent = this.formatterFor(column.id).text(next);
       if (
         this.keyboardNav &&
         this.focusCell?.rowKey === row.key &&
@@ -3371,7 +3418,7 @@ export class SolisGrid {
       ) {
         // Announce a streaming change to the *focused* cell (Q5): aria-activedescendant covers movement,
         // this covers the value updating under a stationary focus.
-        this.announce(`${column.title}: ${formatCell(next)}`);
+        this.announce(`${column.title}: ${this.formatterFor(column.id).text(next)}`);
       }
       if (this.cellStates.get(row.key)?.get(column.id)?.kind === 'rejected') {
         this.setCellState(row.key, column.id, null); // a DELTA clears a prior rejected mark
@@ -3465,6 +3512,19 @@ export class SolisGrid {
 
   private isColumnEditable(columnId: string): boolean {
     return this.columns[this.columnIndexById.get(columnId) ?? -1]?.editable === true;
+  }
+
+  /** Resolve one formatter per column. Called ONLY where the column set is assigned. */
+  private resolveFormatters(): void {
+    this.formatters.clear();
+    for (const column of this.columns) {
+      this.formatters.set(column.id, resolveFormatter(column.type));
+    }
+  }
+
+  /** This column's formatter, or the string identity for one the grid was never told the type of. */
+  private formatterFor(columnId: string): ColumnFormatter {
+    return this.formatters.get(columnId) ?? UNTYPED;
   }
 
   /**

@@ -413,6 +413,18 @@ framework-owned panel state in the Workspace (`panels[p].framework.linkSources`)
 }
 ```
 
+### How a value is rendered (ADR-0034)
+
+Every column renders by its **declared type** before any metadata says anything: a `timestamp` shows
+`2026-09-10 13:43:40` (a fixed layout at the viewer's local time zone, from a carrier of epoch
+**micro**seconds), a `float64` shows at most six fraction digits with trailing zeros trimmed, a
+`decimal` shows its carrier's digits untouched — expanded out of exponent form, since
+`BigDecimal.toString()` emits `1E+10` at some scales — and a `bytes` column shows `…`.
+
+A view column's `format` overrides that default. **It is not yet honoured**: the field is parsed and
+carried, and metadataVersion 1.13 is where it starts changing what is drawn (#182). The examples below
+that carry a `format` are therefore describing 1.13, not today.
+
 A `list` param (ADR-0019 §bulk) carries a homogeneous, non-nested list of scalars. It **requires**
 an `items` naming the element scalar type — one of `string`, `enum`, `int64`, `float64`, `decimal`,
 `bool`, `timestamp` (never `list`) — and the element-level facets (`values`, `minimum`, `maximum`) apply

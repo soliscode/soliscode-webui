@@ -271,6 +271,28 @@ press Enter. That is the grid contract rather than a shortcut, and it is the sam
 the grid already makes; the alternative, one tab stop per control, puts 50–150 stops between the user
 and whatever follows the grid.
 
+## Value rendering (ADR-0034)
+
+A `GridColumn` may carry the runtime SUBSCRIBED `type`; the grid resolves **one formatter per column**
+from it, at the two places the column set is assigned (construction and `setColumns`) and nowhere
+else. The formatter's lifetime is the column set's — a live metadata re-adoption, a fresh schema after
+a re-subscribe, or a layout change all arrive as a new column set — so there is no cache to
+invalidate. A column with no `type` renders as a string, which is what a hand-built column list (the
+notification panel) gets and what every column got before formatting existed.
+
+Every surface that turns a value into text goes through that formatter, so what a user sees, searches
+and copies cannot disagree. Which half each surface uses is a decision, not an accident:
+
+| surface | uses | why |
+|---|---|---|
+| cells, tree labels, screen-reader announcements, clipboard | `text` | what the user perceives, and what they expect to paste |
+| quick search | `text` **or** `raw` | matching only the formatted text loses the epoch a ticket quotes; matching only the carrier loses what is on the screen |
+| type-ahead prefix | `raw` | it falls back to a server-side LOCATE over the same column, and the server matches what it stores |
+| a link's field match | `raw` | comparing a cell to a context value is data, not display — a link must not stop matching the day its column gains a format |
+
+A column whose formatter is **opaque** (`BYTES`, every cell rendering `…`) is skipped by quick search
+entirely: a query of `…` would match every row and anything else would match none.
+
 ## Interactions
 
 - [data-layer](data-layer.md): `ViewportBinding`, `CommandTracker`, status strip from `status()`.

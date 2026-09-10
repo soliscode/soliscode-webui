@@ -140,6 +140,11 @@ editor: CodeEditorPanel /* Phase 2 */, custom: customPanels[name]}`, plus the fr
 **builtin view types** — today `sc-event-log` (ADR-0032 §5), which an application cannot declare and
 the shell never parses.
 
+A `record` view renders its fields through the **same** `resolveFormatter` the grid uses (ADR-0034),
+resolved per column from the SUBSCRIBED schema it keeps. It had its own stringifier first, which is
+how it repeated the grid's un-formatted-value defect independently three weeks later — the argument
+for one implementation rather than a convention.
+
 **Framework panels: two shapes, and the difference matters.** The notifications panel is
 *intercepted* — `openWith`/`resolveMount` recognise its id and mount the view directly, which returns
 before `mountPanel` and therefore before the panel header, the link controls, and the instance-id
