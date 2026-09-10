@@ -54,7 +54,16 @@ final class OshiSystemSampler implements SystemSampler {
                     process.getUpTime(),
                     process.getResidentSetSize(),
                     process.getThreadCount(),
-                    process.getStartTime()));
+                    process.getStartTime(),
+                    // All seven come off the SAME `getProcesses` batch above — no extra syscall per
+                    // process, which is what makes the detail columns affordable on every sweep.
+                    orEmpty(process.getCommandLine()),
+                    orEmpty(process.getPath()),
+                    orEmpty(process.getCurrentWorkingDirectory()),
+                    process.getParentProcessID(),
+                    process.getPriority(),
+                    process.getVirtualSize(),
+                    process.getOpenFiles()));
         }
         return samples;
     }

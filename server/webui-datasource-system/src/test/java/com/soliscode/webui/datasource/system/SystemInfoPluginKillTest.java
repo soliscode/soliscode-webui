@@ -84,7 +84,8 @@ class SystemInfoPluginKillTest {
         // and the owner-check pass on the new process; only the start time differs.
         final CapturingCallback cb = new CapturingCallback();
         plugin(sampler(new ProcessSample(4242, "the-new-one", currentUser(), "RUNNING",
-                0, 0, 0, 0, 1, START_MS + 5_000))).execute(kill(4242, START_MICROS), cb);
+                0, 0, 0, 0, 1, START_MS + 5_000, "", "", "", 0, 0, 0, -1)))
+                .execute(kill(4242, START_MICROS), cb);
         assertEquals("GONE", cb.rejectCode);
         assertTrue(cb.rejectMessage.contains("reused"), cb.rejectMessage);
     }
@@ -283,7 +284,7 @@ class SystemInfoPluginKillTest {
             // fabricated 1970 timestamp would pass against almost any bound.
             final long justOutside = realStartMs(victim.pid()) - SystemInfoPlugin.START_TIME_TOLERANCE_MS - 1;
             plugin(sampler(new ProcessSample(victim.pid(), "proc", currentUser(), "RUNNING",
-                    0, 0, 0, 0, 1, justOutside)))
+                    0, 0, 0, 0, 1, justOutside, "", "", "", 0, 0, 0, -1)))
                     .execute(kill(victim.pid(), justOutside * 1000), cb);
             assertEquals("GONE", cb.rejectCode);
             assertTrue(cb.rejectMessage.contains("changed identity"), cb.rejectMessage);
@@ -392,7 +393,7 @@ class SystemInfoPluginKillTest {
                     realStartMs(victim.pid()) - SystemInfoPlugin.START_TIME_TOLERANCE_MS + 1;
             final CapturingCallback cb = new CapturingCallback();
             plugin(sampler(new ProcessSample(victim.pid(), "proc", currentUser(), "RUNNING",
-                    0, 0, 0, 0, 1, justInside)))
+                    0, 0, 0, 0, 1, justInside, "", "", "", 0, 0, 0, -1)))
                     .execute(kill(victim.pid(), justInside * 1000), cb);
             assertNull(cb.rejectCode, "expected no refusal, got " + cb.rejectCode);
             assertTrue(victim.waitFor(10, TimeUnit.SECONDS), "it should have been signalled");
@@ -445,7 +446,8 @@ class SystemInfoPluginKillTest {
     }
 
     private static ProcessSample process(final long pid, final String user) {
-        return new ProcessSample(pid, "proc-" + pid, user, "RUNNING", 0, 0, 0, 0, 1, START_MS);
+        return new ProcessSample(pid, "proc-" + pid, user, "RUNNING", 0, 0, 0, 0, 1, START_MS,
+                "", "", "", 0, 0, 0, -1);
     }
 
     /**
@@ -458,7 +460,7 @@ class SystemInfoPluginKillTest {
      */
     private static ProcessSample realProcess(final long pid, final String user) {
         return new ProcessSample(pid, "proc-" + pid, user, "RUNNING", 0, 0, 0, 0, 1,
-                realStartMs(pid));
+                realStartMs(pid), "", "", "", 0, 0, 0, -1);
     }
 
     private static long realStartMs(final long pid) {

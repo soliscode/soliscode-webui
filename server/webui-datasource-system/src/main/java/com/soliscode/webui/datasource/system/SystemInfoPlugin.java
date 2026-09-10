@@ -116,6 +116,14 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     public static final String COL_RSS_BYTES = "rssBytes";
     public static final String COL_THREAD_COUNT = "threadCount";
     public static final String COL_START_TIME = "startTime";
+    /** The DETAIL columns (#180 slice 3) — shown by the record view, not by the list. */
+    public static final String COL_COMMAND_LINE = "commandLine";
+    public static final String COL_PATH = "path";
+    public static final String COL_WORKING_DIR = "workingDirectory";
+    public static final String COL_PARENT_PID = "parentPid";
+    public static final String COL_PRIORITY = "priority";
+    public static final String COL_VIRTUAL_BYTES = "virtualBytes";
+    public static final String COL_OPEN_FILES = "openFiles";
 
     /** SIGTERM a process (POSIX); see {@link #execute} on what this means on Windows. */
     public static final String KILL_COMMAND_ID = "cmd.killProcess";
@@ -213,6 +221,23 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     private volatile HealthStatus lifecycle = HealthStatus.down("not started");
     private volatile int sampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS;
     private volatile int historyWindowMs = DEFAULT_HISTORY_WINDOW_MS;
+    /**
+     * Whether the IDENTIFYING process columns are published: command line, executable path, working
+     * directory. **Default false**, and that default is the design's (demo-system-app.md §Exposure —
+     * "the column set is minimized: no command lines, no paths, no environment").
+     *
+     * <p>The reason that posture exists is worth restating where the switch is: `processes` publishes
+     * to any entitled session, and a command line routinely carries secrets — a token or password
+     * passed as a flag is visible in argv to anything that can read the process list. The columns are
+     * genuinely useful for a detail panel on your own machine, which is why the switch exists at all;
+     * they are off unless a deployment says otherwise, which is why it is a switch rather than a
+     * decision made once for everyone.
+     *
+     * <p>Off, the three columns are published EMPTY rather than omitted: a table's schema is its
+     * metadata's, so a column that appears and disappears with a config key would make the served
+     * schema disagree with the published document.
+     */
+    private volatile boolean includeCommandLines;
     private volatile int processLimit;
     /** The tenure's monotonic {@code sampleTime} origin: wall-clock micros and nanos at start(). */
     private volatile long baseSampleMicros;
@@ -242,6 +267,8 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         this.ctx = context;
         this.sampleIntervalMs = Math.max(MIN_SAMPLE_INTERVAL_MS,
                 context.config().getInt("sampleIntervalMs", DEFAULT_SAMPLE_INTERVAL_MS));
+        this.includeCommandLines =
+                Boolean.parseBoolean(context.config().getString("includeProcessCommandLines", "false"));
         final int window = context.config().getInt("historyWindowMs", DEFAULT_HISTORY_WINDOW_MS);
         // A window below one sweep would age every sample out the tick after it lands, leaving the
         // derived current-value tables permanently empty. Floor it at the interval and say so.
@@ -518,6 +545,29 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         return Math.min(100.0, Math.max(0.0, busyDelta * 100.0 / totalDelta));
     }
 
+    /**
+     * Blank the identifying columns unless the deployment opted in — ONE place, at the boundary the
+     * samples enter through, rather than at each of the two that write them out.
+     *
+     * <p>The seed builder and the patch differ do not know the rule and must not: a redaction applied
+     * at each writer is a redaction that the next writer forgets. Blanked rather than dropped so the
+     * served schema keeps matching the published metadata, and blanked on the way IN so nothing
+     * downstream — a kill signal's identity check, a future consumer — can read what was suppressed.
+     */
+    private List<ProcessSample> redact(final List<ProcessSample> samples) {
+        if (includeCommandLines) {
+            return samples;
+        }
+        final List<ProcessSample> out = new ArrayList<>(samples.size());
+        for (final ProcessSample sample : samples) {
+            out.add(new ProcessSample(sample.pid(), sample.name(), sample.user(), sample.state(),
+                    sample.kernelTimeMs(), sample.userTimeMs(), sample.upTimeMs(), sample.rssBytes(),
+                    sample.threadCount(), sample.startTimeMs(), "", "", "",
+                    sample.parentPid(), sample.priority(), sample.virtualBytes(), sample.openFiles()));
+        }
+        return out;
+    }
+
     private static FieldMap processRow(final ProcessSample sample, final double cpu) {
         return FieldMap.builder()
                 .int64(COL_PID, sample.pid())
@@ -530,6 +580,13 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 // The metadata `timestamp` type's carrier is int64 epoch MICROseconds (FieldMap
                 // convention); the sampler reports milliseconds.
                 .int64(COL_START_TIME, sample.startTimeMs() * 1000)
+                .string(COL_COMMAND_LINE, sample.commandLine())
+                .string(COL_PATH, sample.path())
+                .string(COL_WORKING_DIR, sample.workingDirectory())
+                .int64(COL_PARENT_PID, sample.parentPid())
+                .int64(COL_PRIORITY, sample.priority())
+                .int64(COL_VIRTUAL_BYTES, sample.virtualBytes())
+                .int64(COL_OPEN_FILES, sample.openFiles())
                 .build();
     }
 
@@ -560,6 +617,38 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         }
         if (prior.threadCount() != current.threadCount()) {
             patch.int64(COL_THREAD_COUNT, current.threadCount());
+            changed = true;
+        }
+        // The detail columns are diffed like every other, not assumed static. Most never move for the
+        // life of a pid — which is the point, since an unchanged column costs nothing after the seed
+        // — but `openFiles` and `virtualBytes` move constantly, and a record view showing a value the
+        // list has already corrected would be worse than one showing none.
+        if (!prior.commandLine().equals(current.commandLine())) {
+            patch.string(COL_COMMAND_LINE, current.commandLine());
+            changed = true;
+        }
+        if (!prior.path().equals(current.path())) {
+            patch.string(COL_PATH, current.path());
+            changed = true;
+        }
+        if (!prior.workingDirectory().equals(current.workingDirectory())) {
+            patch.string(COL_WORKING_DIR, current.workingDirectory());
+            changed = true;
+        }
+        if (prior.parentPid() != current.parentPid()) {
+            patch.int64(COL_PARENT_PID, current.parentPid());
+            changed = true;
+        }
+        if (prior.priority() != current.priority()) {
+            patch.int64(COL_PRIORITY, current.priority());
+            changed = true;
+        }
+        if (prior.virtualBytes() != current.virtualBytes()) {
+            patch.int64(COL_VIRTUAL_BYTES, current.virtualBytes());
+            changed = true;
+        }
+        if (prior.openFiles() != current.openFiles()) {
+            patch.int64(COL_OPEN_FILES, current.openFiles());
             changed = true;
         }
         return changed ? patch.build() : FieldMap.empty();
@@ -670,10 +759,14 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
 
         @Override
         void doSweep(final long startNanos) {
-            final List<ProcessSample> samples = guarded(sampler::processes, "process");
-            if (samples == null) {
+            // The null check comes FIRST: `guarded` returns null for a failed sampler, which is the
+            // contract that lets a sweep fail without suspending the retention promise. Redacting
+            // before checking it turned a handled failure into an NPE inside the scheduler.
+            final List<ProcessSample> sampled = guarded(sampler::processes, "process");
+            if (sampled == null) {
                 return;
             }
+            final List<ProcessSample> samples = redact(sampled);
             apply(samples);
             sweepFinished(startNanos, samples.size(), "process");
         }
