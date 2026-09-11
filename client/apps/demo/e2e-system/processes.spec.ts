@@ -117,3 +117,25 @@ test('the declared default sort (cpuPercent desc) holds within a rendered frame'
     await page.waitForTimeout(600); // spans a sampler tick, so each frame is a fresh re-rank
   }
 });
+
+test('declared column formats reach the screen (ADR-0034, #182)', async ({ page }) => {
+  await boot(page);
+  const live = `${PANEL} .sc-row[data-key]`;
+  await expect(page.locator(live).first()).toBeVisible({ timeout: 15_000 });
+
+  // The defect this ADR opened on: `cpuPercent` is a float64 and rendered as the exact double,
+  // `12.437500000000002`. It now declares `0.0'%'` — one fraction digit and a LITERAL percent sign,
+  // no rescale, because the value is already a percentage. Asserting the SHAPE rather than a value
+  // is deliberate: these are live host processes and the number moves every second, but a column
+  // that lost its format would show many digits or none of them, and either fails this.
+  await expect(page.locator(`${live} .sc-cell[data-col="cpuPercent"]`).first()).toHaveText(
+    /^\d+\.\d%$/
+  );
+
+  // `rssBytes` is an int64 declaring `#,##0`. Every real process has an RSS above a megabyte, so a
+  // separator is always expected here — a pattern that silently stopped grouping would show a bare
+  // run of digits, which this rejects.
+  await expect(page.locator(`${live} .sc-cell[data-col="rssBytes"]`).first()).toHaveText(
+    /^\d{1,3}(,\d{3})+$/
+  );
+});
