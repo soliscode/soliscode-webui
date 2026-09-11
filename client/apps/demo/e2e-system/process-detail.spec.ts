@@ -224,3 +224,22 @@ test('the dropdown sets the process, and a LINK moves the dropdown', async ({ pa
     new RegExp(`${escapeForRegExp(linked.name)}|${escapeForRegExp(linked.pid)}`)
   );
 });
+
+test('the detail panel renders its declared formats too (ADR-0034, #182)', async ({ page }) => {
+  await boot(page);
+  await openDetail(page);
+  await linkPanelTo(page, 'panel.process-detail', 'Processes');
+  await show(page, 'Processes', PROCESSES);
+
+  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
+  await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(1);
+  await rows.first().locator('[data-col="pid"]').click();
+  await show(page, 'Process Detail', DETAIL);
+
+  // The record view declares the SAME formats as the grid. It reached none of them until the MR
+  // review: `interpretApp` built a `tableConfig` only for `type === 'table'`, so a record view saw
+  // an empty column config and fell back to type defaults — silently, on the one surface whose
+  // whole point is that it agrees with the grid (ADR-0034 §4).
+  await expect(page.locator(`${DETAIL} [data-value="cpuPercent"]`)).toHaveText(/^\d+\.\d%$/);
+  await expect(page.locator(`${DETAIL} [data-value="rssBytes"]`)).toHaveText(/^\d{1,3}(,\d{3})+$/);
+});
