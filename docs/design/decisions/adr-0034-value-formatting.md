@@ -726,10 +726,18 @@ surface and ride no bump — see the Consequences note, which states the rollout
    on its own: `startTime` in demo-system stops being an integer.
 2. **The number pattern.** The TS decimal-pattern engine (§3's nine steps), `FormatPattern` in
    `webui-metadata`, ICU4J at test scope, and `metadata/vectors/format/decimal.json` driven from both
-   sides. metadataVersion **1.13** and the object form's number keys. Two pieces of plumbing land here
-   because everything else depends on them: **`resolvedKind` stamped** on every resolved format, and
-   the **narrow ref resolution** (§6) that a formatted column's `ref` must resolve to a declared column
-   of its bound source table — without which the publish-time type check has no premise. Demoable: `cpuPercent` declares
+   sides. metadataVersion **1.13**, the object form's number keys, and the **narrow ref resolution**
+   (§6) — without which the publish-time type check has no premise.
+
+   **`resolvedKind` moves to slice 3, with the second grammar**, and the reason is this ADR's own
+   standard rather than convenience. Until the date grammar exists there is exactly one grammar, so
+   the field has one possible value and nothing to disambiguate: no test could distinguish an
+   implementation that stamps it correctly from one that stamps a constant, or from one that ignores
+   it. That is the "check that cannot fail" shape this document keeps catching in other people's
+   work. What slice 2 must not do meanwhile is let the ambiguity in by the back door, so it doesn't:
+   a `format` is rejected at publish on any non-numeric column, and the client degrades a pattern
+   meeting a non-numeric runtime type to the type default. Slice 3 introduces `resolvedKind` at the
+   moment it becomes load-bearing, and widens both rules to admit `timestamp`. Demoable: `cpuPercent` declares
    `0.0'%'` and demo-system's byte columns get grouping.
 3. **The date pattern.** LDML field symbols assembled from `Intl.DateTimeFormat(...).formatToParts()`,
    the microsecond fields `S`…`SSSSSS` read from the carrier, `timeZone`, and

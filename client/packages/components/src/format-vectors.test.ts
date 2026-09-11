@@ -43,11 +43,12 @@ interface RejectCase {
   stricterThanIcu?: string;
 }
 
-const VECTOR_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../../metadata/vectors/format');
+const VECTOR_DIR = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../../metadata/vectors/format'
+);
 
-const VECTORS = JSON.parse(
-  readFileSync(join(VECTOR_DIR, 'decimal.json'), 'utf8'),
-) as VectorFile;
+const VECTORS = JSON.parse(readFileSync(join(VECTOR_DIR, 'decimal.json'), 'utf8')) as VectorFile;
 
 const REJECTS = JSON.parse(readFileSync(join(VECTOR_DIR, 'decimal-rejects.json'), 'utf8')) as {
   description: string;

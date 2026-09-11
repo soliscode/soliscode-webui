@@ -43,7 +43,6 @@ export interface PatternFormatSpec {
 /** What a column's `format` may be: the bare pattern (the authoring surface) or the object form. */
 export type ColumnFormat = string | PatternFormatSpec;
 
-
 /**
  * The protocol's column-type ordinals (doc 08). Mirrored rather than imported: `@soliscode/components`
  * may not depend on the protocol package, and these five lines have been stable since the schema was
@@ -240,7 +239,7 @@ const STRING_FORMATTER: ColumnFormatter = {
  */
 export function resolveFormatter(
   columnType: number | undefined,
-  format?: ColumnFormat,
+  format?: ColumnFormat
 ): ColumnFormatter {
   const patterned = format === undefined ? undefined : resolvePatternFormatter(columnType, format);
   if (patterned !== undefined) {
@@ -252,7 +251,7 @@ export function resolveFormatter(
 /** @returns the pattern formatter, or `undefined` when this format cannot be applied here. */
 function resolvePatternFormatter(
   columnType: number | undefined,
-  format: ColumnFormat,
+  format: ColumnFormat
 ): ColumnFormatter | undefined {
   if (columnType === undefined || !NUMERIC_TYPES.has(columnType)) {
     return undefined; // the runtime type contradicts the format; the type default wins

@@ -8,7 +8,6 @@
  */
 import type { ColumnFormat } from './value-format.js';
 
-
 /** A server-side sort directive (the grid sorts on the server via SUBSCRIBE_UPDATE). */
 export interface GridSortSpec {
   column: string;

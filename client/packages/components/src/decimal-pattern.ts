@@ -51,7 +51,7 @@ export function isRoundingMode(value: string): value is RoundingMode {
 }
 
 /** Where a `*` pad inserts its filler, by where the `*` sits in the subpattern. */
-export type PadPosition = 'beforePrefix' | 'afterPrefix' | 'beforeSuffix' | 'afterSuffix';
+type PadPosition = 'beforePrefix' | 'afterPrefix' | 'beforeSuffix' | 'afterSuffix';
 
 /**
  * One piece of a prefix or suffix.
@@ -60,7 +60,7 @@ export type PadPosition = 'beforePrefix' | 'afterPrefix' | 'beforeSuffix' | 'aft
  * is why they survive parsing as marks rather than as characters. `¤` is not the character `¤` and is
  * not `$` either — it is "whatever this locale calls this currency".
  */
-export type AffixAtom =
+type AffixAtom =
   | { readonly kind: 'literal'; readonly text: string }
   | { readonly kind: 'currency'; readonly wide: boolean }
   | { readonly kind: 'percent' }
@@ -298,7 +298,9 @@ function readNumber(src: string, from: number): NumberPart {
   let maxSig = 0;
   if (sigCount > 0) {
     if (skeleton.includes('0')) {
-      throw new PatternError('significant-digit (`@`) and fraction-digit (`0`) forms cannot be mixed');
+      throw new PatternError(
+        'significant-digit (`@`) and fraction-digit (`0`) forms cannot be mixed'
+      );
     }
     minSig = sigCount;
     // `@@##` — the `#`s AFTER the run of `@`s widen the maximum.
@@ -509,7 +511,7 @@ interface Dec {
 }
 
 /** Parse a carrier. Returns `null` for anything that is not a plain or exponent-form decimal. */
-export function parseDecimal(carrier: string): Dec | null {
+function parseDecimal(carrier: string): Dec | null {
   const text = carrier.trim();
   if (text === '') {
     return null;
@@ -606,7 +608,7 @@ function roundsUp(
   keep: number,
   neg: boolean,
   mode: RoundingMode,
-  lastKept: string,
+  lastKept: string
 ): boolean {
   const rest = digits.slice(keep);
   if (!/[1-9]/.test(rest)) {
@@ -755,7 +757,7 @@ function roundToIncrement(d: Dec, incrementText: string, mode: RoundingMode): De
     quotient.length,
     value.neg,
     mode,
-    quotient.charAt(quotient.length - 1),
+    quotient.charAt(quotient.length - 1)
   );
   const steps = up ? increment(quotient) : quotient;
   return { neg: value.neg, digits: mulSmall(steps, unitValue), exp: scale };
@@ -802,9 +804,10 @@ function symbolsFor(locale: string): LocaleSymbols {
     decimal: found['decimal'] ?? '.',
     minus: found['minusSign'] ?? '-',
     plus: found['plusSign'] ?? '+',
-    percent: new Intl.NumberFormat(locale, { style: 'percent' })
-      .formatToParts(1)
-      .find((p) => p.type === 'percentSign')?.value ?? '%',
+    percent:
+      new Intl.NumberFormat(locale, { style: 'percent' })
+        .formatToParts(1)
+        .find((p) => p.type === 'percentSign')?.value ?? '%',
     permille: '‰',
     exponential: 'E',
     zero: zero === '' ? '0' : zero,
@@ -868,7 +871,7 @@ function renderAffix(
   symbols: LocaleSymbols,
   locale: string,
   currency: string | undefined,
-  side: 'prefix' | 'suffix',
+  side: 'prefix' | 'suffix'
 ): string {
   let out = '';
   for (let i = 0; i < atoms.length; i += 1) {
@@ -967,7 +970,7 @@ export interface PatternFormatOptions {
 export function formatWithPattern(
   pattern: NumberPattern,
   carrier: string,
-  options: PatternFormatOptions = {},
+  options: PatternFormatOptions = {}
 ): string {
   const parsed = parseDecimal(carrier);
   if (parsed === null) {

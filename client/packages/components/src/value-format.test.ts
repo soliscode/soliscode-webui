@@ -188,7 +188,10 @@ describe('a declared format (ADR-0034 §2)', () => {
   });
 
   it('carries the object form’s rounding mode', () => {
-    const half = resolveFormatter(COLUMN_TYPE.decimal, { pattern: '#,##0', roundingMode: 'halfEven' });
+    const half = resolveFormatter(COLUMN_TYPE.decimal, {
+      pattern: '#,##0',
+      roundingMode: 'halfEven',
+    });
     const away = resolveFormatter(COLUMN_TYPE.decimal, '#,##0');
     expect(half.text('2.5')).toBe('2');
     expect(away.text('2.5')).toBe('3'); // halfExpand is the default (ADR-0034 §2)
