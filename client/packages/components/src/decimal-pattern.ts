@@ -1010,6 +1010,19 @@ export function formatWithPattern(
     value = roundToFraction(value, pattern.maxFrac, mode);
   }
 
+  // 3a. A carry can push the mantissa past its integer-digit budget — `0.###E0` on `9.9999` rounds
+  // to `10.000`, which is the right VALUE and the wrong FORM: scientific notation asks for one
+  // integer digit, so the carry belongs in the exponent. `1E1`, not `10E0`. It can only ever be a
+  // carry of all-nines, so the shifted mantissa is `1` followed by zeros and needs no re-rounding.
+  if (pattern.scientific && !isZero(value)) {
+    const intDigits = Math.max(1, pattern.minInt);
+    const overshoot = value.digits.length + value.exp - 1 - (intDigits - 1);
+    if (overshoot > 0) {
+      exponent += overshoot;
+      value = { ...value, exp: value.exp - overshoot };
+    }
+  }
+
   // 4. Pad to the minimum integer and fraction digits.
   const { intText, fracText } = layOut(value, pattern);
 
@@ -1087,6 +1100,21 @@ function layOut(value: Dec, pattern: NumberPattern): { intText: string; fracText
   // At least one integer digit, always. `#` in the integer place widens the maximum, it does not
   // authorise an empty integer part: ICU renders `#.##` on `0.5` as `0.5`, not `.5` (measured).
   intText = intText.padStart(Math.max(pattern.minInt, 1), '0');
+
+  if (pattern.minSig > 0) {
+    // Significant-digit mode counts PLACES, not fraction digits, so `minFrac` says nothing here.
+    // A zero shows its minimum anyway — `@@@` renders 0 as `0.00` — and a trailing zero is only
+    // droppable while enough significant digits survive without it: `@@@` on 0.00099999 is
+    // `0.00100`, where both trailing zeros are significant, while `@@##` on 9.9999 is `10`.
+    if (isZero(value)) {
+      return { intText: '0', fracText: '0'.repeat(Math.max(pattern.minSig - 1, 0)) };
+    }
+    while (fracText.endsWith('0') && significantCount(intText, fracText) > pattern.minSig) {
+      fracText = fracText.slice(0, -1);
+    }
+    return { intText, fracText };
+  }
+
   if (fracText.length < pattern.minFrac) {
     fracText += '0'.repeat(pattern.minFrac - fracText.length);
   }
@@ -1095,6 +1123,16 @@ function layOut(value: Dec, pattern: NumberPattern): { intText: string; fracText
     fracText = fracText.slice(0, -1);
   }
   return { intText, fracText };
+}
+
+/** How many digits of `intText.fracText` are significant — i.e. sit at or below the leading non-zero. */
+function significantCount(intText: string, fracText: string): number {
+  const all = intText + fracText;
+  let leading = 0;
+  while (leading < all.length && all.charAt(leading) === '0') {
+    leading += 1;
+  }
+  return all.length - leading;
 }
 
 /** The viewer's locale, resolved once. */

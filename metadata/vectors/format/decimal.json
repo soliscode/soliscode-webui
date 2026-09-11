@@ -465,6 +465,142 @@
       "oracle": true
     },
     {
+      "name": "a mantissa carry moves the exponent, it does not widen the mantissa",
+      "pattern": "0.###E0",
+      "value": "9.9999",
+      "locale": "en-US",
+      "expect": "1E1",
+      "oracle": true
+    },
+    {
+      "name": "...below one",
+      "pattern": "0.###E0",
+      "value": "0.99999",
+      "locale": "en-US",
+      "expect": "1E0",
+      "oracle": true
+    },
+    {
+      "name": "...and at a larger scale",
+      "pattern": "0.###E0",
+      "value": "9999.9",
+      "locale": "en-US",
+      "expect": "1E4",
+      "oracle": true
+    },
+    {
+      "name": "...with required fraction places",
+      "pattern": "0.00E0",
+      "value": "9.999",
+      "locale": "en-US",
+      "expect": "1.00E1",
+      "oracle": true
+    },
+    {
+      "name": "zero in scientific notation",
+      "pattern": "0.###E0",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0E0",
+      "oracle": true
+    },
+    {
+      "name": "a negative mantissa",
+      "pattern": "0.###E0",
+      "value": "-1234.5678",
+      "locale": "en-US",
+      "expect": "-1.235E3",
+      "oracle": true
+    },
+    {
+      "name": "zero shows its minimum significant places",
+      "pattern": "@@@",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0.00",
+      "oracle": true
+    },
+    {
+      "name": "trailing zeros are significant and stay",
+      "pattern": "@@@",
+      "value": "0.00099999",
+      "locale": "en-US",
+      "expect": "0.00100",
+      "oracle": true
+    },
+    {
+      "name": "...but a trailing zero above the minimum still goes",
+      "pattern": "@@##",
+      "value": "9.9999",
+      "locale": "en-US",
+      "expect": "10",
+      "oracle": true
+    },
+    {
+      "name": "an increment rounds toward the nearer multiple",
+      "pattern": "#,##0.05",
+      "value": "0.02",
+      "locale": "en-US",
+      "expect": "0.00",
+      "oracle": true
+    },
+    {
+      "name": "...and up when that is nearer",
+      "pattern": "#,##0.05",
+      "value": "0.03",
+      "locale": "en-US",
+      "expect": "0.05",
+      "oracle": true
+    },
+    {
+      "name": "a quarter increment",
+      "pattern": "#,##0.25",
+      "value": "1.1",
+      "locale": "en-US",
+      "expect": "1.00",
+      "oracle": true
+    },
+    {
+      "name": "...rounding up to the next quarter",
+      "pattern": "#,##0.25",
+      "value": "1.13",
+      "locale": "en-US",
+      "expect": "1.25",
+      "oracle": true
+    },
+    {
+      "name": "zero with required fraction places",
+      "pattern": "0.00",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0.00",
+      "oracle": true
+    },
+    {
+      "name": "zero with only optional places",
+      "pattern": "#.##",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0",
+      "oracle": true
+    },
+    {
+      "name": "zero is POSITIVE, so a negative subpattern does not apply",
+      "pattern": "#,##0.00;(#,##0.00)",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0.00",
+      "oracle": true
+    },
+    {
+      "name": "a carry across every digit of a 24-digit integer",
+      "pattern": "#,##0",
+      "value": "999999999999999999999999.5",
+      "locale": "en-US",
+      "expect": "1,000,000,000,000,000,000,000,000",
+      "oracle": true
+    },
+    {
       "name": "rounding carries into the integer part",
       "pattern": "#,##0.00",
       "value": "0.995",
