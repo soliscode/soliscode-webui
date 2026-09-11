@@ -173,9 +173,15 @@ CLDR has no pattern syntax for.
 The bare string stays the authoring surface: `"0.0'%'"` is sugar for `{ "pattern": "0.0'%'" }`, and
 publish lowers it to the discriminated form — resolving the `kind` as it goes.
 
-| passed through to `Intl` | added by us |
+| shape | keys |
 |---|---|
-| `style`, `unit`, `unitDisplay`, `currency`, `currencySign`, `signDisplay`, `notation`, `compactDisplay`, `useGrouping`, `roundingMode`, `minimumIntegerDigits`, `minimum`/`maximumFractionDigits`, `minimum`/`maximumSignificantDigits`, `dateStyle`, `timeStyle`, `timeZone` | `prefix`, `suffix`, `scale` |
+| `pattern` | `pattern`, `roundingMode`, `currency`, `timeZone`, `kind` |
+| `intl`, passed through | `style`, `unit`, `unitDisplay`, `currency`, `currencySign`, `signDisplay`, `notation`, `compactDisplay`, `useGrouping`, `roundingMode`, `minimumIntegerDigits`, `minimum`/`maximumFractionDigits`, `minimum`/`maximumSignificantDigits`, `dateStyle`, `timeStyle`, `timeZone` |
+| `intl`, added by us | `prefix`, `suffix`, `scale` |
+
+This table is the allow-list §6 validates against, so it lists **every** legal key, `kind` included —
+an allow-list that omits a key the ADR's own examples use is a validator that rejects its own
+documentation.
 
 An **allow-list**, not a spread: an unknown key is rejected at publish rather than handed to a
 constructor that throws at render time.
@@ -398,6 +404,9 @@ that actually arrived, and falls back to the type default when they differ, coun
 comparison reads only the schema; it never asks the pattern what it thinks it is, which is the one
 question the pattern cannot answer honestly.
 
+The family here is the one `resolvedKind` names — numeric for `"number"`, temporal for `"time"` —
+never one the client infers by looking at the pattern.
+
 **The family test is necessary but not sufficient**, and the gap is inside the numeric family. §6
 forbids `scale`, `notation: "compact"` and `style: "unit"` on a `DECIMAL`, so a format published
 against a `FLOAT64` column that a virtual table later retypes to `DECIMAL` passes the family check and
@@ -450,7 +459,7 @@ virtual table's output schema and performs its static type checks.
 | check | publish (`MetadataValidator` + `FormatPattern`) | reconcile (`VirtualTablePipelineFactory.compile`) |
 | --- | --- | --- |
 | the pattern parses; the object shape is a legal union | ✅ always | |
-| allow-list, field ranges, `currency` present iff `¤` | ✅ always | |
+| allow-list, field ranges, `currency`/`unit` required where §6 says | ✅ always | |
 | resolve the grammar/`kind` from the column type | ✅ source columns | ✅ virtual columns |
 | format-vs-type compatibility | ✅ source columns | ✅ virtual columns |
 | the type changed *after* both | — | — (§4's family fallback, on the client) |
@@ -458,16 +467,33 @@ virtual table's output schema and performs its static type checks.
 So a format on a virtual-table-backed column gets the same two checks, one stage later, and fails the
 reconcile the same way a bad aggregate does.
 
-**There is no third case, and the reason is worth stating rather than assumed.** A source table must
-declare a non-empty `columns`, and every one of them must carry a `type` drawn from the known set — an
-absent or unrecognised type is *already* a publish error in `MetadataValidator.validateSourceTable`. So
-"publish knows a source column's type" is a guarantee the validator enforces today, not an assumption
-this ADR introduces. A **join's right table** is not a separate case either: it is itself a source or a
-virtual table, and its columns resolve by the same rule applied recursively. Exactly one thing is
-genuinely unknowable at publish — a virtual table's **derived output** columns — and that is the row
-that routes to reconcile. **The resolved `kind` is stamped into the metadata the
-client receives** by whichever stage resolved it; the client never derives it, and a format arriving
-without one is treated as unresolvable and falls back to the type default.
+**A source table's column types are guaranteed; the REF pointing at them is not, and that gap is new
+work this ADR must do.** A source table must declare a non-empty `columns`, each carrying a `type` from
+the known set — an absent or unrecognised type is already a publish error in
+`MetadataValidator.validateSourceTable`. A **join's right table** is not a separate case either: it is
+itself a source or a virtual table, resolving by the same rule recursively.
+
+But a **view column's `ref` is not resolved against its bound table's schema at publish today at all**.
+`validateChart` says so outright: _"Cartesian column-ref-to-schema checks (T9) remain deferred (grid
+columns are unchecked too)"_. So "publish knows the column's type" is true of the **table** and not yet
+true of the **view column** pointing at it — an earlier draft of this paragraph claimed there was no
+third case, and there is: an unresolved ref.
+
+This ADR therefore adds the narrow half of T9 it actually needs: **a view column that declares a
+`format` must have a `ref` that resolves to a declared column of its bound table**, where that table is
+a source table. Columns with no `format` are untouched — this is not T9 arriving by the back door, and
+the general ref-checking work keeps its own ticket. It is stated as an addition rather than assumed,
+because a publish-time type check whose premise is an unresolved ref validates nothing while looking
+like it validates everything. **The resolution is stamped into the metadata the
+client receives** by whichever stage performed it, in a field of its own: **`resolvedKind`, present on
+every resolved format, valued `"number"` or `"time"`.**
+
+`resolvedKind` is deliberately *not* the author's `kind`; they are different things that were briefly
+sharing a name. `kind` is author-facing, legal only as `"time"` on an `INT64` column, and absent from
+almost every document. `resolvedKind` is server-produced, present on **every** resolved format, and is
+the only field the client reads to decide which engine and which grammar apply. The client never
+derives it, and a format arriving without one is treated as unresolvable and falls back to the type
+default — which is also what a client meeting a pre-1.13 document does.
 
 **At publish**, then, for the part that is decidable from the document alone. A **pattern** is parsed by
 `FormatPattern` in `webui-metadata` — ours, Java, **parse-only**: it accepts exactly the grammar §2
@@ -667,7 +693,9 @@ conditional formatting (colour by threshold), which is presentation logic rather
 
 *Docs to update*, in the slice that changes what they describe:
 
-- [system/07-metadata-schema.md](../system/07-metadata-schema.md) — `format` becomes real: the named
+- [system/07-metadata-schema.md](../system/07-metadata-schema.md) — also **`resolvedKind`**, which is
+  server-produced and client-read and therefore belongs in the schema doc rather than only here, and
+  the narrow ref-resolution rule for formatted columns (§6). Then `format` becomes real: the named
   pattern grammars, the object form, the type defaults, and the `metadataVersion` history. Its
   `"format": "compactInt"` and `"format": "price"` examples are **named formats that this ADR does not
   adopt** and must be rewritten — to `{ "notation": "compact" }` and `"#,##0.00"` — or they document a
@@ -690,7 +718,10 @@ surface and ride no bump — see the Consequences note, which states the rollout
    on its own: `startTime` in demo-system stops being an integer.
 2. **The number pattern.** The TS decimal-pattern engine (§3's nine steps), `FormatPattern` in
    `webui-metadata`, ICU4J at test scope, and `metadata/vectors/format/decimal.json` driven from both
-   sides. metadataVersion **1.13** and the object form's number keys. Demoable: `cpuPercent` declares
+   sides. metadataVersion **1.13** and the object form's number keys. Two pieces of plumbing land here
+   because everything else depends on them: **`resolvedKind` stamped** on every resolved format, and
+   the **narrow ref resolution** (§6) that a formatted column's `ref` must resolve to a declared column
+   of its bound source table — without which the publish-time type check has no premise. Demoable: `cpuPercent` declares
    `0.0'%'` and demo-system's byte columns get grouping.
 3. **The date pattern.** LDML field symbols assembled from `Intl.DateTimeFormat(...).formatToParts()`,
    the microsecond fields `S`…`SSSSSS` read from the carrier, `timeZone`, and
