@@ -647,18 +647,24 @@ function roundToLength(d: Dec, keep: number, mode: RoundingMode): Dec {
   }
   const dropped = d.digits.length - keep;
   if (keep <= 0) {
-    // Everything is discarded: the result is 0 or one unit in the place just above the digits.
-    const up = roundsUp(d.digits, 0, d.neg, mode, '0');
+    // Every digit sits BELOW the target place, so the whole value is the remainder — but it does not
+    // begin immediately below that place. `keep` is negative by exactly the number of empty places
+    // in between, and those have to be written in before the half-comparison, or a leading `5` reads
+    // as one half when it is in fact a twentieth: `#,##0` on `0.05` rounds to `0.1`, which is not
+    // merely the wrong number but not an integer, from an integer pattern.
+    const remainder = '0'.repeat(-keep) + d.digits;
+    const up = roundsUp(remainder, 0, d.neg, mode, '0');
+    // One unit in the target place, which is the least significant place the pattern keeps.
     return up
-      ? { neg: d.neg, digits: '1', exp: d.exp + d.digits.length }
+      ? { neg: d.neg, digits: '1', exp: d.exp + d.digits.length - keep }
       : { neg: d.neg, digits: '0', exp: 0 };
   }
   const kept = d.digits.slice(0, keep);
   const up = roundsUp(d.digits, keep, d.neg, mode, kept.charAt(keep - 1));
   const digits = up ? increment(kept) : kept;
-  // `increment` may have grown the string (`99` → `100`); that is one more power of ten.
-  const grew = digits.length - kept.length;
-  return { neg: d.neg, digits: stripLeadingZeros(digits), exp: d.exp + dropped + grew - grew };
+  // `increment` may have grown the string (`99` → `100`), and that costs nothing here: the extra
+  // digit IS the carry, so `100` at the same exponent is already the right value.
+  return { neg: d.neg, digits: stripLeadingZeros(digits), exp: d.exp + dropped };
 }
 
 /** Round to a fixed number of FRACTION digits — i.e. to a multiple of 10^-`frac`. */
