@@ -129,6 +129,16 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
   await expect(page.locator(`${DETAIL} [data-value="path"]`)).toBeVisible();
   await expect(page.locator(`${DETAIL} [data-value="parentPid"]`)).toBeVisible();
   await expect(page.locator(`${DETAIL} [data-value="commandLine"]`)).not.toBeEmpty();
+  // …and a TIMESTAMP renders as a date-time rather than an epoch (#182, ADR-0034 §1) — with no
+  // `format` in the metadata, from the column's declared type alone. Asserted in BOTH panels, since
+  // each had its own stringifier and that is exactly how the defect spread from one to the other.
+  const dateTime = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
+  await expect(page.locator(`${DETAIL} [data-value="startTime"]`)).toHaveText(dateTime);
+  await show(page, 'Processes', PROCESSES);
+  await expect(page.locator(`${PROCESSES} .sc-row.sc-selected [data-col="startTime"]`)).toHaveText(
+    dateTime
+  );
+  await showDetail();
 
   // A SECOND selection re-points it — the param is a live scope, not a one-shot seed.
   await showProcesses();

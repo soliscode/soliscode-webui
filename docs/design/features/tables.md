@@ -122,7 +122,8 @@ strategy), protocol: [../system/08-protocol.md](../system/08-protocol.md).
 ## Metadata/config surface
 
 Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md), a `type: "table"`
-view controls: `columns[]` (ref, format, `flashOnChange`, pinned, width), `columnGroups`,
+view controls: `columns[]` (ref, `format` — see ADR-0034; a column renders by its declared TYPE until
+one is declared — `flashOnChange`, pinned, width), `columnGroups`,
 `defaultSort`, `userFilter`, `search`, `editable[]` (with command binding + param mapping),
 `hierarchy {parentKey}`, `updateCadenceMs`, context-menu command items, and contributed
 `settings` (e.g. `flashDurationMs`). Column types and roles come from the referenced Table.

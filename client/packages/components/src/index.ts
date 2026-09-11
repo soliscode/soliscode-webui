@@ -68,6 +68,12 @@ export {
   type Raf,
 } from './chart-stream.js';
 export {
+  COLUMN_TYPE,
+  expandDecimal,
+  resolveFormatter,
+  type ColumnFormatter,
+} from './value-format.js';
+export {
   type GridViewState,
   parseGridViewState,
   resizeColumn,
