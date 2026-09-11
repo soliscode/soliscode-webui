@@ -209,6 +209,46 @@ final class ColumnFormatsTest {
         rejects(template.formatted("\"0.0'%\""), "unterminated quote");
     }
 
+    /**
+     * A view nested inside a panel LAYOUT is validated too.
+     *
+     * <p>`validateView` has two call sites — the panel's own view and each layout child — and this
+     * check hangs off `validateViewContent`, which both reach. That is easy to state and easy to
+     * break: a rule added to one call site and not the other is invisible, because the document that
+     * would catch it is the one nobody writes. demo-system's own record view already exercises the
+     * top-level path; this is the other one.
+     */
+    @Test
+    void validatesAViewNestedInAPanelLayout() {
+        final String template = """
+                {
+                  "metadataVersion": "1.13",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s1", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ {
+                    "id": "t", "type": "source", "source": "s1", "key": ["id"],
+                    "columns": [ { "id": "id", "type": "string" }, { "id": "cpu", "type": "float64" } ]
+                  } ],
+                  "panels": [ {
+                    "id": "p", "title": "P",
+                    "layout": {
+                      "direction": "row",
+                      "children": [ {
+                        "view": {
+                          "id": "v", "type": "table", "table": "t",
+                          "config": { "columns": [ { "ref": "cpu", "format": %s } ] }
+                        }
+                      } ]
+                    }
+                  } ]
+                }
+                """;
+        accepts(template.formatted("\"0.0'%'\""));
+        rejects(template.formatted("\"0.0'%\""), "unterminated quote");
+        rejects(template.formatted("\"#,##0.00\"").replace("\"ref\": \"cpu\"", "\"ref\": \"id\""),
+                "needs a numeric column");
+    }
+
     /** The error path names the column, so an author can find it in a document of any size. */
     @Test
     void theErrorPathPointsAtTheColumn() {
