@@ -79,6 +79,10 @@ export interface NumberPattern {
   /** `null` when the pattern declares no `;` half — the negative form is then the locale minus + the positive affixes. */
   readonly negative: SubPattern | null;
   readonly minInt: number;
+  /** The integer-place count. Greater than `minInt` under `E` means ENGINEERING notation. */
+  readonly maxInt: number;
+  /** `0.` — a pattern ending in a bare separator shows it even with no fraction digits. */
+  readonly alwaysShowDecimal: boolean;
   readonly minFrac: number;
   readonly maxFrac: number;
   /** 0 when the pattern is not in significant-digit mode (`@`). */
@@ -103,6 +107,15 @@ export interface NumberPattern {
   readonly needsCurrency: boolean;
 }
 
+/**
+ * The widest number this will lay out, digits and zero-padding together.
+ *
+ * A cell has no reading for a thousand-digit number, so the bound costs nothing real — but it must be
+ * a REFUSAL rather than a truncation, because a truncated expansion is a different number wearing the
+ * right shape.
+ */
+const MAX_LAID_OUT_DIGITS = 1_000;
+
 /** A pattern that does not parse. Publish rejects; the client degrades to the type default. */
 export class PatternError extends Error {}
 
@@ -115,11 +128,18 @@ export class PatternError extends Error {}
  * which is the whole reason `0.0'%'` shows a percent sign without multiplying by a hundred — the
  * single most useful thing in the grammar for a column that is already a percentage.
  */
-function readAffix(src: string, from: number): { atoms: AffixAtom[]; next: number; pad?: string } {
+function readAffix(
+  src: string,
+  from: number
+): { atoms: AffixAtom[]; next: number; pad?: string; padAfter?: number } {
   const atoms: AffixAtom[] = [];
   let literal = '';
   let i = from;
   let pad: string | undefined;
+  // How many atoms already stood to the left of the `*`. Asking `atoms.length` once the whole affix
+  // is read gives the wrong answer for `*_USD####`, where the pad leads and the literal follows:
+  // ICU pads BEFORE the prefix there (`___USD1`), not between prefix and digits.
+  let padAfter: number | undefined;
   const flush = (): void => {
     if (literal !== '') {
       atoms.push({ kind: 'literal', text: literal });
@@ -156,7 +176,9 @@ function readAffix(src: string, from: number): { atoms: AffixAtom[]; next: numbe
       if (pad !== undefined) {
         throw new PatternError('at most one pad specifier per subpattern');
       }
+      flush();
       pad = filler;
+      padAfter = atoms.length;
       i += 2;
       continue;
     }
@@ -198,11 +220,13 @@ function readAffix(src: string, from: number): { atoms: AffixAtom[]; next: numbe
     i += 1;
   }
   flush();
-  return pad === undefined ? { atoms, next: i } : { atoms, next: i, pad };
+  return pad === undefined ? { atoms, next: i } : { atoms, next: i, pad, padAfter };
 }
 
 interface NumberPart {
   minInt: number;
+  maxInt: number;
+  alwaysShowDecimal: boolean;
   minFrac: number;
   maxFrac: number;
   minSig: number;
@@ -340,6 +364,8 @@ function readNumber(src: string, from: number): NumberPart {
 
   return {
     minInt: countOf(intPart, '0') + countOf(intPart, /[1-9]/),
+    maxInt: intPart.length,
+    alwaysShowDecimal: sawDot && fracPart === '',
     minFrac: countOf(fracPart, '0') + countOf(fracPart, /[1-9]/),
     maxFrac: fracPart.replace(/[@]/g, '').length,
     minSig,
@@ -438,10 +464,11 @@ function parseSubpattern(src: string): {
   const pad = head.pad ?? tail.pad ?? null;
   let padPosition: PadPosition = 'beforePrefix';
   if (head.pad !== undefined) {
-    // `*` before any prefix atom pads the whole thing; after them it pads between prefix and number.
-    padPosition = head.atoms.length === 0 ? 'beforePrefix' : 'afterPrefix';
+    // Where the `*` STOOD: leading the prefix pads the whole thing, trailing it pads between the
+    // prefix and the digits.
+    padPosition = head.padAfter === 0 ? 'beforePrefix' : 'afterPrefix';
   } else if (tail.pad !== undefined) {
-    padPosition = tail.atoms.length === 0 ? 'afterSuffix' : 'beforeSuffix';
+    padPosition = tail.padAfter === 0 ? 'beforeSuffix' : 'afterSuffix';
   }
   return { sub: { prefix: head.atoms, suffix: tail.atoms }, num, pad, padPosition };
 }
@@ -477,6 +504,8 @@ export function parseNumberPattern(src: string): NumberPattern {
     positive: positive.sub,
     negative: negative === null ? null : negative.sub,
     minInt: positive.num.minInt,
+    maxInt: positive.num.maxInt,
+    alwaysShowDecimal: positive.num.alwaysShowDecimal,
     minFrac: positive.num.minFrac,
     maxFrac: positive.num.maxFrac,
     minSig: positive.num.minSig,
@@ -843,7 +872,7 @@ function currencyAffix(locale: string, code: string, wide: boolean): string {
     const symbol = new Intl.NumberFormat(locale, {
       style: 'currency',
       currency: code,
-      currencyDisplay: wide ? 'code' : 'narrowSymbol',
+      currencyDisplay: wide ? 'code' : 'symbol',
     })
       .formatToParts(1)
       .find((part) => part.type === 'currency')?.value;
@@ -982,6 +1011,13 @@ export function formatWithPattern(
   if (parsed === null) {
     return carrier; // not a number we recognise — shown as it came (ADR-0034 §3)
   }
+  // A carrier whose expansion cannot fit is shown AS IT CAME rather than truncated. `1e1001` from
+  // the wire would otherwise be laid out with a bounded run of zeros and render a number a thousand
+  // times too small — silently, and looking entirely plausible. Refusing to expand is a rendering
+  // decision; rendering the wrong number is not (ADR-0034 §3).
+  if (Math.abs(parsed.exp) + parsed.digits.length > MAX_LAID_OUT_DIGITS) {
+    return carrier;
+  }
   const locale = options.locale ?? resolveLocale();
   const mode = options.roundingMode ?? 'halfExpand';
   const symbols = symbolsFor(locale);
@@ -996,8 +1032,14 @@ export function formatWithPattern(
   let exponent = 0;
   if (pattern.scientific && !isZero(value)) {
     const magnitude = value.digits.length + value.exp - 1;
-    const intDigits = Math.max(1, pattern.minInt);
-    exponent = magnitude - (intDigits - 1);
+    if (pattern.maxInt > pattern.minInt) {
+      // ENGINEERING notation: more integer PLACES than required digits means the exponent is a
+      // multiple of the place count and the mantissa takes up the slack. `##0.###E0` on 12345 is
+      // `12.35E3`, not `1.235E4`.
+      exponent = Math.floor(magnitude / pattern.maxInt) * pattern.maxInt;
+    } else {
+      exponent = magnitude - (Math.max(1, pattern.minInt) - 1);
+    }
     value = { ...value, exp: value.exp - exponent };
   }
 
@@ -1006,6 +1048,11 @@ export function formatWithPattern(
     value = roundToIncrement(value, pattern.roundingIncrement, mode);
   } else if (pattern.maxSig > 0) {
     value = roundToSignificant(value, pattern.maxSig, mode);
+  } else if (pattern.scientific) {
+    // Under `E` the mantissa is rounded to a count of SIGNIFICANT digits — minimum integer plus
+    // maximum fraction — and the maximum integer places do not enter into it. That is ICU's rule,
+    // and it is why `##0.###E0` on 12345 keeps four digits (`12.35`) rather than six.
+    value = roundToSignificant(value, Math.max(1, pattern.minInt) + pattern.maxFrac, mode);
   } else {
     value = roundToFraction(value, pattern.maxFrac, mode);
   }
@@ -1015,8 +1062,8 @@ export function formatWithPattern(
   // integer digit, so the carry belongs in the exponent. `1E1`, not `10E0`. It can only ever be a
   // carry of all-nines, so the shifted mantissa is `1` followed by zeros and needs no re-rounding.
   if (pattern.scientific && !isZero(value)) {
-    const intDigits = Math.max(1, pattern.minInt);
-    const overshoot = value.digits.length + value.exp - 1 - (intDigits - 1);
+    const places = pattern.maxInt > pattern.minInt ? pattern.maxInt : Math.max(1, pattern.minInt);
+    const overshoot = value.digits.length + value.exp - places;
     if (overshoot > 0) {
       exponent += overshoot;
       value = { ...value, exp: value.exp - overshoot };
@@ -1032,7 +1079,12 @@ export function formatWithPattern(
   // 6. Substitute the locale's symbols and digits.
   let body =
     groups.map((g) => localiseDigits(g, symbols.zero)).join(symbols.group) +
-    (fracText === '' ? '' : symbols.decimal + localiseDigits(fracText, symbols.zero));
+    (fracText === ''
+      ? // `0.` is a pattern that ends in a bare separator, and ICU shows it: `1.`, not `1`.
+        pattern.alwaysShowDecimal
+        ? symbols.decimal
+        : ''
+      : symbols.decimal + localiseDigits(fracText, symbols.zero));
   if (pattern.scientific) {
     const expDigits = String(Math.abs(exponent)).padStart(pattern.minExponentDigits, '0');
     const sign = exponent < 0 ? symbols.minus : pattern.explicitExponentSign ? symbols.plus : '';
@@ -1081,7 +1133,7 @@ function layOut(value: Dec, pattern: NumberPattern): { intText: string; fracText
   let intText: string;
   let fracText: string;
   if (exp >= 0) {
-    intText = isZero(value) ? '0' : digits + '0'.repeat(Math.min(exp, 1000));
+    intText = isZero(value) ? '0' : digits + '0'.repeat(Math.min(exp, MAX_LAID_OUT_DIGITS));
     fracText = '';
   } else {
     const cut = digits.length + exp;

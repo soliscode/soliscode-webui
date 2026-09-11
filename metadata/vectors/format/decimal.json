@@ -601,6 +601,120 @@
       "oracle": true
     },
     {
+      "name": "engineering notation: the exponent is a multiple of the integer places",
+      "pattern": "##0.###E0",
+      "value": "12345",
+      "locale": "en-US",
+      "expect": "12.35E3",
+      "oracle": true
+    },
+    {
+      "name": "...and the mantissa takes the slack only when it needs to",
+      "pattern": "##0.###E0",
+      "value": "1234",
+      "locale": "en-US",
+      "expect": "1.234E3",
+      "oracle": true
+    },
+    {
+      "name": "a pattern ending in a bare separator shows it",
+      "pattern": "0.",
+      "value": "1",
+      "locale": "en-US",
+      "expect": "1.",
+      "oracle": true
+    },
+    {
+      "name": "...with optional integer places too",
+      "pattern": "#.",
+      "value": "1",
+      "locale": "en-US",
+      "expect": "1.",
+      "oracle": true
+    },
+    {
+      "name": "a pad LEADING the prefix pads before it",
+      "pattern": "*_USD####",
+      "value": "1",
+      "locale": "en-US",
+      "expect": "___USD1",
+      "oracle": true
+    },
+    {
+      "name": "...and trailing the prefix pads after it",
+      "pattern": "USD*_####",
+      "value": "1",
+      "locale": "en-US",
+      "expect": "USD___1",
+      "oracle": true
+    },
+    {
+      "name": "`#` may precede the significant-digit run",
+      "pattern": "#@@",
+      "value": "1234",
+      "locale": "en-US",
+      "expect": "1200",
+      "oracle": true
+    },
+    {
+      "name": "a percent on the negative half alone does not rescale",
+      "pattern": "0;0%",
+      "value": "-0.12",
+      "locale": "en-US",
+      "expect": "0%",
+      "oracle": true
+    },
+    {
+      "name": "...while one on the positive half rescales both",
+      "pattern": "0%;0",
+      "value": "-0.12",
+      "locale": "en-US",
+      "expect": "12",
+      "oracle": true
+    },
+    {
+      "name": "...and on both halves",
+      "pattern": "0%;0%",
+      "value": "-0.12",
+      "locale": "en-US",
+      "expect": "12%",
+      "oracle": true
+    },
+    {
+      "name": "the currency symbol is the locale's standard one, not its narrow form",
+      "pattern": "\u00a40.00",
+      "value": "1",
+      "locale": "en-US",
+      "currency": "CAD",
+      "expect": "CA$1.00",
+      "oracle": true
+    },
+    {
+      "name": "...and its code form",
+      "pattern": "\u00a4\u00a40.00",
+      "value": "1",
+      "locale": "en-US",
+      "currency": "CAD",
+      "expect": "CAD\u00a01.00",
+      "oracle": true
+    },
+    {
+      "name": "a two-place significant minimum on zero",
+      "pattern": "@@",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0.0",
+      "oracle": true
+    },
+    {
+      "name": "...and a carry-created trailing zero that is significant",
+      "pattern": "@@",
+      "value": "0.00009999",
+      "locale": "en-US",
+      "expect": "0.00010",
+      "oracle": true
+    },
+    {
       "name": "rounding carries into the integer part",
       "pattern": "#,##0.00",
       "value": "0.995",

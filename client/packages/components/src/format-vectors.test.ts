@@ -123,3 +123,29 @@ describe('number-pattern rejections', () => {
     expect(() => parseNumberPattern(testCase.pattern)).toThrow(PatternError);
   });
 });
+
+describe('bounds, where refusing beats answering', () => {
+  // ADR-0034 §3: a carrier too extreme to lay out is shown AS IT CAME. The alternative is not
+  // "no output" but a WRONG output — a bounded run of zeros renders a number orders of magnitude
+  // too small, silently, and looking entirely plausible in a cell.
+  it('shows an unlayoutable carrier unchanged rather than truncating it', () => {
+    const pattern = parseNumberPattern('#,##0');
+    expect(formatWithPattern(pattern, '1e1001', { locale: 'en-US' })).toBe('1e1001');
+    expect(formatWithPattern(pattern, '1e-1001', { locale: 'en-US' })).toBe('1e-1001');
+  });
+
+  it('still lays out a number just inside the bound', () => {
+    const pattern = parseNumberPattern('0');
+    const rendered = formatWithPattern(pattern, '1e900', { locale: 'en-US' });
+    expect(rendered).toHaveLength(901);
+    expect(rendered.startsWith('1')).toBe(true);
+  });
+
+  it('refuses an exponent too long to parse at all', () => {
+    // `parseDecimal` bounds the exponent's DIGIT COUNT before anything allocates, so
+    // `1e999999999999` cannot reach a `repeat()`. It is a carrier a wire can legitimately carry.
+    expect(formatWithPattern(parseNumberPattern('0'), '1e999999999999', { locale: 'en-US' })).toBe(
+      '1e999999999999'
+    );
+  });
+});
