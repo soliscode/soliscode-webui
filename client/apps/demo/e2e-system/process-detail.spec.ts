@@ -96,7 +96,8 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
     // Scroll it into view first. The grid is virtualized, so a row can be in the DOM (overscan) and
     // outside the scroll viewport — Playwright reports that as "element is not visible" against a
     // cell it just resolved, which reads as a broken grid rather than as a row that needs scrolling
-    // to. Row 0 is always in view, so this only ever bit the SECOND selection.
+    // to. Row 0 is USUALLY in view — not always: once this panel has been shown and
+    // hidden the grid can be scrolled, which is how the format test below first failed.
     const cell = rows.nth(index).locator('[data-col="pid"]');
     await cell.scrollIntoViewIfNeeded();
     await cell.click();
@@ -233,8 +234,24 @@ test('the detail panel renders its declared formats too (ADR-0034, #182)', async
 
   const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(1);
-  await rows.first().locator('[data-col="pid"]').click();
+
+  // `scrollIntoViewIfNeeded` before the click, as the spec above already does: the grid is
+  // virtualized, so a row can be in the DOM (overscan) and outside the scroll viewport, and
+  // Playwright reports that as "element is not visible" against a cell it has just resolved. The
+  // comment above says row 0 is always in view; it is not, once this panel has been shown and
+  // hidden, and the first version of this test failed on exactly that.
+  const cell = rows.first().locator('[data-col="pid"]');
+  await cell.scrollIntoViewIfNeeded();
+  await cell.click();
+  await expect(page.locator(`${PROCESSES} .sc-row.sc-selected`)).toHaveCount(1);
+
   await show(page, 'Process Detail', DETAIL);
+  // Wait for the record to arrive before reading fields, rather than racing the subscription.
+  await expect(page.locator(`${DETAIL} [data-testid="record-view"]`)).toHaveAttribute(
+    'data-state',
+    'found',
+    { timeout: 20_000 }
+  );
 
   // The record view declares the SAME formats as the grid. It reached none of them until the MR
   // review: `interpretApp` built a `tableConfig` only for `type === 'table'`, so a record view saw
