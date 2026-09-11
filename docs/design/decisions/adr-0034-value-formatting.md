@@ -171,7 +171,7 @@ fixes the field order; `dateStyle` asks the locale to choose it), and anything e
 CLDR has no pattern syntax for.
 
 The bare string stays the authoring surface: `"0.0'%'"` is sugar for `{ "pattern": "0.0'%'" }`, and
-publish lowers it to the discriminated form — resolving the `kind` as it goes.
+publish lowers it to the discriminated form — stamping `resolvedKind` (§6) as it goes.
 
 | shape | keys |
 |---|---|
@@ -390,7 +390,8 @@ searchable, and pretending otherwise is worse than excluding it.
 
 **For every other column, quick search matches `text` OR `raw`.** Matching only the formatted text breaks the searches a user
 actually performs: a timestamp shown as `2026-09-10 13:43:40` would stop matching an epoch a support
-ticket quotes, a `{ "notation": "compact" }` column shown as `1.2M` would stop matching `1234567`,
+ticket quotes, a `{ "intl": { "notation": "compact" } }` column shown as `1.2M` would stop matching
+`1234567`,
 and a rounded price would
 stop matching the exact figure in the source system. Matching only the raw carrier is the mirror
 failure — the user cannot search for what is on their screen. Both, and the union is cheap because both
@@ -460,7 +461,7 @@ virtual table's output schema and performs its static type checks.
 | --- | --- | --- |
 | the pattern parses; the object shape is a legal union | ✅ always | |
 | allow-list, field ranges, `currency`/`unit` required where §6 says | ✅ always | |
-| resolve the grammar/`kind` from the column type | ✅ source columns | ✅ virtual columns |
+| resolve the grammar and stamp `resolvedKind` | ✅ source columns | ✅ virtual columns |
 | format-vs-type compatibility | ✅ source columns | ✅ virtual columns |
 | the type changed *after* both | — | — (§4's family fallback, on the client) |
 
@@ -698,7 +699,8 @@ conditional formatting (colour by threshold), which is presentation logic rather
   the narrow ref-resolution rule for formatted columns (§6). Then `format` becomes real: the named
   pattern grammars, the object form, the type defaults, and the `metadataVersion` history. Its
   `"format": "compactInt"` and `"format": "price"` examples are **named formats that this ADR does not
-  adopt** and must be rewritten — to `{ "notation": "compact" }` and `"#,##0.00"` — or they document a
+  adopt** and must be rewritten — to `{ "intl": { "notation": "compact" } }` and `"#,##0.00"` — or they
+  document a
   field value publish will reject.
 - [features/tables.md](../features/tables.md) — the `columns[]` line listing `format`.
 - [components/frontend/grid.md](../components/frontend/grid.md) — the cell renderer, and quick search
@@ -753,7 +755,8 @@ Each fails when the property is removed, rather than restating it:
 5. The value a cell shows, the value the clipboard receives, and the value the record view shows are the
    **same string** for a formatted column — one assertion per surface, because a formatter wired into
    one of them is the shape this ADR exists to prevent.
-6. Quick search matches **both** the formatted text and the raw carrier: a `{"notation":"compact"}`
+6. Quick search matches **both** the formatted text and the raw carrier: a
+   `{"intl":{"notation":"compact"}}`
    column shown as `1.2M` matches `1.2M` and `1234567`, and asserting only one of those passes against
    half the rule.
 7. An unparseable pattern, and a date pattern meeting a runtime `string` column, both fall back to the
