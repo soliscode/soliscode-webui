@@ -6,6 +6,8 @@
  * This is the structural contract; presentation defaults (a missing `header` shows the `ref`, a
  * missing `width` uses the density token) are applied by the grid, not baked in here.
  */
+import type { ColumnFormat } from './value-format.js';
+
 
 /** A server-side sort directive (the grid sorts on the server via SUBSCRIBE_UPDATE). */
 export interface GridSortSpec {
@@ -37,8 +39,11 @@ export interface TableColumnConfig {
   ref: string;
   /** Display label for the header; the grid falls back to `ref` when absent. */
   title?: string;
-  /** Format id (doc 07 formats) applied by the bound cell renderer. */
-  format?: string;
+  /**
+   * How this column's values render (ADR-0034, metadataVersion 1.13): an ICU decimal pattern such as
+   * `"0.0'%'"`, or the object form carrying the knobs a pattern cannot — `roundingMode`, `currency`.
+   */
+  format?: ColumnFormat;
   /** Initial width in px; the grid falls back to a default when absent. */
   width?: number;
   /** Cell/text alignment; defaults per the value type when absent. */

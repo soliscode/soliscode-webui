@@ -1,0 +1,219 @@
+package com.soliscode.webui.metadata;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Publish-time rules for a view column's {@code format} (ADR-0034 §6, metadataVersion 1.13).
+ *
+ * <p>These go through the whole {@link MetadataValidator} rather than calling {@link ColumnFormats}
+ * directly, because the defect this suite exists to catch is not a wrong rule — it is a rule that is
+ * never reached. The first wiring of this check read {@code view.columns}, where a view's columns are
+ * not: they are a presentation overlay inside {@code view.config}. Every case passed, because a
+ * validator looking in the wrong place is indistinguishable from a document with nothing to validate.
+ */
+final class ColumnFormatsTest {
+
+    private final MetadataValidator validator = new MetadataValidator();
+
+    /** A one-panel document whose grid column carries {@code format}, at {@code version}. */
+    private static String doc(final String version, final String ref, final String format) {
+        return """
+                {
+                  "metadataVersion": "%s",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s1", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ {
+                    "id": "t", "type": "source", "source": "s1", "key": ["id"],
+                    "columns": [
+                      { "id": "id", "type": "string" },
+                      { "id": "cpu", "type": "float64" },
+                      { "id": "when", "type": "timestamp" }
+                    ]
+                  } ],
+                  "panels": [ {
+                    "id": "p", "title": "P",
+                    "view": {
+                      "id": "v", "type": "table", "table": "t",
+                      "config": { "columns": [ { "ref": "%s", "format": %s } ] }
+                    }
+                  } ]
+                }
+                """.formatted(version, ref, format);
+    }
+
+    private List<MetadataError> errorsFor(final String json) {
+        return validator.validate(json);
+    }
+
+    private void accepts(final String json) {
+        final List<MetadataError> errors = errorsFor(json);
+        assertTrue(errors.isEmpty(), "expected a clean publish but got: " + errors);
+    }
+
+    private void rejects(final String json, final String fragment) {
+        final List<MetadataError> errors = errorsFor(json);
+        assertTrue(errors.stream().anyMatch(e -> e.message().contains(fragment)),
+                "expected an error containing '" + fragment + "' but got: " + errors);
+    }
+
+    @Test
+    void acceptsABarePatternOnANumericColumn() {
+        accepts(doc("1.13", "cpu", "\"0.0'%'\""));
+    }
+
+    @Test
+    void acceptsTheObjectFormWithItsKnobs() {
+        accepts(doc("1.13", "cpu", "{ \"pattern\": \"#,##0.00\", \"roundingMode\": \"halfEven\" }"));
+    }
+
+    @Test
+    void rejectsAPatternThatDoesNotParse() {
+        rejects(doc("1.13", "cpu", "\"0.0'%\""), "unterminated quote");
+    }
+
+    @Test
+    void rejectsAFormatBeforeItsVersion() {
+        rejects(doc("1.12", "cpu", "\"0.0'%'\""), "requires metadataVersion 1.13");
+    }
+
+    /** The narrow half of T9 this ADR adds: a formatted column's ref must resolve. */
+    @Test
+    void rejectsAFormatOnARefThatDoesNotResolve() {
+        rejects(doc("1.13", "nosuch", "\"#,##0.00\""), "must reference a declared column");
+    }
+
+    /** A number pattern on a non-numeric column is a category error, not a rendering preference. */
+    @Test
+    void rejectsANumberPatternOnATimestampColumn() {
+        rejects(doc("1.13", "when", "\"#,##0.00\""), "needs a numeric column");
+    }
+
+    @Test
+    void rejectsANumberPatternOnAStringColumn() {
+        rejects(doc("1.13", "id", "\"#,##0.00\""), "needs a numeric column");
+    }
+
+    /**
+     * A currency placeholder with no code renders a different currency per viewer — and, in a currency
+     * with no minor unit, a different VALUE. It is required, never defaulted.
+     */
+    @Test
+    void rejectsACurrencyPatternWithNoCode() {
+        rejects(doc("1.13", "cpu", "\"¤#,##0.00\""), "requires a 'currency'");
+    }
+
+    @Test
+    void acceptsACurrencyPatternWithACode() {
+        accepts(doc("1.13", "cpu", "{ \"pattern\": \"¤#,##0.00\", \"currency\": \"USD\" }"));
+    }
+
+    @Test
+    void rejectsACurrencyCodeWithNoPlaceholderToUseIt() {
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"#,##0.00\", \"currency\": \"USD\" }"),
+                "meaningless without");
+    }
+
+    @Test
+    void rejectsAMalformedCurrencyCode() {
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"¤#,##0.00\", \"currency\": \"dollars\" }"),
+                "not an ISO-4217 currency code");
+    }
+
+    @Test
+    void rejectsAnUnknownRoundingMode() {
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"#,##0.00\", \"roundingMode\": \"bankers\" }"),
+                "unknown rounding mode");
+    }
+
+    @Test
+    void rejectsAnUnknownKeyRatherThanIgnoringIt() {
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"#,##0.00\", \"decimals\": 2 }"),
+                "unknown format key");
+    }
+
+    @Test
+    void rejectsTheObjectFormWithNoPattern() {
+        rejects(doc("1.13", "cpu", "{ \"roundingMode\": \"halfEven\" }"), "requires a 'pattern'");
+    }
+
+    /** The `intl` shape is ADR-0034 §2's other half; it is refused by name until its slice lands. */
+    @Test
+    void rejectsTheIntlShapeForNow() {
+        rejects(doc("1.13", "cpu", "{ \"intl\": { \"notation\": \"compact\" } }"), "not supported");
+    }
+
+    @Test
+    void rejectsAFormatThatIsNeitherStringNorObject() {
+        rejects(doc("1.13", "cpu", "2"), "pattern string or an object");
+    }
+
+    /** A column with no format is untouched: this ADR adds a ref check for FORMATTED columns only. */
+    @Test
+    void leavesAnUnformattedColumnWithAnUnresolvedRefAlone() {
+        final String json = """
+                {
+                  "metadataVersion": "1.13",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s1", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ {
+                    "id": "t", "type": "source", "source": "s1", "key": ["id"],
+                    "columns": [ { "id": "id", "type": "string" } ]
+                  } ],
+                  "panels": [ {
+                    "id": "p", "title": "P",
+                    "view": {
+                      "id": "v", "type": "table", "table": "t",
+                      "config": { "columns": [ { "ref": "nosuch" } ] }
+                    }
+                  } ]
+                }
+                """;
+        accepts(json);
+    }
+
+    /**
+     * A format on a VIRTUAL table's column gets its syntax checked and its type deferred.
+     *
+     * <p>The pipeline compiler owns the derived schema (#135's split), so the ref cannot be resolved
+     * here — but the pattern still has to parse, and asserting both halves is what keeps "deferred"
+     * from quietly becoming "unchecked".
+     */
+    @Test
+    void checksSyntaxButNotTypeOnAVirtualTable() {
+        final String template = """
+                {
+                  "metadataVersion": "1.13",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s1", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [
+                    { "id": "t", "type": "source", "source": "s1", "key": ["id"],
+                      "columns": [ { "id": "id", "type": "string" } ] },
+                    { "id": "v1", "type": "virtual", "key": ["id"],
+                      "pipeline": [ { "op": "project", "input": "t", "columns": ["id"] } ] }
+                  ],
+                  "panels": [ {
+                    "id": "p", "title": "P",
+                    "view": {
+                      "id": "v", "type": "table", "table": "v1",
+                      "config": { "columns": [ { "ref": "anything", "format": %s } ] }
+                    }
+                  } ]
+                }
+                """;
+        accepts(template.formatted("\"#,##0.00\""));
+        rejects(template.formatted("\"0.0'%\""), "unterminated quote");
+    }
+
+    /** The error path names the column, so an author can find it in a document of any size. */
+    @Test
+    void theErrorPathPointsAtTheColumn() {
+        final List<MetadataError> errors = errorsFor(doc("1.13", "cpu", "\"0.0'%\""));
+        assertEquals(1, errors.size(), "expected exactly one error: " + errors);
+        assertEquals("/panels/0/view/config/columns/0/format", errors.get(0).path());
+    }
+}

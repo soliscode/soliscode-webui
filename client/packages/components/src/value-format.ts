@@ -18,6 +18,32 @@
  */
 import type { FieldVal } from '@soliscode/connection';
 
+import {
+  PatternError,
+  formatWithPattern,
+  parseNumberPattern,
+  type NumberPattern,
+  type RoundingMode,
+} from './decimal-pattern.js';
+
+/**
+ * The object form of a column `format` (ADR-0034 §2) — a pattern plus the knobs no pattern carries.
+ *
+ * A discriminated union with the `intl` shape, which arrives with the slice that implements it. The
+ * nesting matters: a flat object read by the mere PRESENCE of `pattern` would make `currency` and
+ * `roundingMode` validate differently depending on a sibling key.
+ */
+export interface PatternFormatSpec {
+  pattern: string;
+  roundingMode?: RoundingMode;
+  currency?: string;
+  kind?: 'time';
+}
+
+/** What a column's `format` may be: the bare pattern (the authoring surface) or the object form. */
+export type ColumnFormat = string | PatternFormatSpec;
+
+
 /**
  * The protocol's column-type ordinals (doc 08). Mirrored rather than imported: `@soliscode/components`
  * may not depend on the protocol package, and these five lines have been stable since the schema was
@@ -33,6 +59,20 @@ export const COLUMN_TYPE = {
   enum: 7,
   bytes: 8,
 } as const;
+
+/**
+ * The types a NUMBER pattern may be pointed at.
+ *
+ * `timestamp` is deliberately absent: the date grammar is a different language and arrives with its
+ * own slice. Until then a pattern on a timestamp column degrades to the type default rather than
+ * being read as a number pattern — which it would parse as, silently, since `yyyy-MM-dd` is a run of
+ * literals to a decimal parser.
+ */
+const NUMERIC_TYPES: ReadonlySet<number> = new Set<number>([
+  COLUMN_TYPE.int64,
+  COLUMN_TYPE.float64,
+  COLUMN_TYPE.decimal,
+]);
 
 /** What a resolved column can do with a value. */
 export interface ColumnFormatter {
@@ -187,13 +227,71 @@ const STRING_FORMATTER: ColumnFormatter = {
 };
 
 /**
- * The formatter for a column, by its runtime SUBSCRIBED type.
+ * The formatter for a column: its declared `format` if it has a usable one, else its runtime type.
  *
  * Called ONCE per column, where the grid assigns its column set — never per cell. A streaming grid
  * repaints cells per frame, so anything resolved per-cell is resolved tens of thousands of times a
- * second.
+ * second, and a pattern would be re-parsed every one of them.
+ *
+ * **A format the client cannot use degrades to the TYPE default, never to the raw carrier.** An
+ * unparseable pattern, a number pattern meeting a `string` column, a document from a newer minor —
+ * all of them land on correct-and-plain rather than on the noise this module exists to remove. The
+ * client has no publish step, so this is the only place that decision can be made.
  */
-export function resolveFormatter(columnType: number | undefined): ColumnFormatter {
+export function resolveFormatter(
+  columnType: number | undefined,
+  format?: ColumnFormat,
+): ColumnFormatter {
+  const patterned = format === undefined ? undefined : resolvePatternFormatter(columnType, format);
+  if (patterned !== undefined) {
+    return patterned;
+  }
+  return resolveTypeFormatter(columnType);
+}
+
+/** @returns the pattern formatter, or `undefined` when this format cannot be applied here. */
+function resolvePatternFormatter(
+  columnType: number | undefined,
+  format: ColumnFormat,
+): ColumnFormatter | undefined {
+  if (columnType === undefined || !NUMERIC_TYPES.has(columnType)) {
+    return undefined; // the runtime type contradicts the format; the type default wins
+  }
+  const spec: PatternFormatSpec = typeof format === 'string' ? { pattern: format } : format;
+  let parsed: NumberPattern;
+  try {
+    parsed = parseNumberPattern(spec.pattern);
+  } catch (error) {
+    if (error instanceof PatternError) {
+      return undefined;
+    }
+    throw error;
+  }
+  const options = {
+    ...(spec.roundingMode === undefined ? {} : { roundingMode: spec.roundingMode }),
+    ...(spec.currency === undefined ? {} : { currency: spec.currency }),
+  };
+  const carrierOf = (value: FieldVal | undefined): string | undefined => {
+    if (typeof value === 'string') {
+      return value; // a DECIMAL: its digits, untouched, which is why it is a string
+    }
+    if (typeof value === 'number') {
+      return String(value);
+    }
+    return undefined;
+  };
+  return {
+    text: (value) => {
+      const carrier = carrierOf(value);
+      return carrier === undefined ? '' : formatWithPattern(parsed, carrier, options);
+    },
+    raw: (value) => carrierOf(value) ?? '',
+    opaque: false,
+  };
+}
+
+/** The formatter for a column with no usable `format`, by its runtime SUBSCRIBED type. */
+function resolveTypeFormatter(columnType: number | undefined): ColumnFormatter {
   switch (columnType) {
     case COLUMN_TYPE.timestamp:
       return {

@@ -13,7 +13,7 @@ import type { FieldVal, PanelRow } from '@soliscode/connection';
 import type { ColumnDescriptor, HeaderRow } from './column-model.js';
 import type { GridFilter, GridFilterClause } from './grid-filter.js';
 import { MIN_COLUMN_WIDTH } from './grid-view-state.js';
-import { resolveFormatter, type ColumnFormatter } from './value-format.js';
+import { resolveFormatter, type ColumnFormat, type ColumnFormatter } from './value-format.js';
 
 export interface GridColumn {
   id: string;
@@ -28,6 +28,8 @@ export interface GridColumn {
    * behaviour once per column, and there is no way for the two to disagree about when to rebuild it.
    */
   type?: number;
+  /** The column's declared `format` (ADR-0034): an ICU pattern, or the object form. */
+  format?: ColumnFormat;
   /** Fixed width in px; when absent the column flexes to share the remaining space equally. */
   width?: number;
   /** Cell text alignment; defaults to start (left) when absent. */
@@ -3518,7 +3520,7 @@ export class SolisGrid {
   private resolveFormatters(): void {
     this.formatters.clear();
     for (const column of this.columns) {
-      this.formatters.set(column.id, resolveFormatter(column.type));
+      this.formatters.set(column.id, resolveFormatter(column.type, column.format));
     }
   }
 

@@ -17,6 +17,7 @@
 import {
   resolveColumnModel,
   resolveFormatter,
+  type ColumnFormat,
   serializeFilter,
   type ColumnFormatter,
   type GridFilterClause,
@@ -95,6 +96,30 @@ function initialParams(
     }
   }
   return out;
+}
+
+/**
+ * The formatters for a record view's fields: the declared `format` where the view gives one, the
+ * column's type otherwise (ADR-0034 §4).
+ *
+ * Built once, when the schema arrives — not per render. A record view redraws on every delta, and a
+ * pattern re-parsed per redraw is exactly the per-cell cost this design exists to avoid. It is also
+ * why the declared format is folded in HERE rather than read off the column model at paint time: the
+ * model is resolved per render, and the formatter has to outlive that.
+ */
+function resolveViewFormatters(
+  schema: readonly { id: string; type?: number }[],
+  view: ViewModel
+): Map<string, ColumnFormatter> {
+  const declared = new Map<string, ColumnFormat>();
+  for (const column of view.tableConfig?.columns ?? []) {
+    if (column.format !== undefined) {
+      declared.set(column.ref, column.format);
+    }
+  }
+  return new Map(
+    schema.map((column) => [column.id, resolveFormatter(column.type, declared.get(column.id))])
+  );
 }
 
 /**
@@ -319,9 +344,7 @@ export function mountRecordView(
           return;
         }
         schemaIds = info.schema.map((column) => column.id);
-        formatters = new Map(
-          info.schema.map((column) => [column.id, resolveFormatter(column.type)])
-        );
+        formatters = resolveViewFormatters(info.schema, view);
         state = info.totalRows === 0 ? 'not-found' : 'found';
         render();
       }),

@@ -71,8 +71,18 @@ export {
   COLUMN_TYPE,
   expandDecimal,
   resolveFormatter,
+  type ColumnFormat,
   type ColumnFormatter,
+  type PatternFormatSpec,
 } from './value-format.js';
+export {
+  PatternError,
+  formatWithPattern,
+  isRoundingMode,
+  parseNumberPattern,
+  type NumberPattern,
+  type RoundingMode,
+} from './decimal-pattern.js';
 export {
   type GridViewState,
   parseGridViewState,

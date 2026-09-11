@@ -112,6 +112,9 @@ function toGridColumn(leaf: ResolvedLeafColumn): GridColumn {
   if (leaf.pinned !== undefined) {
     column.pinned = leaf.pinned;
   }
+  if (leaf.format !== undefined) {
+    column.format = leaf.format;
+  }
   return column;
 }
 

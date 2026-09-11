@@ -22,7 +22,14 @@ import type {
   TableColumnConfig,
   TableViewConfig,
 } from '@soliscode/components';
-import { isSafeAssetRef, loadIconSet, type BuiltinIcon } from '@soliscode/components';
+import {
+  isRoundingMode,
+  isSafeAssetRef,
+  loadIconSet,
+  type BuiltinIcon,
+  type ColumnFormat,
+  type PatternFormatSpec,
+} from '@soliscode/components';
 import { formatActionId } from '@soliscode/protocol';
 import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
 import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
@@ -72,10 +79,44 @@ export interface TableModel {
   historySource?: HistorySource;
 }
 
+/**
+ * Read a column's `format` (ADR-0034 §2): a bare ICU pattern, or the object form.
+ *
+ * Anything else — a number, an array, an object with no `pattern` — becomes `undefined` rather than an
+ * error, and the column renders by its type. The client has no publish step and can meet a document
+ * from a newer minor than it knows, so a format it cannot read degrades to correct-and-plain.
+ */
+function readColumnFormat(raw: unknown): ColumnFormat | undefined {
+  if (typeof raw === 'string') {
+    return raw === '' ? undefined : raw;
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const source = raw as Record<string, unknown>;
+  const pattern = str(source['pattern']);
+  if (pattern === '') {
+    return undefined;
+  }
+  const spec: PatternFormatSpec = { pattern };
+  const mode = str(source['roundingMode']);
+  if (mode !== '' && isRoundingMode(mode)) {
+    spec.roundingMode = mode;
+  }
+  const currency = str(source['currency']);
+  if (currency !== '') {
+    spec.currency = currency;
+  }
+  if (str(source['kind']) === 'time') {
+    spec.kind = 'time';
+  }
+  return spec;
+}
+
 /** A column as configured in a view (a ref into the bound table's schema, plus presentation). */
 export interface ViewColumn {
   ref: string;
-  format?: string;
+  format?: ColumnFormat;
   flashOnChange: boolean;
   pinned?: string;
 }
@@ -3033,7 +3074,7 @@ function interpretView(
     .filter((c) => str(c['ref']) !== '')
     .map((c) => ({
       ref: str(c['ref']),
-      format: str(c['format']) || undefined,
+      format: readColumnFormat(c['format']),
       flashOnChange: c['flashOnChange'] === true,
       pinned: str(c['pinned']) || undefined,
     }));

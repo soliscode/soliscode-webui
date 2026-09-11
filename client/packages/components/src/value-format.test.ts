@@ -166,3 +166,65 @@ describe('expandDecimal', () => {
     expect(expandDecimal('not a number')).toBe('not a number');
   });
 });
+
+describe('a declared format (ADR-0034 §2)', () => {
+  it('renders a decimal carrier through the pattern, exactly', () => {
+    const formatter = resolveFormatter(COLUMN_TYPE.decimal, '#,##0.00');
+    // The mutation that catches this is the obvious implementation, `Number(v).toFixed(2)`: the
+    // double nearest this carrier is 0.12345678901234568, and rounding it to 17 places diverges.
+    expect(formatter.text('0.1234567890123456789')).toBe('0.12');
+    expect(formatter.text('1234.5678')).toBe('1,234.57');
+  });
+
+  it('keeps `raw` the carrier verbatim, so search still matches what an external system quotes', () => {
+    const formatter = resolveFormatter(COLUMN_TYPE.decimal, "0.0'%'");
+    expect(formatter.text('12.345')).toBe('12.3%');
+    expect(formatter.raw('12.345')).toBe('12.345');
+  });
+
+  it('applies a pattern to a float64 and an int64 too', () => {
+    expect(resolveFormatter(COLUMN_TYPE.float64, "0.0'%'").text(12.437500000000002)).toBe('12.4%');
+    expect(resolveFormatter(COLUMN_TYPE.int64, '#,##0').text(12345678)).toBe('12,345,678');
+  });
+
+  it('carries the object form’s rounding mode', () => {
+    const half = resolveFormatter(COLUMN_TYPE.decimal, { pattern: '#,##0', roundingMode: 'halfEven' });
+    const away = resolveFormatter(COLUMN_TYPE.decimal, '#,##0');
+    expect(half.text('2.5')).toBe('2');
+    expect(away.text('2.5')).toBe('3'); // halfExpand is the default (ADR-0034 §2)
+  });
+
+  // The client has no publish step and can meet a document from a newer minor, or a schema that
+  // changed under it. Each of these lands on the TYPE default — never on the raw carrier, which is
+  // the noise this module exists to remove.
+  it('degrades an unparseable pattern to the type default', () => {
+    const formatter = resolveFormatter(COLUMN_TYPE.decimal, "0.0'%");
+    expect(formatter.text('1E+10')).toBe('10000000000'); // the decimal default: expanded, ungrouped
+  });
+
+  it('degrades a number pattern on a string column to the type default', () => {
+    expect(resolveFormatter(COLUMN_TYPE.string, '#,##0.00').text('hello')).toBe('hello');
+  });
+
+  it('degrades a VALID number pattern on a timestamp column to the date default', () => {
+    // `#,##0.00` is chosen deliberately: it PARSES. A test using a date pattern here would pass
+    // whether or not the type guard exists, because the date pattern fails to parse anyway — the
+    // guard would be protected by a test that cannot see it. Without the guard this renders the
+    // epoch micros as `1,757,520,220,197,000.00`.
+    const formatter = resolveFormatter(COLUMN_TYPE.timestamp, '#,##0.00');
+    expect(formatter.text(1757520220197000)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  });
+
+  it('degrades a DATE pattern to the type default rather than reading it as literals', () => {
+    // `yyyy-MM-dd` contains no digit placeholders, so a decimal parser refuses it. If it did not,
+    // every cell would render the literal text `yyyy-MM-dd` — the failure mode ADR-0034's first
+    // design review called Critical, reachable here by a different route.
+    const formatter = resolveFormatter(COLUMN_TYPE.timestamp, 'yyyy-MM-dd');
+    expect(formatter.text(1757520220197000)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(resolveFormatter(COLUMN_TYPE.float64, 'yyyy-MM-dd').text(1.5)).toBe('1.5');
+  });
+
+  it('degrades when the runtime type is unknown', () => {
+    expect(resolveFormatter(undefined, '#,##0.00').text('12.5')).toBe('12.5');
+  });
+});
