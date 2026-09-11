@@ -680,6 +680,13 @@ dependency this project would not otherwise carry. §6's coverage assertion and 
 above are the mitigation, and they are gates rather than intentions precisely because this trade was
 taken with its eyes open.
 
+**The client gates on the document's version too.** A `format` in a **pre-1.13** document is ignored
+entirely, not merely unparseable: the FIELD is older than the grammar — it was parsed and carried and
+read by nobody for several minors — so a 1.12 document may well hold a value that meant something else
+(`"price"`, `"compactInt"`, the named formats §2 records as considered and not adopted). Interpreting
+one as an ICU pattern is a different answer to a question nobody asked. Publish rejects such a document
+outright; the client has no publish step, so it needs the rule of its own.
+
 **On the client**, which has no publish step and can meet a document from a newer minor or a schema that
 changed under it: an unparseable pattern, an unknown key, an out-of-range field or an incompatible
 runtime type all fall back to the **type default**. Never the raw carrier — a document the client only

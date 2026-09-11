@@ -128,7 +128,7 @@ final class ColumnFormats {
             err(err, base + "/format/currency",
                     "'currency' is meaningless without a '¤' in the pattern");
         } else if (needsCurrency && currency != null && !currency.isBlank()
-                && !currency.matches("[A-Z]{3}")) {
+                && !isCurrencyCode(currency)) {
             // `else if`, so one mistake yields one error: a `currency` with no `¤` used to report
             // both "meaningless" and "not an ISO-4217 code", and a blank one reported a malformed
             // code naming nothing on top of the "required" error already recorded above.
@@ -199,6 +199,27 @@ final class ColumnFormats {
         if (!NUMERIC_TYPES.contains(type)) {
             err(err, base + "/format", "a number format pattern needs a numeric column; '"
                     + ref + "' is " + type);
+        }
+    }
+
+    /**
+     * A REAL ISO-4217 code, not merely three capitals.
+     *
+     * <p>{@code [A-Z]{3}} accepts {@code ZZZ}, which is shaped like a code and is not one — and the
+     * error message promises ISO-4217, so the check should mean it. {@code Currency.getInstance}
+     * carries the actual register, and the client's {@code Intl.NumberFormat} will refuse the same
+     * codes at render time; failing at publish is the difference between an author seeing it and a
+     * viewer seeing it.
+     */
+    private static boolean isCurrencyCode(final String code) {
+        if (!code.matches("[A-Z]{3}")) {
+            return false; // cheap, and keeps the message honest for obviously-wrong input
+        }
+        try {
+            java.util.Currency.getInstance(code);
+            return true;
+        } catch (final IllegalArgumentException e) {
+            return false;
         }
     }
 

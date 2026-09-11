@@ -458,8 +458,12 @@ Rounding defaults to **`halfExpand`** (half away from zero), named per ECMA-402.
 resolves against the *viewer's* locale, so the same amount would render as a different currency per
 reader — and, in a currency with no minor unit, would silently drop the pattern's fraction digits.
 
-Publish rejects a pattern that does not parse, a format on a non-numeric column, and — new with this
-version — a formatted column whose `ref` does not resolve to a declared column of its bound source
+A `format` in a **pre-1.13** document is ignored by the client as well as rejected by publish: the
+field predates the grammar, so an older document may carry a value that meant something else.
+
+Publish rejects a pattern that does not parse, a format on a non-numeric column, a `currency` that is
+not a real ISO-4217 code (three capitals is not enough — `ZZZ` is shaped like one and is not one), and
+— new with this version — a formatted column whose `ref` does not resolve to a declared column of its bound source
 table. A format on a **virtual** table's column has its syntax checked at publish and its type at
 pipeline reconcile, the same split column existence follows elsewhere. The client, which has no
 publish step, falls back to the **type default** for anything it cannot honour.

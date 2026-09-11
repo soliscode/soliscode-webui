@@ -86,7 +86,10 @@ export interface TableModel {
  * error, and the column renders by its type. The client has no publish step and can meet a document
  * from a newer minor than it knows, so a format it cannot read degrades to correct-and-plain.
  */
-function readColumnFormat(raw: unknown): ColumnFormat | undefined {
+function readColumnFormat(raw: unknown, gated: boolean): ColumnFormat | undefined {
+  if (!gated) {
+    return undefined; // pre-1.13: the field exists but the grammar does not (see SchemaGates.v113)
+  }
   if (typeof raw === 'string') {
     return raw === '' ? undefined : raw;
   }
@@ -1555,6 +1558,8 @@ interface SchemaGates {
   v111: boolean;
   /** 1.12+: a param's `control` — the dropdown and its table-backed choice list (ADR-0033 §2). */
   v112: boolean;
+  /** 1.13+: a column `format` as an ICU decimal pattern (ADR-0034, #182). */
+  v113: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -1675,6 +1680,11 @@ export function parseAppModel(json: string): AppModel {
     // `'1.10' < '1.9'` lexically, which #158 already paid for once.
     v111: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 11,
     v112: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 12,
+    // 1.13 (ADR-0034): a column `format`. The field is OLDER than the version — it was parsed and
+    // ignored before — so an un-gated reader would start honouring a pattern in a document that
+    // predates the grammar, which publish rejects and which may well hold a pre-1.13 value meaning
+    // something else entirely.
+    v113: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 13,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3073,7 +3083,7 @@ function interpretView(
     .filter((c) => str(c['ref']) !== '')
     .map((c) => ({
       ref: str(c['ref']),
-      format: readColumnFormat(c['format']),
+      format: readColumnFormat(c['format'], gates.v113),
       flashOnChange: c['flashOnChange'] === true,
       pinned: str(c['pinned']) || undefined,
     }));
@@ -3113,7 +3123,9 @@ function interpretView(
     // detail") — which it could not, while this line handed it `undefined` and it fell back to raw
     // schema order. That also made every declared `format` on a record view invisible.
     tableConfig:
-      type === 'table' || type === RECORD_VIEW_TYPE ? interpretTableConfig(config) : undefined,
+      type === 'table' || type === RECORD_VIEW_TYPE
+        ? interpretTableConfig(config, gates)
+        : undefined,
     chartConfig: chartConfig,
     chartHistory:
       chartConfig === undefined
@@ -3311,7 +3323,7 @@ function interpretChartConfig(
 }
 
 /** Parse a table panel's `config` block into the normalized {@link TableViewConfig} (grid v2). */
-function interpretTableConfig(config: Json): TableViewConfig {
+function interpretTableConfig(config: Json, gates: SchemaGates): TableViewConfig {
   const columns: TableColumnConfig[] = arr(config['columns'])
     .map(obj)
     .filter((c) => str(c['ref']) !== '')
@@ -3322,7 +3334,7 @@ function interpretTableConfig(config: Json): TableViewConfig {
       // non-string, so `{ pattern, currency }` became `undefined` right here — the one place a table
       // view's format reaches the grid. The bare-string case survived, which is exactly why nothing
       // noticed: the documented escape hatch, and the only way to render a currency, was dead.
-      format: readColumnFormat(c['format']),
+      format: readColumnFormat(c['format'], gates.v113),
       width: num(c['width']),
       align: alignOf(c['align']),
       flashOnChange: c['flashOnChange'] === true,

@@ -124,6 +124,21 @@ final class ColumnFormatsTest {
                 "not an ISO-4217 currency code");
     }
 
+    /**
+     * Three capitals is not a currency code.
+     *
+     * <p>`ZZZ` is shaped exactly like one and is not one, so a `[A-Z]{3}` regex passes it while the
+     * error message promises ISO-4217. It also fails at RENDER time — `Intl.NumberFormat` refuses the
+     * same codes — so the only question is whether the author sees it or a viewer does.
+     */
+    @Test
+    void rejectsACodeThatIsMerelyShapedLikeOne() {
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"¤#,##0.00\", \"currency\": \"ZZZ\" }"),
+                "not an ISO-4217 currency code");
+        accepts(doc("1.13", "cpu", "{ \"pattern\": \"¤#,##0.00\", \"currency\": \"GBP\" }"));
+        accepts(doc("1.13", "cpu", "{ \"pattern\": \"¤#,##0.00\", \"currency\": \"JPY\" }"));
+    }
+
     @Test
     void rejectsAnUnknownRoundingMode() {
         rejects(doc("1.13", "cpu", "{ \"pattern\": \"#,##0.00\", \"roundingMode\": \"bankers\" }"),

@@ -131,9 +131,13 @@ describe('interpret', () => {
     const view = firstView(model, 'panel.watchlist');
     expect(view?.type).toBe('table');
     expect(view?.table).toBe('table.quotes');
+    // No `format` on `bid`, although the document declares one: this fixture is metadataVersion
+    // 1.0 and the ICU-pattern grammar is 1.13 (ADR-0034). The declared value is `"price"` — an old
+    // NAMED format this project does not adopt — which is exactly the case the gate exists for: the
+    // field predates the grammar, so an un-gated reader interprets a pre-1.13 value as a pattern.
     expect(view?.columns).toEqual([
       { ref: 'symbol', flashOnChange: false, pinned: 'left' },
-      { ref: 'bid', format: 'price', flashOnChange: true },
+      { ref: 'bid', flashOnChange: true },
     ]);
     expect(view?.defaultSort).toEqual([{ column: 'symbol', dir: 'asc' }]);
   });
@@ -896,7 +900,8 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
       {
         ref: 'qty',
         title: undefined,
-        format: 'compactInt',
+        // Declared `"compactInt"` and dropped: a 1.0 document, and `format` is 1.13 (above).
+        format: undefined,
         width: 90,
         align: 'right',
         flashOnChange: true,
@@ -2874,6 +2879,17 @@ describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
     // Without this the record view fell back to raw schema order and saw no formats — so every
     // format declared on demo-system's own detail panel was inert.
     expect(columnOf(doc('record', "0.0'%'"))?.format).toBe("0.0'%'");
+  });
+
+  it('ignores a `format` in a pre-1.13 document', () => {
+    // The FIELD is older than the version — it was parsed and ignored long before ADR-0034 — so an
+    // un-gated reader starts honouring a pattern in a document that predates the grammar. Publish
+    // rejects such a document, but the client has no publish step, and a 1.12 definition may well
+    // carry a pre-1.13 `format` value meaning something else entirely (`"price"`, say).
+    const json = doc('table', "0.0'%'").replace('"1.13"', '"1.12"');
+    expect(columnOf(json)?.format).toBeUndefined();
+    // ...and the column itself survives; only the format it could not honour is dropped.
+    expect(columnOf(json)?.ref).toBe('price');
   });
 
   it('drops a format it cannot read rather than passing something through', () => {
