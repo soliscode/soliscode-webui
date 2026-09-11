@@ -2822,3 +2822,63 @@ describe('metadataVersion 1.10 is a HIGHER minor than 1.9 (#158)', () => {
     expect(() => parseAppModel(doc('2.0'))).toThrow(/metadataVersion major 2/);
   });
 });
+
+describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
+  // These go through `parseAppModel`, not a hand-built ViewModel, because the two defects they
+  // pin were BOTH in the interpreter: a record view was never given a `tableConfig` at all, and
+  // `interpretTableConfig` coerced the object form to `undefined` with `str()`. A hand-built
+  // ViewModel carries a `tableConfig` someone wrote by hand and passes either way.
+  const doc = (viewType: string, format: unknown): string =>
+    JSON.stringify({
+      metadataVersion: '1.13',
+      app: { id: 'a', version: '1' },
+      panels: [
+        {
+          id: 'p',
+          title: 'P',
+          view: {
+            id: 'v',
+            type: viewType,
+            table: 't',
+            ...(viewType === 'record' ? { params: { pid: { column: 'pid' } } } : {}),
+            config: { columns: [{ ref: 'price', format }] },
+          },
+        },
+      ],
+    });
+
+  const columnOf = (json: string): { ref: string; format?: unknown } | undefined =>
+    firstView(parseAppModel(json), 'p')?.tableConfig?.columns[0];
+
+  it('carries a bare pattern on a table view', () => {
+    expect(columnOf(doc('table', "0.0'%'"))?.format).toBe("0.0'%'");
+  });
+
+  it('carries the OBJECT form on a table view, which `str()` used to discard', () => {
+    expect(columnOf(doc('table', { pattern: '¤#,##0.00', currency: 'USD' }))?.format).toEqual({
+      pattern: '¤#,##0.00',
+      currency: 'USD',
+    });
+  });
+
+  it('keeps a rounding mode, and drops one it does not know', () => {
+    expect(
+      columnOf(doc('table', { pattern: '#,##0.00', roundingMode: 'halfEven' }))?.format
+    ).toEqual({ pattern: '#,##0.00', roundingMode: 'halfEven' });
+    expect(
+      columnOf(doc('table', { pattern: '#,##0.00', roundingMode: 'bankers' }))?.format
+    ).toEqual({ pattern: '#,##0.00' });
+  });
+
+  it('builds a tableConfig for a RECORD view, which had none at all', () => {
+    // Without this the record view fell back to raw schema order and saw no formats — so every
+    // format declared on demo-system's own detail panel was inert.
+    expect(columnOf(doc('record', "0.0'%'"))?.format).toBe("0.0'%'");
+  });
+
+  it('drops a format it cannot read rather than passing something through', () => {
+    expect(columnOf(doc('table', 42))?.format).toBeUndefined();
+    expect(columnOf(doc('table', { roundingMode: 'halfEven' }))?.format).toBeUndefined();
+    expect(columnOf(doc('table', ''))?.format).toBeUndefined();
+  });
+});

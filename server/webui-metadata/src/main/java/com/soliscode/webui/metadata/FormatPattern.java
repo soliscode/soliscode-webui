@@ -128,10 +128,19 @@ public final class FormatPattern {
         int i = from;
         boolean currency = false;
         char pad = 0;
+        // Where the pad sat, and whether anything came after it. ICU allows the pad in one of four
+        // places — before/after the prefix, before/after the suffix — so within an affix it must be
+        // at one END: `0*_a` and `a*_0` are fine, `a*5a` names no position.
+        int padAt = -1;
+        int content = 0;
         while (i < src.length()) {
             final char ch = src.charAt(i);
             if (ch == '\'') {
                 if (i + 1 < src.length() && src.charAt(i + 1) == '\'') {
+                    // An escaped apostrophe is affix CONTENT, and must be counted as such: the
+                    // pad-position rule measures what stands either side of the '*', and a literal
+                    // that does not count makes a mid-affix pad look like a leading one.
+                    content++;
                     i += 2;
                     continue;
                 }
@@ -140,9 +149,16 @@ public final class FormatPattern {
                     throw new InvalidPatternException("unterminated quote in format pattern");
                 }
                 i = close + 1;
+                content++;
                 continue;
             }
-            if (ch == '0' || ch == '#' || ch == '@' || ch == ';') {
+            // Every character the NUMBER part is built from ends the affix — any digit (a bare '5'
+            // sets a rounding increment; a literal five is quoted), and '.'/',' (".0" is a
+            // fraction-only pattern, not a literal dot followed by "0"). A '.' or ',' reached after
+            // the number is therefore unreachable here, and the caller reports it: ICU's "unquoted
+            // special character" for "0%.", and the reason a literal one is written "0'.'".
+            if (ch == '#' || ch == '@' || ch == ';' || ch == '.' || ch == ','
+                    || (ch >= '0' && ch <= '9')) {
                 break;
             }
             if (ch == '*') {
@@ -152,16 +168,36 @@ public final class FormatPattern {
                 if (pad != 0) {
                     throw new InvalidPatternException("at most one pad specifier ('*') per subpattern");
                 }
+                // `*'a'#0` quotes the pad character, so `*'#,##0.00` opens a quote that never closes.
+                if (src.charAt(i + 1) == '\'') {
+                    final int close = src.indexOf('\'', i + 2);
+                    if (close < 0) {
+                        throw new InvalidPatternException("unterminated quote after pad specifier '*'");
+                    }
+                    if (close - (i + 2) != 1) {
+                        throw new InvalidPatternException("a pad specifier takes exactly one character");
+                    }
+                    pad = src.charAt(i + 2);
+                    padAt = content;
+                    i = close + 1;
+                    continue;
+                }
                 pad = src.charAt(i + 1);
+                padAt = content;
                 i += 2;
                 continue;
             }
             if (ch == '¤') {
+                content++;
                 currency = true;
                 i += src.length() > i + 1 && src.charAt(i + 1) == '¤' ? 2 : 1;
                 continue;
             }
+            content++;
             i += 1;
+        }
+        if (pad != 0 && padAt != 0 && padAt != content) {
+            throw new InvalidPatternException("a pad specifier '*' must begin or end its prefix or suffix");
         }
         return new Affix(i, currency, pad);
     }
@@ -175,8 +211,8 @@ public final class FormatPattern {
         int i = from;
         final StringBuilder integer = new StringBuilder();
         final StringBuilder fraction = new StringBuilder();
+        final java.util.List<Integer> groupPositions = new java.util.ArrayList<>();
         boolean sawDot = false;
-        boolean sawGroup = false;
         while (i < src.length()) {
             final char ch = src.charAt(i);
             if (ch == '0' || ch == '#' || ch == '@' || (ch >= '1' && ch <= '9')) {
@@ -188,7 +224,7 @@ public final class FormatPattern {
                 if (sawDot) {
                     throw new InvalidPatternException("grouping separator ',' in the fraction part");
                 }
-                sawGroup = true;
+                groupPositions.add(integer.length());
                 i += 1;
                 continue;
             }
@@ -206,11 +242,64 @@ public final class FormatPattern {
             throw new InvalidPatternException(
                     "format pattern has no digit placeholders ('0', '#' or '@')");
         }
-        if (sawGroup && integer.isEmpty()) {
-            throw new InvalidPatternException("grouping separator ',' with no integer digits");
-        }
+        checkGrouping(groupPositions, integer.length());
+        checkDigitOrder(integer.toString(), fraction.toString());
         checkSkeleton(integer.toString() + fraction);
-        return readExponent(src, i);
+        return readExponent(src, i, !groupPositions.isEmpty());
+    }
+
+    /**
+     * ICU's separator rules. A LEADING comma is legal and means grouping by one ({@code ,0} renders
+     * {@code 1,2,3,5}); a TRAILING one silently turns grouping off, and a doubled one asks for a group
+     * of width zero. Both are typos an author reaches easily and neither used to be refused.
+     */
+    private static void checkGrouping(final java.util.List<Integer> positions, final int intLength) {
+        for (int i = 0; i < positions.size(); i++) {
+            final int at = positions.get(i);
+            if (i > 0 && at == positions.get(i - 1)) {
+                throw new InvalidPatternException("two adjacent grouping separators ','"
+                        + " (a group of width zero)");
+            }
+            if (at == intLength) {
+                // No integer place follows. ",0" is fine (grouping by one) because a digit does
+                // follow; ",.0" and "0,.0" are not, and an `intLength > 0` guard lets them through.
+                throw new InvalidPatternException("a trailing grouping separator ','");
+            }
+        }
+    }
+
+    /**
+     * ICU's digit ordering: optional places sit OUTSIDE required ones.
+     *
+     * <p>{@code #} may only precede {@code 0} before the decimal separator and only follow it after,
+     * because an optional place inside a run of required ones has no meaning. {@code #,##0#} reads as
+     * a wider integer part and renders {@code 123,4568} — the separator in the wrong place, from a
+     * pattern no author would diagnose from its output.
+     */
+    private static void checkDigitOrder(final String intPart, final String fracPart) {
+        if (fracPart.indexOf('@') >= 0) {
+            // Significant digits are a count, not a position, so they mean nothing after the point.
+            // "@@.#" is legal — the '@' run is in the integer part — but "0.@" is not.
+            throw new InvalidPatternException("'@' cannot appear after the decimal separator");
+        }
+        boolean required = false;
+        for (int i = 0; i < intPart.length(); i++) {
+            final char ch = intPart.charAt(i);
+            if (ch == '0' || (ch >= '1' && ch <= '9')) {
+                required = true;
+            } else if (ch == '#' && required) {
+                throw new InvalidPatternException("'#' cannot follow '0' before the decimal separator");
+            }
+        }
+        boolean optional = false;
+        for (int i = 0; i < fracPart.length(); i++) {
+            final char ch = fracPart.charAt(i);
+            if (ch == '#') {
+                optional = true;
+            } else if ((ch == '0' || (ch >= '1' && ch <= '9')) && optional) {
+                throw new InvalidPatternException("'0' cannot follow '#' after the decimal separator");
+            }
+        }
     }
 
     /** {@code @} and {@code 0} are different rounding strategies and cannot be combined. */
@@ -219,9 +308,14 @@ public final class FormatPattern {
         if (firstAt < 0) {
             return;
         }
-        if (skeleton.indexOf('0') >= 0) {
-            throw new InvalidPatternException(
-                    "significant-digit ('@') and fraction-digit ('0') forms cannot be combined");
+        for (int i = 0; i < skeleton.length(); i++) {
+            final char ch = skeleton.charAt(i);
+            if (ch >= '0' && ch <= '9') {
+                // Any literal digit, not just '0': `@@5` sets a rounding increment AND a significant
+                // count, two mutually exclusive strategies, and rendered with the `@@` ignored.
+                throw new InvalidPatternException(
+                        "significant-digit ('@') and digit ('0') forms cannot be combined");
+            }
         }
         final int lastAt = skeleton.lastIndexOf('@');
         if (skeleton.substring(firstAt, lastAt).indexOf('#') >= 0) {
@@ -229,9 +323,15 @@ public final class FormatPattern {
         }
     }
 
-    private static int readExponent(final String src, final int from) {
+    private static int readExponent(final String src, final int from, final boolean grouped) {
         if (from >= src.length() || src.charAt(from) != 'E') {
             return from;
+        }
+        if (grouped) {
+            // "#,##0E0" reads as entirely sensible and is not: scientific notation has no integer
+            // run to group, so ICU refuses the combination rather than ignoring one half of it.
+            throw new InvalidPatternException(
+                    "a grouping separator ',' cannot be combined with scientific notation 'E'");
         }
         int i = from + 1;
         if (i < src.length() && src.charAt(i) == '+') {

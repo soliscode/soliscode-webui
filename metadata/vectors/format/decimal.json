@@ -715,6 +715,22 @@
       "oracle": true
     },
     {
+      "name": "a quoted currency sign is a literal, not a placeholder",
+      "pattern": "0.0'\u00a4'",
+      "value": "12.345",
+      "locale": "en-US",
+      "expect": "12.3\u00a4",
+      "oracle": true
+    },
+    {
+      "name": "a quoted apostrophe in an affix",
+      "pattern": "0.0'it''s'",
+      "value": "12.345",
+      "locale": "en-US",
+      "expect": "12.3it's",
+      "oracle": true
+    },
+    {
       "name": "rounding carries into the integer part",
       "pattern": "#,##0.00",
       "value": "0.995",

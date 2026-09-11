@@ -231,3 +231,26 @@ describe('a declared format (ADR-0034 §2)', () => {
     expect(resolveFormatter(undefined, '#,##0.00').text('12.5')).toBe('12.5');
   });
 });
+
+describe('the object form reaches the renderer (ADR-0034 §2)', () => {
+  // The MR review found the object form was coerced to `undefined` in the interpreter, so it never
+  // arrived here at all. These pin the half that lives in this module: given the spec, the formatter
+  // uses it. `currency` had no test anywhere, and it is the only way to render money.
+  it('renders a currency from the code, not from the viewer', () => {
+    const usd = resolveFormatter(COLUMN_TYPE.decimal, { pattern: '¤#,##0.00', currency: 'USD' });
+    expect(usd.text('1234.5678')).toBe('$1,234.57');
+    // A different code through the SAME pattern — proving the code is read, not the pattern's shape.
+    const jpy = resolveFormatter(COLUMN_TYPE.decimal, { pattern: '¤#,##0.00', currency: 'JPY' });
+    expect(jpy.text('1234.5678')).toBe('¥1,234.57');
+  });
+
+  it('renders a quoted currency sign as text, needing no code', () => {
+    expect(resolveFormatter(COLUMN_TYPE.decimal, "0.0'¤'").text('12.345')).toBe('12.3¤');
+  });
+
+  it('degrades a currency pattern with no code rather than inventing one', () => {
+    // Publish rejects this, but the client has no publish step and can meet the document anyway.
+    // The type default is the answer, never a currency guessed from the viewer's locale.
+    expect(resolveFormatter(COLUMN_TYPE.decimal, '¤#,##0.00').text('1234.5678')).toBe('1234.5678');
+  });
+});

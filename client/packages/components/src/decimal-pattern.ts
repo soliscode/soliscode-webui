@@ -116,6 +116,9 @@ export interface NumberPattern {
  */
 const MAX_LAID_OUT_DIGITS = 1_000;
 
+/** The longest pattern worth accepting. Mirrors `FormatPattern.MAX_LENGTH` on the server. */
+const MAX_PATTERN_LENGTH = 200;
+
 /** A pattern that does not parse. Publish rejects; the client degrades to the type default. */
 export class PatternError extends Error {}
 
@@ -155,21 +158,57 @@ function readAffix(
         continue;
       }
       i += 1;
-      while (i < src.length && src.charAt(i) !== "'") {
+      for (;;) {
+        if (i >= src.length) {
+          throw new PatternError('unterminated quote in pattern');
+        }
+        if (src.charAt(i) === "'") {
+          if (src.charAt(i + 1) === "'") {
+            // An escaped apostrophe INSIDE a quoted run. Treating the pair as close-then-reopen
+            // reads `'it''s'` as `it` + `s` and loses the apostrophe entirely — `12.3its`.
+            literal += "'";
+            i += 2;
+            continue;
+          }
+          break;
+        }
         literal += src.charAt(i);
         i += 1;
-      }
-      if (i >= src.length) {
-        throw new PatternError('unterminated quote in pattern');
       }
       i += 1; // the closing quote
       continue;
     }
-    if (ch === '0' || ch === '#' || ch === '@') {
-      break; // the number part starts here
+    if (ch === '#' || ch === '@' || ch === '.' || ch === ',' || (ch >= '0' && ch <= '9')) {
+      // Every character the NUMBER part is built from ends the affix. Two of these were missing:
+      //
+      //  - any digit, not just `0` — a bare `5` sets a rounding increment and a literal five is
+      //    written `'5'`, so breaking only on `0` let `5@@` parse as the prefix `5` plus `@@`;
+      //  - `.` and `,` — `.0` is a fraction-only pattern, and reading the `.` as a literal prefix
+      //    instead rendered `.1235` for 1234.5678 rather than `1234.6`. That one is worse than a
+      //    wrongly-accepted pattern: both parsers accepted it and gave it a different MEANING than
+      //    ICU, which an accept/reject comparison cannot see.
+      //
+      // A `.` or `,` reached AFTER the number is then unreachable as an affix character, so the
+      // suffix scan stops and `parseSubpattern` reports it — which is ICU's "unquoted special
+      // character" for `0%.`, and the reason a literal one must be quoted: `0'.'`.
+      break;
     }
     if (ch === '*') {
-      const filler = src.charAt(i + 1);
+      let filler = src.charAt(i + 1);
+      let width = 2;
+      if (filler === "'") {
+        // `*'a'#0` quotes the pad character. `*'#,##0.00` therefore opens a quote that never
+        // closes, and ICU says so rather than padding with an apostrophe.
+        const close = src.indexOf("'", i + 2);
+        if (close < 0) {
+          throw new PatternError('unterminated quote after pad specifier `*`');
+        }
+        filler = src.slice(i + 2, close);
+        if (filler.length !== 1) {
+          throw new PatternError('a pad specifier takes exactly one character');
+        }
+        width = close - i + 1;
+      }
       if (filler === '') {
         throw new PatternError('pad specifier `*` needs a pad character');
       }
@@ -179,7 +218,7 @@ function readAffix(
       flush();
       pad = filler;
       padAfter = atoms.length;
-      i += 2;
+      i += width;
       continue;
     }
     if (ch === '¤') {
@@ -220,6 +259,12 @@ function readAffix(
     i += 1;
   }
   flush();
+  if (pad !== undefined && padAfter !== 0 && padAfter !== atoms.length) {
+    // ICU allows the pad in one of four places — before or after the prefix, before or after the
+    // suffix — so within an affix it must sit at one END. `0*_a` (start of the suffix) and `a*_0`
+    // (end of the prefix) are both fine; `a*5a` puts it in the middle, which names no position.
+    throw new PatternError('a pad specifier must begin or end its prefix or suffix');
+  }
   return pad === undefined ? { atoms, next: i } : { atoms, next: i, pad, padAfter };
 }
 
@@ -296,11 +341,18 @@ function readNumber(src: string, from: number): NumberPart {
   if (intPart === '' && fracPart === '') {
     throw new PatternError('pattern has no digit placeholders');
   }
+  checkGrouping(groupPositions, intPart.length);
+  checkDigitOrder(intPart, fracPart);
 
   let scientific = false;
   let minExponentDigits = 0;
   let explicitExponentSign = false;
   if (src.charAt(i) === 'E') {
+    if (groupPositions.length > 0) {
+      // `#,##0E0` reads as entirely sensible and is not: scientific notation has no integer run to
+      // group, so ICU refuses the combination rather than silently ignoring one half of it.
+      throw new PatternError('a grouping separator cannot be combined with scientific notation');
+    }
     scientific = true;
     i += 1;
     if (src.charAt(i) === '+') {
@@ -378,6 +430,65 @@ function readNumber(src: string, from: number): NumberPart {
     explicitExponentSign,
     next: i,
   };
+}
+
+/**
+ * ICU's separator rules, which a typo reaches easily and which both parsers used to wave through.
+ *
+ * A TRAILING comma (`#,##0,`) silently turned grouping OFF — the exact opposite of what the pattern
+ * reads as — and a doubled comma (`#,,##0`) asked for a group of width zero. A LEADING comma is
+ * legal and means grouping by one (`,0` renders `1,2,3,5`), which is why this checks positions
+ * rather than rejecting anything unusual-looking.
+ */
+function checkGrouping(positions: readonly number[], intLength: number): void {
+  for (let i = 0; i < positions.length; i += 1) {
+    const at = positions[i] ?? 0;
+    if (i > 0 && at === (positions[i - 1] ?? 0)) {
+      throw new PatternError('two adjacent grouping separators (a group of width zero)');
+    }
+    if (at === intLength) {
+      // No integer place follows this separator. `,0` is fine (grouping by one) because a digit
+      // does follow; `,.0` and `0,.0` are not, and the `intLength > 0` guard this replaces let the
+      // empty-integer form through.
+      throw new PatternError('a trailing grouping separator');
+    }
+  }
+}
+
+/**
+ * ICU's digit ordering: optional places sit OUTSIDE required ones.
+ *
+ * `#` may only precede `0` in the integer part and only follow it in the fraction part, because a
+ * place that is optional inside a run of required ones has no meaning. `#,##0#` reads as a wider
+ * integer part and renders `123,4568` — the separator in the wrong place, from a pattern no author
+ * would diagnose. Significant-digit skeletons take no literal digits at all.
+ */
+function checkDigitOrder(intPart: string, fracPart: string): void {
+  const skeleton = intPart + fracPart;
+  if (fracPart.includes('@')) {
+    // Significant digits are a count, not a position, so they have no meaning after the point.
+    // `@@.#` is legal — the `@` run is in the integer part — but `0.@` is not.
+    throw new PatternError('`@` cannot appear after the decimal separator');
+  }
+  if (skeleton.includes('@') && /[0-9]/.test(skeleton)) {
+    throw new PatternError('significant-digit (`@`) and digit (`0`) forms cannot be combined');
+  }
+  let required = false;
+  for (const ch of intPart) {
+    if (ch === '0' || (ch >= '1' && ch <= '9')) {
+      required = true;
+    } else if (ch === '#' && required) {
+      throw new PatternError('`#` cannot follow `0` before the decimal separator');
+    }
+  }
+  let optional = false;
+  for (const ch of fracPart) {
+    if (ch === '#') {
+      optional = true;
+    } else if ((ch === '0' || (ch >= '1' && ch <= '9')) && optional) {
+      throw new PatternError('`0` cannot follow `#` after the decimal separator');
+    }
+  }
 }
 
 function countOf(text: string, what: string | RegExp): number {
@@ -461,6 +572,11 @@ function parseSubpattern(src: string): {
   if (tail.next !== src.length) {
     throw new PatternError(`unexpected \`${src.charAt(tail.next)}\` in pattern`);
   }
+  if (head.pad !== undefined && tail.pad !== undefined) {
+    // One pad per subpattern, counted ACROSS the affixes. `*_#0*_` put one on each side and we
+    // silently used the prefix's — the only accept/reject disagreement with the Java validator.
+    throw new PatternError('at most one pad specifier per subpattern');
+  }
   const pad = head.pad ?? tail.pad ?? null;
   let padPosition: PadPosition = 'beforePrefix';
   if (head.pad !== undefined) {
@@ -477,6 +593,12 @@ function parseSubpattern(src: string): {
 export function parseNumberPattern(src: string): NumberPattern {
   if (src === '') {
     throw new PatternError('empty pattern');
+  }
+  if (src.length > MAX_PATTERN_LENGTH) {
+    // Deliberately stricter than ICU, which has no limit: a pattern is a layout, not a document.
+    // Mirrored from `FormatPattern.check` so the two parsers agree — a guard living on one side
+    // only is a guard that produces a disagreement instead of a rule.
+    throw new PatternError(`pattern is longer than ${String(MAX_PATTERN_LENGTH)} characters`);
   }
   const parts = splitSubpatterns(src);
   if (parts.length > 2) {

@@ -423,6 +423,13 @@ Every column renders by its **declared type** before any metadata says anything:
 
 ### A column `format` (1.13, ADR-0034)
 
+> The `view` shorthand example earlier in this document carries `format` on a `metadataVersion: "1.1"`
+> definition, to keep one example readable end to end. Copied verbatim it fails publish with
+> `a column 'format' requires metadataVersion 1.13 or later` — the gate is on the document's declared
+> version, not on whether the field is present, so a pre-1.13 definition that already carried a
+> `format` (parsed and ignored before this version) must bump its version to keep it.
+
+
 A view column's `format` overrides that default, and it is an **ICU/CLDR decimal pattern** — the
 grammar `java.text.DecimalFormat` implements and most authors already know:
 

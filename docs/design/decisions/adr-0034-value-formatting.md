@@ -175,13 +175,18 @@ publish lowers it to the discriminated form — stamping `resolvedKind` (§6) as
 
 | shape | keys |
 |---|---|
-| `pattern` | `pattern`, `roundingMode`, `currency`, `timeZone`, `kind` |
+| `pattern` | `pattern`, `roundingMode`, `currency`, `timeZone`¹, `kind`¹ |
 | `intl`, passed through | `style`, `unit`, `unitDisplay`, `currency`, `currencySign`, `signDisplay`, `notation`, `compactDisplay`, `useGrouping`, `roundingMode`, `minimumIntegerDigits`, `minimum`/`maximumFractionDigits`, `minimum`/`maximumSignificantDigits`, `dateStyle`, `timeStyle`, `timeZone` |
 | `intl`, added by us | `prefix`, `suffix`, `scale` |
 
-This table is the allow-list §6 validates against, so it lists **every** legal key, `kind` included —
-an allow-list that omits a key the ADR's own examples use is a validator that rejects its own
-documentation.
+This table is the allow-list §6 validates against, so it lists **every** legal key — an allow-list
+that omits a key the ADR's own examples use is a validator that rejects its own documentation.
+
+¹ `timeZone` and `kind` belong to the **date grammar** and are refused by name until the slice that
+implements it, alongside `intl`. By name and not as unknown keys, because the two errors send an
+author to different places — one says "not yet", the other says "you have a typo" — and because
+allow-listing a key nothing enforces is worse than either: `kind: "time"` would publish clean and
+render the raw epoch, which is the defect this ADR opens on, requested explicitly and ignored.
 
 An **allow-list**, not a spread: an unknown key is rejected at publish rather than handed to a
 constructor that throws at render time.
@@ -494,6 +499,14 @@ because a publish-time type check whose premise is an unresolved ref validates n
 like it validates everything. **The resolution is stamped into the metadata the
 client receives** by whichever stage performed it, in a field of its own: **`resolvedKind`, present on
 every resolved format, valued `"number"` or `"time"`.**
+
+> **Not in slice 2.** `resolvedKind` arrives with the date grammar (see Implementation slices), so
+> everything in this subsection describes the design from slice 3 onward. Until then there is one
+> grammar and nothing to disambiguate, and slice 2 holds the line differently: publish refuses a
+> `format` on any non-numeric column, and refuses `kind`, `timeZone` and `intl` **by name**, while the
+> client degrades a pattern meeting a non-numeric runtime type to the type default. Read literally
+> without this note, the paragraphs below contradict what slice 2 ships — which is how an
+> authoritative spec quietly stops being one.
 
 `resolvedKind` is deliberately *not* the author's `kind`; they are different things that were briefly
 sharing a name. `kind` is author-facing, legal only as `"time"` on an `INT64` column, and absent from

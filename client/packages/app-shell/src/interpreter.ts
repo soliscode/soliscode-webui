@@ -107,9 +107,8 @@ function readColumnFormat(raw: unknown): ColumnFormat | undefined {
   if (currency !== '') {
     spec.currency = currency;
   }
-  if (str(source['kind']) === 'time') {
-    spec.kind = 'time';
-  }
+  // No `kind` here. It belongs to the date grammar and nothing reads it yet, so parsing it would
+  // record a request the renderer silently ignores — publish refuses it by name instead.
   return spec;
 }
 
@@ -3109,7 +3108,12 @@ function interpretView(
     // rejected; interpreting them here would give it a behaviour on the client that publish denies,
     // which is how the two ends of one rule start to disagree.
     params: type === RECORD_VIEW_TYPE ? interpretViewParams(v['params'], gates) : undefined,
-    tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
+    // A `record` view builds one TOO. It resolves the same column model a table view does
+    // (ADR-0033 §4: "a column labelled, ordered or hidden one way in a list is the same in a
+    // detail") — which it could not, while this line handed it `undefined` and it fell back to raw
+    // schema order. That also made every declared `format` on a record view invisible.
+    tableConfig:
+      type === 'table' || type === RECORD_VIEW_TYPE ? interpretTableConfig(config) : undefined,
     chartConfig: chartConfig,
     chartHistory:
       chartConfig === undefined
@@ -3314,7 +3318,11 @@ function interpretTableConfig(config: Json): TableViewConfig {
     .map((c) => ({
       ref: str(c['ref']),
       title: str(c['title']) || undefined,
-      format: str(c['format']) || undefined,
+      // `readColumnFormat`, not `str`: a `format` may be the object form, and `str` returns '' for a
+      // non-string, so `{ pattern, currency }` became `undefined` right here — the one place a table
+      // view's format reaches the grid. The bare-string case survived, which is exactly why nothing
+      // noticed: the documented escape hatch, and the only way to render a currency, was dead.
+      format: readColumnFormat(c['format']),
       width: num(c['width']),
       align: alignOf(c['align']),
       flashOnChange: c['flashOnChange'] === true,

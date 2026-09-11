@@ -36,8 +36,19 @@ final class ColumnFormats {
             "halfExpand", "halfEven", "halfTrunc", "halfCeil", "halfFloor",
             "expand", "trunc", "ceil", "floor");
 
-    /** Keys the `pattern` shape allows (ADR-0034 §2's allow-list). */
-    private static final Set<String> PATTERN_KEYS = Set.of("pattern", "roundingMode", "currency", "kind");
+    /**
+     * Keys the {@code pattern} shape allows in THIS version.
+     *
+     * <p>{@code kind} and {@code timeZone} are ADR-0034 §2 keys that belong to the date grammar, so
+     * they are refused by name here rather than allow-listed — the same treatment {@code intl} gets,
+     * and for the same reason. Allow-listing a key nothing enforces is worse than refusing it: a
+     * {@code kind: "time"} on an epoch-micros column published clean and rendered the epoch, which is
+     * the exact defect ADR-0034 exists to fix, requested explicitly and silently ignored.
+     */
+    private static final Set<String> PATTERN_KEYS = Set.of("pattern", "roundingMode", "currency");
+
+    /** Keys the date grammar owns; refused by name until the slice that implements it. */
+    private static final Set<String> DEFERRED_KEYS = Set.of("kind", "timeZone", "intl");
 
     private static final String VERSION = "1.13";
 
@@ -89,10 +100,10 @@ final class ColumnFormats {
             pattern = format.asText();
         } else if (format.isObject()) {
             pattern = readObjectForm(format, base, err);
-            currency = format.path("currency").asText(null);
             if (pattern == null) {
                 return;
             }
+            currency = format.path("currency").asText(null);
         } else {
             err(err, base + "/format",
                     "a 'format' is a pattern string or an object carrying a 'pattern'");
@@ -116,8 +127,11 @@ final class ColumnFormats {
         if (!needsCurrency && currency != null) {
             err(err, base + "/format/currency",
                     "'currency' is meaningless without a '¤' in the pattern");
-        }
-        if (currency != null && !currency.matches("[A-Z]{3}")) {
+        } else if (needsCurrency && currency != null && !currency.isBlank()
+                && !currency.matches("[A-Z]{3}")) {
+            // `else if`, so one mistake yields one error: a `currency` with no `¤` used to report
+            // both "meaningless" and "not an ISO-4217 code", and a blank one reported a malformed
+            // code naming nothing on top of the "required" error already recorded above.
             err(err, base + "/format/currency", "not an ISO-4217 currency code: " + currency);
         }
 
@@ -127,12 +141,17 @@ final class ColumnFormats {
     /** @return the pattern, or {@code null} when the object form is malformed (already reported). */
     private static String readObjectForm(final JsonNode format, final String base,
             final BiConsumer<String, String> err) {
-        if (format.has("intl")) {
-            // The `intl` shape is ADR-0034 §2's other half and arrives with the slice that implements
-            // it. Rejecting it by name beats letting it through as an object with no `pattern`.
-            err(err, base + "/format/intl",
-                    "the 'intl' format shape is not supported in metadataVersion " + VERSION);
-            return null;
+        for (final String deferred : new java.util.TreeSet<>(DEFERRED_KEYS)) {
+            if (format.has(deferred)) {
+                // Refused BY NAME, so the message says "not yet" rather than "never". A generic
+                // unknown-key error would send an author looking for a typo in a key the ADR
+                // documents, and an allow-list entry with no enforcement behind it would accept the
+                // request and drop it.
+                err(err, base + "/format/" + deferred, "'" + deferred
+                        + "' is not supported in metadataVersion " + VERSION
+                        + " (it belongs to the date grammar, which arrives with its own slice)");
+                return null;
+            }
         }
         final var names = format.fieldNames();
         while (names.hasNext()) {
@@ -151,9 +170,6 @@ final class ColumnFormats {
         if (mode != null && !ROUNDING_MODES.contains(mode)) {
             err(err, base + "/format/roundingMode", "unknown rounding mode: " + mode
                     + " (known: " + new java.util.TreeSet<>(ROUNDING_MODES) + ")");
-        }
-        if (format.has("kind") && !"time".equals(format.path("kind").asText(""))) {
-            err(err, base + "/format/kind", "the only 'kind' is 'time'");
         }
         return pattern.asText();
     }

@@ -8,7 +8,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -23,7 +22,6 @@ import com.ibm.icu.util.Currency;
 import com.ibm.icu.util.ULocale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -110,8 +108,29 @@ class FormatVectorTest {
     @MethodSource("everyCase")
     void formatPatternAcceptsEveryVector(final Vector vector) {
         final boolean needsCurrency = FormatPattern.check(vector.pattern());
-        assertEquals(vector.currency() != null, needsCurrency,
-                "a pattern needs a currency code exactly when it contains '¤': " + vector.pattern());
+        // Against the PATTERN, not against the fixture's `currency` field. The two track each other
+        // today, but only by coincidence: a correct `¤¤¤#,##0.00` row with no code would fail the
+        // field version, and replacing the affix scan with `pattern.contains("¤")` would pass it —
+        // while getting `0.0'¤'`, a QUOTED currency sign, wrong.
+        assertEquals(unquotedCurrencySign(vector.pattern()), needsCurrency,
+                "a pattern needs a currency code exactly when it carries an unquoted '¤': "
+                        + vector.pattern());
+    }
+
+    /** Whether a `¤` appears OUTSIDE quotes — which is what makes it a placeholder and not text. */
+    private static boolean unquotedCurrencySign(final String pattern) {
+        boolean quoted = false;
+        for (int i = 0; i < pattern.length(); i++) {
+            final char ch = pattern.charAt(i);
+            if (ch == '\'' && i + 1 < pattern.length() && pattern.charAt(i + 1) == '\'') {
+                i++;
+            } else if (ch == '\'') {
+                quoted = !quoted;
+            } else if (ch == '¤' && !quoted) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -124,9 +143,11 @@ class FormatVectorTest {
     @Test
     void theCorpusIsNonEmptyAndMostlyOracleChecked() throws IOException {
         final List<Vector> all = load();
-        assertTrue(all.size() > 40, "the vector corpus is suspiciously small: " + all.size());
-        assertTrue(all.stream().filter(Vector::oracle).count() > 40,
-                "almost every row should be oracle-checked");
+        // Bounds close to the real size, so a deletion shows up. `> 40` against an 89-row corpus
+        // let 46 rows be removed — or flipped to non-oracle — without a word.
+        assertTrue(all.size() >= 85, "rows have been removed from the corpus: " + all.size());
+        assertEquals(all.size() - 2, all.stream().filter(Vector::oracle).count(),
+                "every row but the two mode opt-outs must be oracle-checked");
     }
 
     /**
@@ -138,15 +159,28 @@ class FormatVectorTest {
      */
     @Test
     void onlyTheModesIcuCannotExpressOptOut() throws IOException {
-        final TreeSet<String> excluded = new TreeSet<>();
+        // A LIST, not a set. The stated purpose is that a future row cannot be made to pass by
+        // marking it `oracle: false`, and a TreeSet deduped exactly that: any number of extra
+        // halfCeil rows collapsed to one and the assertion stayed green. The TS twin already used
+        // an array, so the two halves of one rule differed in strength — with the weaker one on the
+        // side that owns the oracle.
+        final List<String> excluded = new ArrayList<>();
         for (final Vector vector : load()) {
             if (!vector.oracle()) {
                 excluded.add(String.valueOf(vector.roundingMode()));
             }
         }
-        assertEquals(new TreeSet<>(List.of("halfCeil", "halfFloor")), excluded);
-        for (final String mode : excluded) {
-            assertFalse(MODES.containsKey(mode), mode + " HAS a java.math.RoundingMode; it must be oracle-checked");
+        excluded.sort(String::compareTo);
+        assertEquals(List.of("halfCeil", "halfFloor"), excluded,
+                "exactly two rows may opt out of the oracle, one per mode with no java.math.RoundingMode");
+        // Asserting `MODES` lacks them is a tautology once the list above is pinned — `MODES` is a
+        // static literal three lines up. What is NOT tautological is that every OTHER mode used in
+        // the corpus has one, which is what makes the opt-out list complete rather than arbitrary.
+        for (final Vector vector : load()) {
+            if (vector.oracle() && vector.roundingMode() != null) {
+                assertTrue(MODES.containsKey(vector.roundingMode()),
+                        vector.roundingMode() + " is oracle-checked but has no java.math.RoundingMode");
+            }
         }
     }
 }

@@ -141,11 +141,66 @@ final class ColumnFormatsTest {
         rejects(doc("1.13", "cpu", "{ \"roundingMode\": \"halfEven\" }"), "requires a 'pattern'");
     }
 
-    /** The `intl` shape is ADR-0034 §2's other half; it is refused by name until its slice lands. */
+    /**
+     * Keys that belong to a later slice are refused BY NAME, not as unknown keys.
+     *
+     * <p>The distinction is the whole point: an author who writes a key ADR-0034 documents should be
+     * told "not yet", not sent hunting for a typo. And an allow-list entry with no enforcement behind
+     * it is worse than either — `kind: "time"` used to publish clean on any column and render the raw
+     * epoch, which is the exact defect this ADR exists to fix, requested explicitly and ignored.
+     */
     @Test
-    void rejectsTheIntlShapeForNow() {
-        rejects(doc("1.13", "cpu", "{ \"intl\": { \"notation\": \"compact\" } }"), "not supported");
+    void refusesLaterSliceKeysByName() {
+        rejects(doc("1.13", "cpu", "{ \"intl\": { \"notation\": \"compact\" } }"), "'intl' is not supported");
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"0\", \"kind\": \"time\" }"), "'kind' is not supported");
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"0\", \"timeZone\": \"UTC\" }"),
+                "'timeZone' is not supported");
     }
+
+    /** One mistake, one error — a `currency` with no `¤` used to report two. */
+    @Test
+    void reportsOneErrorPerMistake() {
+        final List<MetadataError> errors =
+                errorsFor(doc("1.13", "cpu", "{ \"pattern\": \"#,##0.00\", \"currency\": \"usd\" }"));
+        assertEquals(1, errors.size(), "expected exactly one error: " + errors);
+        assertTrue(errors.get(0).message().contains("meaningless without"), errors.toString());
+    }
+
+    /** The error paths a document reaches by omission rather than by a wrong value. */
+    @Test
+    void rejectsAFormattedColumnWithNoRefAtAll() {
+        final String json = """
+                {
+                  "metadataVersion": "1.13",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s1", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ {
+                    "id": "t", "type": "source", "source": "s1", "key": ["id"],
+                    "columns": [ { "id": "id", "type": "string" } ]
+                  } ],
+                  "panels": [ { "id": "p", "title": "P", "view": {
+                    "id": "v", "type": "table", "table": "t",
+                    "config": { "columns": [ { "format": "#,##0" } ] }
+                  } } ]
+                }
+                """;
+        // The INTERPRETER drops a ref-less column; the VALIDATOR reports it, which is the more useful
+        // of the two behaviours and the one to pin — an author who wrote a format meant to see it
+        // somewhere, and silently discarding the column answers a different question than they asked.
+        rejects(json, "requires a 'ref'");
+    }
+
+    @Test
+    void rejectsAnEmptyPatternInTheObjectForm() {
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"\" }"), "requires a 'pattern'");
+    }
+
+    @Test
+    void ignoresAnExplicitlyNullFormat() {
+        accepts(doc("1.13", "cpu", "null"));
+    }
+
+    /** The `intl` shape is ADR-0034 §2's other half; it is refused by name until its slice lands. */
 
     @Test
     void rejectsAFormatThatIsNeitherStringNorObject() {

@@ -37,7 +37,6 @@ export interface PatternFormatSpec {
   pattern: string;
   roundingMode?: RoundingMode;
   currency?: string;
-  kind?: 'time';
 }
 
 /** What a column's `format` may be: the bare pattern (the authoring surface) or the object form. */
@@ -258,6 +257,9 @@ function resolvePatternFormatter(
   }
   const spec: PatternFormatSpec = typeof format === 'string' ? { pattern: format } : format;
   let parsed: NumberPattern;
+  // Declared below, after the pattern parses: a currency placeholder with no code would otherwise
+  // render the VIEWER's currency — a different amount of money per reader, and in a currency with no
+  // minor unit a different value. Publish refuses it; the client, which has no publish step, degrades.
   try {
     parsed = parseNumberPattern(spec.pattern);
   } catch (error) {
@@ -265,6 +267,9 @@ function resolvePatternFormatter(
       return undefined;
     }
     throw error;
+  }
+  if (parsed.needsCurrency && spec.currency === undefined) {
+    return undefined; // see the note above: no code, no guess
   }
   const options = {
     ...(spec.roundingMode === undefined ? {} : { roundingMode: spec.roundingMode }),
