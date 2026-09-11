@@ -1,0 +1,90 @@
+{
+  "description": "ADR-0034 §6 — the REJECTION direction of the number-pattern grammar, pinned for both languages. A validator that accepts everything passes every acceptance test ever written, so the patterns that must NOT parse are a fixture in their own right. `icuRejects` records what ICU4J 77.1 actually does, measured rather than assumed; the safety requirement is one-directional — whatever ICU refuses, both our Java `FormatPattern` and our TypeScript parser must also refuse, because a pattern we accept and ICU does not is one our renderer would have to invent a meaning for. The reverse is allowed and is used deliberately: the `stricterThanIcu` cases are ones ICU tolerates as all-literal patterns, where an author has far more likely made a mistake than asked for a column of identical constant text.",
+  "cases": [
+    {
+      "name": "an unterminated quote",
+      "pattern": "'unterminated",
+      "icuRejects": true
+    },
+    {
+      "name": "a lone quote",
+      "pattern": "'",
+      "icuRejects": true
+    },
+    {
+      "name": "an unterminated quote in the suffix",
+      "pattern": "0'",
+      "icuRejects": true
+    },
+    {
+      "name": "more than one negative subpattern",
+      "pattern": "#,##0.00;#,##0.00;#,##0.00",
+      "icuRejects": true
+    },
+    {
+      "name": "two decimal separators",
+      "pattern": "0.0.0",
+      "icuRejects": true
+    },
+    {
+      "name": "a grouping separator in the fraction part",
+      "pattern": "#,##0.0,0",
+      "icuRejects": true
+    },
+    {
+      "name": "significant digits mixed with fraction digits",
+      "pattern": "@@0.00",
+      "icuRejects": true
+    },
+    {
+      "name": "an optional place between significant places",
+      "pattern": "@#@",
+      "icuRejects": true
+    },
+    {
+      "name": "...and the same at the end of the run",
+      "pattern": "@@##@",
+      "icuRejects": true
+    },
+    {
+      "name": "a pad specifier with no pad character",
+      "pattern": "*",
+      "icuRejects": true
+    },
+    {
+      "name": "two pad specifiers in one subpattern",
+      "pattern": "*_*_#0",
+      "icuRejects": true
+    },
+    {
+      "name": "an empty pattern",
+      "pattern": "",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU reads it as an empty all-literal pattern, which renders nothing for every row. An author who writes `\"format\": \"\"` has omitted something, not requested blankness."
+    },
+    {
+      "name": "a pattern with no digit placeholders at all",
+      "pattern": "abc",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders the literal `abc` for every value. A number format that never shows the number is a typo with a plausible-looking output, which is the worst kind to ship."
+    },
+    {
+      "name": "a currency placeholder and nothing else",
+      "pattern": "¤",
+      "icuRejects": false,
+      "stricterThanIcu": "Same rule: no digit places, so the value never appears. `¤#,##0.00` is what was meant."
+    },
+    {
+      "name": "`E` with no exponent digits",
+      "pattern": "0E",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU treats the `E` as a literal suffix, so `0E` renders `1235E` — a stray letter that looks like a rendering bug. Scientific notation is spelled `0.###E0`."
+    },
+    {
+      "name": "`E+` with no exponent digits",
+      "pattern": "0E+",
+      "icuRejects": false,
+      "stricterThanIcu": "As above; the `+` makes the intent to write scientific notation unmistakable, and the pattern still has no exponent places."
+    }
+  ]
+}

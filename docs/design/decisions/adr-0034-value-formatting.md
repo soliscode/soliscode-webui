@@ -313,9 +313,15 @@ The observable rules are contract regardless of implementation:
 - **Rounding defaults to half away from zero** (`halfExpand`): `0.995` at two places is `1.00`. It is
   a default, not a rule — §2 lets a column declare any ECMA-402 mode, and a `halfEven` column is a
   legitimate request rather than a sign the pipeline is wrong.
-- **Sign** renders once, and a value that rounds to zero from below renders `0.00`, never `-0.00`. A
-  declared negative subpattern owns the whole negative form, sign included — `#,##0.00;(#,##0.00)`
-  renders parentheses and **no** minus.
+- **Sign** renders once, and a declared negative subpattern owns the whole negative form, sign
+  included — `#,##0.00;(#,##0.00)` renders parentheses and **no** minus. A value that rounds to zero
+  from below renders **`-0.00`**, which is ICU's answer and the one this framework keeps: it says
+  "negative, below the displayed precision", and suppressing it would hide the direction of every
+  small loss in a column of them. An app that wants the sign gone says so *in the grammar* —
+  `#,##0.00;#,##0.00`, a negative subpattern carrying no minus — rather than having the choice made
+  for it. An earlier draft of this bullet banned `-0.00` outright; rendering the pattern against the
+  reference implementation is what showed the grammar already had the answer, and that a global ban
+  would have been a behavioural exception the oracle could no longer protect.
 - **Trailing zeros** are padded to the pattern's minimum fraction digits and never trimmed: a price
   column jittering between `1.5` and `1.50` is hard to read down a page. `#.##` asks for the opposite
   and gets it — that is what `#` means, and it is why the pattern says which digits are required.

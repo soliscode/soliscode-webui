@@ -66,6 +66,10 @@
     <testcontainers.version>1.21.3</testcontainers.version>
     <jqwik.version>1.9.3</jqwik.version>
     <archunit.version>1.4.1</archunit.version>
+    <!-- TEST SCOPE ONLY (ADR-0034 §6): the reference implementation the shared number-pattern
+         vectors are rendered against. It never ships — the licence-check profile excludes test
+         and provided scope, and `FormatPattern` (main) is our own parse-only validator. -->
+    <icu4j.version>77.1</icu4j.version>
     <!-- OIDC JWT validation (M2). Not managed by spring-boot-dependencies, so pinned here. -->
     <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
 
@@ -181,6 +185,13 @@
         <artifactId>error_prone_annotations</artifactId>
         <version>${error-prone.version}</version>
       </dependency>
+      <dependency>
+        <groupId>com.ibm.icu</groupId>
+        <artifactId>icu4j</artifactId>
+        <version>${icu4j.version}</version>
+        <scope>test</scope>
+      </dependency>
+
       <dependency>
         <groupId>com.tngtech.archunit</groupId>
         <artifactId>archunit-junit5</artifactId>
