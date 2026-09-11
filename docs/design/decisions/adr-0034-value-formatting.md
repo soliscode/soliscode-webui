@@ -313,7 +313,9 @@ The observable rules are contract regardless of implementation:
 - **Trailing zeros** are padded to the pattern's minimum fraction digits and never trimmed: a price
   column jittering between `1.5` and `1.50` is hard to read down a page. `#.##` asks for the opposite
   and gets it — that is what `#` means, and it is why the pattern says which digits are required.
-- **Grouping** applies to the integer part, by locale.
+- **Grouping** applies to the integer part with the **pattern's** grouping sizes and the **locale's**
+  separator — not the locale's grouping sizes. That is the layout-vs-symbols rule above, restated here
+  because "grouping is locale-aware" is the half-true sentence that would produce the wrong engine.
 - **An empty string or `undefined`** renders **empty**. A carrier that is *not* a number we recognise
   renders **as it came** — not `NaN`, not empty, and not a thrown error. These are deliberately
   different answers, and slice 1 already ships them this way
@@ -396,6 +398,14 @@ that actually arrived, and falls back to the type default when they differ, coun
 comparison reads only the schema; it never asks the pattern what it thinks it is, which is the one
 question the pattern cannot answer honestly.
 
+**The family test is necessary but not sufficient**, and the gap is inside the numeric family. §6
+forbids `scale`, `notation: "compact"` and `style: "unit"` on a `DECIMAL`, so a format published
+against a `FLOAT64` column that a virtual table later retypes to `DECIMAL` passes the family check and
+still violates a rule publish enforced. The client therefore re-applies §6's **format-vs-type
+compatibility rules** against the arrived type — the same matrix, evaluated in the same place as the
+family check — and falls back to the type default on any failure. The matrix is the contract; the
+family comparison is only its cheapest clause.
+
 ### 5. Locale and time zone
 
 **Type defaults are locale-neutral, and timestamp defaults are time-zone dependent.** The layout of a
@@ -446,7 +456,16 @@ virtual table's output schema and performs its static type checks.
 | the type changed *after* both | — | — (§4's family fallback, on the client) |
 
 So a format on a virtual-table-backed column gets the same two checks, one stage later, and fails the
-reconcile the same way a bad aggregate does. **The resolved `kind` is stamped into the metadata the
+reconcile the same way a bad aggregate does.
+
+**There is no third case, and the reason is worth stating rather than assumed.** A source table must
+declare a non-empty `columns`, and every one of them must carry a `type` drawn from the known set — an
+absent or unrecognised type is *already* a publish error in `MetadataValidator.validateSourceTable`. So
+"publish knows a source column's type" is a guarantee the validator enforces today, not an assumption
+this ADR introduces. A **join's right table** is not a separate case either: it is itself a source or a
+virtual table, and its columns resolve by the same rule applied recursively. Exactly one thing is
+genuinely unknowable at publish — a virtual table's **derived output** columns — and that is the row
+that routes to reconcile. **The resolved `kind` is stamped into the metadata the
 client receives** by whichever stage resolved it; the client never derives it, and a format arriving
 without one is treated as unresolvable and falls back to the type default.
 
@@ -455,8 +474,21 @@ without one is treated as unresolvable and falls back to the type default.
 lists and rejects everything else, and it never renders. An **object** form is checked field by field:
 every key on the allow-list (§2 — an unknown one is rejected here rather than thrown by a constructor at
 render time), fraction digits 0..20 as `Intl` allows, an enumerated `signDisplay`/`notation`/`style`/
-`roundingMode`, a valid IANA `timeZone`, a well-formed ISO-4217 `currency` — **required** if and only if
-the pattern contains `¤`. `scale` is absent on a decimal column.
+`roundingMode`, a valid IANA `timeZone`, and — for the `pattern` shape — `kind`, whose only legal value
+is `"time"` and only on an `INT64` column (§6's table). `kind` is **on the allow-list**: it is a key the
+ADR's own examples use, and a validator that did not list it would either reject those examples or wave
+through an unlisted key.
+
+`scale` is absent on a decimal column. And a **well-formed ISO-4217 `currency` is required** wherever a
+currency is being rendered, which is two conditions, not one:
+
+- the `pattern` shape, when the pattern contains `¤`; **and**
+- the `intl` shape, when the options contain `style: "currency"` — which `Intl` itself requires and
+  would otherwise throw for at render time, in a cell, on a viewer's screen.
+
+The same rule covers `style: "unit"`, which requires a `unit`. The principle is that publish rejects
+every option combination `Intl` would throw on, because the alternative is discovering it per cell:
+checking only the `¤` half would have left the `intl` path to fail at the constructor.
 
 That `currency` requirement is not bureaucracy. A `¤` with no code resolves against the **viewer's**
 locale, so the same USD amount changes identity — and, in a currency with no minor unit, changes
@@ -656,7 +688,7 @@ surface and ride no bump — see the Consequences note, which states the rollout
    column, consumed by the grid (cells, tree labels, clipboard, quick search) and the record view;
    `formatCell` deleted; the record view keeps column types. No schema change, no bump — and demoable
    on its own: `startTime` in demo-system stops being an integer.
-2. **The number pattern.** The TS decimal-pattern engine (§3's five steps), `FormatPattern` in
+2. **The number pattern.** The TS decimal-pattern engine (§3's nine steps), `FormatPattern` in
    `webui-metadata`, ICU4J at test scope, and `metadata/vectors/format/decimal.json` driven from both
    sides. metadataVersion **1.13** and the object form's number keys. Demoable: `cpuPercent` declares
    `0.0'%'` and demo-system's byte columns get grouping.
@@ -681,7 +713,9 @@ Each fails when the property is removed, rather than restating it:
 3. Decimal edge cases, each its own case because each is a different rule: `0.995`→`1.00` (half-up
    with carry into the integer part), `-0.004`→`0.00` (never `-0.00`), `1.5`→`1.50` (padding),
    `1E+10`→`10000000000` (exponent expansion, **at the type default as well as under a format**),
-   `""` and a malformed carrier → empty rather than `NaN`.
+   `""` and `undefined` → **empty**, and an unrecognised carrier → **itself, unchanged**. Those last
+   two are deliberately different answers and are asserted separately; an earlier draft of this list
+   pinned "empty" for both and would have re-broken the behaviour slice 1 ships.
 3a. `raw` is the carrier verbatim for a decimal while `text` shows it expanded — asserted on the same
    `1E+10` value, since it is the one case where the two deliberately differ.
 4. `scale` on a decimal column is rejected at publish; on a float column it is applied.
