@@ -126,11 +126,21 @@ this table stated four of them wrongly, which is the argument for §6's oracle i
 | `h:mm:ss a` | `4:03:40 PM` |
 | `yyyy-MM-dd'T'HH:mm:ss'Z'` | `2025-09-10T16:03:40Z` — a literal `T` and `Z` |
 | `HH:mm z` | `16:03 UTC` |
-| `QQQ yyyy` | `Q3 2025` |
+| `QQ yyyy` | `03 2025` — a NUMERIC quarter; `QQQ`/`QQQQ` are rejected, see below |
 | `HH:mm:ss.SSSSSS` | `16:03:40.197231` — **microseconds**, see below |
 
 Measured from ICU4J 77.1 at `UTC` for the carrier `1757520220197231` (epoch micros) — except the last
 row, which ICU4J **cannot** produce and which §6 explains.
+
+**The date grammar is a SUBSET of LDML, and the line is "what we can render correctly".** Every symbol
+above resolves through `Intl.DateTimeFormat`, which is what keeps the calendar, the locale and the time
+zone someone else's problem. Symbols `Intl` has no field for — `D` day-of-year, `e`/`c` local weekday,
+`w`/`W` week-of-year/month, `F`, `v`/`V` generic zone, `A`, `u`/`U`/`r`/`g`, and the TEXTUAL quarter
+forms `QQQ`/`QQQQ` — are **rejected at publish**, not approximated. ICU accepts them, so this is
+deliberate extra strictness of the same kind §6 records for the decimal grammar: an approximation of a
+date field is a wrong date, and a wrong date is worse than a refused pattern. (`Q`/`QQ` survive because
+a quarter NUMBER is arithmetic on the month; `QQQ` would need quarter names, which no `Intl` field
+supplies.)
 
 **The pattern's `,` and `.` are symbol PLACEHOLDERS, not literal characters.** This is the property that
 makes a pattern more locale-correct than any hand-assembled prefix/suffix, and it is the reason the
@@ -171,7 +181,8 @@ fixes the field order; `dateStyle` asks the locale to choose it), and anything e
 CLDR has no pattern syntax for.
 
 The bare string stays the authoring surface: `"0.0'%'"` is sugar for `{ "pattern": "0.0'%'" }`, and
-publish lowers it to the discriminated form — stamping `resolvedKind` (§6) as it goes.
+publish lowers it to the discriminated form, and resolves the grammar from the column's declared
+type (§6) as it goes.
 
 | shape | keys |
 |---|---|
@@ -416,8 +427,9 @@ that actually arrived, and falls back to the type default when they differ, coun
 comparison reads only the schema; it never asks the pattern what it thinks it is, which is the one
 question the pattern cannot answer honestly.
 
-The family here is the one `resolvedKind` names — numeric for `"number"`, temporal for `"time"` —
-never one the client infers by looking at the pattern.
+The family here is the one the DECLARED type names — numeric for `INT64`/`FLOAT64`/`DECIMAL`,
+temporal for `TIMESTAMP`, or whatever `kind` states where the table is virtual (§6) — never one the
+client infers by looking at the pattern.
 
 **The family test is necessary but not sufficient**, and the gap is inside the numeric family. §6
 forbids `scale`, `notation: "compact"` and `style: "unit"` on a `DECIMAL`, so a format published
@@ -472,12 +484,29 @@ virtual table's output schema and performs its static type checks.
 | --- | --- | --- |
 | the pattern parses; the object shape is a legal union | ✅ always | |
 | allow-list, field ranges, `currency`/`unit` required where §6 says | ✅ always | |
-| resolve the grammar and stamp `resolvedKind` | ✅ source columns | ✅ virtual columns |
+| resolve the grammar from the declared type | ✅ source columns | ✅ virtual columns¹ |
 | format-vs-type compatibility | ✅ source columns | ✅ virtual columns |
 | the type changed *after* both | — | — (§4's family fallback, on the client) |
 
 So a format on a virtual-table-backed column gets the same two checks, one stage later, and fails the
 reconcile the same way a bad aggregate does.
+
+¹ …except the grammar, which cannot wait for reconcile: the CLIENT needs it to choose a parser, and it
+has no reconcile stage to hear from. That is what makes `kind` **required** on a virtual-backed
+formatted column rather than merely allowed — publish knows the table is virtual even when it does not
+know the column's type, so it can demand the one thing nobody else can supply.
+
+**What is NOT checked, stated rather than implied.** Whether a virtual-backed column's declared `kind`
+*agrees with its compiled output type* is not verified anywhere in slice 3. It could be:
+`VirtualTablePipelineFactory.compile` reports the output schema, but it receives a `VirtualTableSpec`
+and input schemas — not view columns — so the check belongs one level up, at the root parser that
+holds both the document and every compiled schema. That is a cross-module change in a different
+module, and it is deferred to its own ticket.
+
+The consequence is bounded and worth naming: a `kind` that contradicts the real derived type is caught
+at RENDER, by the compatibility fallback, and the column shows its type default. So the failure mode is
+a column that renders plainly instead of as asked — late, and visible to a viewer rather than to the
+author, but never a wrong value. That is the difference between deferring a check and not having one.
 
 **A source table's column types are guaranteed; the REF pointing at them is not, and that gap is new
 work this ADR must do.** A source table must declare a non-empty `columns`, each carrying a `type` from
@@ -496,24 +525,54 @@ This ADR therefore adds the narrow half of T9 it actually needs: **a view column
 a source table. Columns with no `format` are untouched — this is not T9 arriving by the back door, and
 the general ref-checking work keeps its own ticket. It is stated as an addition rather than assumed,
 because a publish-time type check whose premise is an unresolved ref validates nothing while looking
-like it validates everything. **The resolution is stamped into the metadata the
-client receives** by whichever stage performed it, in a field of its own: **`resolvedKind`, present on
-every resolved format, valued `"number"` or `"time"`.**
+like it validates everything. **Both ends resolve the grammar from the DECLARED column type, in the document they both already
+have.** No field is stamped onto the wire and no stage rewrites the document.
 
-> **Not in slice 2.** `resolvedKind` arrives with the date grammar (see Implementation slices), so
-> everything in this subsection describes the design from slice 3 onward. Until then there is one
-> grammar and nothing to disambiguate, and slice 2 holds the line differently: publish refuses a
-> `format` on any non-numeric column, and refuses `kind`, `timeZone` and `intl` **by name**, while the
-> client degrades a pattern meeting a non-numeric runtime type to the type default. Read literally
-> without this note, the paragraphs below contradict what slice 2 ships — which is how an
-> authoritative spec quietly stops being one.
+This replaces an earlier design in which the server stamped a `resolvedKind` onto every resolved
+format. That was written to satisfy the first review's Critical — *never* pick the grammar from the
+RUNTIME type, because `#,##0.00` is also a valid all-literal LDML pattern and a retyped column raises
+no contradiction to detect. The Critical stands; the mechanism was heavier than it needed to be, and
+building it revealed why:
 
-`resolvedKind` is deliberately *not* the author's `kind`; they are different things that were briefly
-sharing a name. `kind` is author-facing, legal only as `"time"` on an `INT64` column, and absent from
-almost every document. `resolvedKind` is server-produced, present on **every** resolved format, and is
-the only field the client reads to decide which engine and which grammar apply. The client never
-derives it, and a format arriving without one is treated as unresolvable and falls back to the type
-default — which is also what a client meeting a pre-1.13 document does.
+- The declared type is in `tables[]`, which the client **already interprets and already keeps** —
+  `TableModel.columns` carries `{ id, type }`, and `interpretView` receives the whole map. The gauge
+  binding and the chart history source already resolve a declared column type at interpret time by
+  exactly this route.
+- So both ends compute the same answer from the same input by the same rule. That is not two
+  implementations of a judgement — it is one rule over one document, which the shared vectors pin the
+  way they pin everything else here.
+- Stamping, by contrast, needed a document-rewriting stage that does not exist. `AppDefinition` holds
+  "the canonical JSON document"; introducing a compile step would change what that means, and drag in
+  the etag, the cache, and every comparison of one definition to another — a large change to avoid
+  re-reading a field already in the payload.
+
+**`kind` is the author's override, and it is required exactly where the type cannot be known.**
+
+`kind` is `"number"` or `"time"` — an enum, not a flag. An earlier draft allowed only `"time"`, which
+would have made a formatted **virtual** column impossible to declare as numeric and pushed the client
+straight back to inferring a grammar from the pattern.
+
+| the bound table is | `kind` | why |
+| --- | --- | --- |
+| a **source** table | optional, and legal only as `"time"` on an `INT64` column | the declared type answers it, so a `kind` agreeing with it is noise and one disagreeing with it is a contradiction — both refused. `INT64` is the single exception, because epoch micros in an integer column is a real thing and the type genuinely does not say |
+| a **virtual** table | **required**, `"number"` or `"time"` | the output schema is derived, so nobody — publish, the client, or the author re-reading their own document — can infer the grammar. Requiring it is the alternative to guessing |
+
+A `kind` that contradicts a known declared type is a publish error, not a preference: `kind: "time"`
+on a `DECIMAL` asks for a grammar the values cannot satisfy.
+
+The client applies the same table: declared type where it has one, `kind` where the table is virtual,
+and the **type default** when neither answers — never a grammar inferred by trying to parse, which is
+the one question a pattern cannot answer honestly.
+
+**And it resolves it at INTERPRET time, carrying the answer on the column.** This is the load-bearing
+half, and the easy thing to get wrong: today's client builds its formatter from the **runtime**
+SUBSCRIBED type (`resolveFormatter(column.type, column.format)`), so merely widening that call to
+accept date patterns would restore the exact defect the first review called Critical. The grammar is
+chosen in `interpretView`, where the document's `tables[]` is in hand, and travels with the resolved
+format. The runtime type keeps one job and only one: the **compatibility fallback** — if what arrives
+disagrees with what was resolved, render the type default. A source column's declared type cannot
+change without a republish, and `model-diff` already classifies a declared retype as breaking, so an
+open panel badges for reload rather than silently changing grammar underneath itself.
 
 **At publish**, then, for the part that is decidable from the document alone. A **pattern** is parsed by
 `FormatPattern` in `webui-metadata` — ours, Java, **parse-only**: it accepts exactly the grammar §2
@@ -720,9 +779,9 @@ conditional formatting (colour by threshold), which is presentation logic rather
 
 *Docs to update*, in the slice that changes what they describe:
 
-- [system/07-metadata-schema.md](../system/07-metadata-schema.md) — also **`resolvedKind`**, which is
-  server-produced and client-read and therefore belongs in the schema doc rather than only here, and
-  the narrow ref-resolution rule for formatted columns (§6). Then `format` becomes real: the named
+- [system/07-metadata-schema.md](../system/07-metadata-schema.md) — also **`kind`**, required on a
+  virtual-backed formatted column and legal as an `INT64` override, and the narrow ref-resolution rule
+  for formatted columns (§6). Then `format` becomes real: the named
   pattern grammars, the object form, the type defaults, and the `metadataVersion` history. Its
   `"format": "compactInt"` and `"format": "price"` examples are **named formats that this ADR does not
   adopt** and must be rewritten — to `{ "intl": { "notation": "compact" } }` and `"#,##0.00"` — or they
@@ -749,19 +808,31 @@ surface and ride no bump — see the Consequences note, which states the rollout
    sides. metadataVersion **1.13**, the object form's number keys, and the **narrow ref resolution**
    (§6) — without which the publish-time type check has no premise.
 
-   **`resolvedKind` moves to slice 3, with the second grammar**, and the reason is this ADR's own
-   standard rather than convenience. Until the date grammar exists there is exactly one grammar, so
-   the field has one possible value and nothing to disambiguate: no test could distinguish an
-   implementation that stamps it correctly from one that stamps a constant, or from one that ignores
-   it. That is the "check that cannot fail" shape this document keeps catching in other people's
-   work. What slice 2 must not do meanwhile is let the ambiguity in by the back door, so it doesn't:
-   a `format` is rejected at publish on any non-numeric column, and the client degrades a pattern
-   meeting a non-numeric runtime type to the type default. Slice 3 introduces `resolvedKind` at the
-   moment it becomes load-bearing, and widens both rules to admit `timestamp`. Demoable: `cpuPercent` declares
+   **Grammar selection moves to slice 3, with the second grammar**, and the reason is this ADR's own
+   standard rather than convenience. Until the date grammar exists there is exactly one grammar and
+   nothing to disambiguate: no test could distinguish a correct selection from a constant. That is the
+   "check that cannot fail" shape this document keeps catching elsewhere. What slice 2 must not do
+   meanwhile is let the ambiguity in by the back door, so it doesn't: a `format` is rejected at publish
+   on any non-numeric column, `kind`/`timeZone`/`intl` are refused **by name**, and the client degrades
+   a pattern meeting a non-numeric runtime type to the type default. Slice 3 adds the selection at the
+   moment it becomes load-bearing, and widens all of those rules to admit `timestamp`. Demoable: `cpuPercent` declares
    `0.0'%'` and demo-system's byte columns get grouping.
 3. **The date pattern.** LDML field symbols assembled from `Intl.DateTimeFormat(...).formatToParts()`,
    the microsecond fields `S`…`SSSSSS` read from the carrier, `timeZone`, and
-   `metadata/vectors/format/date.json`. `startTime` declares `yyyy-MM-dd HH:mm:ss`.
+   `metadata/vectors/format/date.json`. `startTime` declares `yyyy-MM-dd HH:mm:ss`. The grammar
+   selection above lands here too, because this is the slice that gives it a second grammar to
+   choose between — and with it `kind`, `timeZone`, and `format` on a `timestamp` column, all three
+   of which slice 2 refuses by name.
+
+   **Three fixtures, and the third is the one that matters.**
+   `date.json` pins rendering, `date-rejects.json` pins the grammar's boundary — not optional here,
+   because this grammar deliberately refuses symbols ICU accepts, and a strictness nothing pins is a
+   strictness nobody can tell from a bug. But render vectors alone cannot catch the failure this
+   design exists to prevent: choosing the DATE grammar for `#,##0.00` renders literal text and
+   renders it identically on both sides. So `grammar.json` pins the **selection rule** itself —
+   table kind, declared column type, the view column's `ref`/`format`/`kind`, and the expected
+   outcome as *accept/reject plus the resolved grammar* — driven by the Java validator and the TS
+   interpreter alike.
 4. **The `Intl` path and the rest of validation.** The object form without a `pattern` (compact
    notation, units, `dateStyle`), the allow-list check, the type-compatibility matrix, `scale`/compact
    rejection on a decimal, and the client's degrade-to-default.
