@@ -21,6 +21,7 @@ import type { FieldVal } from '@soliscode/connection';
 import {
   DatePatternError,
   formatWithDatePattern,
+  isUsableTimeZone,
   parseDatePattern,
   type DatePattern,
 } from './date-pattern.js';
@@ -349,6 +350,9 @@ export function isRenderableFormat(format: ColumnFormat): boolean {
   try {
     if (format.grammar === 'time') {
       parseDatePattern(format.pattern);
+      // The zone too. `Intl.DateTimeFormat` throws a RangeError for an unknown one, and the
+      // formatter it would throw from sits on the cell, clipboard and quick-search paths.
+      return isUsableTimeZone(format.timeZone);
     } else {
       parseNumberPattern(format.pattern);
     }

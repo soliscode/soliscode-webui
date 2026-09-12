@@ -12,7 +12,12 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { DatePatternError, formatWithDatePattern, parseDatePattern } from './date-pattern.js';
+import {
+  DatePatternError,
+  formatWithDatePattern,
+  isUsableTimeZone,
+  parseDatePattern,
+} from './date-pattern.js';
 
 interface DateCase {
   name: string;
@@ -137,5 +142,28 @@ describe('LDML date-pattern rejections', () => {
     expect(
       formatWithDatePattern(parsed, 1757520220197231, { locale: 'en-US', timeZone: 'UTC' })
     ).toBe('2025D');
+  });
+});
+
+describe('a time zone the platform does not know', () => {
+  // `Intl.DateTimeFormat` throws a RangeError for an unknown zone, and the formatter it throws from
+  // sits on the cell, clipboard and quick-search paths — so an unusable zone must be caught where a
+  // format is resolved, not discovered while painting a row.
+  it('is refused at resolve time', () => {
+    expect(isUsableTimeZone('UTC')).toBe(true);
+    expect(isUsableTimeZone('Asia/Kolkata')).toBe(true);
+    expect(isUsableTimeZone(undefined)).toBe(true);
+    expect(isUsableTimeZone('Mars/Base')).toBe(false);
+    expect(isUsableTimeZone('')).toBe(false);
+  });
+
+  it('renders empty rather than throwing, if one reaches the engine anyway', () => {
+    const parsed = parseDatePattern('yyyy-MM-dd');
+    expect(() =>
+      formatWithDatePattern(parsed, 1757520220197231, { locale: 'en-US', timeZone: 'Mars/Base' })
+    ).not.toThrow();
+    expect(
+      formatWithDatePattern(parsed, 1757520220197231, { locale: 'en-US', timeZone: 'Mars/Base' })
+    ).toBe('');
   });
 });

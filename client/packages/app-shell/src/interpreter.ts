@@ -160,16 +160,29 @@ function grammarResolver(
       return declared; // only `kind` can answer, and publish requires it
     }
     const type = table.columns.find((c) => c.id === ref)?.type;
+    if (type === undefined) {
+      return undefined; // a ref that does not resolve
+    }
+    // `int64` is the one type where a `kind` adds something the declaration does not carry: epoch
+    // microseconds in an integer column is real, and the type genuinely does not say.
+    if (type === 'int64') {
+      return declared === undefined || declared === 'time' ? (declared ?? 'number') : undefined;
+    }
+    // Anywhere else a `kind` is refused rather than ignored, because publish refuses it — and the
+    // client being the MORE permissive of the two is the drift that matters: a document the server
+    // would never accept would render here, and whatever it rendered would be nobody's intent. A
+    // contradicting `kind` reaching this point is a document out of contract, so the column falls
+    // back to its type default.
+    if (declared !== undefined) {
+      return undefined;
+    }
     if (type === 'timestamp') {
       return 'time';
-    }
-    if (type === 'int64') {
-      return declared === 'time' ? 'time' : 'number';
     }
     if (type === 'float64' || type === 'decimal') {
       return 'number';
     }
-    return undefined; // a string/bool/enum/bytes column, or a ref that does not resolve
+    return undefined; // a string/bool/enum/bytes column
   };
 }
 

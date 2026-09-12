@@ -220,21 +220,26 @@ const NUMERIC_OPTIONS: Intl.DateTimeFormatOptions = {
 
 const numericCache = new Map<string, Intl.DateTimeFormat>();
 const namedCache = new Map<string, Intl.DateTimeFormat>();
-const zeroDigitCache = new Map<string, string>();
+const digitCache = new Map<string, readonly string[]>();
 
 /**
- * The numeric calendar fields, in ASCII, whatever the display locale.
+ * The numeric calendar fields, in ASCII, from the DISPLAY LOCALE's own calendar.
  *
- * A fixed `en-US-u-nu-latn` so the values can be parsed and padded as numbers; the display locale's
- * own digits are substituted at the very end. Requesting them in the display locale and padding the
- * result would prepend an ASCII `0` to a Devanagari numeral.
+ * Two halves, and both matter. `numberingSystem: 'latn'` forces ASCII so the values can be parsed and
+ * padded as numbers, with the locale's own digits substituted at the very end — requesting them in
+ * the display numbering system and padding the result would prepend an ASCII `0` to a Devanagari
+ * numeral. But the LOCALE is kept, because the calendar travels with it: `th-TH` resolves to the
+ * Buddhist calendar, where this instant is the year 2568. Reading the year from a fixed `en-US` while
+ * reading the era from the display locale produced `พ.ศ. 2025` — a Buddhist era beside a Gregorian
+ * year, which is not a date in any calendar.
  */
-function calendarFields(date: Date, timeZone: string | undefined): CalendarFields {
-  const key = timeZone ?? '';
+function calendarFields(date: Date, locale: string, timeZone: string | undefined): CalendarFields {
+  const key = `${locale}|${timeZone ?? ''}`;
   let formatter = numericCache.get(key);
   if (formatter === undefined) {
-    formatter = new Intl.DateTimeFormat('en-US-u-nu-latn', {
+    formatter = new Intl.DateTimeFormat(locale, {
       ...NUMERIC_OPTIONS,
+      numberingSystem: 'latn',
       ...(timeZone === undefined ? {} : { timeZone }),
     });
     numericCache.set(key, formatter);
@@ -254,7 +259,37 @@ function calendarFields(date: Date, timeZone: string | undefined): CalendarField
   };
 }
 
-/** One named field (month name, weekday, era, day period, zone name) from the DISPLAY locale. */
+/**
+ * A name field read with `format()` rather than by picking one part out of `formatToParts`.
+ *
+ * Some locales attach required text to a field and `formatToParts` hands it back separately: every
+ * month width in `ja-JP` is `[{month: '9'}, {literal: '月'}]`, so the `month` part alone renders `9`
+ * and loses the character that makes it a month. With exactly one field requested, the whole
+ * formatted string IS the field, counter included.
+ *
+ * Used for the SHORT and LONG widths only. The NARROW width wants the bare part — `MMMMM` in `ja-JP`
+ * is `9`, not `9月` — and in a locale with no attached text the two are identical anyway, so the
+ * split costs nothing outside the locales that need it.
+ */
+function soloField(
+  date: Date,
+  locale: string,
+  timeZone: string | undefined,
+  options: Intl.DateTimeFormatOptions
+): string {
+  const key = `solo|${locale}|${timeZone ?? ''}|${JSON.stringify(options)}`;
+  let formatter = namedCache.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      ...options,
+      ...(timeZone === undefined ? {} : { timeZone }),
+    });
+    namedCache.set(key, formatter);
+  }
+  return formatter.format(date);
+}
+
+/** One named field that needs a companion to render at all (era, day period, zone name). */
 function namedField(
   date: Date,
   locale: string,
@@ -274,24 +309,30 @@ function namedField(
   return formatter.formatToParts(date).find((part) => part.type === type)?.value ?? '';
 }
 
-/** The display locale's zero digit, for mapping ASCII numerals onto its own numbering system. */
-function zeroDigitOf(locale: string): string {
-  let zero = zeroDigitCache.get(locale);
-  if (zero === undefined) {
-    zero = new Intl.NumberFormat(locale, { useGrouping: false }).format(0);
-    zeroDigitCache.set(locale, zero === '' ? '0' : zero);
+/**
+ * The display locale's ten digits, asked for one at a time.
+ *
+ * A MAP rather than an offset from the zero digit, because a numbering system need not occupy ten
+ * contiguous code points: `hanidec` is 〇一二三四五六七八九, which are scattered, and offsetting from
+ * 〇 produces punctuation. Ten `format` calls, once per locale, and then a lookup per digit.
+ */
+function digitsOf(locale: string): readonly string[] {
+  let digits = digitCache.get(locale);
+  if (digits === undefined) {
+    const formatter = new Intl.NumberFormat(locale, { useGrouping: false });
+    digits = Array.from({ length: 10 }, (_, i) => formatter.format(i));
+    digitCache.set(locale, digits);
   }
-  return zero;
+  return digits;
 }
 
-function localiseDigits(ascii: string, zero: string): string {
-  if (zero === '0') {
-    return ascii;
+function localiseDigits(ascii: string, digits: readonly string[]): string {
+  if (digits[0] === '0') {
+    return ascii; // already Latin; nothing to map
   }
-  const base = zero.codePointAt(0) ?? 48;
   let out = '';
   for (const ch of ascii) {
-    out += ch >= '0' && ch <= '9' ? String.fromCodePoint(base + (ch.charCodeAt(0) - 48)) : ch;
+    out += ch >= '0' && ch <= '9' ? (digits[ch.charCodeAt(0) - 48] ?? ch) : ch;
   }
   return out;
 }
@@ -307,32 +348,56 @@ function pad(value: number, width: number): string {
  * computed, so that historical offsets and summer time come from the same data everything else here
  * does.
  */
-function offsetMinutes(date: Date, locale: string, timeZone: string | undefined): number {
+function offsetSeconds(date: Date, timeZone: string | undefined): number {
+  // Asked in a FIXED locale, because the offset belongs to the zone and the instant and not to the
+  // reader. The display locale renders the same fact as `GMT-04:00`, `UTC−04:00` (with U+2212, not a
+  // hyphen) or `غرينتش-٠٤:٠٠`, and a parser written against one of those silently returns zero for
+  // the others — every non-UTC offset rendering as `+0000`.
   const text = namedField(
     date,
-    locale,
+    'en-US',
     timeZone,
     { timeZoneName: 'longOffset', hour: 'numeric' },
     'timeZoneName'
   );
-  const match = /GMT([+-])(\d{2}):(\d{2})/.exec(text);
-  if (match === null) {
+  // Parsed by hand rather than by one regex. The obvious pattern —
+  // `GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?` — carries an optional group after two fixed-width ones,
+  // which the security lint flags as potentially catastrophic backtracking
+  // (`security/detect-unsafe-regex`). The same reasoning as `expandDecimal`: "the linter cannot prove
+  // it is linear" is reason enough to write the handful of string operations instead.
+  //
+  // Seconds are optional and real: before standard time was adopted, zones sat at offsets like
+  // Asia/Kolkata's +05:21:10, and `Intl` reports them. Reading only hours and minutes renders such an
+  // instant ten seconds out — quietly, and only for dates nobody tests.
+  const sign = text.indexOf('+') >= 0 ? '+' : text.indexOf('-') >= 0 ? '-' : '';
+  if (sign === '') {
     return 0; // a bare `GMT`
   }
-  const minutes = Number(match[2] ?? '0') * 60 + Number(match[3] ?? '0');
-  return match[1] === '-' ? -minutes : minutes;
+  const digits = text.slice(text.indexOf(sign) + 1);
+  const parts = digits.split(':');
+  const value = (at: number): number => {
+    const piece = parts[at];
+    return piece === undefined || !/^\d{1,2}$/.test(piece) ? 0 : Number(piece);
+  };
+  const seconds = value(0) * 3600 + value(1) * 60 + value(2);
+  return sign === '-' ? -seconds : seconds;
 }
 
-/** `+0530`, `+05:30`, `Z` — the three shapes `Z` and `X` ask for. */
-function renderOffset(minutes: number, symbol: string, width: number): string {
-  if (symbol === 'X' && minutes === 0) {
+/** `+0530`, `+05:30`, `Z` — the shapes `Z` and `X` ask for, with seconds only when a zone has them. */
+function renderOffset(totalSeconds: number, symbol: string, width: number): string {
+  if (symbol === 'X' && totalSeconds === 0) {
     return 'Z'; // what makes `X` the ISO form rather than `Z`'s
   }
-  const sign = minutes < 0 ? '-' : '+';
-  const hh = pad(Math.trunc(Math.abs(minutes) / 60), 2);
-  const mm = pad(Math.abs(minutes) % 60, 2);
+  const sign = totalSeconds < 0 ? '-' : '+';
+  const abs = Math.abs(totalSeconds);
+  const hh = pad(Math.trunc(abs / 3600), 2);
+  const mm = pad(Math.trunc(abs / 60) % 60, 2);
+  const ss = abs % 60;
+  // `Z` carries a zone's odd historical seconds; `X` is the ISO form and truncates to minutes, which
+  // is ICU's split too: Asia/Kolkata in 1900 is `+052110` under `Z` and `+0521` under `X`.
+  const tail = ss === 0 ? '' : pad(ss, 2);
   if (symbol === 'Z') {
-    return width >= 4 ? `GMT${sign}${hh}:${mm}` : `${sign}${hh}${mm}`;
+    return width >= 4 ? `GMT${sign}${hh}:${mm}` : `${sign}${hh}${mm}${tail}`;
   }
   if (width === 1) {
     return Number(mm) === 0 ? `${sign}${hh}` : `${sign}${hh}${mm}`;
@@ -377,8 +442,13 @@ export function formatWithDatePattern(
   if (Number.isNaN(date.getTime())) {
     return '';
   }
-  const fields = calendarFields(date, zone);
-  const zero = zeroDigitOf(locale);
+  if (!isUsableTimeZone(zone)) {
+    // `Intl.DateTimeFormat` throws a RangeError for an unknown zone, and this call sits on the cell,
+    // clipboard and quick-search paths. A renderer is not the place to discover a bad declaration.
+    return '';
+  }
+  const fields = calendarFields(date, locale, zone);
+  const zero = digitsOf(locale);
   let out = '';
 
   for (const token of pattern.tokens) {
@@ -402,15 +472,20 @@ export function formatWithDatePattern(
         break;
       case 'M':
         out +=
-          width >= 3
-            ? namedField(date, locale, zone, { month: nameWidth(width) }, 'month')
-            : localiseDigits(pad(fields.month, width), zero);
+          width >= 5
+            ? namedField(date, locale, zone, { month: 'narrow' }, 'month')
+            : width >= 3
+              ? soloField(date, locale, zone, { month: nameWidth(width) })
+              : localiseDigits(pad(fields.month, width), zero);
         break;
       case 'd':
         out += localiseDigits(pad(fields.day, width), zero);
         break;
       case 'E':
-        out += namedField(date, locale, zone, { weekday: nameWidth(width) }, 'weekday');
+        out +=
+          width >= 5
+            ? namedField(date, locale, zone, { weekday: 'narrow' }, 'weekday')
+            : soloField(date, locale, zone, { weekday: nameWidth(width) });
         break;
       case 'a':
         out += namedField(date, locale, zone, { hour: 'numeric', hour12: true }, 'dayPeriod');
@@ -447,13 +522,33 @@ export function formatWithDatePattern(
         break;
       case 'Z':
       case 'X':
-        out += renderOffset(offsetMinutes(date, locale, zone), symbol, width);
+        out += renderOffset(offsetSeconds(date, zone), symbol, width);
         break;
       default:
         break; // unreachable: parse rejects every other symbol
     }
   }
   return out;
+}
+
+const zoneCache = new Map<string, boolean>();
+
+/** Whether `Intl` recognises this zone. Publish rejects an unknown one; the client must not throw. */
+export function isUsableTimeZone(timeZone: string | undefined): boolean {
+  if (timeZone === undefined) {
+    return true;
+  }
+  let usable = zoneCache.get(timeZone);
+  if (usable === undefined) {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone });
+      usable = true;
+    } catch {
+      usable = false;
+    }
+    zoneCache.set(timeZone, usable);
+  }
+  return usable;
 }
 
 let cachedLocale: string | null = null;

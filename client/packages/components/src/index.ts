@@ -80,6 +80,7 @@ export {
 export {
   DatePatternError,
   formatWithDatePattern,
+  isUsableTimeZone,
   parseDatePattern,
   type DateFormatOptions,
   type DatePattern,
