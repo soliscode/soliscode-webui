@@ -1,0 +1,161 @@
+{
+  "description": "ADR-0034 §6 — the REJECTION direction of the LDML date grammar, pinned for both languages. This corpus is not optional here: the date grammar deliberately refuses symbols ICU ACCEPTS, and a strictness nothing pins is a strictness nobody can tell from a bug. `icuRejects` records what ICU4J 77.1 actually does, measured rather than assumed. The safety requirement is the same one direction as for decimals — whatever ICU refuses, both parsers must refuse — but the interesting half here is the other one: every `stricterThanIcu` case is a field ICU renders and `Intl.DateTimeFormat` has no option for, so accepting it would mean approximating a date, and an approximate date is simply a wrong one. Note a difference from the decimal corpus: ICU's SimpleDateFormat is far more permissive than its DecimalFormat — it refuses almost nothing, tolerating unterminated quotes, empty patterns and every reserved letter — so nearly every row here is deliberate extra strictness rather than agreement. That makes the `stricterThanIcu` reasons the substance of this file, not its footnotes.",
+  "cases": [
+    {
+      "name": "an unterminated quote",
+      "pattern": "yyyy'",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU's SimpleDateFormat tolerates an unterminated quote and runs the literal to the end of the pattern; DecimalFormat, for the same input, refuses. We refuse, because a quote the author did not close is a quote they did not mean."
+    },
+    {
+      "name": "a lone quote",
+      "pattern": "'",
+      "icuRejects": false,
+      "stricterThanIcu": "As above."
+    },
+    {
+      "name": "day-of-year",
+      "pattern": "D",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "...inside a real pattern",
+      "pattern": "yyyy-DDD",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "week-of-year",
+      "pattern": "w",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "week-of-month",
+      "pattern": "W",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "day-of-week-in-month",
+      "pattern": "F",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "local day-of-week",
+      "pattern": "e",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "stand-alone day-of-week",
+      "pattern": "c",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "generic time zone",
+      "pattern": "v",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "time-zone id",
+      "pattern": "VV",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "localized GMT offset",
+      "pattern": "O",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "milliseconds-in-day",
+      "pattern": "A",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "extended year",
+      "pattern": "u",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "related year",
+      "pattern": "r",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "stand-alone month",
+      "pattern": "LLL",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "stand-alone quarter",
+      "pattern": "qqq",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "week-based year",
+      "pattern": "YYYY",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "flexible day period",
+      "pattern": "B",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders this field; we cannot, because `Intl.DateTimeFormat` has no option for it. Accepting it would mean approximating a date field, and an approximate date is a wrong date. Refused BY NAME so the message says what the symbol means, rather than leaving it to act as a literal — which is how a reserved letter becomes a silent wrong answer."
+    },
+    {
+      "name": "a TEXTUAL quarter",
+      "pattern": "QQQ",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders `Q3`; no `Intl` field supplies quarter NAMES, and inventing them per locale is a translation table this framework has no business owning. The numeric forms `Q`/`QQ` are arithmetic on the month and are supported."
+    },
+    {
+      "name": "...and the long textual form",
+      "pattern": "QQQQ",
+      "icuRejects": false,
+      "stricterThanIcu": "As above — `3rd quarter` is locale prose."
+    },
+    {
+      "name": "an all-literal pattern",
+      "pattern": "'hello'",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders it as literal text for every row. A date format that never shows the date is a typo with a plausible-looking output."
+    },
+    {
+      "name": "an empty pattern",
+      "pattern": "",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU accepts an empty date pattern and renders nothing at all. An author who writes `\"format\": \"\"` has omitted something, not requested blankness."
+    },
+    {
+      "name": "a bare separator with no fields",
+      "pattern": "--/--",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU renders it as literal text for every row. A date format that never shows the date is a typo with a plausible-looking output."
+    },
+    {
+      "name": "too many repetitions of a numeric field",
+      "pattern": "ddd",
+      "icuRejects": false,
+      "stricterThanIcu": "ICU pads to the requested width (`010`); a day-of-month is never three digits, so the pattern says something the calendar cannot mean."
+    },
+    {
+      "name": "...and of the hour",
+      "pattern": "HHH",
+      "icuRejects": false,
+      "stricterThanIcu": "As above."
+    }
+  ]
+}

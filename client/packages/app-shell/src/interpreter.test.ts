@@ -1,4 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it, vi } from 'vitest';
+
+import type { ColumnFormat } from '@soliscode/components';
 
 import { toolbarSlot } from './action-placement.js';
 import { buildMenu, describeMenu } from './menu-model.js';
@@ -2828,15 +2834,126 @@ describe('metadataVersion 1.10 is a HIGHER minor than 1.9 (#158)', () => {
   });
 });
 
+const FORMAT_VECTORS = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../../metadata/vectors/format'
+);
+
+interface GrammarCase {
+  name: string;
+  table: { kind: 'source' | 'virtual'; columns: { id: string; type: string }[] };
+  ref: string;
+  format: unknown;
+  server: 'accept' | { error: string };
+  clientGrammar: 'number' | 'time' | null;
+  comment?: string;
+}
+
+const GRAMMAR = JSON.parse(readFileSync(join(FORMAT_VECTORS, 'grammar.json'), 'utf8')) as {
+  description: string;
+  cases: GrammarCase[];
+};
+
+/** The one-panel document each grammar case describes. Shared with the Java side by shape, not code. */
+function grammarDoc(c: GrammarCase): string {
+  const table =
+    c.table.kind === 'source'
+      ? {
+          id: 't',
+          type: 'source',
+          source: 's1',
+          key: ['k'],
+          columns: [{ id: 'k', type: 'string' }, ...c.table.columns],
+        }
+      : {
+          id: 't',
+          type: 'virtual',
+          key: ['k'],
+          pipeline: [{ op: 'project', input: 'src', columns: ['k'] }],
+        };
+  const tables =
+    c.table.kind === 'source'
+      ? [table]
+      : [
+          {
+            id: 'src',
+            type: 'source',
+            source: 's1',
+            key: ['k'],
+            columns: [{ id: 'k', type: 'string' }],
+          },
+          table,
+        ];
+  return JSON.stringify({
+    metadataVersion: '1.13',
+    app: { id: 'a', version: '1' },
+    dataSources: [{ id: 's1', plugin: 'p', adapterGroup: 'g' }],
+    tables,
+    panels: [
+      {
+        id: 'p',
+        title: 'P',
+        view: {
+          id: 'v',
+          type: 'table',
+          table: 't',
+          config: { columns: [{ ref: c.ref, format: c.format }] },
+        },
+      },
+    ],
+  });
+}
+
+describe('grammar selection (ADR-0034 §6)', () => {
+  // Driven by `metadata/vectors/format/grammar.json`, the same fixture the Java validator runs.
+  // Render vectors cannot reach this: choosing the DATE grammar for `#,##0.00` renders the literal
+  // text `#,##0.00` in every cell, identically on both sides, with every render vector still green.
+  it('loaded the fixture', () => {
+    expect(GRAMMAR.cases.length).toBeGreaterThanOrEqual(12);
+    expect(GRAMMAR.cases.some((c) => c.clientGrammar === 'time')).toBe(true);
+    expect(GRAMMAR.cases.some((c) => c.clientGrammar === null)).toBe(true);
+  });
+
+  it.each(GRAMMAR.cases.map((c) => [c.name, c] as const))('%s', (_name, testCase) => {
+    const column = firstView(parseAppModel(grammarDoc(testCase)), 'p')?.tableConfig?.columns[0];
+    const format = column?.format;
+    if (testCase.clientGrammar === null) {
+      // Dropped, not guessed. The column renders its TYPE default — which is what the client owes
+      // when nothing in the document can say which grammar a pattern is written in.
+      expect(format).toBeUndefined();
+    } else {
+      expect(format?.grammar).toBe(testCase.clientGrammar);
+      expect(format?.pattern).toBe(
+        typeof testCase.format === 'string'
+          ? testCase.format
+          : (testCase.format as { pattern: string }).pattern
+      );
+    }
+  });
+});
+
 describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
-  // These go through `parseAppModel`, not a hand-built ViewModel, because the two defects they
-  // pin were BOTH in the interpreter: a record view was never given a `tableConfig` at all, and
+  // These go through `parseAppModel`, not a hand-built ViewModel, because the two defects they pin
+  // were BOTH in the interpreter: a record view was never given a `tableConfig` at all, and
   // `interpretTableConfig` coerced the object form to `undefined` with `str()`. A hand-built
   // ViewModel carries a `tableConfig` someone wrote by hand and passes either way.
   const doc = (viewType: string, format: unknown): string =>
     JSON.stringify({
       metadataVersion: '1.13',
       app: { id: 'a', version: '1' },
+      dataSources: [{ id: 's1', plugin: 'p', adapterGroup: 'g' }],
+      tables: [
+        {
+          id: 't',
+          type: 'source',
+          source: 's1',
+          key: ['pid'],
+          columns: [
+            { id: 'pid', type: 'string' },
+            { id: 'price', type: 'decimal' },
+          ],
+        },
+      ],
       panels: [
         {
           id: 'p',
@@ -2852,15 +2969,19 @@ describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
       ],
     });
 
-  const columnOf = (json: string): { ref: string; format?: unknown } | undefined =>
+  const columnOf = (json: string): { ref: string; format?: ColumnFormat } | undefined =>
     firstView(parseAppModel(json), 'p')?.tableConfig?.columns[0];
 
   it('carries a bare pattern on a table view', () => {
-    expect(columnOf(doc('table', "0.0'%'"))?.format).toBe("0.0'%'");
+    expect(columnOf(doc('table', "0.0'%'"))?.format).toEqual({
+      grammar: 'number',
+      pattern: "0.0'%'",
+    });
   });
 
   it('carries the OBJECT form on a table view, which `str()` used to discard', () => {
     expect(columnOf(doc('table', { pattern: '¤#,##0.00', currency: 'USD' }))?.format).toEqual({
+      grammar: 'number',
       pattern: '¤#,##0.00',
       currency: 'USD',
     });
@@ -2869,26 +2990,25 @@ describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
   it('keeps a rounding mode, and drops one it does not know', () => {
     expect(
       columnOf(doc('table', { pattern: '#,##0.00', roundingMode: 'halfEven' }))?.format
-    ).toEqual({ pattern: '#,##0.00', roundingMode: 'halfEven' });
+    ).toEqual({ grammar: 'number', pattern: '#,##0.00', roundingMode: 'halfEven' });
     expect(
       columnOf(doc('table', { pattern: '#,##0.00', roundingMode: 'bankers' }))?.format
-    ).toEqual({ pattern: '#,##0.00' });
+    ).toEqual({ grammar: 'number', pattern: '#,##0.00' });
   });
 
   it('builds a tableConfig for a RECORD view, which had none at all', () => {
     // Without this the record view fell back to raw schema order and saw no formats — so every
     // format declared on demo-system's own detail panel was inert.
-    expect(columnOf(doc('record', "0.0'%'"))?.format).toBe("0.0'%'");
+    expect(columnOf(doc('record', "0.0'%'"))?.format?.pattern).toBe("0.0'%'");
   });
 
   it('ignores a `format` in a pre-1.13 document', () => {
-    // The FIELD is older than the version — it was parsed and ignored long before ADR-0034 — so an
-    // un-gated reader starts honouring a pattern in a document that predates the grammar. Publish
-    // rejects such a document, but the client has no publish step, and a 1.12 definition may well
-    // carry a pre-1.13 `format` value meaning something else entirely (`"price"`, say).
+    // The FIELD is older than the grammar — it was parsed and ignored long before ADR-0034 — so an
+    // un-gated reader starts honouring a pattern in a document that predates it. Publish rejects
+    // such a document, but the client has no publish step, and a 1.12 definition may well carry a
+    // pre-1.13 `format` value meaning something else (`"price"`, say).
     const json = doc('table', "0.0'%'").replace('"1.13"', '"1.12"');
     expect(columnOf(json)?.format).toBeUndefined();
-    // ...and the column itself survives; only the format it could not honour is dropped.
     expect(columnOf(json)?.ref).toBe('price');
   });
 
