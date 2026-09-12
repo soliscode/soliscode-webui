@@ -90,12 +90,16 @@ final class ColumnFormatsTest {
     /** A number pattern on a non-numeric column is a category error, not a rendering preference. */
     @Test
     void rejectsANumberPatternOnATimestampColumn() {
-        rejects(doc("1.13", "when", "\"#,##0.00\""), "needs a numeric column");
+        // Judged as a DATE pattern, because that is what a timestamp column resolves — and
+        // `#,##0.00` has no date fields. Which is the whole reason the grammar is chosen from the
+        // declared type: read the other way round it is all literals, and would render ITSELF in
+        // every cell without erroring anywhere.
+        rejects(doc("1.13", "when", "\"#,##0.00\""), "invalid date format pattern");
     }
 
     @Test
     void rejectsANumberPatternOnAStringColumn() {
-        rejects(doc("1.13", "id", "\"#,##0.00\""), "needs a numeric column");
+        rejects(doc("1.13", "id", "\"#,##0.00\""), "needs a numeric or timestamp column");
     }
 
     /**
@@ -166,10 +170,32 @@ final class ColumnFormatsTest {
      */
     @Test
     void refusesLaterSliceKeysByName() {
+        // `intl` is the only one left: `kind` and `timeZone` belong to the date grammar, which
+        // arrived with slice 3, and are now real keys with real rules (see below).
         rejects(doc("1.13", "cpu", "{ \"intl\": { \"notation\": \"compact\" } }"), "'intl' is not supported");
-        rejects(doc("1.13", "cpu", "{ \"pattern\": \"0\", \"kind\": \"time\" }"), "'kind' is not supported");
-        rejects(doc("1.13", "cpu", "{ \"pattern\": \"0\", \"timeZone\": \"UTC\" }"),
-                "'timeZone' is not supported");
+    }
+
+    /**
+     * A {@code kind} on a column whose type is declared is refused, not tolerated.
+     *
+     * <p>One that agrees is a second source of truth for the same fact; one that disagrees is a
+     * contradiction. The single exception is {@code int64}, where epoch microseconds in an integer
+     * column is real and the type genuinely does not say.
+     */
+    @Test
+    void refusesARedundantKindOnASourceColumn() {
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"0.0\", \"kind\": \"number\" }"), "'kind' is redundant");
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"yyyy\", \"kind\": \"time\" }"), "'kind' is redundant");
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"0.0\", \"kind\": \"elapsed\" }"),
+                "a 'kind' is 'number' or 'time'");
+    }
+
+    /** A timestamp column takes the DATE grammar, and its pattern is judged in that grammar. */
+    @Test
+    void aTimestampColumnTakesTheDateGrammar() {
+        accepts(doc("1.13", "when", "\"yyyy-MM-dd HH:mm:ss\""));
+        accepts(doc("1.13", "when", "{ \"pattern\": \"HH:mm:ss\", \"timeZone\": \"UTC\" }"));
+        rejects(doc("1.13", "when", "\"yyyy-DDD\""), "day-of-year");
     }
 
     /** One mistake, one error — a `currency` with no `¤` used to report two. */
@@ -275,8 +301,13 @@ final class ColumnFormatsTest {
                   } ]
                 }
                 """;
-        accepts(template.formatted("\"#,##0.00\""));
-        rejects(template.formatted("\"0.0'%\""), "unterminated quote");
+        // A VIRTUAL table's output schema is derived, so `kind` is required — nothing else can say
+        // which grammar the pattern is written in, and guessing is the defect this design removes.
+        rejects(template.formatted("\"#,##0.00\""), "requires a 'kind'");
+        accepts(template.formatted("{ \"pattern\": \"#,##0.00\", \"kind\": \"number\" }"));
+        accepts(template.formatted("{ \"pattern\": \"yyyy-MM-dd\", \"kind\": \"time\" }"));
+        rejects(template.formatted("{ \"pattern\": \"0.0'%\", \"kind\": \"number\" }"),
+                "unterminated quote");
     }
 
     /**
@@ -316,7 +347,7 @@ final class ColumnFormatsTest {
         accepts(template.formatted("\"0.0'%'\""));
         rejects(template.formatted("\"0.0'%\""), "unterminated quote");
         rejects(template.formatted("\"#,##0.00\"").replace("\"ref\": \"cpu\"", "\"ref\": \"id\""),
-                "needs a numeric column");
+                "needs a numeric or timestamp column");
     }
 
     /** The error path names the column, so an author can find it in a document of any size. */

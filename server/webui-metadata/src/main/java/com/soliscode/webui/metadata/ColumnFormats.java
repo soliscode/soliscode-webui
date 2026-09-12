@@ -28,27 +28,32 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 final class ColumnFormats {
 
-    /** The types a number pattern may be pointed at. `timestamp` joins them with the date grammar (slice 3). */
+    /** The types a NUMBER pattern may be pointed at. */
     private static final Set<String> NUMERIC_TYPES = Set.of("int64", "float64", "decimal");
+
+    /**
+     * The types a DATE pattern may be pointed at.
+     *
+     * <p>{@code int64} appears in both sets, and that is the point: epoch microseconds in an integer
+     * column is a real thing, which is why {@code kind: "time"} exists as an override on exactly that
+     * type — and why the grammar cannot be read off the type alone there.
+     */
+    private static final Set<String> TEMPORAL_TYPES = Set.of("timestamp", "int64");
 
     /** ECMA-402 rounding modes (ADR-0034 §2), named for the client, where rendering happens. */
     private static final Set<String> ROUNDING_MODES = Set.of(
             "halfExpand", "halfEven", "halfTrunc", "halfCeil", "halfFloor",
             "expand", "trunc", "ceil", "floor");
 
-    /**
-     * Keys the {@code pattern} shape allows in THIS version.
-     *
-     * <p>{@code kind} and {@code timeZone} are ADR-0034 §2 keys that belong to the date grammar, so
-     * they are refused by name here rather than allow-listed — the same treatment {@code intl} gets,
-     * and for the same reason. Allow-listing a key nothing enforces is worse than refusing it: a
-     * {@code kind: "time"} on an epoch-micros column published clean and rendered the epoch, which is
-     * the exact defect ADR-0034 exists to fix, requested explicitly and silently ignored.
-     */
-    private static final Set<String> PATTERN_KEYS = Set.of("pattern", "roundingMode", "currency");
+    /** Keys the {@code pattern} shape allows. */
+    private static final Set<String> PATTERN_KEYS =
+            Set.of("pattern", "roundingMode", "currency", "kind", "timeZone");
 
-    /** Keys the date grammar owns; refused by name until the slice that implements it. */
-    private static final Set<String> DEFERRED_KEYS = Set.of("kind", "timeZone", "intl");
+    /** Keys belonging to a later slice; refused by NAME, so the message says "not yet". */
+    private static final Set<String> DEFERRED_KEYS = Set.of("intl");
+
+    /** The grammars a {@code kind} may name (ADR-0034 §6). */
+    private static final Set<String> KINDS = Set.of("number", "time");
 
     private static final String VERSION = "1.13";
 
@@ -82,12 +87,13 @@ final class ColumnFormats {
             if (format.isMissingNode() || format.isNull()) {
                 continue;
             }
-            checkOne(column, format, base + "/config/columns/" + i, schema, version, err);
+            checkOne(column, format, base + "/config/columns/" + i, schema, schema == null,
+                    version, err);
         }
     }
 
     private static void checkOne(final JsonNode column, final JsonNode format, final String base,
-            final Map<String, String> schema, final String version,
+            final Map<String, String> schema, final boolean virtual, final String version,
             final BiConsumer<String, String> err) {
         if (versionBelow(version)) {
             err(err, base + "/format", "a column 'format' requires metadataVersion " + VERSION
@@ -110,11 +116,21 @@ final class ColumnFormats {
             return;
         }
 
-        final boolean needsCurrency;
+        final String grammar = resolveGrammar(column, format, base, schema, virtual, err);
+        if (grammar == null) {
+            return; // already reported; nothing can be said about a pattern with no grammar
+        }
+        boolean needsCurrency = false;
         try {
-            needsCurrency = FormatPattern.check(pattern);
+            if ("time".equals(grammar)) {
+                DatePattern.check(pattern);
+            } else {
+                needsCurrency = FormatPattern.check(pattern);
+            }
         } catch (final IllegalArgumentException e) {
-            err(err, base + "/format", "invalid number format pattern: " + e.getMessage());
+            err(err, base + "/format",
+                    "invalid " + ("time".equals(grammar) ? "date" : "number") + " format pattern: "
+                            + e.getMessage());
             return;
         }
         // `¤` resolves against the VIEWER's locale when no code is given, so the same amount would
@@ -135,7 +151,69 @@ final class ColumnFormats {
             err(err, base + "/format/currency", "not an ISO-4217 currency code: " + currency);
         }
 
-        checkRefAndType(column, base, schema, err);
+    }
+
+    /**
+     * Which grammar this column's {@code format} is written in — the rule both ends apply (§6).
+     *
+     * <p>A SOURCE table declares the column's type and that answers it, so a {@code kind} is refused:
+     * one that agrees is a second source of truth for the same fact, and one that disagrees is a
+     * contradiction. The single exception is {@code int64}, where epoch microseconds in an integer
+     * column is a real thing and the type genuinely does not say.
+     *
+     * <p>A VIRTUAL table's output schema is derived, so nobody can infer it and {@code kind} is
+     * REQUIRED. Publish knows the table is virtual even when it does not know the column's type, so
+     * it can demand the one thing nobody else can supply.
+     *
+     * @return {@code "number"}, {@code "time"}, or {@code null} when an error was reported
+     */
+    private static String resolveGrammar(final JsonNode column, final JsonNode format,
+            final String base, final Map<String, String> schema, final boolean virtual,
+            final BiConsumer<String, String> err) {
+        final String kind = format.isObject() ? format.path("kind").asText(null) : null;
+        if (kind != null && !KINDS.contains(kind)) {
+            err(err, base + "/format/kind", "a 'kind' is 'number' or 'time': " + kind);
+            return null;
+        }
+        if (virtual) {
+            if (kind == null) {
+                err(err, base + "/format",
+                        "a 'format' on a column of a VIRTUAL table requires a 'kind' ('number' or"
+                                + " 'time'): the output schema is derived, so nothing else can say"
+                                + " which grammar the pattern is written in");
+                return null;
+            }
+            return kind;
+        }
+        final String ref = column.path("ref").asText("");
+        if (ref.isEmpty()) {
+            err(err, base + "/ref", "a column declaring a 'format' requires a 'ref'");
+            return null;
+        }
+        final String type = schema.get(ref);
+        if (type == null) {
+            err(err, base + "/ref",
+                    "a column declaring a 'format' must reference a declared column: " + ref);
+            return null;
+        }
+        final boolean numeric = NUMERIC_TYPES.contains(type);
+        final boolean temporal = TEMPORAL_TYPES.contains(type);
+        if (!numeric && !temporal) {
+            err(err, base + "/format",
+                    "a format pattern needs a numeric or timestamp column; '" + ref + "' is " + type);
+            return null;
+        }
+        if (kind == null) {
+            return temporal && !numeric ? "time" : "number";
+        }
+        // `int64` is the one type where a `kind` adds something the declaration does not carry.
+        if ("int64".equals(type) && "time".equals(kind)) {
+            return "time";
+        }
+        err(err, base + "/format/kind", "'kind' is redundant on a column whose type is declared ('"
+                + ref + "' is " + type + "); it is only for a VIRTUAL table's derived columns, and"
+                + " for an 'int64' carrying epoch microseconds (\"time\")");
+        return null;
     }
 
     /** @return the pattern, or {@code null} when the object form is malformed (already reported). */
@@ -172,34 +250,6 @@ final class ColumnFormats {
                     + " (known: " + new java.util.TreeSet<>(ROUNDING_MODES) + ")");
         }
         return pattern.asText();
-    }
-
-    /**
-     * The formatted column's {@code ref} must resolve, and must name a column a number pattern fits.
-     *
-     * <p>Skipped entirely for a virtual table, whose output schema only the pipeline compiler knows —
-     * the same rule column existence follows everywhere else in this validator.
-     */
-    private static void checkRefAndType(final JsonNode column, final String base,
-            final Map<String, String> schema, final BiConsumer<String, String> err) {
-        if (schema == null) {
-            return; // a virtual or unknown table: reconcile owns this half
-        }
-        final String ref = column.path("ref").asText("");
-        if (ref.isEmpty()) {
-            err(err, base + "/ref", "a column declaring a 'format' requires a 'ref'");
-            return;
-        }
-        final String type = schema.get(ref);
-        if (type == null) {
-            err(err, base + "/ref",
-                    "a column declaring a 'format' must reference a declared column: " + ref);
-            return;
-        }
-        if (!NUMERIC_TYPES.contains(type)) {
-            err(err, base + "/format", "a number format pattern needs a numeric column; '"
-                    + ref + "' is " + type);
-        }
     }
 
     /**

@@ -127,7 +127,7 @@
       "ref": "at",
       "format": "#,##0.00",
       "server": {
-        "error": "date"
+        "error": "invalid date format pattern"
       },
       "clientGrammar": null,
       "comment": "`#,##0.00` is a perfectly valid all-literal LDML pattern. Chosen as a date pattern it renders the text `#,##0.00` in every cell, identically on both sides, and every render vector passes. This is the case the whole grammar-selection rule exists for, and only a fixture that pins the RESOLVED GRAMMAR can see it."
@@ -158,9 +158,10 @@
       "ref": "price",
       "format": "yyyy-MM-dd",
       "server": {
-        "error": "parse"
+        "error": "invalid number format pattern"
       },
-      "clientGrammar": null
+      "clientGrammar": null,
+      "comment": "The error names the grammar the pattern was checked in, which is the selection working: a decimal column resolves NUMBER, so `yyyy-MM-dd` is judged as a number pattern and refused for having no digit placeholders. The mirror case above is the one that matters more, because `#,##0.00` judged as a DATE pattern would not error at all — it is all literals, and would render itself in every cell."
     },
     {
       "name": "`kind: time` turns an int64 into epoch micros",

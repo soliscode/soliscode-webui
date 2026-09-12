@@ -174,10 +174,16 @@ describe('expandDecimal', () => {
  * from the column's declared type (ADR-0034 §6). These helpers exist so a test cannot accidentally
  * hand it a bare pattern and re-create the ambiguity the design removes.
  */
-const num = (pattern: string, rest: Record<string, unknown> = {}): ColumnFormat =>
-  ({ grammar: 'number', pattern, ...rest }) as ColumnFormat;
-const time = (pattern: string, rest: Record<string, unknown> = {}): ColumnFormat =>
-  ({ grammar: 'time', pattern, ...rest }) as ColumnFormat;
+const num = (pattern: string, rest: Record<string, unknown> = {}): ColumnFormat => ({
+  grammar: 'number',
+  pattern,
+  ...rest,
+});
+const time = (pattern: string, rest: Record<string, unknown> = {}): ColumnFormat => ({
+  grammar: 'time',
+  pattern,
+  ...rest,
+});
 
 describe('a declared format (ADR-0034 §2)', () => {
   it('renders a decimal carrier through the pattern, exactly', () => {

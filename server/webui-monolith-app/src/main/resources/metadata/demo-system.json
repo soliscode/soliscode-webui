@@ -297,6 +297,7 @@
             },
             {
               "ref": "startTime",
+              "format": "yyyy-MM-dd HH:mm:ss",
               "width": 180
             }
           ],
@@ -473,7 +474,8 @@
               "ref": "parentPid"
             },
             {
-              "ref": "startTime"
+              "ref": "startTime",
+              "format": "yyyy-MM-dd HH:mm:ss"
             },
             {
               "ref": "path"

@@ -68,9 +68,8 @@ describe('LDML date-pattern vectors', () => {
     // A symbol with no vector is a symbol with no oracle. Walks the engine's own list rather than
     // counting cases, so a corpus can grow while leaving a whole field unexercised.
     const patterns = VECTORS.cases.map((c) => c.pattern);
-    const missing = [...'GyQMdEahHKkmsSzZX'].filter(
-      (symbol) => !patterns.some((p) => p.includes(symbol))
-    );
+    const symbols = 'GyQMdEahHKkmsSzZX'.match(/./gu) ?? [];
+    const missing = symbols.filter((symbol) => !patterns.some((p) => p.includes(symbol)));
     expect(missing).toEqual([]);
   });
 });

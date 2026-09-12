@@ -138,4 +138,13 @@ test('declared column formats reach the screen (ADR-0034, #182)', async ({ page 
   await expect(page.locator(`${live} .sc-cell[data-col="rssBytes"]`).first()).toHaveText(
     /^\d{1,3}(,\d{3})+$/
   );
+
+  // The issue's other half, and the DATE grammar end to end: `startTime` is a `timestamp` that
+  // rendered as `1757520220197000` — a raw epoch in microseconds — and now declares
+  // `yyyy-MM-dd HH:mm:ss`. The type default already produced this exact layout, so the assertion
+  // below would pass without a format; what makes it a claim is the grammar SELECTION, which is
+  // pinned in `grammar.json` where a render check cannot reach it.
+  await expect(page.locator(`${live} .sc-cell[data-col="startTime"]`).first()).toHaveText(
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
+  );
 });
