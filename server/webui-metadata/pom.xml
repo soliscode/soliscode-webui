@@ -35,5 +35,15 @@
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
+
+    <!-- The oracle for metadata/vectors/format/decimal.json (ADR-0034 §6). ICU4J renders every
+         vector so that our TypeScript engine and our Java FormatPattern are each measured against
+         the reference implementation rather than against each other. TEST scope, deliberately:
+         nothing in the product parses or renders a pattern on the server. -->
+    <dependency>
+      <groupId>com.ibm.icu</groupId>
+      <artifactId>icu4j</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 </project>

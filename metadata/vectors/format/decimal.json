@@ -1,0 +1,750 @@
+{
+  "description": "ADR-0034 §6 — number-pattern rendering vectors. Each case is rendered by BOTH the TS decimal-pattern engine (client/packages/components) and, where `oracle` is true, by ICU4J in the Java FormatVectorTest, and both must equal `expect`. Expectations were GENERATED from ICU4J 77.1 rather than written by hand: an earlier table in ADR-0034 written from memory had four rows wrong. `oracle: false` marks a case ICU cannot check — halfCeil/halfFloor have no java.math.RoundingMode — and those expectations are authored by hand.",
+  "cases": [
+    {
+      "name": "fraction digits, grouping, half-expand rounding",
+      "pattern": "#,##0.00",
+      "value": "1234.5678",
+      "locale": "en-US",
+      "expect": "1,234.57",
+      "oracle": true
+    },
+    {
+      "name": "`#` is optional: no trailing zeros",
+      "pattern": "#.##",
+      "value": "1.5",
+      "locale": "en-US",
+      "expect": "1.5",
+      "oracle": true
+    },
+    {
+      "name": "`0` is required: trailing zeros padded",
+      "pattern": "0.00",
+      "value": "1.5",
+      "locale": "en-US",
+      "expect": "1.50",
+      "oracle": true
+    },
+    {
+      "name": "zero padding of the integer part",
+      "pattern": "0000",
+      "value": "42",
+      "locale": "en-US",
+      "expect": "0042",
+      "oracle": true
+    },
+    {
+      "name": "integer pattern truncates nothing, rounds",
+      "pattern": "#,##0",
+      "value": "1234.5",
+      "locale": "en-US",
+      "expect": "1,235",
+      "oracle": true
+    },
+    {
+      "name": "negative subpattern replaces the affixes, minus included",
+      "pattern": "#,##0.00;(#,##0.00)",
+      "value": "-1234.5678",
+      "locale": "en-US",
+      "expect": "(1,234.57)",
+      "oracle": true
+    },
+    {
+      "name": "...and does not apply to a positive value",
+      "pattern": "#,##0.00;(#,##0.00)",
+      "value": "1234.5678",
+      "locale": "en-US",
+      "expect": "1,234.57",
+      "oracle": true
+    },
+    {
+      "name": "an explicit sign on both subpatterns",
+      "pattern": "+#,##0.0;-#,##0.0",
+      "value": "12.34",
+      "locale": "en-US",
+      "expect": "+12.3",
+      "oracle": true
+    },
+    {
+      "name": "an explicit sign, negative",
+      "pattern": "+#,##0.0;-#,##0.0",
+      "value": "-12.34",
+      "locale": "en-US",
+      "expect": "-12.3",
+      "oracle": true
+    },
+    {
+      "name": "default negative form is a locale minus, no subpattern",
+      "pattern": "#,##0.00",
+      "value": "-1234.5678",
+      "locale": "en-US",
+      "expect": "-1,234.57",
+      "oracle": true
+    },
+    {
+      "name": "a value rounding to zero from below is not -0.00",
+      "pattern": "#,##0.00",
+      "value": "-0.004",
+      "locale": "en-US",
+      "expect": "-0.00",
+      "oracle": true
+    },
+    {
+      "name": "a quoted literal percent does NOT rescale",
+      "pattern": "0.0'%'",
+      "value": "12.345",
+      "locale": "en-US",
+      "expect": "12.3%",
+      "oracle": true
+    },
+    {
+      "name": "an unquoted percent rescales by 100",
+      "pattern": "#,##0.0%",
+      "value": "12.345",
+      "locale": "en-US",
+      "expect": "1,234.5%",
+      "oracle": true
+    },
+    {
+      "name": "per-mille rescales by 1000",
+      "pattern": "##0.0\u2030",
+      "value": "0.12345",
+      "locale": "en-US",
+      "expect": "123.5\u2030",
+      "oracle": true
+    },
+    {
+      "name": "a quoted literal in the prefix",
+      "pattern": "'~'#,##0.00",
+      "value": "12.5",
+      "locale": "en-US",
+      "expect": "~12.50",
+      "oracle": true
+    },
+    {
+      "name": "currency symbol from the code, not the viewer",
+      "pattern": "\u00a4#,##0.00",
+      "value": "1234.5678",
+      "locale": "en-US",
+      "currency": "USD",
+      "expect": "$1,234.57",
+      "oracle": true
+    },
+    {
+      "name": "...the same amount under a different viewer locale",
+      "pattern": "\u00a4#,##0.00",
+      "value": "1234.5678",
+      "locale": "de-DE",
+      "currency": "USD",
+      "expect": "$1.234,57",
+      "oracle": true
+    },
+    {
+      "name": "the ISO code form",
+      "pattern": "\u00a4\u00a4#,##0.00",
+      "value": "1234.5678",
+      "locale": "en-US",
+      "currency": "USD",
+      "expect": "USD\u00a01,234.57",
+      "oracle": true
+    },
+    {
+      "name": "secondary grouping from the pattern",
+      "pattern": "#,##,##0.00",
+      "value": "12345678",
+      "locale": "en-US",
+      "expect": "1,23,45,678.00",
+      "oracle": true
+    },
+    {
+      "name": "the PATTERN's grouping wins over the locale's",
+      "pattern": "#,##0",
+      "value": "12345678",
+      "locale": "en-IN",
+      "expect": "12,345,678",
+      "oracle": true
+    },
+    {
+      "name": "...and the locale's own grouping when asked for it",
+      "pattern": "#,##,##0",
+      "value": "12345678",
+      "locale": "en-US",
+      "expect": "1,23,45,678",
+      "oracle": true
+    },
+    {
+      "name": "separators follow the locale",
+      "pattern": "#,##0.00",
+      "value": "1234567.891",
+      "locale": "de-DE",
+      "expect": "1.234.567,89",
+      "oracle": true
+    },
+    {
+      "name": "french group separator",
+      "pattern": "#,##0.00",
+      "value": "1234567.891",
+      "locale": "fr-FR",
+      "expect": "1\u202f234\u202f567,89",
+      "oracle": true
+    },
+    {
+      "name": "a non-Latin numbering system changes the DIGITS",
+      "pattern": "#,##0.00",
+      "value": "1234567.891",
+      "locale": "hi-IN-u-nu-deva",
+      "expect": "\u0967,\u0968\u0969\u096a,\u096b\u096c\u096d.\u096e\u096f",
+      "oracle": true
+    },
+    {
+      "name": "arabic-indic digits and separators",
+      "pattern": "#,##0.00",
+      "value": "1234567.891",
+      "locale": "ar-EG",
+      "expect": "\u0661\u066c\u0662\u0663\u0664\u066c\u0665\u0666\u0667\u066b\u0668\u0669",
+      "oracle": true
+    },
+    {
+      "name": "significant digits, fixed",
+      "pattern": "@@@",
+      "value": "1234.5678",
+      "locale": "en-US",
+      "expect": "1230",
+      "oracle": true
+    },
+    {
+      "name": "significant digits, min and max",
+      "pattern": "@@##",
+      "value": "0.0012345",
+      "locale": "en-US",
+      "expect": "0.001235",
+      "oracle": true
+    },
+    {
+      "name": "padding to the pattern width",
+      "pattern": "*_#,##0.00",
+      "value": "1.5",
+      "locale": "en-US",
+      "expect": "____1.50",
+      "oracle": true
+    },
+    {
+      "name": "...and no padding when already that wide",
+      "pattern": "*_#,##0.00",
+      "value": "1234.5678",
+      "locale": "en-US",
+      "expect": "1,234.57",
+      "oracle": true
+    },
+    {
+      "name": "scientific notation",
+      "pattern": "0.###E0",
+      "value": "1234.5678",
+      "locale": "en-US",
+      "expect": "1.235E3",
+      "oracle": true
+    },
+    {
+      "name": "scientific, negative exponent",
+      "pattern": "0.###E0",
+      "value": "0.00012345",
+      "locale": "en-US",
+      "expect": "1.235E-4",
+      "oracle": true
+    },
+    {
+      "name": "a rounding increment",
+      "pattern": "#,##0.05",
+      "value": "1234.5678",
+      "locale": "en-US",
+      "expect": "1,234.55",
+      "oracle": true
+    },
+    {
+      "name": "a rounding increment, rounding down",
+      "pattern": "#,##0.05",
+      "value": "1234.51",
+      "locale": "en-US",
+      "expect": "1,234.50",
+      "oracle": true
+    },
+    {
+      "name": "a carrier no double can hold survives exactly",
+      "pattern": "#,##0.0000000000000000000",
+      "value": "0.1234567890123456789",
+      "locale": "en-US",
+      "expect": "0.1234567890123456789",
+      "oracle": true
+    },
+    {
+      "name": "...and rounds from the true digits, not a double's",
+      "pattern": "#,##0.00",
+      "value": "0.1234567890123456789",
+      "locale": "en-US",
+      "expect": "0.12",
+      "oracle": true
+    },
+    {
+      "name": "a large exact integer",
+      "pattern": "#,##0",
+      "value": "123456789012345678901234567890",
+      "locale": "en-US",
+      "expect": "123,456,789,012,345,678,901,234,567,890",
+      "oracle": true
+    },
+    {
+      "name": "half-expand is the default: .5 goes away from zero",
+      "pattern": "#,##0",
+      "value": "2.5",
+      "locale": "en-US",
+      "roundingMode": "halfExpand",
+      "expect": "3",
+      "oracle": true
+    },
+    {
+      "name": "half-expand, negative",
+      "pattern": "#,##0",
+      "value": "-2.5",
+      "locale": "en-US",
+      "roundingMode": "halfExpand",
+      "expect": "-3",
+      "oracle": true
+    },
+    {
+      "name": "half-even",
+      "pattern": "#,##0",
+      "value": "2.5",
+      "locale": "en-US",
+      "roundingMode": "halfEven",
+      "expect": "2",
+      "oracle": true
+    },
+    {
+      "name": "half-even, the other way",
+      "pattern": "#,##0",
+      "value": "3.5",
+      "locale": "en-US",
+      "roundingMode": "halfEven",
+      "expect": "4",
+      "oracle": true
+    },
+    {
+      "name": "half-trunc",
+      "pattern": "#,##0",
+      "value": "2.5",
+      "locale": "en-US",
+      "roundingMode": "halfTrunc",
+      "expect": "2",
+      "oracle": true
+    },
+    {
+      "name": "expand",
+      "pattern": "#,##0",
+      "value": "2.1",
+      "locale": "en-US",
+      "roundingMode": "expand",
+      "expect": "3",
+      "oracle": true
+    },
+    {
+      "name": "trunc",
+      "pattern": "#,##0",
+      "value": "2.9",
+      "locale": "en-US",
+      "roundingMode": "trunc",
+      "expect": "2",
+      "oracle": true
+    },
+    {
+      "name": "ceil",
+      "pattern": "#,##0",
+      "value": "-2.9",
+      "locale": "en-US",
+      "roundingMode": "ceil",
+      "expect": "-2",
+      "oracle": true
+    },
+    {
+      "name": "floor",
+      "pattern": "#,##0",
+      "value": "2.9",
+      "locale": "en-US",
+      "roundingMode": "floor",
+      "expect": "2",
+      "oracle": true
+    },
+    {
+      "name": "half-ceil has no java.math.RoundingMode",
+      "pattern": "#,##0",
+      "value": "2.5",
+      "locale": "en-US",
+      "roundingMode": "halfCeil",
+      "expect": "3",
+      "oracle": false
+    },
+    {
+      "name": "half-floor has no java.math.RoundingMode",
+      "pattern": "#,##0",
+      "value": "-2.5",
+      "locale": "en-US",
+      "roundingMode": "halfFloor",
+      "expect": "-3",
+      "oracle": false
+    },
+    {
+      "name": "a value wholly below the last place rounds down, not to half",
+      "pattern": "#,##0.0",
+      "value": "0.005",
+      "locale": "en-US",
+      "expect": "0.0",
+      "oracle": true
+    },
+    {
+      "name": "...but exactly half of that place rounds up",
+      "pattern": "#,##0.0",
+      "value": "0.05",
+      "locale": "en-US",
+      "expect": "0.1",
+      "oracle": true
+    },
+    {
+      "name": "...and an integer pattern stays an integer",
+      "pattern": "#,##0",
+      "value": "0.05",
+      "locale": "en-US",
+      "expect": "0",
+      "oracle": true
+    },
+    {
+      "name": "...at two places",
+      "pattern": "#,##0.00",
+      "value": "0.0005",
+      "locale": "en-US",
+      "expect": "0.00",
+      "oracle": true
+    },
+    {
+      "name": "...and the same digits one place higher DO round up",
+      "pattern": "#,##0.00",
+      "value": "0.005",
+      "locale": "en-US",
+      "expect": "0.01",
+      "oracle": true
+    },
+    {
+      "name": "a half in the last kept place of an integer pattern",
+      "pattern": "#,##0",
+      "value": "0.5",
+      "locale": "en-US",
+      "expect": "1",
+      "oracle": true
+    },
+    {
+      "name": "just under a half",
+      "pattern": "#,##0",
+      "value": "0.4",
+      "locale": "en-US",
+      "expect": "0",
+      "oracle": true
+    },
+    {
+      "name": "far below the last place",
+      "pattern": "#,##0.0",
+      "value": "0.0004",
+      "locale": "en-US",
+      "expect": "0.0",
+      "oracle": true
+    },
+    {
+      "name": "expand rounds up any non-zero remainder, however small",
+      "pattern": "#,##0",
+      "value": "0.05",
+      "locale": "en-US",
+      "roundingMode": "expand",
+      "expect": "1",
+      "oracle": true
+    },
+    {
+      "name": "a mantissa carry moves the exponent, it does not widen the mantissa",
+      "pattern": "0.###E0",
+      "value": "9.9999",
+      "locale": "en-US",
+      "expect": "1E1",
+      "oracle": true
+    },
+    {
+      "name": "...below one",
+      "pattern": "0.###E0",
+      "value": "0.99999",
+      "locale": "en-US",
+      "expect": "1E0",
+      "oracle": true
+    },
+    {
+      "name": "...and at a larger scale",
+      "pattern": "0.###E0",
+      "value": "9999.9",
+      "locale": "en-US",
+      "expect": "1E4",
+      "oracle": true
+    },
+    {
+      "name": "...with required fraction places",
+      "pattern": "0.00E0",
+      "value": "9.999",
+      "locale": "en-US",
+      "expect": "1.00E1",
+      "oracle": true
+    },
+    {
+      "name": "zero in scientific notation",
+      "pattern": "0.###E0",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0E0",
+      "oracle": true
+    },
+    {
+      "name": "a negative mantissa",
+      "pattern": "0.###E0",
+      "value": "-1234.5678",
+      "locale": "en-US",
+      "expect": "-1.235E3",
+      "oracle": true
+    },
+    {
+      "name": "zero shows its minimum significant places",
+      "pattern": "@@@",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0.00",
+      "oracle": true
+    },
+    {
+      "name": "trailing zeros are significant and stay",
+      "pattern": "@@@",
+      "value": "0.00099999",
+      "locale": "en-US",
+      "expect": "0.00100",
+      "oracle": true
+    },
+    {
+      "name": "...but a trailing zero above the minimum still goes",
+      "pattern": "@@##",
+      "value": "9.9999",
+      "locale": "en-US",
+      "expect": "10",
+      "oracle": true
+    },
+    {
+      "name": "an increment rounds toward the nearer multiple",
+      "pattern": "#,##0.05",
+      "value": "0.02",
+      "locale": "en-US",
+      "expect": "0.00",
+      "oracle": true
+    },
+    {
+      "name": "...and up when that is nearer",
+      "pattern": "#,##0.05",
+      "value": "0.03",
+      "locale": "en-US",
+      "expect": "0.05",
+      "oracle": true
+    },
+    {
+      "name": "a quarter increment",
+      "pattern": "#,##0.25",
+      "value": "1.1",
+      "locale": "en-US",
+      "expect": "1.00",
+      "oracle": true
+    },
+    {
+      "name": "...rounding up to the next quarter",
+      "pattern": "#,##0.25",
+      "value": "1.13",
+      "locale": "en-US",
+      "expect": "1.25",
+      "oracle": true
+    },
+    {
+      "name": "zero with required fraction places",
+      "pattern": "0.00",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0.00",
+      "oracle": true
+    },
+    {
+      "name": "zero with only optional places",
+      "pattern": "#.##",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0",
+      "oracle": true
+    },
+    {
+      "name": "zero is POSITIVE, so a negative subpattern does not apply",
+      "pattern": "#,##0.00;(#,##0.00)",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0.00",
+      "oracle": true
+    },
+    {
+      "name": "a carry across every digit of a 24-digit integer",
+      "pattern": "#,##0",
+      "value": "999999999999999999999999.5",
+      "locale": "en-US",
+      "expect": "1,000,000,000,000,000,000,000,000",
+      "oracle": true
+    },
+    {
+      "name": "engineering notation: the exponent is a multiple of the integer places",
+      "pattern": "##0.###E0",
+      "value": "12345",
+      "locale": "en-US",
+      "expect": "12.35E3",
+      "oracle": true
+    },
+    {
+      "name": "...and the mantissa takes the slack only when it needs to",
+      "pattern": "##0.###E0",
+      "value": "1234",
+      "locale": "en-US",
+      "expect": "1.234E3",
+      "oracle": true
+    },
+    {
+      "name": "a pattern ending in a bare separator shows it",
+      "pattern": "0.",
+      "value": "1",
+      "locale": "en-US",
+      "expect": "1.",
+      "oracle": true
+    },
+    {
+      "name": "...with optional integer places too",
+      "pattern": "#.",
+      "value": "1",
+      "locale": "en-US",
+      "expect": "1.",
+      "oracle": true
+    },
+    {
+      "name": "a pad LEADING the prefix pads before it",
+      "pattern": "*_USD####",
+      "value": "1",
+      "locale": "en-US",
+      "expect": "___USD1",
+      "oracle": true
+    },
+    {
+      "name": "...and trailing the prefix pads after it",
+      "pattern": "USD*_####",
+      "value": "1",
+      "locale": "en-US",
+      "expect": "USD___1",
+      "oracle": true
+    },
+    {
+      "name": "`#` may precede the significant-digit run",
+      "pattern": "#@@",
+      "value": "1234",
+      "locale": "en-US",
+      "expect": "1200",
+      "oracle": true
+    },
+    {
+      "name": "a percent on the negative half alone does not rescale",
+      "pattern": "0;0%",
+      "value": "-0.12",
+      "locale": "en-US",
+      "expect": "0%",
+      "oracle": true
+    },
+    {
+      "name": "...while one on the positive half rescales both",
+      "pattern": "0%;0",
+      "value": "-0.12",
+      "locale": "en-US",
+      "expect": "12",
+      "oracle": true
+    },
+    {
+      "name": "...and on both halves",
+      "pattern": "0%;0%",
+      "value": "-0.12",
+      "locale": "en-US",
+      "expect": "12%",
+      "oracle": true
+    },
+    {
+      "name": "the currency symbol is the locale's standard one, not its narrow form",
+      "pattern": "\u00a40.00",
+      "value": "1",
+      "locale": "en-US",
+      "currency": "CAD",
+      "expect": "CA$1.00",
+      "oracle": true
+    },
+    {
+      "name": "...and its code form",
+      "pattern": "\u00a4\u00a40.00",
+      "value": "1",
+      "locale": "en-US",
+      "currency": "CAD",
+      "expect": "CAD\u00a01.00",
+      "oracle": true
+    },
+    {
+      "name": "a two-place significant minimum on zero",
+      "pattern": "@@",
+      "value": "0",
+      "locale": "en-US",
+      "expect": "0.0",
+      "oracle": true
+    },
+    {
+      "name": "...and a carry-created trailing zero that is significant",
+      "pattern": "@@",
+      "value": "0.00009999",
+      "locale": "en-US",
+      "expect": "0.00010",
+      "oracle": true
+    },
+    {
+      "name": "a quoted currency sign is a literal, not a placeholder",
+      "pattern": "0.0'\u00a4'",
+      "value": "12.345",
+      "locale": "en-US",
+      "expect": "12.3\u00a4",
+      "oracle": true
+    },
+    {
+      "name": "a quoted apostrophe in an affix",
+      "pattern": "0.0'it''s'",
+      "value": "12.345",
+      "locale": "en-US",
+      "expect": "12.3it's",
+      "oracle": true
+    },
+    {
+      "name": "rounding carries into the integer part",
+      "pattern": "#,##0.00",
+      "value": "0.995",
+      "locale": "en-US",
+      "expect": "1.00",
+      "oracle": true
+    },
+    {
+      "name": "rounding carries through a grouping boundary",
+      "pattern": "#,##0",
+      "value": "999.6",
+      "locale": "en-US",
+      "expect": "1,000",
+      "oracle": true
+    }
+  ]
+}

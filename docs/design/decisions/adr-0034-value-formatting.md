@@ -175,13 +175,18 @@ publish lowers it to the discriminated form — stamping `resolvedKind` (§6) as
 
 | shape | keys |
 |---|---|
-| `pattern` | `pattern`, `roundingMode`, `currency`, `timeZone`, `kind` |
+| `pattern` | `pattern`, `roundingMode`, `currency`, `timeZone`¹, `kind`¹ |
 | `intl`, passed through | `style`, `unit`, `unitDisplay`, `currency`, `currencySign`, `signDisplay`, `notation`, `compactDisplay`, `useGrouping`, `roundingMode`, `minimumIntegerDigits`, `minimum`/`maximumFractionDigits`, `minimum`/`maximumSignificantDigits`, `dateStyle`, `timeStyle`, `timeZone` |
 | `intl`, added by us | `prefix`, `suffix`, `scale` |
 
-This table is the allow-list §6 validates against, so it lists **every** legal key, `kind` included —
-an allow-list that omits a key the ADR's own examples use is a validator that rejects its own
-documentation.
+This table is the allow-list §6 validates against, so it lists **every** legal key — an allow-list
+that omits a key the ADR's own examples use is a validator that rejects its own documentation.
+
+¹ `timeZone` and `kind` belong to the **date grammar** and are refused by name until the slice that
+implements it, alongside `intl`. By name and not as unknown keys, because the two errors send an
+author to different places — one says "not yet", the other says "you have a typo" — and because
+allow-listing a key nothing enforces is worse than either: `kind: "time"` would publish clean and
+render the raw epoch, which is the defect this ADR opens on, requested explicitly and ignored.
 
 An **allow-list**, not a spread: an unknown key is rejected at publish rather than handed to a
 constructor that throws at render time.
@@ -313,9 +318,15 @@ The observable rules are contract regardless of implementation:
 - **Rounding defaults to half away from zero** (`halfExpand`): `0.995` at two places is `1.00`. It is
   a default, not a rule — §2 lets a column declare any ECMA-402 mode, and a `halfEven` column is a
   legitimate request rather than a sign the pipeline is wrong.
-- **Sign** renders once, and a value that rounds to zero from below renders `0.00`, never `-0.00`. A
-  declared negative subpattern owns the whole negative form, sign included — `#,##0.00;(#,##0.00)`
-  renders parentheses and **no** minus.
+- **Sign** renders once, and a declared negative subpattern owns the whole negative form, sign
+  included — `#,##0.00;(#,##0.00)` renders parentheses and **no** minus. A value that rounds to zero
+  from below renders **`-0.00`**, which is ICU's answer and the one this framework keeps: it says
+  "negative, below the displayed precision", and suppressing it would hide the direction of every
+  small loss in a column of them. An app that wants the sign gone says so *in the grammar* —
+  `#,##0.00;#,##0.00`, a negative subpattern carrying no minus — rather than having the choice made
+  for it. An earlier draft of this bullet banned `-0.00` outright; rendering the pattern against the
+  reference implementation is what showed the grammar already had the answer, and that a global ban
+  would have been a behavioural exception the oracle could no longer protect.
 - **Trailing zeros** are padded to the pattern's minimum fraction digits and never trimmed: a price
   column jittering between `1.5` and `1.50` is hard to read down a page. `#.##` asks for the opposite
   and gets it — that is what `#` means, and it is why the pattern says which digits are required.
@@ -489,6 +500,14 @@ like it validates everything. **The resolution is stamped into the metadata the
 client receives** by whichever stage performed it, in a field of its own: **`resolvedKind`, present on
 every resolved format, valued `"number"` or `"time"`.**
 
+> **Not in slice 2.** `resolvedKind` arrives with the date grammar (see Implementation slices), so
+> everything in this subsection describes the design from slice 3 onward. Until then there is one
+> grammar and nothing to disambiguate, and slice 2 holds the line differently: publish refuses a
+> `format` on any non-numeric column, and refuses `kind`, `timeZone` and `intl` **by name**, while the
+> client degrades a pattern meeting a non-numeric runtime type to the type default. Read literally
+> without this note, the paragraphs below contradict what slice 2 ships — which is how an
+> authoritative spec quietly stops being one.
+
 `resolvedKind` is deliberately *not* the author's `kind`; they are different things that were briefly
 sharing a name. `kind` is author-facing, legal only as `"time"` on an `INT64` column, and absent from
 almost every document. `resolvedKind` is server-produced, present on **every** resolved format, and is
@@ -661,6 +680,13 @@ dependency this project would not otherwise carry. §6's coverage assertion and 
 above are the mitigation, and they are gates rather than intentions precisely because this trade was
 taken with its eyes open.
 
+**The client gates on the document's version too.** A `format` in a **pre-1.13** document is ignored
+entirely, not merely unparseable: the FIELD is older than the grammar — it was parsed and carried and
+read by nobody for several minors — so a 1.12 document may well hold a value that meant something else
+(`"price"`, `"compactInt"`, the named formats §2 records as considered and not adopted). Interpreting
+one as an ICU pattern is a different answer to a question nobody asked. Publish rejects such a document
+outright; the client has no publish step, so it needs the rule of its own.
+
 **On the client**, which has no publish step and can meet a document from a newer minor or a schema that
 changed under it: an unparseable pattern, an unknown key, an out-of-range field or an incompatible
 runtime type all fall back to the **type default**. Never the raw carrier — a document the client only
@@ -720,10 +746,18 @@ surface and ride no bump — see the Consequences note, which states the rollout
    on its own: `startTime` in demo-system stops being an integer.
 2. **The number pattern.** The TS decimal-pattern engine (§3's nine steps), `FormatPattern` in
    `webui-metadata`, ICU4J at test scope, and `metadata/vectors/format/decimal.json` driven from both
-   sides. metadataVersion **1.13** and the object form's number keys. Two pieces of plumbing land here
-   because everything else depends on them: **`resolvedKind` stamped** on every resolved format, and
-   the **narrow ref resolution** (§6) that a formatted column's `ref` must resolve to a declared column
-   of its bound source table — without which the publish-time type check has no premise. Demoable: `cpuPercent` declares
+   sides. metadataVersion **1.13**, the object form's number keys, and the **narrow ref resolution**
+   (§6) — without which the publish-time type check has no premise.
+
+   **`resolvedKind` moves to slice 3, with the second grammar**, and the reason is this ADR's own
+   standard rather than convenience. Until the date grammar exists there is exactly one grammar, so
+   the field has one possible value and nothing to disambiguate: no test could distinguish an
+   implementation that stamps it correctly from one that stamps a constant, or from one that ignores
+   it. That is the "check that cannot fail" shape this document keeps catching in other people's
+   work. What slice 2 must not do meanwhile is let the ambiguity in by the back door, so it doesn't:
+   a `format` is rejected at publish on any non-numeric column, and the client degrades a pattern
+   meeting a non-numeric runtime type to the type default. Slice 3 introduces `resolvedKind` at the
+   moment it becomes load-bearing, and widens both rules to admit `timestamp`. Demoable: `cpuPercent` declares
    `0.0'%'` and demo-system's byte columns get grouping.
 3. **The date pattern.** LDML field symbols assembled from `Intl.DateTimeFormat(...).formatToParts()`,
    the microsecond fields `S`…`SSSSSS` read from the carrier, `timeZone`, and

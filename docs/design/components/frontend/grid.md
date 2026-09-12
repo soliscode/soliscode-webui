@@ -273,9 +273,14 @@ and whatever follows the grid.
 
 ## Value rendering (ADR-0034)
 
-A `GridColumn` may carry the runtime SUBSCRIBED `type`; the grid resolves **one formatter per column**
-from it, at the two places the column set is assigned (construction and `setColumns`) and nowhere
-else. The formatter's lifetime is the column set's — a live metadata re-adoption, a fresh schema after
+A `GridColumn` may carry the runtime SUBSCRIBED `type` and the column's declared `format`; the grid
+resolves **one formatter per column** from the two, at the two places the column set is assigned
+(construction and `setColumns`) and nowhere else. Resolving a format means PARSING a pattern, so doing
+it per cell would re-parse it tens of thousands of times a second in a streaming grid.
+
+A format the client cannot honour — an unparseable pattern, a number pattern meeting a `string` or
+`timestamp` column, a document from a newer minor — degrades to the **type default**, never to the raw
+carrier. The formatter's lifetime is the column set's — a live metadata re-adoption, a fresh schema after
 a re-subscribe, or a layout change all arrive as a new column set — so there is no cache to
 invalidate. A column with no `type` renders as a string, which is what a hand-built column list (the
 notification panel) gets and what every column got before formatting existed.

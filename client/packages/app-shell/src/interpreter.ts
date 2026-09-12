@@ -22,7 +22,14 @@ import type {
   TableColumnConfig,
   TableViewConfig,
 } from '@soliscode/components';
-import { isSafeAssetRef, loadIconSet, type BuiltinIcon } from '@soliscode/components';
+import {
+  isRoundingMode,
+  isSafeAssetRef,
+  loadIconSet,
+  type BuiltinIcon,
+  type ColumnFormat,
+  type PatternFormatSpec,
+} from '@soliscode/components';
 import { formatActionId } from '@soliscode/protocol';
 import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
 import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
@@ -72,10 +79,46 @@ export interface TableModel {
   historySource?: HistorySource;
 }
 
+/**
+ * Read a column's `format` (ADR-0034 §2): a bare ICU pattern, or the object form.
+ *
+ * Anything else — a number, an array, an object with no `pattern` — becomes `undefined` rather than an
+ * error, and the column renders by its type. The client has no publish step and can meet a document
+ * from a newer minor than it knows, so a format it cannot read degrades to correct-and-plain.
+ */
+function readColumnFormat(raw: unknown, gated: boolean): ColumnFormat | undefined {
+  if (!gated) {
+    return undefined; // pre-1.13: the field exists but the grammar does not (see SchemaGates.v113)
+  }
+  if (typeof raw === 'string') {
+    return raw === '' ? undefined : raw;
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const source = raw as Record<string, unknown>;
+  const pattern = str(source['pattern']);
+  if (pattern === '') {
+    return undefined;
+  }
+  const spec: PatternFormatSpec = { pattern };
+  const mode = str(source['roundingMode']);
+  if (mode !== '' && isRoundingMode(mode)) {
+    spec.roundingMode = mode;
+  }
+  const currency = str(source['currency']);
+  if (currency !== '') {
+    spec.currency = currency;
+  }
+  // No `kind` here. It belongs to the date grammar and nothing reads it yet, so parsing it would
+  // record a request the renderer silently ignores — publish refuses it by name instead.
+  return spec;
+}
+
 /** A column as configured in a view (a ref into the bound table's schema, plus presentation). */
 export interface ViewColumn {
   ref: string;
-  format?: string;
+  format?: ColumnFormat;
   flashOnChange: boolean;
   pinned?: string;
 }
@@ -1515,6 +1558,8 @@ interface SchemaGates {
   v111: boolean;
   /** 1.12+: a param's `control` — the dropdown and its table-backed choice list (ADR-0033 §2). */
   v112: boolean;
+  /** 1.13+: a column `format` as an ICU decimal pattern (ADR-0034, #182). */
+  v113: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -1635,6 +1680,11 @@ export function parseAppModel(json: string): AppModel {
     // `'1.10' < '1.9'` lexically, which #158 already paid for once.
     v111: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 11,
     v112: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 12,
+    // 1.13 (ADR-0034): a column `format`. The field is OLDER than the version — it was parsed and
+    // ignored before — so an un-gated reader would start honouring a pattern in a document that
+    // predates the grammar, which publish rejects and which may well hold a pre-1.13 value meaning
+    // something else entirely.
+    v113: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 13,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3033,7 +3083,7 @@ function interpretView(
     .filter((c) => str(c['ref']) !== '')
     .map((c) => ({
       ref: str(c['ref']),
-      format: str(c['format']) || undefined,
+      format: readColumnFormat(c['format'], gates.v113),
       flashOnChange: c['flashOnChange'] === true,
       pinned: str(c['pinned']) || undefined,
     }));
@@ -3068,7 +3118,14 @@ function interpretView(
     // rejected; interpreting them here would give it a behaviour on the client that publish denies,
     // which is how the two ends of one rule start to disagree.
     params: type === RECORD_VIEW_TYPE ? interpretViewParams(v['params'], gates) : undefined,
-    tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
+    // A `record` view builds one TOO. It resolves the same column model a table view does
+    // (ADR-0033 §4: "a column labelled, ordered or hidden one way in a list is the same in a
+    // detail") — which it could not, while this line handed it `undefined` and it fell back to raw
+    // schema order. That also made every declared `format` on a record view invisible.
+    tableConfig:
+      type === 'table' || type === RECORD_VIEW_TYPE
+        ? interpretTableConfig(config, gates)
+        : undefined,
     chartConfig: chartConfig,
     chartHistory:
       chartConfig === undefined
@@ -3266,14 +3323,18 @@ function interpretChartConfig(
 }
 
 /** Parse a table panel's `config` block into the normalized {@link TableViewConfig} (grid v2). */
-function interpretTableConfig(config: Json): TableViewConfig {
+function interpretTableConfig(config: Json, gates: SchemaGates): TableViewConfig {
   const columns: TableColumnConfig[] = arr(config['columns'])
     .map(obj)
     .filter((c) => str(c['ref']) !== '')
     .map((c) => ({
       ref: str(c['ref']),
       title: str(c['title']) || undefined,
-      format: str(c['format']) || undefined,
+      // `readColumnFormat`, not `str`: a `format` may be the object form, and `str` returns '' for a
+      // non-string, so `{ pattern, currency }` became `undefined` right here — the one place a table
+      // view's format reaches the grid. The bare-string case survived, which is exactly why nothing
+      // noticed: the documented escape hatch, and the only way to render a currency, was dead.
+      format: readColumnFormat(c['format'], gates.v113),
       width: num(c['width']),
       align: alignOf(c['align']),
       flashOnChange: c['flashOnChange'] === true,

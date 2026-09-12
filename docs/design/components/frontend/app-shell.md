@@ -141,7 +141,10 @@ editor: CodeEditorPanel /* Phase 2 */, custom: customPanels[name]}`, plus the fr
 the shell never parses.
 
 A `record` view renders its fields through the **same** `resolveFormatter` the grid uses (ADR-0034),
-resolved per column from the SUBSCRIBED schema it keeps. It had its own stringifier first, which is
+resolved per column from the SUBSCRIBED schema it keeps **and the view's declared `format`s** — folded
+in when the schema arrives, not read off the column model at paint time, because that model is
+re-resolved on every render and a formatter must outlive it. A field and its grid column therefore
+show the identical string; they are the same formatter built from the same two inputs. It had its own stringifier first, which is
 how it repeated the grid's un-formatted-value defect independently three weeks later — the argument
 for one implementation rather than a convention.
 

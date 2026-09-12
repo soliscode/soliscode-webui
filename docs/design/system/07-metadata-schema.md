@@ -177,10 +177,10 @@ A single-view panel uses the `view` shorthand:
     "config": {
       "columns": [
         { "ref": "symbol", "pinned": "left" },
-        { "ref": "bid", "format": "price", "flashOnChange": true },
-        { "ref": "ask", "format": "price", "flashOnChange": true },
-        { "ref": "last", "format": "price", "flashOnChange": true },
-        { "ref": "volume", "format": "compactInt" }
+        { "ref": "bid", "format": "#,##0.00", "flashOnChange": true },
+        { "ref": "ask", "format": "#,##0.00", "flashOnChange": true },
+        { "ref": "last", "format": "#,##0.00", "flashOnChange": true },
+        { "ref": "volume", "format": "#,##0" }
       ],
       "columnGroups": [ { "title": "Quote", "children": ["bid", "ask", "last"] } ],
       "defaultSort": [ { "column": "symbol", "dir": "asc" } ],
@@ -421,9 +421,52 @@ Every column renders by its **declared type** before any metadata says anything:
 `decimal` shows its carrier's digits untouched — expanded out of exponent form, since
 `BigDecimal.toString()` emits `1E+10` at some scales — and a `bytes` column shows `…`.
 
-A view column's `format` overrides that default. **It is not yet honoured**: the field is parsed and
-carried, and metadataVersion 1.13 is where it starts changing what is drawn (#182). The examples below
-that carry a `format` are therefore describing 1.13, not today.
+### A column `format` (1.13, ADR-0034)
+
+> The `view` shorthand example earlier in this document carries `format` on a `metadataVersion: "1.1"`
+> definition, to keep one example readable end to end. Copied verbatim it fails publish with
+> `a column 'format' requires metadataVersion 1.13 or later` — the gate is on the document's declared
+> version, not on whether the field is present, so a pre-1.13 definition that already carried a
+> `format` (parsed and ignored before this version) must bump its version to keep it.
+
+
+A view column's `format` overrides that default, and it is an **ICU/CLDR decimal pattern** — the
+grammar `java.text.DecimalFormat` implements and most authors already know:
+
+```jsonc
+{ "ref": "cpuPercent", "format": "0.0'%'" }          // 12.4%  — a LITERAL %, no rescale
+{ "ref": "rssBytes",   "format": "#,##0" }           // 1,234,567
+{ "ref": "pnl",        "format": "+#,##0.00;-#,##0.00" }  // a sign on every value
+{ "ref": "loss",       "format": "#,##0.00;(#,##0.00)" }  // accounting negatives
+```
+
+The `,` and `.` in a pattern are **placeholders for the locale's symbols**, not literal characters, so
+one pattern renders `1,234,567.89` under `en-US`, `1.234.567,89` under `de-DE` and `१,२३४,५६७.८९`
+under a Devanagari locale. A pattern states **layout**; the locale supplies the symbols and the digits.
+The pattern also owns the grouping SIZES, so `#,##0` is three-digit grouping in every locale rather
+than the locale's own default.
+
+The object form carries what no pattern can:
+
+```jsonc
+{ "ref": "fee",   "format": { "pattern": "#,##0.00", "roundingMode": "halfEven" } }
+{ "ref": "price", "format": { "pattern": "¤#,##0.00", "currency": "USD" } }
+```
+
+Rounding defaults to **`halfExpand`** (half away from zero), named per ECMA-402. A `currency` is
+**required** whenever the pattern contains `¤` and rejected when it does not: an unqualified `¤`
+resolves against the *viewer's* locale, so the same amount would render as a different currency per
+reader — and, in a currency with no minor unit, would silently drop the pattern's fraction digits.
+
+A `format` in a **pre-1.13** document is ignored by the client as well as rejected by publish: the
+field predates the grammar, so an older document may carry a value that meant something else.
+
+Publish rejects a pattern that does not parse, a format on a non-numeric column, a `currency` that is
+not a real ISO-4217 code (three capitals is not enough — `ZZZ` is shaped like one and is not one), and
+— new with this version — a formatted column whose `ref` does not resolve to a declared column of its bound source
+table. A format on a **virtual** table's column has its syntax checked at publish and its type at
+pipeline reconcile, the same split column existence follows elsewhere. The client, which has no
+publish step, falls back to the **type default** for anything it cannot honour.
 
 A `list` param (ADR-0019 §bulk) carries a homogeneous, non-nested list of scalars. It **requires**
 an `items` naming the element scalar type — one of `string`, `enum`, `int64`, `float64`, `decimal`,
@@ -685,7 +728,8 @@ contrast lint (Q5).
   `placement: "toolbar"|"overflow"|"menu"`, `per-row` requiring `mode: "submit"`, and identifier
   action names — ADR-0029 §5/§5b/§6/§9b; **1.10** a `row-inline` action must declare an `icon`, #158;
   **1.11** the `record` view type, view `params`, and the `parameter` consume reaction, and **1.12** a
-  param's `control` — ADR-0033, #180 — each extends ADR-0015): the server
+  param's `control` — ADR-0033, #180; **1.13** a column `format` as an ICU decimal pattern — ADR-0034,
+  #182 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

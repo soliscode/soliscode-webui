@@ -106,7 +106,7 @@ public final class MetadataValidator {
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
-                    "1.11", "1.12");
+                    "1.11", "1.12", "1.13");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -802,6 +802,7 @@ public final class MetadataValidator {
                 validateChart(view, base);
             }
             ViewParams.check(view, base, type, tableIds, tableColumns, tableKeys, this::err);
+            ColumnFormats.check(view, base, tableColumns, root.path("metadataVersion").asText(""), this::err);
             // A command may be named at the view top level or in its config (form views).
             final String configCommand = view.path("config").path("command").asText("");
             final String command = configCommand.isEmpty() ? view.path("command").asText("") : configCommand;

@@ -131,9 +131,13 @@ describe('interpret', () => {
     const view = firstView(model, 'panel.watchlist');
     expect(view?.type).toBe('table');
     expect(view?.table).toBe('table.quotes');
+    // No `format` on `bid`, although the document declares one: this fixture is metadataVersion
+    // 1.0 and the ICU-pattern grammar is 1.13 (ADR-0034). The declared value is `"price"` — an old
+    // NAMED format this project does not adopt — which is exactly the case the gate exists for: the
+    // field predates the grammar, so an un-gated reader interprets a pre-1.13 value as a pattern.
     expect(view?.columns).toEqual([
       { ref: 'symbol', flashOnChange: false, pinned: 'left' },
-      { ref: 'bid', format: 'price', flashOnChange: true },
+      { ref: 'bid', flashOnChange: true },
     ]);
     expect(view?.defaultSort).toEqual([{ column: 'symbol', dir: 'asc' }]);
   });
@@ -896,7 +900,8 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
       {
         ref: 'qty',
         title: undefined,
-        format: 'compactInt',
+        // Declared `"compactInt"` and dropped: a 1.0 document, and `format` is 1.13 (above).
+        format: undefined,
         width: 90,
         align: 'right',
         flashOnChange: true,
@@ -2820,5 +2825,76 @@ describe('metadataVersion 1.10 is a HIGHER minor than 1.9 (#158)', () => {
 
   it('still refuses a major it does not interpret', () => {
     expect(() => parseAppModel(doc('2.0'))).toThrow(/metadataVersion major 2/);
+  });
+});
+
+describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
+  // These go through `parseAppModel`, not a hand-built ViewModel, because the two defects they
+  // pin were BOTH in the interpreter: a record view was never given a `tableConfig` at all, and
+  // `interpretTableConfig` coerced the object form to `undefined` with `str()`. A hand-built
+  // ViewModel carries a `tableConfig` someone wrote by hand and passes either way.
+  const doc = (viewType: string, format: unknown): string =>
+    JSON.stringify({
+      metadataVersion: '1.13',
+      app: { id: 'a', version: '1' },
+      panels: [
+        {
+          id: 'p',
+          title: 'P',
+          view: {
+            id: 'v',
+            type: viewType,
+            table: 't',
+            ...(viewType === 'record' ? { params: { pid: { column: 'pid' } } } : {}),
+            config: { columns: [{ ref: 'price', format }] },
+          },
+        },
+      ],
+    });
+
+  const columnOf = (json: string): { ref: string; format?: unknown } | undefined =>
+    firstView(parseAppModel(json), 'p')?.tableConfig?.columns[0];
+
+  it('carries a bare pattern on a table view', () => {
+    expect(columnOf(doc('table', "0.0'%'"))?.format).toBe("0.0'%'");
+  });
+
+  it('carries the OBJECT form on a table view, which `str()` used to discard', () => {
+    expect(columnOf(doc('table', { pattern: '¤#,##0.00', currency: 'USD' }))?.format).toEqual({
+      pattern: '¤#,##0.00',
+      currency: 'USD',
+    });
+  });
+
+  it('keeps a rounding mode, and drops one it does not know', () => {
+    expect(
+      columnOf(doc('table', { pattern: '#,##0.00', roundingMode: 'halfEven' }))?.format
+    ).toEqual({ pattern: '#,##0.00', roundingMode: 'halfEven' });
+    expect(
+      columnOf(doc('table', { pattern: '#,##0.00', roundingMode: 'bankers' }))?.format
+    ).toEqual({ pattern: '#,##0.00' });
+  });
+
+  it('builds a tableConfig for a RECORD view, which had none at all', () => {
+    // Without this the record view fell back to raw schema order and saw no formats — so every
+    // format declared on demo-system's own detail panel was inert.
+    expect(columnOf(doc('record', "0.0'%'"))?.format).toBe("0.0'%'");
+  });
+
+  it('ignores a `format` in a pre-1.13 document', () => {
+    // The FIELD is older than the version — it was parsed and ignored long before ADR-0034 — so an
+    // un-gated reader starts honouring a pattern in a document that predates the grammar. Publish
+    // rejects such a document, but the client has no publish step, and a 1.12 definition may well
+    // carry a pre-1.13 `format` value meaning something else entirely (`"price"`, say).
+    const json = doc('table', "0.0'%'").replace('"1.13"', '"1.12"');
+    expect(columnOf(json)?.format).toBeUndefined();
+    // ...and the column itself survives; only the format it could not honour is dropped.
+    expect(columnOf(json)?.ref).toBe('price');
+  });
+
+  it('drops a format it cannot read rather than passing something through', () => {
+    expect(columnOf(doc('table', 42))?.format).toBeUndefined();
+    expect(columnOf(doc('table', { roundingMode: 'halfEven' }))?.format).toBeUndefined();
+    expect(columnOf(doc('table', ''))?.format).toBeUndefined();
   });
 });

@@ -14,11 +14,12 @@
  */
 import type { GridViewState } from './grid-view-state.js';
 import type { EditBinding, TableColumnConfig, TableViewConfig } from './table-config.js';
+import type { ColumnFormat } from './value-format.js';
 
 export interface ResolvedLeafColumn {
   id: string;
   title: string;
-  format?: string;
+  format?: ColumnFormat;
   align?: 'left' | 'right' | 'center';
   flashOnChange: boolean;
   width?: number;

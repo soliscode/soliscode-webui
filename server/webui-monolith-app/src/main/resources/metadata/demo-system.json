@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.12",
+  "metadataVersion": "1.13",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -279,12 +279,14 @@
             },
             {
               "ref": "cpuPercent",
+              "format": "0.0'%'",
               "flashOnChange": true,
               "width": 110,
               "align": "right"
             },
             {
               "ref": "rssBytes",
+              "format": "#,##0",
               "width": 130,
               "align": "right"
             },
@@ -448,10 +450,12 @@
               "ref": "state"
             },
             {
-              "ref": "cpuPercent"
+              "ref": "cpuPercent",
+              "format": "0.0'%'"
             },
             {
-              "ref": "rssBytes"
+              "ref": "rssBytes",
+              "format": "#,##0"
             },
             {
               "ref": "virtualBytes"
