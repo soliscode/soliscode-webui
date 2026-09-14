@@ -20,6 +20,7 @@ import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
+import com.soliscode.webui.datasource.spi.SubscriptionRequest;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 
@@ -52,6 +53,105 @@ class SystemInfoPluginTest {
     private final AtomicLong nanos = new AtomicLong();
     /** The injected wall clock, read once at {@code start()} — 0 so a sampleTime IS elapsed micros. */
     private final AtomicLong wallMicros = new AtomicLong();
+
+    // ---- threads (ADR-0035: the first parameterised table) ----
+
+    /**
+     * The scope reaches the sampler — the assertion the whole of #184 exists to make true.
+     *
+     * <p>Not "the subscription succeeded" and not "rows arrived": that the plugin READ THE PARAM and
+     * asked the OS about that process and no other. Slice 1 shipped an SPI where this was expressible
+     * and nothing called it, so the specific thing worth pinning is the value's arrival at the far
+     * end.
+     */
+    @Test
+    void aThreadsSubscriptionTellsTheSamplerWhichProcess() {
+        final ScriptedSampler sampler = new ScriptedSampler()
+                .threads(List.of(List.of(thread(42, 1, "RUNNING", 500), thread(42, 2, "SLEEPING", 500))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+        subscribeThreads(plugin, 42);
+
+        scheduler.runOnce();
+
+        assertEquals(42L, sampler.lastThreadPid, "the param must reach the sampler");
+        assertEquals(List.of("record:42:1", "record:42:2"), listener.events);
+    }
+
+    /**
+     * The row key carries the PID, not just the tid.
+     *
+     * <p>Two processes can hold the same tid and every scope of this table shares one keyed store, so
+     * a tid-only key would have one process's threads silently overwrite another's — the collision
+     * ADR-0035 §3 requires every param to be a key column in order to prevent.
+     */
+    @Test
+    void threadRowsAreKeyedByPidAndTidSoTwoProcessesCannotCollide() {
+        final ScriptedSampler sampler = new ScriptedSampler()
+                .threads(List.of(List.of(thread(7, 1, "RUNNING", 500))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+        subscribeThreads(plugin, 7);
+
+        scheduler.runOnce();
+
+        assertEquals(List.of("record:7:1"), listener.events);
+        assertEquals(7L, listener.rows.get("7:1").getLong(SystemInfoPlugin.COL_PID),
+                "the row carries its param column, so its scope is derivable from it");
+    }
+
+    /**
+     * A source with no pid has nothing to enumerate, so it refuses rather than defaulting.
+     *
+     * <p>Defaulting to "every process" would turn a missing value into the single most expensive read
+     * this plugin can make — the outcome parameterisation exists to prevent.
+     */
+    @Test
+    void aThreadsSubscriptionWithoutAPidIsRefused() {
+        final SystemInfoPlugin plugin = plugin(new ScriptedSampler(), Map.of());
+        final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+                () -> plugin.subscribe(
+                        TableSpec.of(SystemInfoPlugin.THREADS_TABLE,
+                                List.of(SystemInfoPlugin.COL_PID, SystemInfoPlugin.COL_TID)),
+                        SubscriptionRequest.unscoped(), listener));
+        assertTrue(thrown.getMessage().contains("no 'all threads' to fall back to"),
+                thrown.getMessage());
+    }
+
+    /** Second sweep patches what moved and deletes what exited — the seed-then-patch posture. */
+    @Test
+    void threadsPatchWhatChangedAndDeleteWhatExited() {
+        final ScriptedSampler sampler = new ScriptedSampler().threads(List.of(
+                List.of(thread(42, 1, "RUNNING", 500), thread(42, 2, "SLEEPING", 500)),
+                List.of(thread(42, 1, "SLEEPING", 500))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+        subscribeThreads(plugin, 42);
+
+        scheduler.runOnce();
+        listener.events.clear();
+        scheduler.runOnce();
+
+        assertEquals(List.of("patch:42:1", "delete:42:2"), listener.events);
+    }
+
+    /**
+     * A recycled tid is a DELETE plus an INSERT, never a patch.
+     *
+     * <p>Identity is `(tid, startTimeMs)`; a changed start time is a different thread wearing the
+     * same number, and patching it would produce a row that is half one thread and half another.
+     */
+    @Test
+    void aRecycledTidReplacesTheRowRatherThanPatchingIt() {
+        final ScriptedSampler sampler = new ScriptedSampler().threads(List.of(
+                List.of(thread(42, 1, "RUNNING", 500)),
+                List.of(thread(42, 1, "RUNNING", 900))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+        subscribeThreads(plugin, 42);
+
+        scheduler.runOnce();
+        listener.events.clear();
+        scheduler.runOnce();
+
+        assertEquals(List.of("record:42:1"), listener.events, "a recycled tid is replaced, not patched");
+    }
 
     // ---- processes (slice 1) ----
 
@@ -367,6 +467,11 @@ class SystemInfoPluginTest {
                 new ArrayDeque<>(List.of(List.of(new CpuSample("total", 100, 1_000))));
         final ScriptedSampler sampler = new ScriptedSampler() {
             @Override
+            public List<ThreadSample> threads(final long pid) {
+                return List.of();
+            }
+
+            @Override
             public List<CpuSample> cpu() {
                 if (sweeps.isEmpty()) {
                     throw new IllegalStateException("cpu sampling failed");
@@ -558,6 +663,11 @@ class SystemInfoPluginTest {
         sweeps.add(List.of(sample(1, 0, 0, 1_000)));
         final ScriptedSampler sampler = new ScriptedSampler() {
             @Override
+            public List<ThreadSample> threads(final long pid) {
+                return List.of();
+            }
+
+            @Override
             public List<ProcessSample> processes(final boolean includeIdentifying) {
                 if (sweeps.isEmpty()) {
                     throw new IllegalStateException("sweep failed");
@@ -674,6 +784,22 @@ class SystemInfoPluginTest {
         scheduler.runOnce();
     }
 
+    private Subscription subscribeThreads(final SystemInfoPlugin plugin, final long pid) {
+        return plugin.subscribe(
+                new TableSpec(SystemInfoPlugin.THREADS_TABLE,
+                        List.of(SystemInfoPlugin.COL_PID, SystemInfoPlugin.COL_TID),
+                        TableSpec.of(SystemInfoPlugin.THREADS_TABLE,
+                                List.of(SystemInfoPlugin.COL_PID, SystemInfoPlugin.COL_TID)).schema(),
+                        Map.of(), List.of(TableSpec.Param.of(SystemInfoPlugin.PARAM_PID))),
+                SubscriptionRequest.of(FieldMap.builder().int64(SystemInfoPlugin.PARAM_PID, pid).build()),
+                listener);
+    }
+
+    private static ThreadSample thread(final long pid, final long tid, final String state,
+            final long startMs) {
+        return new ThreadSample(pid, tid, "t-" + tid, state, 5, 10, 20, 1_000, startMs);
+    }
+
     private Subscription subscribeProcesses(final SystemInfoPlugin plugin) {
         return plugin.subscribe(table(SystemInfoPlugin.PROCESSES_TABLE, SystemInfoPlugin.COL_PID), listener);
     }
@@ -721,10 +847,13 @@ class SystemInfoPluginTest {
 
         /** What the plugin last ASKED for, so a test can assert the flag reaches the sampler. */
         Boolean lastIncludeIdentifying;
+        /** Which pid the plugin ASKED for — the assertion that the scope reached the sampler. */
+        Long lastThreadPid;
 
         private final Deque<List<ProcessSample>> processSweeps = new ArrayDeque<>();
         private final Deque<List<CpuSample>> cpuSweeps = new ArrayDeque<>();
         private final Deque<List<MemorySample>> memorySweeps = new ArrayDeque<>();
+        private final Deque<List<ThreadSample>> threadSweeps = new ArrayDeque<>();
         private List<ProcessSample> lastProcesses;
         private List<CpuSample> lastCpu;
         private List<MemorySample> lastMemory;
@@ -736,6 +865,11 @@ class SystemInfoPluginTest {
 
         ScriptedSampler cpu(final List<List<CpuSample>> scripted) {
             cpuSweeps.addAll(scripted);
+            return this;
+        }
+
+        ScriptedSampler threads(final List<List<ThreadSample>> scripted) {
+            threadSweeps.addAll(scripted);
             return this;
         }
 
@@ -754,6 +888,12 @@ class SystemInfoPluginTest {
                 throw new IllegalStateException("processes unscripted");
             }
             return lastProcesses;
+        }
+
+        @Override
+        public List<ThreadSample> threads(final long pid) {
+            lastThreadPid = pid;
+            return threadSweeps.isEmpty() ? List.of() : threadSweeps.pop();
         }
 
         @Override

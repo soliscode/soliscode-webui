@@ -7,6 +7,7 @@ import oshi.SystemInfo;
 import oshi.hardware.CentralProcessor;
 import oshi.hardware.GlobalMemory;
 import oshi.software.os.OSProcess;
+import oshi.software.os.OSThread;
 import oshi.software.os.OperatingSystem;
 
 /**
@@ -69,6 +70,33 @@ final class OshiSystemSampler implements SystemSampler {
                     process.getPriority(),
                     process.getVirtualSize(),
                     process.getOpenFiles()));
+        }
+        return samples;
+    }
+
+    @Override
+    public List<ThreadSample> threads(final long pid) {
+        // ONE process, by pid — the scoped read the param exists to make possible. `getProcess`
+        // returns null for a pid that has exited, which is an ordinary outcome between a click and a
+        // sweep, not a fault: an empty list says "this process has no threads to show" and the
+        // subscription's own diff turns that into deletes.
+        final OSProcess process = os.getProcess((int) pid);
+        if (process == null) {
+            return List.of();
+        }
+        final List<OSThread> details = process.getThreadDetails();
+        final List<ThreadSample> samples = new ArrayList<>(details.size());
+        for (final OSThread thread : details) {
+            samples.add(new ThreadSample(
+                    pid,
+                    thread.getThreadId(),
+                    orEmpty(thread.getName()),
+                    thread.getState() == null ? "" : thread.getState().name(),
+                    thread.getPriority(),
+                    thread.getKernelTime(),
+                    thread.getUserTime(),
+                    thread.getUpTime(),
+                    thread.getStartTime()));
         }
         return samples;
     }

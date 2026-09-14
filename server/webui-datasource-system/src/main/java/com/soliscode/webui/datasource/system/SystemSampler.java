@@ -23,6 +23,18 @@ public interface SystemSampler {
      */
     List<ProcessSample> processes(boolean includeIdentifying);
 
+    /**
+     * The threads of ONE process (ADR-0035): the scoped read a parameterised table needs.
+     *
+     * <p>There is deliberately no "all threads" call. A host runs tens of thousands of threads and
+     * nobody asked for that listing; the whole point of the param is that the source is told which
+     * process before it reads anything. A pid that no longer exists yields an empty list rather than
+     * an error — a process can exit between the click and the sweep, and that is not a fault.
+     *
+     * @param pid the process whose threads to read
+     */
+    List<ThreadSample> threads(long pid);
+
     /** Cumulative per-core tick counters plus the {@code total} aggregate. */
     List<CpuSample> cpu();
 

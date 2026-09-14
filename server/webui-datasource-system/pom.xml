@@ -22,7 +22,7 @@
   <properties>
     <!-- Must equal SystemInfoPlugin's PluginDescriptor.spiVersion() — the host cross-checks the
          manifest header against the descriptor (#46). -->
-    <solis.spi.version>0.2.0</solis.spi.version>
+    <solis.spi.version>0.3.0</solis.spi.version>
     <!-- This module legitimately carries OSHI/JNA (ADR-0024) — skip the repo-wide native ban. -->
     <ban-native-deps.skip>true</ban-native-deps.skip>
   </properties>
