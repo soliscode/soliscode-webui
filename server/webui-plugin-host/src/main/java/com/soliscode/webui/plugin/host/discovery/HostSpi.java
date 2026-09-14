@@ -15,7 +15,13 @@ import com.soliscode.webui.datasource.spi.Version;
 public final class HostSpi {
 
     /** The DATA-SOURCE SPI version this host supports (0.2 adds patchable-config / reconfigure, ADR-0021). */
-    public static final Version VERSION = Version.of(0, 2, 0);
+    // 0.3.0 (ADR-0035): `subscribe` gained a scoped overload as a DEFAULT method, and
+    // `SubscriptionRequest`/`SnapshotRequest`/`TableSpec`/`PluginDescriptor` gained optional record
+    // components — which plugin-spi.md names as the additive path, so this is a MINOR bump and every
+    // plugin built against 0.1.0 or 0.2.0 still loads. The plugins in this repo deliberately stay
+    // where they are: they do not use the new surface, and leaving them is what demonstrates the
+    // policy rather than asserting it.
+    public static final Version VERSION = Version.of(0, 3, 0);
 
     /**
      * The ACTION SPI version this host supports (ADR-0029 §8, #148).
