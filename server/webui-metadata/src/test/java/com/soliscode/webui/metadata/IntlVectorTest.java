@@ -32,7 +32,7 @@ class IntlVectorTest {
     private static final Path VECTORS = Path.of("..", "..", "metadata", "vectors", "format", "intl.json");
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private record Case(String name, String ref, JsonNode format, JsonNode server) {
+    private record Case(String name, String ref, JsonNode format, JsonNode server, boolean virtual) {
     }
 
     private static List<Case> load() throws IOException {
@@ -40,7 +40,8 @@ class IntlVectorTest {
         final List<Case> out = new ArrayList<>();
         for (final JsonNode node : root.path("cases")) {
             out.add(new Case(node.path("name").asText(), node.path("ref").asText(),
-                    node.path("format"), node.path("server")));
+                    node.path("format"), node.path("server"),
+                    "virtual".equals(node.path("table").asText(""))));
         }
         return out;
     }
@@ -57,7 +58,23 @@ class IntlVectorTest {
         root.putArray("dataSources").addObject()
                 .put("id", "s1").put("plugin", "p").put("adapterGroup", "g");
 
-        final ObjectNode table = root.putArray("tables").addObject();
+        final ArrayNode tables = root.putArray("tables");
+        if (testCase.virtual()) {
+            // A VIRTUAL table's output schema is derived, so neither publish nor the client can see
+            // a column type — which is exactly what this case is for.
+            final ObjectNode src = tables.addObject();
+            src.put("id", "src").put("type", "source").put("source", "s1");
+            src.putArray("key").add("k");
+            src.putArray("columns").addObject().put("id", "k").put("type", "string");
+            final ObjectNode virtual = tables.addObject();
+            virtual.put("id", "t").put("type", "virtual");
+            virtual.putArray("key").add("k");
+            final ObjectNode stage = virtual.putArray("pipeline").addObject();
+            stage.put("op", "project").put("input", "src");
+            stage.putArray("columns").add("k");
+            return finish(root, testCase);
+        }
+        final ObjectNode table = tables.addObject();
         table.put("id", "t").put("type", "source").put("source", "s1");
         table.putArray("key").add("k");
         final ArrayNode columns = table.putArray("columns");
@@ -67,7 +84,11 @@ class IntlVectorTest {
         columns.addObject().put("id", "rate").put("type", "float64");
         columns.addObject().put("id", "at").put("type", "timestamp");
         columns.addObject().put("id", "name").put("type", "string");
+        return finish(root, testCase);
+    }
 
+    /** The panel and view, shared by both table shapes. */
+    private static String finish(final ObjectNode root, final Case testCase) {
         final ObjectNode panel = root.putArray("panels").addObject();
         panel.put("id", "p").put("title", "P");
         final ObjectNode view = panel.putObject("view");

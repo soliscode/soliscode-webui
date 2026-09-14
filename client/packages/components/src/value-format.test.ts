@@ -336,3 +336,30 @@ describe('the `intl` escape hatch (ADR-0034 §2)', () => {
     expect(formatter.text('hello')).toBe('hello');
   });
 });
+
+describe('`scale` never reaches a decimal carrier (ADR-0034 §3/§6)', () => {
+  // Publish and the interpreter both refuse `scale` on a decimal column — but only where they KNOW
+  // the type. On a VIRTUAL-backed column neither does: the derived schema belongs to reconcile, so
+  // publish sees no type and the interpreter sees none either. The runtime type is the last thing
+  // that can tell, and refusing here is the compatibility fallback doing its job.
+  it('degrades rather than sending the carrier through `Number()`', () => {
+    const scaled = resolveFormatter(COLUMN_TYPE.decimal, {
+      via: 'intl',
+      grammar: 'number',
+      options: { maximumFractionDigits: 20, useGrouping: false },
+      scale: 1,
+    });
+    // The type DEFAULT — the carrier's digits untouched — not a float's nearest approximation.
+    expect(scaled.text('0.1234567890123456789')).toBe('0.1234567890123456789');
+  });
+
+  it('still applies `scale` where the carrier is a number', () => {
+    const scaled = resolveFormatter(COLUMN_TYPE.float64, {
+      via: 'intl',
+      grammar: 'number',
+      options: { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+      scale: 0.01,
+    });
+    expect(scaled.text(250)).toBe('2.50');
+  });
+});

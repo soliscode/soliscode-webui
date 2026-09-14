@@ -2939,6 +2939,7 @@ interface IntlCase {
   format: unknown;
   server: 'accept' | { error: string };
   client: { grammar: string; options: Record<string, unknown>; [k: string]: unknown } | null;
+  table?: 'virtual';
   comment?: string;
 }
 
@@ -2949,26 +2950,46 @@ const INTL = JSON.parse(readFileSync(join(FORMAT_VECTORS, 'intl.json'), 'utf8'))
 
 /** The one-panel document each `intl` case describes. Shared with the Java side by shape, not code. */
 function intlDoc(c: IntlCase): string {
+  // A VIRTUAL table's output schema is derived, so neither publish nor the client can see a column
+  // type — which is exactly what a `table: 'virtual'` case is for.
+  const tables =
+    c.table === 'virtual'
+      ? [
+          {
+            id: 'src',
+            type: 'source',
+            source: 's1',
+            key: ['k'],
+            columns: [{ id: 'k', type: 'string' }],
+          },
+          {
+            id: 't',
+            type: 'virtual',
+            key: ['k'],
+            pipeline: [{ op: 'project', input: 'src', columns: ['k'] }],
+          },
+        ]
+      : [
+          {
+            id: 't',
+            type: 'source',
+            source: 's1',
+            key: ['k'],
+            columns: [
+              { id: 'k', type: 'string' },
+              { id: 'count', type: 'int64' },
+              { id: 'price', type: 'decimal' },
+              { id: 'rate', type: 'float64' },
+              { id: 'at', type: 'timestamp' },
+              { id: 'name', type: 'string' },
+            ],
+          },
+        ];
   return JSON.stringify({
     metadataVersion: '1.13',
     app: { id: 'a', version: '1' },
     dataSources: [{ id: 's1', plugin: 'p', adapterGroup: 'g' }],
-    tables: [
-      {
-        id: 't',
-        type: 'source',
-        source: 's1',
-        key: ['k'],
-        columns: [
-          { id: 'k', type: 'string' },
-          { id: 'count', type: 'int64' },
-          { id: 'price', type: 'decimal' },
-          { id: 'rate', type: 'float64' },
-          { id: 'at', type: 'timestamp' },
-          { id: 'name', type: 'string' },
-        ],
-      },
-    ],
+    tables,
     panels: [
       {
         id: 'p',
@@ -2988,10 +3009,17 @@ describe('the `intl` escape hatch (ADR-0034 §2)', () => {
   // Driven by `metadata/vectors/format/intl.json`, the same fixture the Java validator runs. The two
   // sides pin different halves, as everywhere here: the server REJECTS, the client DROPS — and the
   // client being the more permissive of the two is the drift that would matter.
-  it('loaded the fixture', () => {
-    expect(INTL.cases.length).toBeGreaterThanOrEqual(20);
+  it('loaded the fixture, and it covers what its description claims', () => {
+    expect(INTL.cases.length).toBeGreaterThanOrEqual(30);
     expect(INTL.cases.some((c) => c.client !== null)).toBe(true);
     expect(INTL.cases.some((c) => c.client === null)).toBe(true);
+    // Each of these was claimed by the description before the fixture had it, or was a whole rule
+    // with no case at all. A corpus that has drifted from what it says it covers is worse than one
+    // that says less.
+    expect(INTL.cases.some((c) => c.table === 'virtual')).toBe(true);
+    expect(INTL.cases.some((c) => JSON.stringify(c.format).includes('useGrouping'))).toBe(true);
+    expect(INTL.cases.some((c) => c.ref === 'at')).toBe(true);
+    expect(INTL.cases.some((c) => c.ref === 'price')).toBe(true);
   });
 
   it.each(INTL.cases.map((c) => [c.name, c] as const))('%s', (_name, testCase) => {

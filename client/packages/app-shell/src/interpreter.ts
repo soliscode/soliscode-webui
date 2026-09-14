@@ -116,8 +116,10 @@ function readColumnFormat(
   if (pattern === '' && (typeof intlNode !== 'object' || intlNode === null)) {
     return undefined;
   }
-  if (pattern !== '' && typeof intlNode === 'object' && intlNode !== null) {
-    return undefined; // exactly one shape: a document carrying both is out of contract
+  if (source['pattern'] !== undefined && intlNode !== undefined) {
+    // Exactly one shape. Tested by PRESENCE, not by a non-empty pattern: `{ pattern: "", intl: … }`
+    // is still a document carrying both, and publish refuses it.
+    return undefined;
   }
   // The GRAMMAR, decided HERE and carried — never re-derived at render time from the runtime type,
   // which is a question a pattern cannot answer honestly (`#,##0.00` is also a perfectly valid
@@ -196,18 +198,32 @@ function readIntlFormat(
   if (!checkIntlOptions(options, columnType)) {
     return undefined;
   }
+  // Nothing may sit BESIDE `intl` but `kind`, which publish also requires — the options are nested
+  // precisely so that no key means different things depending on a sibling, and reading a top-level
+  // `prefix` would reintroduce exactly that. Publish rejects such a document; the client must not
+  // render it.
+  for (const key of Object.keys(source)) {
+    if (key !== 'intl' && key !== 'kind') {
+      return undefined;
+    }
+  }
   const spec: IntlColumnFormat = { via: 'intl', grammar, options };
   const withExtras: Record<string, unknown> = { ...spec };
-  const prefix = str(intlNode['prefix'] ?? source['prefix']);
-  if (prefix !== '') {
-    withExtras['prefix'] = prefix;
-  }
-  const suffix = str(intlNode['suffix'] ?? source['suffix']);
-  if (suffix !== '') {
-    withExtras['suffix'] = suffix;
+  for (const key of ['prefix', 'suffix'] as const) {
+    const value = intlNode[key];
+    if (value === undefined) {
+      continue;
+    }
+    if (typeof value !== 'string' || value === '') {
+      return undefined; // publish rejects a non-string; skipping it here would be more permissive
+    }
+    withExtras[key] = value;
   }
   const scale = intlNode['scale'];
-  if (typeof scale === 'number' && Number.isFinite(scale)) {
+  if (scale !== undefined) {
+    if (typeof scale !== 'number' || !Number.isFinite(scale)) {
+      return undefined;
+    }
     if (columnType === COLUMN_TYPE.decimal) {
       return undefined; // a multiply is the one operation a decimal column exists to avoid (§6)
     }

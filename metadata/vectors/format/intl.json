@@ -1,5 +1,5 @@
 {
-  "description": "ADR-0034 §2/§6 — the `intl` escape hatch, pinned for both languages. The `intl` shape is the honest home for what a fixed pattern is the wrong shape for: magnitude-adaptive output (compact notation, unit selection) and LOCALE-ORDERED dates. Each case builds a one-panel document over a source table with a `count` (int64), `price` (decimal), `rate` (float64), `at` (timestamp) and `name` (string) column, feeds it to the Java MetadataValidator (asserting `server`) and to the TS interpreter (asserting `client`, where null means the format is dropped and the column falls back to its type default). Most of this file is the allow-list and the value sets, and the reason is that `Intl` raises at CONSTRUCTION — in the browser, while painting a cell — for a bad option, a bad value, or a combination where each key is legal and the pair is not. Publish is the last place an author can still be told.",
+  "description": "ADR-0034 §2/§6 — the `intl` escape hatch, pinned for both languages. The `intl` shape is the honest home for what a fixed pattern is the wrong shape for: magnitude-adaptive output (compact notation, unit selection) and LOCALE-ORDERED dates. Each case builds a one-panel document over a source table with a `count` (int64), `price` (decimal), `rate` (float64), `at` (timestamp) and `name` (string) column, feeds it to the Java MetadataValidator (asserting `server`) and to the TS interpreter (asserting `client`, where null means the format is dropped and the column falls back to its type default). Most of this file is the allow-list and the value sets, and the reason is that `Intl` raises at CONSTRUCTION — in the browser, while painting a cell — for a bad option, a bad value, or a combination where each key is legal and the pair is not. Publish is the last place an author can still be told. One case is deliberately about what NEITHER side can check: on a virtual-backed column the derived schema belongs to reconcile, so publish sees no column type and the interpreter sees none either, and §6's decimal refusals cannot fire. Both sides are therefore equally permissive there — which is the right shape, since a disagreement would be the drift that matters — and the RUNTIME type catches it at render instead, where it is the compatibility fallback doing its job.",
   "cases": [
     {
       "name": "magnitude-adaptive output, which no pattern expresses",
@@ -365,6 +365,130 @@
           "maximumFractionDigits": 99
         }
       }
+    },
+    {
+      "name": "a sibling beside `intl`",
+      "ref": "count",
+      "format": {
+        "prefix": "~",
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": {
+        "error": "does not belong beside 'intl'"
+      },
+      "client": null,
+      "comment": "The options are nested precisely so that no key means different things depending on a sibling. Reading a top-level `prefix` would reintroduce exactly that, and the client used to."
+    },
+    {
+      "name": "...and an EMPTY pattern sibling is still a sibling",
+      "ref": "count",
+      "format": {
+        "pattern": "",
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": {
+        "error": "does not belong beside 'intl'"
+      },
+      "client": null,
+      "comment": "Tested by PRESENCE, not by a non-empty pattern: the client's first version asked whether the pattern was non-empty and let this through."
+    },
+    {
+      "name": "a non-string prefix",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "notation": "compact",
+          "prefix": 123
+        }
+      },
+      "server": {
+        "error": "'prefix' is a string"
+      },
+      "client": null,
+      "comment": "The client skipped extras during validation and coerced them later, so a malformed one was silently dropped and the rest of the format rendered — more permissive than publish."
+    },
+    {
+      "name": "a useGrouping value Intl does not know",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "useGrouping": "sometimes"
+        }
+      },
+      "server": {
+        "error": "useGrouping"
+      },
+      "client": null,
+      "comment": "`Intl` raises for any other string. 'a boolean or a string' was too loose on the server, so this published clean and threw in a cell."
+    },
+    {
+      "name": "...while a real one is fine",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "useGrouping": "min2"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "useGrouping": "min2"
+        }
+      }
+    },
+    {
+      "name": "a unit that is not sanctioned",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "style": "unit",
+          "unit": "furlong"
+        }
+      },
+      "server": {
+        "error": "not a sanctioned ECMA-402 unit"
+      },
+      "client": null,
+      "comment": "The JDK has no unit register the way it has java.util.Currency, so the 45 sanctioned identifiers are written out on the server; the client asks `Intl.supportedValuesOf`. This case holds the two lists to each other."
+    },
+    {
+      "name": "a significant-digit minimum above its maximum",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "minimumSignificantDigits": 4,
+          "maximumSignificantDigits": 2
+        }
+      },
+      "server": {
+        "error": "minimumSignificantDigits is above"
+      },
+      "client": null,
+      "comment": "A first draft checked only the FRACTION pair, so this published clean and the client dropped it after Intl raised — the client being stricter is the harmless direction, but the two still disagreed."
+    },
+    {
+      "name": "a virtual-backed column: neither side knows the type, so §6 cannot fire",
+      "ref": "anything",
+      "format": {
+        "kind": "number",
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "notation": "compact"
+        }
+      },
+      "table": "virtual",
+      "comment": "The derived schema belongs to reconcile, so publish sees no column type and the interpreter sees none either — and §6's decimal refusals cannot fire on either side. Equally permissive is the RIGHT shape here, since a disagreement would be the drift that matters; the RUNTIME type catches it at render instead. The fixture's description claimed this case before the fixture had it, which is its own lesson."
     }
   ]
 }

@@ -179,6 +179,14 @@ function isLegalIntlOption(key: string, value: unknown, columnType: number | und
   return true;
 }
 
+/** Whether a resolved `intl` format would make an exact value inexact (ADR-0034 §6). */
+function makesInexact(format: IntlColumnFormat): boolean {
+  return (
+    format.scale !== undefined ||
+    INEXACT_ON_DECIMAL.some((key) => key !== 'scale' && key in format.options)
+  );
+}
+
 const supportedCache = new Map<string, readonly string[]>();
 
 /**
@@ -467,7 +475,7 @@ function resolvePatternFormatter(
     return undefined;
   }
   if (format.via === 'intl') {
-    return resolveIntlFormatter(format);
+    return resolveIntlFormatter(format, columnType);
   }
   if (format.grammar === 'time') {
     return resolveDateFormatter(format);
@@ -585,7 +593,22 @@ function buildIntl(
  * `scale` is the exception and is a multiply, which is why §6 refuses it on a decimal column: a
  * value someone chose to keep exact must not pass through a float to be rescaled.
  */
-function resolveIntlFormatter(format: IntlColumnFormat): ColumnFormatter | undefined {
+function resolveIntlFormatter(
+  format: IntlColumnFormat,
+  columnType: number | undefined
+): ColumnFormatter | undefined {
+  if (columnType === COLUMN_TYPE.decimal && makesInexact(format)) {
+    // §6 refuses `notation`, `style` and `scale` on a decimal column, and both ends enforce it — but
+    // only where they KNOW the type. On a virtual-backed column neither does: the derived schema
+    // belongs to reconcile, so publish sees no type and the interpreter sees none either, and the
+    // refusal cannot fire. Here the RUNTIME type has arrived and can, which is the compatibility
+    // fallback doing exactly its job.
+    //
+    // `scale` is the sharpest of the three — it sends the carrier through `Number()`, so
+    // `0.1234567890123456789` renders `0.12345678901234568` — but all three are refused, because the
+    // rule is about a value someone chose to keep exact and not about one arithmetic operation.
+    return undefined;
+  }
   const locale = resolveLocale();
   let formatter: Intl.NumberFormat | Intl.DateTimeFormat;
   try {

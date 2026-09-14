@@ -72,6 +72,24 @@ final class ColumnFormats {
             Set.of("auto", "never", "always", "exceptZero", "negative");
     private static final Set<String> CURRENCY_SIGNS = Set.of("standard", "accounting");
     private static final Set<String> STYLES_DATE = Set.of("full", "long", "medium", "short");
+    private static final Set<String> USE_GROUPING = Set.of("always", "auto", "min2");
+
+    /**
+     * The sanctioned ECMA-402 unit identifiers (Table: Single units).
+     *
+     * <p>Enumerated rather than shape-checked, because {@code Intl} raises a RangeError for anything
+     * outside this list — {@code style: 'unit', unit: 'furlong'} is a throw in a cell, not a fallback.
+     * The JDK has no equivalent register the way it does for currencies, so the list is written out;
+     * it is fixed by the specification rather than by locale data, and
+     * {@code metadata/vectors/format/intl.json} holds both ends to it.
+     */
+    private static final Set<String> UNITS = Set.of(
+            "acre", "bit", "byte", "celsius", "centimeter", "day", "degree", "fahrenheit",
+            "fluid-ounce", "foot", "gallon", "gigabit", "gigabyte", "gram", "hectare", "hour",
+            "inch", "kilobit", "kilobyte", "kilogram", "kilometer", "liter", "megabit", "megabyte",
+            "meter", "microsecond", "mile", "mile-scandinavian", "milliliter", "millimeter",
+            "millisecond", "minute", "month", "nanosecond", "ounce", "percent", "petabyte", "pound",
+            "second", "stone", "terabit", "terabyte", "week", "yard", "year");
 
     /**
      * Options that make an exact value INEXACT, and are therefore refused on a {@code DECIMAL}
@@ -313,10 +331,24 @@ final class ColumnFormats {
         if ("currency".equals(intl.path("style").asText("")) && !intl.has("currency")) {
             err(err, base + "/format/intl", "style 'currency' requires a 'currency'");
         }
-        final int minFraction = intl.path("minimumFractionDigits").asInt(-1);
-        final int maxFraction = intl.path("maximumFractionDigits").asInt(-1);
-        if (minFraction >= 0 && maxFraction >= 0 && minFraction > maxFraction) {
-            err(err, base + "/format/intl", "minimumFractionDigits is above maximumFractionDigits");
+        checkPair(intl, "minimumFractionDigits", "maximumFractionDigits", base, err);
+        checkPair(intl, "minimumSignificantDigits", "maximumSignificantDigits", base, err);
+    }
+
+    /**
+     * A minimum above its maximum, which {@code Intl} raises for.
+     *
+     * <p>Both pairs, because a first draft checked only the fraction one and
+     * {@code minimumSignificantDigits: 4} beside {@code maximumSignificantDigits: 2} published clean.
+     * No allow-list can describe this: each key is legal, the combination is not.
+     */
+    private static void checkPair(final JsonNode intl, final String minKey, final String maxKey,
+            final String base, final BiConsumer<String, String> err) {
+        if (!intl.path(minKey).isIntegralNumber() || !intl.path(maxKey).isIntegralNumber()) {
+            return;
+        }
+        if (intl.path(minKey).asInt() > intl.path(maxKey).asInt()) {
+            err(err, base + "/format/intl", minKey + " is above " + maxKey);
         }
     }
 
@@ -360,8 +392,11 @@ final class ColumnFormats {
                 }
             }
             case "useGrouping" -> {
-                if (!value.isBoolean() && !value.isTextual()) {
-                    err(err, path, "'useGrouping' is a boolean or one of 'always'/'auto'/'min2'");
+                // `Intl` raises for any other string. "a boolean or a string" was too loose, and
+                // `useGrouping: "sometimes"` published clean and threw in a cell.
+                if (!value.isBoolean() && (!value.isTextual() || !USE_GROUPING.contains(value.asText()))) {
+                    err(err, path, "'useGrouping' is a boolean or one of "
+                            + new java.util.TreeSet<>(USE_GROUPING));
                 }
             }
             case "minimumIntegerDigits", "minimumSignificantDigits", "maximumSignificantDigits" -> {
@@ -379,8 +414,8 @@ final class ColumnFormats {
                 }
             }
             case "unit" -> {
-                if (!value.isTextual() || value.asText().isBlank()) {
-                    err(err, path, "'unit' is a sanctioned ECMA-402 unit identifier");
+                if (!value.isTextual() || !UNITS.contains(value.asText())) {
+                    err(err, path, "not a sanctioned ECMA-402 unit: " + value.asText(""));
                 }
             }
             default -> {
