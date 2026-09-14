@@ -112,6 +112,7 @@ final class TableParams {
             err.accept(base + "/provenance", "a param's 'provenance' is one of "
                     + new TreeSet<>(PROVENANCE) + ": " + provenance);
         }
+        checkRequired(param, base, err);
         checkScopedTableContract(param, base, id, columnTypes, keyColumns, err);
         checkConstraints(param, base, err);
     }
@@ -142,6 +143,22 @@ final class TableParams {
         if (!declaredType.isEmpty() && !declaredType.equals(columnType)) {
             err.accept(base + "/type", "a param's type must match its column's: '" + column
                     + "' is " + columnType + ", not " + declaredType);
+        }
+    }
+
+    /**
+     * `required` means something to the VIEW side (§7: a view bound to a table with a required param
+     * must supply one, or the subscription is UNSET), and that check lands with the view-side checks.
+     *
+     * <p>Its <em>type</em> is checked here anyway, because the failure of not checking it is silent: a
+     * document writing {@code "required": "yes"} would read as `false` when the view-side check finally
+     * asks, and a param that quietly stops being required produces an empty panel rather than an error.
+     */
+    private static void checkRequired(final JsonNode param, final String base,
+            final BiConsumer<String, String> err) {
+        final JsonNode required = param.path("required");
+        if (!required.isMissingNode() && !required.isNull() && !required.isBoolean()) {
+            err.accept(base + "/required", "'required' is a boolean: " + required);
         }
     }
 

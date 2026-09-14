@@ -488,7 +488,7 @@ session and **from nothing else**, so a link rule or a default targeting one is 
 view that cannot supply a required param is rejected with the param named, and a table declaring a
 **required bound** (`requiresBound`) is rejected unless the bound names a real column and every view
 bound to it can supply a predicate over that column — the same rule as a required param, on the other
-axis of §1. A param declared `entitlementParams` by its plugin must be `principal` (§6).
+axis of §1.
 
 **Both halves of §3's scoped-table contract are checked here, because they are different rules:**
 every param must **be a column** of its table (routing — a consumer derives a row's scope from its
@@ -511,7 +511,12 @@ checked against catastrophic backtracking the way this project already checks it
 
 **At reconcile** (not at runtime — §2 and the slice list both say reconcile, and an earlier draft of
 this line said runtime): a source whose plugin has not widened `subscribe`, or whose descriptor does
-not declare the params its tables use, refuses to start, naming the plugin.
+not declare the params its tables use, refuses to start, naming the plugin. **A param the plugin
+declares `entitlementParams` must be `principal`, and that rule lives here too** — an earlier draft of
+this ADR listed it under *publish*, which cannot work: publish validates a document on its own and has
+no plugin registry to ask, so `entitlementParams` is not a fact it can see. Every rule that joins the
+document to a descriptor is a reconcile rule, and refusing the *declaration* still means the widening
+never exists at runtime.
 
 **At runtime**: A client-supplied value for a `principal` param is a `SUBSCRIBE_REJECT`. Exceeding
 a scope, param-size or row limit is a `SUBSCRIBE_REJECT` — never a silent truncation. A subscription
@@ -601,9 +606,12 @@ Each fails when the property is removed, rather than restating it:
 9. A virtual table whose input requires an unmapped param fails at **reconcile**, with the param named.
 10. A `filter` referencing a param is rejected at publish as a category error — the case that keeps §1's
     distinction from eroding back into one channel.
-10a. A `client` param that its plugin declares `entitlementParams` is a **publish** error, and a link
-    rule or a literal default targeting a `principal` param likewise — the three static halves of §6,
-    each of which would otherwise be a runtime rejection at best.
+10a. A `client` param that its plugin declares `entitlementParams` refuses to start at **reconcile**
+    (the descriptor is not visible at publish), and a link rule or a literal default targeting a
+    `principal` param is a **publish** error (it reads only the document) — the three static halves of
+    §6, each of which would otherwise be a runtime rejection at best. The `literal` case is refused
+    alongside `client`: a document-wide constant grants every session the same entitlement, which is
+    the opposite of one.
 10b. Two scopes of one table **cannot collide on the record stream**: a param that is not a column of
     its table is a publish error (routing), and a param that is a column but not a KEY column is a
     publish error (identity). The case to write is a tenanted table keyed on `orderId` alone, which is

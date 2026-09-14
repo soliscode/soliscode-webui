@@ -21,9 +21,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The compatibility promise ADR-0035 §2 rests on, and the detection it enables.
  *
  * <p>The widened {@code subscribe} and the extended {@link PluginDescriptor} are only affordable
- * because a plugin nobody rebuilt keeps working exactly as it did. That is a claim about code that
- * does not exist in this repository — every plugin an operator has written — so it is asserted here
- * against a plugin written the old way rather than assumed.
+ * because a plugin nobody rebuilt keeps <em>linking and behaving</em> as it did: the old constructors
+ * and the old method signatures resolve to the same bytecode, and a new default method is binary
+ * compatible for an implementor. That is a claim about code which does not exist in this repository —
+ * every plugin an operator has written — so it is asserted here against a plugin written the old way
+ * rather than assumed.
+ *
+ * <p><strong>It is not a claim that the records are unchanged.</strong> Adding a component changes the
+ * generated {@code toString}/{@code hashCode}, the canonical constructor reflection reports, and the
+ * arity a deconstruction pattern must use. Source that reflects over record components, or matches on
+ * them positionally, must be updated — which is why the host SPI takes a minor version bump rather
+ * than pretending nothing moved.
  */
 class SubscriptionParamsTest {
 
@@ -110,7 +118,12 @@ class SubscriptionParamsTest {
     }
 
     /**
-     * The host can tell the two apart, which is what makes the reconcile refusal possible.
+     * The two are distinguishable at the class level — the mechanism {@code DefaultPluginHost}'s
+     * refusal is built on, pinned here because this module is where the SPI shape lives.
+     *
+     * <p>The enforcement itself is {@code ScopedSourceRefusalTest}: a source whose table declares
+     * params refuses to start unless its plugin overrode the scoped overload, because a descriptor
+     * that advertises a param it cannot honour is the one lie the descriptor check cannot catch.
      *
      * <p>ADR-0035 §2 is explicit that this is a COMPATIBILITY guard and not a trust mechanism — it
      * catches a plugin nobody rebuilt, and cannot catch one that overrides and then ignores. The

@@ -516,6 +516,16 @@ entitlement-bearing. It may constrain itself with `values` or a `pattern`, which
 the source never sees anything else; a source is still responsible for confining what it does see,
 because only it knows that its param is a path.
 
+**Where provenance is enforced is not publish.** A param the *plugin* declares entitlement-bearing
+must be `principal`, but publish validates a document on its own and has no plugin registry to ask, so
+that rule runs at **reconcile**, where the source refuses to start and names both sides. Publish
+checks the spelling; reconcile checks the agreement (ADR-0035 §7).
+
+`required` is likewise only **type**-checked here — its meaning is a view-side obligation (a view bound
+to a table with a required param must supply one, or the subscription is UNSET). It is type-checked
+anyway because the alternative fails quietly: `"required": "yes"` would read as `false` when the
+view-side check finally asks, and the panel would come up empty instead of the document being rejected.
+
 A table declaring no params is unaffected, and that is every document written before 1.14.
 
 A `list` param (ADR-0019 §bulk) carries a homogeneous, non-nested list of scalars. It **requires**

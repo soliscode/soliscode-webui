@@ -171,6 +171,20 @@ final class TableParamsTest {
                 "[ { \"id\": \"dir\", \"type\": \"string\", \"values\": [] } ]"), "non-empty array");
     }
 
+    /**
+     * `required` is enforced on the view side (§7) and only TYPE-checked here — but type-checked it is,
+     * because the alternative fails silently: `"required": "yes"` would read as false when the view-side
+     * check finally asks, and the panel would come up empty instead of the document being rejected.
+     */
+    @Test
+    void checksTheTypeOfRequiredEvenThoughItsMeaningLandsLater() {
+        accepts(doc("1.14", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": false } ]"));
+        rejects(doc("1.14", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": \"yes\" } ]"),
+                "'required' is a boolean");
+    }
+
     /** A table declaring no params is untouched — every existing document is one. */
     @Test
     void aTableWithNoParamsIsUnaffected() {
