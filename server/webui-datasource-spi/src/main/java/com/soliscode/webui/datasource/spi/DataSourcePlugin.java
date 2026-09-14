@@ -31,6 +31,26 @@ public interface DataSourcePlugin extends Plugin {
     }
 
     /**
+     * Capability {@link Capability#SUBSCRIBE}, scoped: stream the records of {@code table} that
+     * {@code request}'s params select (ADR-0035 §2).
+     *
+     * <p><strong>The default delegates to the unscoped form, which is correct exactly where it is
+     * honest</strong> — for a table that declares no params. A plugin whose tables do declare them
+     * must override this, and must declare those param names in
+     * {@link PluginDescriptor#supportedParams()}; the host refuses to start a source whose metadata
+     * uses a param its plugin does not declare, at reconcile, naming both. Overriding without
+     * honouring would be a lie the host cannot catch, which is what the TCK is for.
+     *
+     * @param table    the table to stream
+     * @param request  the scope, plus a filter and row bound the plugin may honour or ignore
+     * @param listener where records go
+     */
+    default Subscription subscribe(final TableSpec table, final SubscriptionRequest request,
+            final SubscriptionListener listener) {
+        return subscribe(table, listener);
+    }
+
+    /**
      * Capability {@link Capability#SUBSCRIBE}: a point-in-time snapshot of {@code table} consistent with
      * what this plugin has already streamed (see {@link SnapshotResult}). A SUBSCRIBE plugin should
      * implement this so the host can seed late subscribers directly; if it does not, the host falls back
