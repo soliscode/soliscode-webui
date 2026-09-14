@@ -446,6 +446,26 @@ under a Devanagari locale. A pattern states **layout**; the locale supplies the 
 The pattern also owns the grouping SIZES, so `#,##0` is three-digit grouping in every locale rather
 than the locale's own default.
 
+For what a fixed pattern is the wrong SHAPE for — magnitude-adaptive output, and dates whose field
+order belongs to the locale — the `intl` form passes allow-listed options straight to `Intl`:
+
+```jsonc
+{ "ref": "count",   "format": { "intl": { "notation": "compact" } } }            // 1.2M
+{ "ref": "vmBytes", "format": { "intl": { "style": "unit", "unit": "gigabyte",
+                                          "unitDisplay": "short",
+                                          "maximumFractionDigits": 1,
+                                          "scale": 1e-9 } } }                     // 423.5 GB
+{ "ref": "at",      "format": { "intl": { "dateStyle": "medium",
+                                          "timeStyle": "short" } } }              // the VIEWER's order
+```
+
+Exactly one of `pattern` or `intl` carries a format, and the `Intl` options are **nested** rather than
+spread as siblings, so no key means different things depending on what sits beside it. `prefix`,
+`suffix` and `scale` are this framework's own and never reach the constructor. The allow-list is **per
+grammar**: a `dateStyle` on a numeric column is a key from the other grammar, not a typo, and the
+error says which. Compact notation, unit styles and `scale` are all refused on a `decimal` column,
+because each makes an exact value inexact.
+
 The object form carries what no pattern can:
 
 ```jsonc

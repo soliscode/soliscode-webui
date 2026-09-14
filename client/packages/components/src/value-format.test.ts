@@ -175,15 +175,23 @@ describe('expandDecimal', () => {
  * hand it a bare pattern and re-create the ambiguity the design removes.
  */
 const num = (pattern: string, rest: Record<string, unknown> = {}): ColumnFormat => ({
+  via: 'pattern',
   grammar: 'number',
   pattern,
   ...rest,
 });
 const time = (pattern: string, rest: Record<string, unknown> = {}): ColumnFormat => ({
+  via: 'pattern',
   grammar: 'time',
   pattern,
   ...rest,
 });
+/** An `intl` format as the interpreter produces it — options already allow-listed. */
+const intl = (
+  options: Record<string, string | number | boolean>,
+  grammar: 'number' | 'time' = 'number',
+  rest: Record<string, unknown> = {}
+): ColumnFormat => ({ via: 'intl', grammar, options, ...rest });
 
 describe('a declared format (ADR-0034 §2)', () => {
   it('renders a decimal carrier through the pattern, exactly', () => {
@@ -271,5 +279,87 @@ describe('the object form reaches the renderer (ADR-0034 §2)', () => {
     expect(resolveFormatter(COLUMN_TYPE.decimal, num('¤#,##0.00')).text('1234.5678')).toBe(
       '1234.5678'
     );
+  });
+});
+
+describe('the `intl` escape hatch (ADR-0034 §2)', () => {
+  it('renders magnitude-adaptive output a pattern cannot express', () => {
+    const compact = resolveFormatter(COLUMN_TYPE.int64, intl({ notation: 'compact' }));
+    expect(compact.text(1234567)).toBe('1.2M');
+    const long = resolveFormatter(
+      COLUMN_TYPE.int64,
+      intl({ notation: 'compact', compactDisplay: 'long' })
+    );
+    expect(long.text(1234567)).toBe('1.2 million');
+  });
+
+  it('keeps a DECIMAL carrier exact through `Intl`', () => {
+    // The same property §3 relies on for the pattern path: the carrier string reaches `Intl`
+    // unparsed. The mutation that catches this is the obvious `Number(carrier)`, whose nearest
+    // double to this value differs in the last digits.
+    const formatter = resolveFormatter(
+      COLUMN_TYPE.decimal,
+      intl({ minimumFractionDigits: 19, maximumFractionDigits: 19, useGrouping: false })
+    );
+    expect(formatter.text('0.1234567890123456789')).toBe('0.1234567890123456789');
+  });
+
+  it('applies our own prefix, suffix and scale around it', () => {
+    const bp = resolveFormatter(
+      COLUMN_TYPE.float64,
+      intl({ minimumFractionDigits: 2, maximumFractionDigits: 2 }, 'number', {
+        scale: 0.01,
+        suffix: '%',
+      })
+    );
+    expect(bp.text(250)).toBe('2.50%'); // 250 basis points
+  });
+
+  it('renders a LOCALE-ORDERED date, which is what a pattern is the wrong shape for', () => {
+    const formatter = resolveFormatter(
+      COLUMN_TYPE.timestamp,
+      intl({ dateStyle: 'medium', timeZone: 'UTC' }, 'time')
+    );
+    // The field ORDER belongs to the locale here — that is the whole point of asking for a style
+    // rather than writing `yyyy-MM-dd`, which fixes the order in every locale.
+    expect(formatter.text(1757520220197231)).toBe('Sep 10, 2025');
+  });
+
+  it('keeps `raw` the carrier, so quick search still matches what a ticket quotes', () => {
+    const formatter = resolveFormatter(COLUMN_TYPE.int64, intl({ notation: 'compact' }));
+    expect(formatter.text(1234567)).toBe('1.2M');
+    expect(formatter.raw(1234567)).toBe('1234567');
+  });
+
+  it('degrades to the type default when the runtime type is the other family', () => {
+    const formatter = resolveFormatter(COLUMN_TYPE.string, intl({ notation: 'compact' }));
+    expect(formatter.text('hello')).toBe('hello');
+  });
+});
+
+describe('`scale` never reaches a decimal carrier (ADR-0034 §3/§6)', () => {
+  // Publish and the interpreter both refuse `scale` on a decimal column — but only where they KNOW
+  // the type. On a VIRTUAL-backed column neither does: the derived schema belongs to reconcile, so
+  // publish sees no type and the interpreter sees none either. The runtime type is the last thing
+  // that can tell, and refusing here is the compatibility fallback doing its job.
+  it('degrades rather than sending the carrier through `Number()`', () => {
+    const scaled = resolveFormatter(COLUMN_TYPE.decimal, {
+      via: 'intl',
+      grammar: 'number',
+      options: { maximumFractionDigits: 20, useGrouping: false },
+      scale: 1,
+    });
+    // The type DEFAULT — the carrier's digits untouched — not a float's nearest approximation.
+    expect(scaled.text('0.1234567890123456789')).toBe('0.1234567890123456789');
+  });
+
+  it('still applies `scale` where the carrier is a number', () => {
+    const scaled = resolveFormatter(COLUMN_TYPE.float64, {
+      via: 'intl',
+      grammar: 'number',
+      options: { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+      scale: 0.01,
+    });
+    expect(scaled.text(250)).toBe('2.50');
   });
 });

@@ -1,0 +1,494 @@
+{
+  "description": "ADR-0034 §2/§6 — the `intl` escape hatch, pinned for both languages. The `intl` shape is the honest home for what a fixed pattern is the wrong shape for: magnitude-adaptive output (compact notation, unit selection) and LOCALE-ORDERED dates. Each case builds a one-panel document over a source table with a `count` (int64), `price` (decimal), `rate` (float64), `at` (timestamp) and `name` (string) column, feeds it to the Java MetadataValidator (asserting `server`) and to the TS interpreter (asserting `client`, where null means the format is dropped and the column falls back to its type default). Most of this file is the allow-list and the value sets, and the reason is that `Intl` raises at CONSTRUCTION — in the browser, while painting a cell — for a bad option, a bad value, or a combination where each key is legal and the pair is not. Publish is the last place an author can still be told. One case is deliberately about what NEITHER side can check: on a virtual-backed column the derived schema belongs to reconcile, so publish sees no column type and the interpreter sees none either, and §6's decimal refusals cannot fire. Both sides are therefore equally permissive there — which is the right shape, since a disagreement would be the drift that matters — and the RUNTIME type catches it at render instead, where it is the compatibility fallback doing its job.",
+  "cases": [
+    {
+      "name": "magnitude-adaptive output, which no pattern expresses",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "notation": "compact"
+        }
+      },
+      "comment": "A pattern states a fixed layout. `1.2M` is not a layout — the divisor depends on the value, and CLDR has no pattern syntax for it. This is the case the escape hatch exists for."
+    },
+    {
+      "name": "...spelled long",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "notation": "compact",
+          "compactDisplay": "long"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "notation": "compact",
+          "compactDisplay": "long"
+        }
+      }
+    },
+    {
+      "name": "unit selection",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "style": "unit",
+          "unit": "byte",
+          "unitDisplay": "short"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "style": "unit",
+          "unit": "byte",
+          "unitDisplay": "short"
+        }
+      }
+    },
+    {
+      "name": "a LOCALE-ORDERED date",
+      "ref": "at",
+      "format": {
+        "intl": {
+          "dateStyle": "medium",
+          "timeStyle": "short"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "time",
+        "options": {
+          "dateStyle": "medium",
+          "timeStyle": "short"
+        }
+      },
+      "comment": "A pattern fixes the field order in every locale; `dateStyle` asks the locale to choose it. A locale that writes the day first is not rendering the same layout differently, it is answering a different question — which is why this cannot be a pattern."
+    },
+    {
+      "name": "...with a zone",
+      "ref": "at",
+      "format": {
+        "intl": {
+          "dateStyle": "short",
+          "timeZone": "UTC"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "time",
+        "options": {
+          "dateStyle": "short",
+          "timeZone": "UTC"
+        }
+      }
+    },
+    {
+      "name": "our own additions travel beside the options",
+      "ref": "price",
+      "format": {
+        "intl": {
+          "minimumFractionDigits": 2,
+          "suffix": " EUR"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "minimumFractionDigits": 2
+        },
+        "suffix": " EUR"
+      },
+      "comment": "`prefix`, `suffix` and `scale` are ours and must NOT reach the Intl constructor, which would raise for an unknown option."
+    },
+    {
+      "name": "an unknown option",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "notation": "compact",
+          "hocus": "pocus"
+        }
+      },
+      "server": {
+        "error": "unknown number option"
+      },
+      "client": null
+    },
+    {
+      "name": "a DATE option on a numeric column",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "dateStyle": "medium"
+        }
+      },
+      "server": {
+        "error": "unknown number option"
+      },
+      "client": null,
+      "comment": "The grammar decides which allow-list applies, so this is not merely an unknown key — it is a key from the other grammar, and the message says so."
+    },
+    {
+      "name": "a NUMBER option on a timestamp column",
+      "ref": "at",
+      "format": {
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": {
+        "error": "unknown date option"
+      },
+      "client": null
+    },
+    {
+      "name": "an enumerated value that is not in its set",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "notation": "sideways"
+        }
+      },
+      "server": {
+        "error": "must be one of"
+      },
+      "client": null,
+      "comment": "Intl raises a RangeError for this at CONSTRUCTION — in the browser, while painting a cell. Publish is where an author can still be told."
+    },
+    {
+      "name": "a fraction-digit count out of range",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "maximumFractionDigits": 101
+        }
+      },
+      "server": {
+        "error": "integer in 0..100"
+      },
+      "client": null,
+      "comment": "`Intl`'s ranges differ PER KEY, and a first draft of the validator applied one 0..21 rule to all five digit options — wrong twice over: it rejected a fraction count of 99 that Intl renders, and accepted a significant count of 0 that Intl raises for. The ranges are per-key because Intl's are."
+    },
+    {
+      "name": "a minimum above its maximum",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "minimumFractionDigits": 4,
+          "maximumFractionDigits": 2
+        }
+      },
+      "server": {
+        "error": "above maximumFractionDigits"
+      },
+      "client": null,
+      "comment": "No allow-list can describe this: each key is legal, the combination is not. Intl raises at construction, so publish checks the pair."
+    },
+    {
+      "name": "style 'unit' with no unit",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "style": "unit"
+        }
+      },
+      "server": {
+        "error": "requires a 'unit'"
+      },
+      "client": null
+    },
+    {
+      "name": "style 'currency' with no code",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "style": "currency"
+        }
+      },
+      "server": {
+        "error": "requires a 'currency'"
+      },
+      "client": null
+    },
+    {
+      "name": "a currency that is merely three capitals",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "style": "currency",
+          "currency": "ZZZ"
+        }
+      },
+      "server": {
+        "error": "not an ISO-4217"
+      },
+      "client": null
+    },
+    {
+      "name": "an unknown time zone",
+      "ref": "at",
+      "format": {
+        "intl": {
+          "dateStyle": "short",
+          "timeZone": "Mars/Base"
+        }
+      },
+      "server": {
+        "error": "not a known IANA time zone"
+      },
+      "client": null
+    },
+    {
+      "name": "compact notation on a DECIMAL column",
+      "ref": "price",
+      "format": {
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": {
+        "error": "makes an exact value inexact"
+      },
+      "client": null,
+      "comment": "A DECIMAL is a value someone chose to keep exact. Compact notation divides by a magnitude the reader has to infer; a column wanting a compact summary of an exact value wants a derived column, computed where the value still is exact."
+    },
+    {
+      "name": "a unit style on a DECIMAL column",
+      "ref": "price",
+      "format": {
+        "intl": {
+          "style": "unit",
+          "unit": "byte"
+        }
+      },
+      "server": {
+        "error": "makes an exact value inexact"
+      },
+      "client": null
+    },
+    {
+      "name": "`scale` on a DECIMAL column",
+      "ref": "price",
+      "format": {
+        "intl": {
+          "minimumFractionDigits": 2,
+          "scale": 0.01
+        }
+      },
+      "server": {
+        "error": "multiplies"
+      },
+      "client": null,
+      "comment": "`scale` is the one operation a decimal column exists to avoid — a multiply through a float. Rescale it in the pipeline, where the value is still exact."
+    },
+    {
+      "name": "...but `scale` on a float column is fine",
+      "ref": "rate",
+      "format": {
+        "intl": {
+          "minimumFractionDigits": 2,
+          "scale": 0.01
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "minimumFractionDigits": 2
+        },
+        "scale": 0.01
+      }
+    },
+    {
+      "name": "both shapes at once",
+      "ref": "count",
+      "format": {
+        "pattern": "#,##0",
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": {
+        "error": "does not belong beside 'intl'"
+      },
+      "client": null,
+      "comment": "Exactly one of `pattern` or `intl` carries a format. A document with both is out of contract, and guessing which the author meant is how a column renders something nobody asked for."
+    },
+    {
+      "name": "an empty intl object",
+      "ref": "count",
+      "format": {
+        "intl": {}
+      },
+      "server": {
+        "error": "non-empty object"
+      },
+      "client": null
+    },
+    {
+      "name": "...and a significant-digit count of zero, which Intl raises for",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "minimumSignificantDigits": 0
+        }
+      },
+      "server": {
+        "error": "integer in 1..21"
+      },
+      "client": null
+    },
+    {
+      "name": "...while a large fraction count is fine",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "maximumFractionDigits": 99
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "maximumFractionDigits": 99
+        }
+      }
+    },
+    {
+      "name": "a sibling beside `intl`",
+      "ref": "count",
+      "format": {
+        "prefix": "~",
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": {
+        "error": "does not belong beside 'intl'"
+      },
+      "client": null,
+      "comment": "The options are nested precisely so that no key means different things depending on a sibling. Reading a top-level `prefix` would reintroduce exactly that, and the client used to."
+    },
+    {
+      "name": "...and an EMPTY pattern sibling is still a sibling",
+      "ref": "count",
+      "format": {
+        "pattern": "",
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": {
+        "error": "does not belong beside 'intl'"
+      },
+      "client": null,
+      "comment": "Tested by PRESENCE, not by a non-empty pattern: the client's first version asked whether the pattern was non-empty and let this through."
+    },
+    {
+      "name": "a non-string prefix",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "notation": "compact",
+          "prefix": 123
+        }
+      },
+      "server": {
+        "error": "'prefix' is a string"
+      },
+      "client": null,
+      "comment": "The client skipped extras during validation and coerced them later, so a malformed one was silently dropped and the rest of the format rendered — more permissive than publish."
+    },
+    {
+      "name": "a useGrouping value Intl does not know",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "useGrouping": "sometimes"
+        }
+      },
+      "server": {
+        "error": "useGrouping"
+      },
+      "client": null,
+      "comment": "`Intl` raises for any other string. 'a boolean or a string' was too loose on the server, so this published clean and threw in a cell."
+    },
+    {
+      "name": "...while a real one is fine",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "useGrouping": "min2"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "useGrouping": "min2"
+        }
+      }
+    },
+    {
+      "name": "a unit that is not sanctioned",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "style": "unit",
+          "unit": "furlong"
+        }
+      },
+      "server": {
+        "error": "not a sanctioned ECMA-402 unit"
+      },
+      "client": null,
+      "comment": "The JDK has no unit register the way it has java.util.Currency, so the 45 sanctioned identifiers are written out on the server; the client asks `Intl.supportedValuesOf`. This case holds the two lists to each other."
+    },
+    {
+      "name": "a significant-digit minimum above its maximum",
+      "ref": "count",
+      "format": {
+        "intl": {
+          "minimumSignificantDigits": 4,
+          "maximumSignificantDigits": 2
+        }
+      },
+      "server": {
+        "error": "minimumSignificantDigits is above"
+      },
+      "client": null,
+      "comment": "A first draft checked only the FRACTION pair, so this published clean and the client dropped it after Intl raised — the client being stricter is the harmless direction, but the two still disagreed."
+    },
+    {
+      "name": "a virtual-backed column: neither side knows the type, so §6 cannot fire",
+      "ref": "anything",
+      "format": {
+        "kind": "number",
+        "intl": {
+          "notation": "compact"
+        }
+      },
+      "server": "accept",
+      "client": {
+        "grammar": "number",
+        "options": {
+          "notation": "compact"
+        }
+      },
+      "table": "virtual",
+      "comment": "The derived schema belongs to reconcile, so publish sees no column type and the interpreter sees none either — and §6's decimal refusals cannot fire on either side. Equally permissive is the RIGHT shape here, since a disagreement would be the drift that matters; the RUNTIME type catches it at render instead. The fixture's description claimed this case before the fixture had it, which is its own lesson."
+    }
+  ]
+}

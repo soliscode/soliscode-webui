@@ -33,7 +33,7 @@ export type RoundingMode =
   | 'ceil'
   | 'floor';
 
-const ROUNDING_MODES: readonly string[] = [
+export const ROUNDING_MODES: readonly string[] = [
   'halfExpand',
   'halfEven',
   'halfTrunc',

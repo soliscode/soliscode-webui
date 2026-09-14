@@ -259,4 +259,11 @@ test('the detail panel renders its declared formats too (ADR-0034, #182)', async
   // whole point is that it agrees with the grid (ADR-0034 §4).
   await expect(page.locator(`${DETAIL} [data-value="cpuPercent"]`)).toHaveText(/^\d+\.\d%$/);
   await expect(page.locator(`${DETAIL} [data-value="rssBytes"]`)).toHaveText(/^\d{1,3}(,\d{3})+$/);
+
+  // The `intl` escape hatch, end to end: `virtualBytes` declares a unit style with OUR `scale`, so a
+  // raw byte count renders as `423.5 GB`. Neither half is expressible as a pattern — a unit name is
+  // locale data and the scale is arithmetic — which is the reason this shape exists.
+  await expect(page.locator(`${DETAIL} [data-value="virtualBytes"]`)).toHaveText(
+    /^[\d,]+(\.\d)? GB$/
+  );
 });

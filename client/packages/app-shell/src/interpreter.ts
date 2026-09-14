@@ -23,6 +23,11 @@ import type {
   TableViewConfig,
 } from '@soliscode/components';
 import {
+  INTL_DATE_KEYS,
+  INTL_EXTRA_KEYS,
+  INTL_NUMBER_KEYS,
+  COLUMN_TYPE,
+  checkIntlOptions,
   isRenderableFormat,
   isRoundingMode,
   isSafeAssetRef,
@@ -30,6 +35,7 @@ import {
   type BuiltinIcon,
   type ColumnFormat,
   type FormatGrammar,
+  type IntlColumnFormat,
 } from '@soliscode/components';
 import { formatActionId } from '@soliscode/protocol';
 import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
@@ -90,7 +96,8 @@ export interface TableModel {
 function readColumnFormat(
   raw: unknown,
   gated: boolean,
-  grammarOf: (kind: string) => FormatGrammar | undefined
+  grammarOf: (kind: string) => FormatGrammar | undefined,
+  declaredColumnType: number | undefined
 ): ColumnFormat | undefined {
   if (!gated) {
     return undefined; // pre-1.13: the field exists but the grammar does not (see SchemaGates.v113)
@@ -104,8 +111,14 @@ function readColumnFormat(
   if (source === undefined) {
     return undefined;
   }
+  const intlNode = source['intl'];
   const pattern = str(source['pattern']);
-  if (pattern === '') {
+  if (pattern === '' && (typeof intlNode !== 'object' || intlNode === null)) {
+    return undefined;
+  }
+  if (source['pattern'] !== undefined && intlNode !== undefined) {
+    // Exactly one shape. Tested by PRESENCE, not by a non-empty pattern: `{ pattern: "", intl: … }`
+    // is still a document carrying both, and publish refuses it.
     return undefined;
   }
   // The GRAMMAR, decided HERE and carried — never re-derived at render time from the runtime type,
@@ -115,7 +128,19 @@ function readColumnFormat(
   if (grammar === undefined) {
     return undefined; // nothing in the document can say; the column renders its type default
   }
-  const spec: ColumnFormat = { grammar, pattern };
+  if (typeof intlNode === 'object' && intlNode !== null && !Array.isArray(intlNode)) {
+    const intlFormat = readIntlFormat(
+      intlNode as Record<string, unknown>,
+      grammar,
+      source,
+      declaredColumnType
+    );
+    // Through the SAME renderability check the pattern shape takes at the bottom of this function.
+    // Returning early skipped it, so an option combination `Intl` refuses — `style: 'unit'` with no
+    // `unit` — survived interpretation and threw while painting a cell.
+    return intlFormat !== undefined && isRenderableFormat(intlFormat) ? intlFormat : undefined;
+  }
+  const spec: ColumnFormat = { via: 'pattern', grammar, pattern };
   const mode = str(source['roundingMode']);
   if (mode !== '' && isRoundingMode(mode)) {
     spec.roundingMode = mode;
@@ -133,6 +158,100 @@ function readColumnFormat(
   // screen, where it would be dropped anyway — and a model that says a column is formatted when it
   // is not is the sort of thing a later reader trusts.
   return isRenderableFormat(spec) ? spec : undefined;
+}
+
+/**
+ * Read the `intl` shape (ADR-0034 §2) — the escape hatch for what a fixed pattern cannot say.
+ *
+ * Every key is checked against the allow-list for its GRAMMAR, so a date option on a numeric column
+ * is refused here rather than handed to a constructor that would throw while painting a cell. An
+ * unknown key drops the whole format rather than being ignored: a format that half-applies is a
+ * column rendering something nobody asked for, and the type default is the honest answer.
+ */
+function readIntlFormat(
+  intlNode: Record<string, unknown>,
+  grammar: FormatGrammar,
+  source: Record<string, unknown>,
+  columnType: number | undefined
+): ColumnFormat | undefined {
+  const allowed = grammar === 'time' ? INTL_DATE_KEYS : INTL_NUMBER_KEYS;
+  const options: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(intlNode)) {
+    if (INTL_EXTRA_KEYS.includes(key)) {
+      continue; // ours, read below
+    }
+    if (!allowed.includes(key)) {
+      return undefined;
+    }
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+      return undefined;
+    }
+    options[key] = value;
+  }
+  if (Object.keys(options).length === 0) {
+    return undefined; // an `intl` shape that asks for nothing is not a format
+  }
+  // The same VALUE rules publish applies, so the client is never the more permissive of the two: a
+  // document the server would refuse must not render here as something nobody asked for. `Intl`
+  // itself is no help — it renders `ZZZ 1.00` for a currency that does not exist, because it only
+  // checks the shape.
+  if (!checkIntlOptions(options, columnType)) {
+    return undefined;
+  }
+  // Nothing may sit BESIDE `intl` but `kind`, which publish also requires — the options are nested
+  // precisely so that no key means different things depending on a sibling, and reading a top-level
+  // `prefix` would reintroduce exactly that. Publish rejects such a document; the client must not
+  // render it.
+  for (const key of Object.keys(source)) {
+    if (key !== 'intl' && key !== 'kind') {
+      return undefined;
+    }
+  }
+  const spec: IntlColumnFormat = { via: 'intl', grammar, options };
+  const withExtras: Record<string, unknown> = { ...spec };
+  for (const key of ['prefix', 'suffix'] as const) {
+    const value = intlNode[key];
+    if (value === undefined) {
+      continue;
+    }
+    if (typeof value !== 'string' || value === '') {
+      return undefined; // publish rejects a non-string; skipping it here would be more permissive
+    }
+    withExtras[key] = value;
+  }
+  const scale = intlNode['scale'];
+  if (scale !== undefined) {
+    if (typeof scale !== 'number' || !Number.isFinite(scale)) {
+      return undefined;
+    }
+    if (columnType === COLUMN_TYPE.decimal) {
+      return undefined; // a multiply is the one operation a decimal column exists to avoid (§6)
+    }
+    withExtras['scale'] = scale;
+  }
+  return withExtras as unknown as ColumnFormat;
+}
+
+/**
+ * The column's declared type as a protocol ordinal, or `undefined` where the document cannot say.
+ *
+ * The `intl` rules that turn on a column being `DECIMAL` (§6's exactness refusals) need the type as
+ * the renderer names it, not as the document spells it.
+ */
+function declaredTypeOf(table: TableModel | undefined, ref: string): number | undefined {
+  const type = table?.kind === 'source' ? table.columns.find((c) => c.id === ref)?.type : undefined;
+  switch (type) {
+    case 'int64':
+      return COLUMN_TYPE.int64;
+    case 'float64':
+      return COLUMN_TYPE.float64;
+    case 'decimal':
+      return COLUMN_TYPE.decimal;
+    case 'timestamp':
+      return COLUMN_TYPE.timestamp;
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -3155,7 +3274,12 @@ function interpretView(
     .filter((c) => str(c['ref']) !== '')
     .map((c) => ({
       ref: str(c['ref']),
-      format: readColumnFormat(c['format'], gates.v113, grammarResolver(bound, str(c['ref']))),
+      format: readColumnFormat(
+        c['format'],
+        gates.v113,
+        grammarResolver(bound, str(c['ref'])),
+        declaredTypeOf(bound, str(c['ref']))
+      ),
       flashOnChange: c['flashOnChange'] === true,
       pinned: str(c['pinned']) || undefined,
     }));
@@ -3410,7 +3534,12 @@ function interpretTableConfig(
       // non-string, so `{ pattern, currency }` became `undefined` right here — the one place a table
       // view's format reaches the grid. The bare-string case survived, which is exactly why nothing
       // noticed: the documented escape hatch, and the only way to render a currency, was dead.
-      format: readColumnFormat(c['format'], gates.v113, grammarResolver(boundTable, str(c['ref']))),
+      format: readColumnFormat(
+        c['format'],
+        gates.v113,
+        grammarResolver(boundTable, str(c['ref'])),
+        declaredTypeOf(boundTable, str(c['ref']))
+      ),
       width: num(c['width']),
       align: alignOf(c['align']),
       flashOnChange: c['flashOnChange'] === true,

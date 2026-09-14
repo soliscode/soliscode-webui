@@ -69,11 +69,18 @@ export {
 } from './chart-stream.js';
 export {
   COLUMN_TYPE,
+  INTL_DATE_KEYS,
+  INTL_EXTRA_KEYS,
+  INTL_NUMBER_KEYS,
+  checkIntlOptions,
   expandDecimal,
   isRenderableFormat,
   resolveFormatter,
   type ColumnFormat,
   type ColumnFormatter,
+  type IntlColumnFormat,
+  type IntlFormatOptions,
+  type PatternColumnFormat,
   type FormatGrammar,
   type PatternFormatSpec,
 } from './value-format.js';

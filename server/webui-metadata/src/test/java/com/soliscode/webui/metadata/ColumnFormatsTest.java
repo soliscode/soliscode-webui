@@ -168,11 +168,23 @@ final class ColumnFormatsTest {
      * it is worse than either — `kind: "time"` used to publish clean on any column and render the raw
      * epoch, which is the exact defect this ADR exists to fix, requested explicitly and ignored.
      */
+    /**
+     * Nothing is refused by name any more — every key ADR-0034 documents is implemented.
+     *
+     * <p>This test is what is left of `refusesLaterSliceKeysByName`, which held the line while
+     * `kind`, `timeZone` and `intl` were still owed. Each was refused BY NAME rather than as an
+     * unknown key, so the message said "not yet" rather than sending an author hunting for a typo;
+     * each is now a real key with real rules, and the assertion is inverted to prove it. A key the
+     * ADR documents and the validator rejects is the shape this guarded against, in either
+     * direction.
+     */
     @Test
-    void refusesLaterSliceKeysByName() {
-        // `intl` is the only one left: `kind` and `timeZone` belong to the date grammar, which
-        // arrived with slice 3, and are now real keys with real rules (see below).
-        rejects(doc("1.13", "cpu", "{ \"intl\": { \"notation\": \"compact\" } }"), "'intl' is not supported");
+    void everyDocumentedKeyIsNowImplemented() {
+        accepts(doc("1.13", "cpu", "{ \"intl\": { \"notation\": \"compact\" } }"));
+        accepts(doc("1.13", "when", "{ \"intl\": { \"dateStyle\": \"medium\" } }"));
+        accepts(doc("1.13", "when", "{ \"pattern\": \"HH:mm\", \"timeZone\": \"UTC\" }"));
+        // ...and an unknown key is still an unknown key, which is the other half of the same rule.
+        rejects(doc("1.13", "cpu", "{ \"pattern\": \"0.0\", \"hocus\": \"pocus\" }"), "unknown format key");
     }
 
     /**
