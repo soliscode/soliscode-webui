@@ -506,7 +506,10 @@ author: *would the source have to invent a value to proceed?*
 Two rules are about the **table**, not the param, and both are publish-checked:
 
 - every param must be a **column** of its table, so a consumer can derive which scope a row belongs
-  to — records carry no scope of their own;
+  to — records carry no scope of their own. The column is the param's `id` unless it declares a
+  **`column`** naming a different one, which is also what a view param binds to: the join between a
+  view's param and a table's is on the COLUMN, never on the name, so a view param called `process`
+  that scopes `pid` reaches the `pid` param rather than silently reaching nothing;
 - that column must be a **key** column, so two scopes' rows cannot merge. If two scopes can produce
   the same key with different data, they were never two scopes of one table.
 

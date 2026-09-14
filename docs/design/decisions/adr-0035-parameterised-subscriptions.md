@@ -1,6 +1,6 @@
 # ADR-0035 — Parameterised subscriptions and pull-based data sources
 
-**Status**: Proposed
+**Status**: Accepted
 **Fixes**: #184 (a source must produce its whole table before anything narrows it, and must push to
 stay fresh)
 **Extends**: [ADR-0009](adr-0009-unified-datasource-plugin-spi.md) (the plugin SPI it widens),
@@ -98,7 +98,7 @@ that is a contract. Calling both things "filter" would make "must" and "may" the
   "id": "files",
   "type": "source",
   "source": "fs",
-  "key": ["path"],
+  "key": ["dir", "path"],
   "params": [{ "id": "dir", "type": "string", "required": true }],
   "columns": [ /* … */ ]
 }
@@ -194,15 +194,22 @@ canonical form — so two sessions asking for the same thing produce the same sc
 **The topic key does not change. The scope set goes in the VALUE.**
 
 ```
-key    (uiServerId, tableId)          ← unchanged from today
-value  { scopes: [ … ] }              ← was a presence marker
+key    (uiServerId)                   ← unchanged from today
+value  { <tableId>: { scopes: [ … ] } }   ← was a bare table-id set
 ```
+
+An earlier draft of this block wrote the key as `(uiServerId, tableId)`, following
+`transport-spi.md`, and both were wrong about the code: `KafkaTransport.publishDemand` keys the
+compacted topic by **`uiServerId` alone** and puts the whole table set in the value. That makes the
+set-in-value model *more* continuous with what exists than the table claimed, not less — but the
+claim "an existing deployment's bytes do not move" was being asserted against a key shape nothing
+uses, so it is corrected here and `transport-spi.md` is corrected with it.
 
 An earlier draft said both — that the key gained a scope segment *and* that full-set semantics still
 held per `(uiServerId, tableId)`. Those are different models and it cannot be both: with scope in the
 key, compaction gives latest-per-scope membership and a release is a per-scope tombstone; with the set
 in the value, there are no per-scope tombstones and a release is a smaller set. Naming the wrong one
-would have been found in slice 4, in Kafka, at the worst possible altitude.
+would have been found in slice 6, in Kafka, at the worst possible altitude.
 
 **The set-in-value model is chosen because it preserves every existing invariant exactly:**
 
@@ -235,10 +242,16 @@ The fix is not to tag records. It is to recognise what the collision means:
 > with different data, they were never two scopes of one table — they were two tables.
 
 That reads as a constraint and is really a definition. A table is a keyed set of rows; a key that
-means different things depending on how you asked is not a key. The motivating case satisfies it
-without trying: a file's key is its **path**, which is globally unique and already contains the
-directory. A tenanted table does not satisfy it with `orderId` alone — and the honest reading is that
-`orderId` was never its key; `(tenantId, orderId)` is.
+means different things depending on how you asked is not a key.
+
+It is tempting to say the motivating case satisfies this without trying, because a file's path is
+globally unique and already *contains* its directory — an earlier draft said exactly that, and it is
+the kind of true statement that produces a table which will not publish. Uniqueness is not the rule.
+The rule §7 enforces is that a param's column is a **key** column, because a consumer derives a row's
+scope from its param COLUMNS and cannot parse one out of a key it did not choose the shape of. So the
+key is `(dir, path)`: the `path` half carries the uniqueness, the `dir` half carries the attribution.
+A tenanted table does not satisfy the rule with `orderId` alone either — and the honest reading there
+is the same, that `orderId` was never its key; `(tenantId, orderId)` is.
 
 **But unique keys stop rows MERGING, not rows ARRIVING.** Two UI servers demanding different scopes of
 one table both consume `swp.records.<tableId>`, so a server that demanded `/home` receives `/etc`'s
@@ -459,10 +472,15 @@ own domain. What the framework owes is to make that responsibility **explicit an
   as such on `SubscriptionRequest`, in the same register as the redaction rule demo-system already
   carries. A source that resolves a param against a filesystem, a URL, a table name or a query
   fragment is responsible for confining it, and the SPI says so where an implementer will read it.
-- **Metadata constrains what it can.** A param declares its type, and may declare `values` (an
-  enumeration) or a `pattern`. Where an app can name the legal set up front, publish enforces it and
-  the source never sees anything else. That covers a "region" or an "environment" param completely; it
-  does not cover a filesystem path, and the ADR does not claim it does.
+- **Metadata constrains what it can — but publish constrains the DECLARATION, and the server
+  validates the VALUE.** A param declares its type, and may declare `values` (an enumeration) or a
+  `pattern`. Publish checks that those constraints are well-formed; it cannot check a value, because
+  the only values a `client` param ever has are typed by a user long after publish. An earlier draft
+  said "publish enforces it and the source never sees anything else", which is the kind of sentence
+  that leaves a runtime check unwritten because a publish-time one sounds like it already happened.
+  The constraint is enforced where the value arrives — at SUBSCRIBE — and a value outside it is a
+  rejection. That covers a "region" or an "environment" param completely; it does not cover a
+  filesystem path, and the ADR does not claim it does.
 - **The source is configured with its own bound.** The filesystem source takes a **root** in its
   `sourceOptions` — static configuration an operator sets, not a value a session supplies — and
   resolves every `dir` beneath it, rejecting anything that escapes after normalisation. The bound is
@@ -476,7 +494,7 @@ because "you may not read that" and "that directory is empty" are different fact
 only one of them. The same goes for a param that is merely *wrong* — a directory that does not exist is
 a rejection too, for the same reason.
 
-This section is why slice 5 builds the filesystem source last. It is the first source whose params are
+This section is why slice 7 builds the filesystem source last. It is the first source whose params are
 a path, and it is the one that proves the boundary rather than assuming it.
 
 ### 7. Validation
@@ -616,21 +634,123 @@ to re-read.
 
    **And nobody fakes it — not Kafka, not a bare-table demand.** The default `demandedScopes()`
    derived from a binary union is honest only for a table that declares no params; inventing an empty
-   scope for one that does would hand a source a scope it never asked for. Until slice 4 carries scope
+   scope for one that does would hand a source a scope it never asked for. Until slice 6 carries scope
    sets, a Kafka deployment suppresses rather than approximates demand for a parameterised table — and
    the same rule applies to a caller that declares demand as bare table ids, wherever it lives. The
    filter belongs at the single point every demand path converges on, not at each caller: guarding one
    leaves the other open, and the other is the one production uses.
-3. **Pull sources.** The framework-side re-materialise-and-diff, the three non-optional triggers (param
+3. **The scope origin: a client's params become demand — with the caller that proves it.** Slice 2
+   made the adapter tier scope-driven and left the values coming from whoever calls
+   `DemandPublisher`, which in production is a metadata-derived set that knows nothing about any
+   client. This slice connects the ends.
+
+   **It ships its caller, and that is not a nicety.** As first drafted this slice was a wire field and
+   a demand rework, and the design gate established that on the day it merged *nothing in production
+   could supply a param*: no shipped app declares a source-table `params` (all three declare only
+   command params), no plugin has widened `subscribe`, and — the part that makes it unfalsifiable —
+   view params are publish-valid on a `record` view and **nowhere else**, while the motivating case is
+   a *listing*. Every gate would have stayed green because nothing would have changed behaviour. That
+   is slice 1's defect one altitude up, so the slice is re-cut around a real caller: **view `params`
+   widen to `table` views** (ADR-0033 §5 already wrote the rule — a param scope is the view's base
+   scope, with a user filter ANDed onto it — so this is an amendment plus a version gate), and one
+   parameterised source table on a widened demo plugin, with a view that sets the param. The
+   acceptance test is that *the source received the user's value*, with a second scope live at the
+   same time.
+
+   **`Subscribe` gains `params`; `SubscribeUpdate` does not.** An additive SWP minor, **capability-
+   gated** like every comparable addition (`locate`, `range`, `action-params`) — because version skew
+   here is a wrong answer rather than a degradation: proto3 drops an unknown field, so a params-capable
+   client talking to a server that ignores them would be served another directory's files. The server
+   rule is stated with it: a SUBSCRIBE to a table declaring a required param with no value for it is a
+   **`SUBSCRIBE_REJECT`**, never an unscoped serve. `SubscribeUpdate` is deliberately left alone —
+   the record view already re-scopes by fresh SUBSCRIBE and says why (a filter update yields no fresh
+   `SUBSCRIBED` echo, so the one signal separating *loading* from *not-found* never arrives), a proto3
+   map has no presence so "absent" and "empty" are the same bytes, and the worker fills unspecified
+   dimensions from a remembered spec — so a `params` field there would silently re-scope a
+   subscription to nothing on the next sort change. Adding a field with no sender is the thing this
+   ADR keeps being corrected for.
+
+   **Params both demand AND narrow.** Moving a record view's param clauses out of `filter` and into
+   `params` would delete the subscription's only membership predicate: a UI server's
+   `MaterializedTable` holds the union of every scope of that table it has demanded (§3 says so), so
+   the view would see another scope's rows and — for a record view, whose whole contract is one row —
+   render one record under another's identity. So the server derives an equality predicate over the
+   param columns for the subscription's view, ANDed with the user's filter. This is *not* the
+   push-down §1 rejects: the param still travels to the source as a contract. It is the consumer-side
+   separation §3 requires, made explicit. It is derivable precisely because every param is a column.
+
+   **Demand becomes a union, not a replacement.** Today's demand is the served sources ∪ every virtual
+   table's physical-source closure, and that closure exists because a virtual table reads physical
+   tables *through taps, with no client subscription on them*. Replacing it with open subscriptions
+   would stop every virtual table's input being produced — the history tables would stop accruing
+   whenever no panel was open. So demand is **metadata-derived for unparameterised tables ∪
+   open-subscription scopes for parameterised tables**, which is byte-identical to today's set until a
+   table declares params. A single `DemandCoordinator` is the **sole writer** to `DemandPublisher`
+   (which is a full-set replace per UI server, so two independent writers would clobber each other
+   last-writer-wins); metadata becomes a contributor to it rather than a publisher, and the session
+   layer contributes `(sessionId, subId) → TableScope`. Release is hooked where sessions actually
+   converge, not only at the tidy exit: a session that ends without dropping its subs must not leak
+   its scopes.
+
+   **Publishing is coalesced, and release has a grace period.** Demand listeners run inline and the
+   router's fan-out is per source, so publishing on every subscribe/unsubscribe would run a full
+   reconcile on the session thread — and a view re-subscribes on *every* param change. The coordinator
+   marks dirty and publishes from one scheduled task with a short linger (a full-set replace must
+   never be reordered), and a released scope lingers a few seconds before being dropped so navigating
+   away and back does not tear down and re-open the source. That grace is a deliberate deviation from
+   §3's "demand releases on last unsubscribe" and is written here rather than discovered in code.
+
+   **The runtime half of §6 and §7 lands here, because here is where a user's value first exists.**
+   A `values` or `pattern` constraint is checked against the *incoming* value; a `principal` param's
+   value is injected from the session and a client-supplied one is **rejected, not overridden**; a
+   `literal` is injected. With them come the caps §3 names — scopes per session, canonicalised param
+   bytes, demand-value size — because without them a client opens unbounded scopes and therefore
+   unbounded source subscriptions. Splitting these out would ship the first slice where a user value
+   reaches a source with the guards in a later one, which is a hole, not a smaller slice.
+
+   **Two publish rules that §7 describes and no code implements** also land here, and they are why the
+   client's param/filter split is safe to rely on: a view bound to a table with a required param must
+   supply it, and a `filter` referencing a param column is a category error. `MetadataValidator`
+   already collects each table's declared params for exactly this and currently reads them nowhere —
+   slice-1 residue of the kind slice 1 was rewritten to stop claiming.
+
+   **What a scope binds to is the COLUMN, not the name.** A view param is keyed by an author-chosen
+   name and declares which column it scopes; a table param has an id and an optional `column`
+   defaulting to it. Joining on the name would silently mis-map a view param named `process` that
+   scopes `pid` — it would quietly stay a filter and the source would never be scoped at all. The
+   mapping is total and unambiguous by construction, because every param is a key column and a record
+   view must scope every key column exactly once.
+
+   **A cold scope's first paint is defined, not left to chance.** A subscription to a scope nobody has
+   demanded yet is answered from a materialisation that is still empty, so `total_rows` is 0 — and for
+   a record view that 0 is a *boundary signal* meaning "no such record", not a statistic. The
+   subscription is therefore held until the scope's first materialisation completes or a bounded
+   deadline elapses, rather than answering "not found" about a directory that is merely still loading.
+
+   **Deferred from this slice, and refused rather than approximated:** a **virtual** table whose
+   physical-source closure contains a parameterised table is a *reconcile error* naming the table and
+   the param, until slice 5 makes a scope travel through. Serving it from whatever scope another
+   session happened to demand is the failure this refusal exists to prevent.
+4. **Pull sources.** The framework-side re-materialise-and-diff, the three non-optional triggers (param
    change, explicit refresh, declared cadence), and the `REFRESHING` signal while in flight — not `STALE`, which §4 keeps for a refresh that
    FAILED.
-4. **Distributed scoped demand.** The scope **set in the demand value** under today's unchanged
+5. **Virtual tables: a scope travels through.** §5's `paramMap`, its reconcile checks, and the rule
+   that a scoped aggregate's `groupBy` includes its input's param columns. Its own slice because §5
+   described it and no slice owned it — the gap that let slice 3 defer virtual tables without anywhere
+   to defer them *to*. Until this lands, slice 3's reconcile error is what stands in its place.
+6. **Distributed scoped demand.** The scope **set in the demand value** under today's unchanged
    `(uiServerId, tableId)` key (§3 — an earlier draft of this line said the key gains a scope segment,
    which is the model §3 rejects), the adapter-side union, release, eviction and the limits — the same
-   lifecycle slice 2 builds in process, now across a transport. Separated because it is the only part
-   that touches the distributed layer, and because slices 1–3 are already useful in a single-process
+   lifecycle slice 2 builds in process, now across a transport, **plus the UI-server liveness TTL** —
+   which is specified in prose today and implemented nowhere: a publisher tombstones on `close()`, and
+   a server that *dies* writes nothing at all. A TTL also requires a periodic heartbeat republish of
+   the whole scope set, which nothing currently specifies. It belongs here rather than in slice 3
+   because slice 3 is in-process, where the equivalent concern is the session resume window: a
+   detached session keeps its views for its retention, so a closed tab holds its scopes — and a source
+   keeps enumerating a directory — for that whole window. Separated because it is the only part
+   that touches the distributed layer, and because slices 1–5 are already useful in a single-process
    deployment.
-5. **The filesystem source in demo-system**, and `invalidate`. The motivating case, last, where it
+7. **The filesystem source in demo-system**, and `invalidate`. The motivating case, last, where it
    exercises the whole path rather than shaping it.
 
 ## Testing
