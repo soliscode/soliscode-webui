@@ -33,6 +33,17 @@ public interface Plugin {
 public interface DataSourcePlugin extends Plugin {
   // capability: SUBSCRIBE
   default Subscription subscribe(TableSpec table, SubscriptionListener l) { throw unsupported(); }
+  // ADR-0035: the scoped form. `params` say WHICH DATA EXISTS and must be honoured; `filter` and
+  // `maxRows` narrow data that already does and may be ignored. The default delegates above, so a
+  // plugin that never heard of params keeps working. Three refusals at reconcile keep that default
+  // from becoming a silent full-table read: the host will not start a source whose table uses a param
+  // the plugin does not declare in `supportedParams`; whose param the plugin calls entitlement-bearing
+  // but the document lets a client supply (it must be `provenance: principal`); or whose plugin
+  // declares a param and never OVERRODE this method — a descriptor is a claim, and only the override
+  // is the capability.
+  default Subscription subscribe(TableSpec t, SubscriptionRequest r, SubscriptionListener l) {
+      return subscribe(t, l);
+  }
   default SnapshotResult snapshot(TableSpec table, SnapshotRequest req)   { throw unsupported(); }
   // capability: QUERY
   default QueryCursor query(QuerySpec spec)                               { throw unsupported(); }

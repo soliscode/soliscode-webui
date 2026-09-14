@@ -27,8 +27,12 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginContext;
+import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
+import com.soliscode.webui.datasource.spi.SubscriptionListener;
+import com.soliscode.webui.datasource.spi.SubscriptionRequest;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.MapConfig;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
@@ -215,6 +219,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                     + "' does not implement DataSourcePlugin, so source " + definition.sourceId()
                     + " cannot declare tables");
         }
+        refuseUnservableParams(definition, discovered);
         final boolean subscribeCapable = discovered.descriptor().supports(Capability.SUBSCRIBE);
         // Contend for the lease FIRST for a singleton source: this fails fast on a transport without group
         // leadership (e.g. Kafka today) before any scheduler/runtime is allocated, so nothing leaks.
@@ -452,6 +457,98 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /** Test seam: shorten the per-source reconcile-action deadline so the hung-start fence is exercisable. */
     void setReconcileActionTimeout(final Duration timeout) {
         this.reconcileActionTimeout = Objects.requireNonNull(timeout, "timeout");
+    }
+
+    /**
+     * Refuse a source whose tables declare params its plugin cannot serve — or must not (ADR-0035 §2, §6).
+     *
+     * <p>Three refusals, checked here because here is where both halves of each rule are visible: the
+     * document says what a table declares, and only the plugin's descriptor and class say what can be
+     * served. All three run before a lease is contended for and a scheduler allocated, so a source
+     * that cannot honour its scope never starts rather than failing somewhere less legible.
+     *
+     * <ol>
+     *   <li><b>undeclared</b> — the plugin does not list the param at all;</li>
+     *   <li><b>unentitled</b> — the plugin treats the param as deciding what a caller may see, but the
+     *       document lets something other than the session supply it;</li>
+     *   <li><b>un-widened</b> — the plugin advertises the param but never overrode the scoped
+     *       {@code subscribe}, so it would be handed the scope and silently drop it.</li>
+     * </ol>
+     *
+     * <p>Each message names both sides, because the fix is in one of them and the operator cannot know
+     * which. None of this is a trust mechanism: a plugin that declares a param, overrides the method
+     * and then ignores the value passes all three and fails the TCK, which is the half that tests
+     * behaviour.
+     */
+    private static void refuseUnservableParams(final SourceDefinition definition,
+            final DiscoveredPlugin discovered) {
+        final PluginDescriptor descriptor = discovered.descriptor();
+        for (final TableSpec table : definition.tables()) {
+            for (final TableSpec.Param param : table.params()) {
+                if (!descriptor.supportedParams().contains(param.id())) {
+                    throw new IllegalArgumentException("table '" + table.tableId() + "' of source "
+                            + definition.sourceId() + " declares param '" + param.id()
+                            + "', which plugin '" + descriptor.pluginId() + "' does not support"
+                            + " (it supports " + new java.util.TreeSet<>(descriptor.supportedParams())
+                            + "); a plugin serving a scoped table must honour its params and say so");
+                }
+                // ADR-0035 §6. The plugin says this param decides WHAT A CALLER MAY SEE; the document
+                // says where its value comes from. A client-supplied value for such a param is a
+                // caller choosing its own entitlement, so the source never starts — refusing the
+                // DECLARATION means the widening cannot exist, rather than being caught per-value.
+                if (descriptor.entitlementParams().contains(param.id())
+                        && param.provenance() != TableSpec.Provenance.PRINCIPAL) {
+                    throw new IllegalArgumentException("table '" + table.tableId() + "' of source "
+                            + definition.sourceId() + " declares param '" + param.id()
+                            + "' with provenance " + param.provenance() + ", but plugin '"
+                            + descriptor.pluginId() + "' treats it as entitlement-bearing; such a"
+                            + " param takes its value from the session, so it must be declared"
+                            + " \"provenance\": \"principal\"");
+                }
+            }
+            if (!table.params().isEmpty()) {
+                refuseUnwidenedPlugin(definition, table, discovered);
+            }
+        }
+    }
+
+    /**
+     * A descriptor is a CLAIM; the override is the capability, and only the second one serves data.
+     *
+     * <p>{@link DataSourcePlugin#subscribe(TableSpec, SubscriptionRequest, SubscriptionListener)}
+     * defaults to delegating to the unscoped form, so a plugin that advertises a param but was never
+     * rebuilt against the widened signature would be handed the scoped call, drop the params on the
+     * floor, and serve the ENTIRE table — the precise failure the declaration was supposed to prevent,
+     * arriving with a descriptor that says everything is fine.
+     *
+     * <p>Only the SUBSCRIBE path has this hazard: {@code SnapshotRequest} carries params as a record
+     * component, so a snapshot source cannot fail to receive them.
+     */
+    private static void refuseUnwidenedPlugin(final SourceDefinition definition, final TableSpec table,
+            final DiscoveredPlugin discovered) {
+        if (!discovered.descriptor().supports(Capability.SUBSCRIBE)) {
+            return;
+        }
+        try {
+            final java.lang.reflect.Method scoped = discovered.pluginClass().getMethod("subscribe",
+                    TableSpec.class, SubscriptionRequest.class, SubscriptionListener.class);
+            if (!scoped.isDefault()) {
+                return;
+            }
+        } catch (final NoSuchMethodException e) {
+            // Cannot happen for a DataSourcePlugin (the interface declares it), but a plugin loaded
+            // against a mismatched SPI jar is exactly the case this guard is for — so treat it as
+            // un-widened rather than letting the reflection failure through as something else.
+            throw new IllegalArgumentException("plugin '" + discovered.descriptor().pluginId()
+                    + "' does not expose the scoped subscribe; it cannot serve scoped table '"
+                    + table.tableId() + "'", e);
+        }
+        throw new IllegalArgumentException("table '" + table.tableId() + "' of source "
+                + definition.sourceId() + " declares params " + table.params().stream()
+                        .map(TableSpec.Param::id).toList() + ", but plugin '"
+                + discovered.descriptor().pluginId() + "' does not override the scoped subscribe"
+                + " — it would be delegated to the unscoped form and serve the whole table."
+                + " Override subscribe(TableSpec, SubscriptionRequest, SubscriptionListener)");
     }
 
     /** True if the two table lists are the same set (metadata table order is not semantic). */

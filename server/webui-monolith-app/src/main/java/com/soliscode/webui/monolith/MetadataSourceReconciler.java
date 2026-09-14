@@ -100,9 +100,38 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
             if (source.isEmpty() || id.isEmpty() || key.isEmpty()) {
                 continue;
             }
-            bySource.computeIfAbsent(source, s -> new ArrayList<>()).add(TableSpec.of(id, key));
+            // The table's declared params (ADR-0035) travel with the spec, and without this line
+            // nothing else carries them: the plugin host's refusal would never fire and a scoped
+            // source would never learn its scope — the SPI able to express a thing that never
+            // reaches it.
+            final List<TableSpec.Param> params = new ArrayList<>();
+            table.path("params").forEach(node -> {
+                final String paramId = node.path("id").asText("");
+                if (!paramId.isEmpty()) {
+                    params.add(new TableSpec.Param(paramId, provenance(node)));
+                }
+            });
+            bySource.computeIfAbsent(source, s -> new ArrayList<>())
+                    .add(new TableSpec(id, key, TableSpec.of(id, key).schema(), Map.of(), params));
         }
         return bySource;
+    }
+
+    /**
+     * A param's declared provenance, defaulting to the untrusted one.
+     *
+     * <p>{@code client} is the default because it is the WEAKEST claim: a document that says nothing
+     * gets the provenance that grants nothing, so a param the plugin treats as entitlement-bearing is
+     * refused at start rather than quietly accepted. Publish validation has already restricted the
+     * spelling to these three (ADR-0035 §6), so an unrecognised one here means the two ends have
+     * drifted — which is why it falls to CLIENT rather than guessing.
+     */
+    private static TableSpec.Provenance provenance(final JsonNode param) {
+        return switch (param.path("provenance").asText("client")) {
+            case "principal" -> TableSpec.Provenance.PRINCIPAL;
+            case "literal" -> TableSpec.Provenance.LITERAL;
+            default -> TableSpec.Provenance.CLIENT;
+        };
     }
 
     /** Stringify a config object's values (numbers/booleans → text), resolving {@code ${ENV}} placeholders. */

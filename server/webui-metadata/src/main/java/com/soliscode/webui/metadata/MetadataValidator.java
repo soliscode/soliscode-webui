@@ -106,7 +106,7 @@ public final class MetadataValidator {
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
-                    "1.11", "1.12", "1.13");
+                    "1.11", "1.12", "1.13", "1.14");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -234,6 +234,8 @@ public final class MetadataValidator {
         // field maps and the gauge binding (#123 widened the id-set to id→type); and the app-declared
         // custom context types (FDC3 standard `fdc3.*` are always known). ADR-0016.
         private final Map<String, Map<String, String>> tableColumns = new HashMap<>();
+        /** Param ids per source table (ADR-0035), for the view-side supply checks. */
+        private final Map<String, Set<String>> tableParams = new HashMap<>();
         // Source-table declared key columns (tableId → key[]) for the gauge single-key rule (#123).
         private final Map<String, List<String>> tableKeys = new HashMap<>();
         private final Set<String> declaredContextTypes = new HashSet<>();
@@ -447,6 +449,16 @@ public final class MetadataValidator {
             }
             // Index the columns so panel-linking field maps + the gauge binding validate against the table.
             tableColumns.put(node.path("id").asText(""), colTypes);
+            // Source params (ADR-0035): which data a subscription asks the source to produce. Checked
+            // here because both halves of the scoped-table contract — a param is a column, and that
+            // column is a KEY column — need the columns and the key this method has just read.
+            final List<String> key = new ArrayList<>();
+            node.path("key").forEach(k -> key.add(k.asText("")));
+            final Set<String> params = TableParams.check(node, base, colTypes, key,
+                    root.path("metadataVersion").asText(""), this::err);
+            if (!params.isEmpty()) {
+                tableParams.put(node.path("id").asText(""), params);
+            }
         }
 
         /** Collect the app-declared custom context types (panel linking); each requires a `type`. */

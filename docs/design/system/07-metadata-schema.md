@@ -488,6 +488,46 @@ table. A format on a **virtual** table's column has its syntax checked at publis
 pipeline reconcile, the same split column existence follows elsewhere. The client, which has no
 publish step, falls back to the **type default** for anything it cannot honour.
 
+### A source table's `params` (1.14, ADR-0035)
+
+A **source** table may declare `params` — the values a subscription passes to its data source to say
+**which data exists**, as opposed to a `filter`, which narrows data that already does. The test for an
+author: *would the source have to invent a value to proceed?*
+
+```jsonc
+{
+  "id": "files", "type": "source", "source": "fs",
+  "key": ["dir", "path"],
+  "columns": [ { "id": "dir", "type": "string" }, { "id": "path", "type": "string" } ],
+  "params": [ { "id": "dir", "type": "string", "required": true } ]
+}
+```
+
+Two rules are about the **table**, not the param, and both are publish-checked:
+
+- every param must be a **column** of its table, so a consumer can derive which scope a row belongs
+  to — records carry no scope of their own;
+- that column must be a **key** column, so two scopes' rows cannot merge. If two scopes can produce
+  the same key with different data, they were never two scopes of one table.
+
+A param declares its **`provenance`**: `client` (a view param, a link or a user control), `literal`, or
+`principal` — whose value comes from the **session** and from nothing else, for anything
+entitlement-bearing. It may constrain itself with `values` or a `pattern`, which publish enforces so
+the source never sees anything else; a source is still responsible for confining what it does see,
+because only it knows that its param is a path.
+
+**Where provenance is enforced is not publish.** A param the *plugin* declares entitlement-bearing
+must be `principal`, but publish validates a document on its own and has no plugin registry to ask, so
+that rule runs at **reconcile**, where the source refuses to start and names both sides. Publish
+checks the spelling; reconcile checks the agreement (ADR-0035 §7).
+
+`required` is likewise only **type**-checked here — its meaning is a view-side obligation (a view bound
+to a table with a required param must supply one, or the subscription is UNSET). It is type-checked
+anyway because the alternative fails quietly: `"required": "yes"` would read as `false` when the
+view-side check finally asks, and the panel would come up empty instead of the document being rejected.
+
+A table declaring no params is unaffected, and that is every document written before 1.14.
+
 A `list` param (ADR-0019 §bulk) carries a homogeneous, non-nested list of scalars. It **requires**
 an `items` naming the element scalar type — one of `string`, `enum`, `int64`, `float64`, `decimal`,
 `bool`, `timestamp` (never `list`) — and the element-level facets (`values`, `minimum`, `maximum`) apply
@@ -749,7 +789,7 @@ contrast lint (Q5).
   action names — ADR-0029 §5/§5b/§6/§9b; **1.10** a `row-inline` action must declare an `icon`, #158;
   **1.11** the `record` view type, view `params`, and the `parameter` consume reaction, and **1.12** a
   param's `control` — ADR-0033, #180; **1.13** a column `format` as an ICU decimal pattern — ADR-0034,
-  #182 — each extends ADR-0015): the server
+  #182; **1.14** a source table's `params` — ADR-0035, #184 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

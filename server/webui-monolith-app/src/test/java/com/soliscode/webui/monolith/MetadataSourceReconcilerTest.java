@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.metadata.MetadataValidator;
 import com.soliscode.webui.plugin.host.PluginHost;
 import com.soliscode.webui.plugin.host.ReconcileResult;
 import com.soliscode.webui.plugin.host.SourceDefinition;
@@ -61,6 +63,80 @@ class MetadataSourceReconcilerTest {
         assertEquals(Set.of("prices", "blotter"),
                 prices.tables().stream().map(TableSpec::tableId).collect(Collectors.toSet()));
         assertEquals(10, prices.throttle().maxUpdatesPerSecPerKey());
+    }
+
+    /**
+     * A table's declared params travel with its {@link TableSpec} (ADR-0035).
+     *
+     * <p>Nothing else carries them. Without this the plugin host's refusal could never fire and a
+     * scoped source would never learn its scope — the SPI able to express a thing that never reaches
+     * it, which is the shape of gap that reads as "implemented" right up until someone uses it.
+     */
+    @Test
+    void aTablesDeclaredParamsTravelWithItsSpec() {
+        final String json = """
+                {"app":{"id":"a","version":"1"},
+                 "dataSources":[
+                   {"id":"fs","plugin":"soliscode.fs","adapterGroup":"monolith"}],
+                 "tables":[
+                   {"id":"files","type":"source","source":"fs","key":["dir","path"],
+                    "columns":[{"id":"dir","type":"string"},{"id":"path","type":"string"}],
+                    "params":[{"id":"dir","type":"string"},
+                              {"id":"path","type":"string","provenance":"principal"}]},
+                   {"id":"plain","type":"source","source":"fs","key":["id"],
+                    "columns":[{"id":"id","type":"string"}]}]}""";
+        final CapturingHost host = new CapturingHost();
+        new MetadataSourceReconciler(host, "monolith").onActivated(def(json));
+
+        final SourceDefinition source = host.lastDesired.get(0);
+        final TableSpec files = source.tables().stream()
+                .filter(t -> "files".equals(t.tableId())).findFirst().orElseThrow();
+        // Provenance travels too, and its DEFAULT is the untrusted one: a document that says nothing
+        // gets the claim that grants nothing, so an entitlement-bearing param is refused at start
+        // rather than quietly accepted (ADR-0035 §6).
+        assertEquals(List.of(new TableSpec.Param("dir", TableSpec.Provenance.CLIENT),
+                        new TableSpec.Param("path", TableSpec.Provenance.PRINCIPAL)),
+                files.params());
+        // ...and a table that declares none still carries none, which is every existing table.
+        final TableSpec plain = source.tables().stream()
+                .filter(t -> "plain".equals(t.tableId())).findFirst().orElseThrow();
+        assertTrue(plain.params().isEmpty(), "an unscoped table stays unscoped");
+    }
+
+    /**
+     * The provenance vocabulary is written down TWICE — as strings the metadata validator accepts and
+     * as {@link TableSpec.Provenance} constants the host enforces on — with this reconciler mapping
+     * between them. Two statements of one rule drift, so the enum is made the authority and every
+     * constant is required to survive the whole round trip.
+     *
+     * <p>What this catches: a constant added to the enum that publish rejects, a renamed spelling, and
+     * a mapping that quietly falls through to CLIENT. It deliberately does not claim the reverse — a
+     * spelling the validator accepts with no constant behind it — because the enum cannot enumerate
+     * what it does not have; that direction is held by the validator's own reject test.
+     */
+    @Test
+    void everyProvenanceTheEnumDefinesSurvivesPublishAndMapsBack() {
+        for (final TableSpec.Provenance provenance : TableSpec.Provenance.values()) {
+            final String spelling = provenance.name().toLowerCase(Locale.ROOT);
+            final String json = """
+                    {"metadataVersion":"1.14","app":{"id":"a","version":"1"},
+                     "dataSources":[{"id":"fs","plugin":"soliscode.fs","adapterGroup":"monolith"}],
+                     "tables":[
+                       {"id":"files","type":"source","source":"fs","key":["dir"],
+                        "columns":[{"id":"dir","type":"string"}],
+                        "params":[{"id":"dir","type":"string","provenance":"%s"}]}]}"""
+                    .formatted(spelling);
+
+            assertTrue(new MetadataValidator().validate(json).isEmpty(),
+                    "publish rejects the spelling of " + provenance + ": "
+                            + new MetadataValidator().validate(json));
+
+            final CapturingHost host = new CapturingHost();
+            new MetadataSourceReconciler(host, "monolith").onActivated(def(json));
+            final TableSpec files = host.lastDesired.get(0).tables().get(0);
+            assertEquals(provenance, files.params().get(0).provenance(),
+                    "'" + spelling + "' must map back to " + provenance);
+        }
     }
 
     @Test

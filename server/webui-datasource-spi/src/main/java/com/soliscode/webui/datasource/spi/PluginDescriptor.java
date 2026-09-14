@@ -21,10 +21,39 @@ public record PluginDescriptor(String pluginId,
                                Version spiVersion,
                                Set<Capability> capabilities,
                                Set<String> patchableConfigKeys,
-                               Version actionSpiVersion) {
+                               Version actionSpiVersion,
+                               Set<String> supportedParams,
+                               Set<String> entitlementParams) {
+
+    /**
+     * The pre-ADR-0035 shape, kept so every existing plugin compiles and behaves identically: a
+     * plugin that declares no params supports none, and none of them are entitlement-bearing.
+     *
+     * @param id            the plugin id
+     * @param version       the plugin's own version
+     * @param spi           the datasource SPI version it was built against
+     * @param caps          the capabilities it hosts
+     * @param patchableKeys config keys it can hot-patch
+     * @param actionSpi     the action SPI version, or null if it implements none
+     */
+    public PluginDescriptor(final String id, final Version version, final Version spi,
+            final Set<Capability> caps, final Set<String> patchableKeys, final Version actionSpi) {
+        this(id, version, spi, caps, patchableKeys, actionSpi, Set.of(), Set.of());
+    }
 
     public PluginDescriptor {
         Objects.requireNonNull(pluginId, "pluginId");
+        Objects.requireNonNull(supportedParams, "supportedParams");
+        Objects.requireNonNull(entitlementParams, "entitlementParams");
+        supportedParams = Set.copyOf(supportedParams);
+        entitlementParams = Set.copyOf(entitlementParams);
+        if (!supportedParams.containsAll(entitlementParams)) {
+            // An entitlement-bearing param the plugin does not otherwise support is a declaration
+            // that can never fire — and the rule it exists to enforce would silently not apply.
+            throw new IllegalArgumentException(
+                    "entitlementParams must be a subset of supportedParams: " + entitlementParams
+                            + " vs " + supportedParams);
+        }
         Objects.requireNonNull(pluginVersion, "pluginVersion");
         Objects.requireNonNull(capabilities, "capabilities");
         Objects.requireNonNull(patchableConfigKeys, "patchableConfigKeys");
