@@ -195,7 +195,7 @@ would have been found in slice 3, in Kafka, at the worst possible altitude.
 | full-set semantics | the whole demanded table set | the whole demanded **scope** set, per table |
 | release | tombstone the key | publish the smaller set; tombstone when empty |
 | liveness TTL | expires a dead server's demand | **unchanged**, and still per (server, table) |
-| a table with no params | one key, presence | one key, a single empty scope — **byte-identical** |
+| a table with no params | one key, presence | one key, one empty scope — **encoded as today's presence marker**, explicitly, so an existing deployment's bytes do not move |
 
 The cost is that every scope change republishes the whole set for that table, and the value grows with
 **concurrently demanded** scopes — bounded by live subscriptions, not by navigation history. That is
@@ -205,10 +205,41 @@ visited, and compaction only reclaims a tombstoned key after its retention.
 **The union an adapter observes becomes a set of scopes**, not a boolean; an adapter producing for a
 union must be able to produce for each, which is §2's "honour params" one layer out.
 
+#### Records carry no scope, so the KEY must carry it
+
+Demand is scoped; the record stream is not. Rows flow on `swp.records.<tableId>`, partitioned by
+murmur2 on `RecordKey`, with no scope in the key, the value or the headers. So an adapter producing
+two scopes of one table puts both on one topic, and a consumer cannot tell them apart: `/home`'s files
+and `/etc`'s merge, and tenant B's `orderId=7` arrives as an update to tenant A's.
+
+The fix is not to tag records. It is to recognise what the collision means:
+
+> **A scoped table's key must be unique across its scopes.** If two scopes can produce the same key
+> with different data, they were never two scopes of one table — they were two tables.
+
+That reads as a constraint and is really a definition. A table is a keyed set of rows; a key that
+means different things depending on how you asked is not a key. The motivating case satisfies it
+without trying: a file's key is its **path**, which is globally unique and already contains the
+directory. A tenanted table does not satisfy it with `orderId` alone — and the honest reading is that
+`orderId` was never its key; `(tenantId, orderId)` is.
+
+**The checkable half is checked.** Where a param corresponds to a column of the table, publish
+**requires that column to be a key column** — so `dir` on a table keyed by `path` is fine because the
+param is not a column, while `tenantId` as a param of a table that does not key on it is rejected,
+naming both. Where a param is not a column, the invariant rests on the source and belongs in the TCK
+(§2) rather than in a validator that cannot see the data.
+
+This is why no transport change is needed, and it is worth being clear that the alternative was
+available: a scope header on every record, with the UI server routing by it, costs a field on the
+hottest path in the system to buy something a well-chosen key gives for free.
+
 **Limits are part of the design, not an operational afterthought.** An unbounded scope space is only
 survivable with numbers attached: a maximum scope count per (session, table) and per UI server, a
-maximum canonicalised param byte length, and a maximum materialised row count per scope (C3's existing
-accounting, now per scope). Exceeding one is a `SUBSCRIBE_REJECT`, not a silent truncation. The
+maximum canonicalised param byte length, a maximum materialised row count per scope (C3's existing
+accounting, now per scope), and — because the whole set is one Kafka message — a maximum **serialized
+demand value size**, which the first three bound but do not cap. Exceeding any of them is a
+`SUBSCRIBE_REJECT`, not a silent truncation: a demand message that will not publish must fail where a
+user can be told, not on a broker. The
 liveness TTL is **not** an eviction policy for scopes — it expires a dead server's demand, which is a
 different problem — so eviction is explicit: demand releases on last unsubscribe, and a materialisation
 with no demand is dropped.
@@ -334,7 +365,32 @@ entitlement; they never widen one", which was an assertion, not a mechanism.
 
 A `principal` param names a claim on the session, and a client-supplied value for it is **rejected, not
 overridden** — a document or a frame that tries is out of contract, and silently preferring the session
-value would hide a client that believes it is choosing.
+value would hide a client that believes it is choosing. Nor may one be supplied by a **link** or a
+**literal default**: both are client-side or author-side values wearing a different hat, and both are
+publish errors rather than runtime ones, because the document says statically that they are wrong.
+
+**And the source declares which of its params are entitlement-bearing**, which turns the one mistake
+this design otherwise could not catch into a publish error:
+
+```java
+// in PluginDescriptor, beside the capabilities it already declares
+Set<String> entitlementParams;   // e.g. {"tenantId"} — values that decide WHOSE data this is
+```
+
+The plugin author knows. They wrote the `WHERE tenant_id = ?`. An app author declaring such a param as
+`client` is then refused at publish, naming the plugin and the param, rather than shipping a table
+where a user can type another tenant's id. An earlier draft called this "a smell the ADR cannot detect
+and the reviewer must", which was giving up one step too early: the framework cannot detect that a
+value is entitlement-bearing, but the source can *say so*, and saying so is cheap.
+
+**The invariant this leaves, stated plainly:** every value a `client` param may take must be safe for
+**every** role entitled to the table. If it is not, the dimension belongs in `principal`, in a
+`literal`, or in the source's own configuration — and a source that knows this declares it.
+
+**What this does NOT solve, so nobody assumes it does:** row-level entitlement. A `positions` table
+whose rows carry a `desk` each user may or may not see is not a scoping problem and this ADR does not
+address it; scopes are chosen by the asker, and a row-level policy is applied regardless of what was
+asked. That is a separate mechanism and it does not exist today either.
 
 This composes with §3 rather than complicating it: a principal-derived value is part of the
 canonicalised scope, so two tenants produce two scopes and therefore two materialisations **naturally**,
@@ -376,19 +432,20 @@ a path, and it is the one that proves the boundary rather than assuming it.
 ### 7. Validation
 
 **At publish**, where the table's declared params are known: a param `id` is unique within its table
-and is a known scalar type; a view bound to a table with a **required** param must supply it — from a
-view param (ADR-0033), a link, or a literal default — and a view that cannot is rejected with the param
-named. A `filter` referencing a param is a param, not a filter, and is rejected as a category error
+and is a known scalar type; a view bound to a table with a **required** param must supply it — a
+`client` param from a view param (ADR-0033), a link or a literal default, a `principal` param from the
+session and **from nothing else**, so a link rule or a default targeting one is a publish error — and a
+view that cannot supply a required param is rejected with the param named. A param declared
+`entitlementParams` by its plugin must be `principal` (§6). A param corresponding to a column of its
+table must be a **key** column (§3). A `filter` referencing a param is a param, not a filter, and is rejected as a category error
 rather than silently narrowing nothing.
 
 **At reconcile**, where compiled schemas live: a virtual table's param mapping resolves, and every
 required input param is supplied.
 
 **At publish, on provenance and limits** (§6, §3): a `principal` param names a claim the session model
-defines; a `client` param on a table whose source is entitlement-bearing is a smell the ADR cannot
-detect and the reviewer must; a declared `values` or `pattern` is well-formed, and a `pattern` is
-bounded in length and checked against catastrophic backtracking the way this project already checks
-its own regexes.
+defines; a declared `values` or `pattern` is well-formed, and a `pattern` is bounded in length and
+checked against catastrophic backtracking the way this project already checks its own regexes.
 
 **At runtime**: a source whose plugin has not widened `subscribe` refuses to start if any of its tables
 declare params (§2). A client-supplied value for a `principal` param is a `SUBSCRIBE_REJECT`. Exceeding
@@ -435,8 +492,11 @@ to re-read.
    milestone for the monolith and a partial one elsewhere; claiming otherwise would have someone
    deploy it and find out.
 2. **Pull sources.** The framework-side re-materialise-and-diff, the three non-optional triggers (param
-   change, explicit refresh, declared cadence), and `TABLE_STATUS: STALE` while in flight.
-3. **Scoped demand.** The `(uiServerId, tableId, scope)` key, the union, release and eviction. Separated
+   change, explicit refresh, declared cadence), and the `REFRESHING` signal while in flight — not `STALE`, which §4 keeps for a refresh that
+   FAILED.
+3. **Scoped demand.** The scope **set in the demand value** under today's unchanged
+   `(uiServerId, tableId)` key (§3 — an earlier draft of this line said the key gains a scope segment,
+   which is the model §3 rejects), the adapter-side union, release, eviction and the limits. Separated
    because it is the only part that touches the distributed layer, and because slices 1 and 2 are
    already useful in a single-process deployment.
 4. **The filesystem source in demo-system**, and `invalidate`. The motivating case, last, where it
@@ -468,6 +528,12 @@ Each fails when the property is removed, rather than restating it:
 9. A virtual table whose input requires an unmapped param fails at **reconcile**, with the param named.
 10. A `filter` referencing a param is rejected at publish as a category error — the case that keeps §1's
     distinction from eroding back into one channel.
+10a. A `client` param that its plugin declares `entitlementParams` is a **publish** error, and a link
+    rule or a literal default targeting a `principal` param likewise — the three static halves of §6,
+    each of which would otherwise be a runtime rejection at best.
+10b. Two scopes of one table **cannot collide on the record stream**: a param corresponding to a
+    non-key column is a publish error. The case to write is a tenanted table keyed on `orderId` alone,
+    which is the shape that merges two tenants' rows into one.
 11. A **client-supplied value for a `principal` param is rejected**, not silently overridden by the
     session's — asserted on the rejection, because an override would pass a test that only checked the
     rows and would hide a client that believes it is choosing.
