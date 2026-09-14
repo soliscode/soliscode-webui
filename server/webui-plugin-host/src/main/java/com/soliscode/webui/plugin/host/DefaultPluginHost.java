@@ -28,6 +28,7 @@ import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.PluginContext;
+import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.MapConfig;
@@ -215,6 +216,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                     + "' does not implement DataSourcePlugin, so source " + definition.sourceId()
                     + " cannot declare tables");
         }
+        refuseUndeclaredParams(definition, discovered.descriptor());
         final boolean subscribeCapable = discovered.descriptor().supports(Capability.SUBSCRIBE);
         // Contend for the lease FIRST for a singleton source: this fails fast on a transport without group
         // leadership (e.g. Kafka today) before any scheduler/runtime is allocated, so nothing leaks.
@@ -455,6 +457,33 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     }
 
     /** True if the two table lists are the same set (metadata table order is not semantic). */
+    /**
+     * Refuse a source whose tables declare params its plugin does not support (ADR-0035 §2).
+     *
+     * <p>The widened {@code subscribe} defaults to delegating to the unscoped form, which is correct
+     * exactly where it is honest — for a table that declares no params — and silently wrong for one
+     * that does: the plugin would serve the whole table and nobody would be told. So the declaration
+     * is checked, here, before a lease is contended for and a scheduler allocated, and the message
+     * names both sides because the fix is in one of them and the operator cannot know which.
+     *
+     * <p>This is a compatibility guard, not a trust mechanism. A plugin that declares a param and then
+     * ignores it passes this and fails the TCK, which is the half that tests behaviour.
+     */
+    private static void refuseUndeclaredParams(final SourceDefinition definition,
+            final PluginDescriptor descriptor) {
+        for (final TableSpec table : definition.tables()) {
+            for (final String param : table.params()) {
+                if (!descriptor.supportedParams().contains(param)) {
+                    throw new IllegalArgumentException("table '" + table.tableId() + "' of source "
+                            + definition.sourceId() + " declares param '" + param
+                            + "', which plugin '" + descriptor.pluginId() + "' does not support"
+                            + " (it supports " + new java.util.TreeSet<>(descriptor.supportedParams())
+                            + "); a plugin serving a scoped table must honour its params and say so");
+                }
+            }
+        }
+    }
+
     private static boolean tablesEqual(final List<TableSpec> a, final List<TableSpec> b) {
         return new HashSet<>(a).equals(new HashSet<>(b));
     }

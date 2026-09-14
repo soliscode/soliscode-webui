@@ -14,7 +14,21 @@ import com.soliscode.webui.common.field.TableSchema;
  * rather than re-declaring a schema); every key column must appear in it.
  */
 public record TableSpec(String tableId, List<String> keyColumns, TableSchema schema,
-        Map<String, String> sourceOptions) {
+        Map<String, String> sourceOptions, List<String> params) {
+
+    /**
+     * The pre-ADR-0035 shape, kept so every existing construction compiles and means the same: a
+     * table that declares no params is unscoped, which is what every table was.
+     *
+     * @param id       the table id
+     * @param keys     its key columns
+     * @param columns  its schema
+     * @param options  source-specific static options
+     */
+    public TableSpec(final String id, final List<String> keys, final TableSchema columns,
+            final Map<String, String> options) {
+        this(id, keys, columns, options, List.of());
+    }
 
     public TableSpec {
         Objects.requireNonNull(tableId, "tableId");
@@ -27,8 +41,10 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
         if (keyColumns.isEmpty()) {
             throw new IllegalArgumentException("a table must have at least one key column");
         }
+        Objects.requireNonNull(params, "params");
         keyColumns = List.copyOf(keyColumns);
         sourceOptions = Map.copyOf(sourceOptions);
+        params = List.copyOf(params);
         for (final String keyColumn : keyColumns) {
             if (!schema.contains(keyColumn)) {
                 throw new IllegalArgumentException("key column '" + keyColumn + "' is not in the table schema");
