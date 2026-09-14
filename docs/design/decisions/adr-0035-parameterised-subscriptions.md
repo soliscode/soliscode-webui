@@ -1,0 +1,630 @@
+# ADR-0035 — Parameterised subscriptions and pull-based data sources
+
+**Status**: Proposed
+**Fixes**: #184 (a source must produce its whole table before anything narrows it, and must push to
+stay fresh)
+**Extends**: [ADR-0009](adr-0009-unified-datasource-plugin-spi.md) (the plugin SPI it widens),
+[ADR-0033](adr-0033-view-parameters-and-record-views.md) (view parameters, whose shape this borrows one
+layer down)
+**Date**: 2026-09-14
+
+## Context
+
+Two assumptions are wired into the data plane, and both fail for a large class of real sources.
+
+**A source can produce its whole table.** `SourceHandle.demand(Set<String> tableIds)` says a table is
+wanted; it cannot say *which part*. `DataSourcePlugin.subscribe(TableSpec, SubscriptionListener)` takes
+no predicate. The client's `filter` travels as far as the ViewInstance, which applies it **above** the
+table — so materialisation is whole-table by construction, and a `filter` is a narrowing of something
+already produced.
+
+**A source pushes.** `subscribe` hands the plugin a listener and waits. A source that cannot observe
+its own changes has no way to say "read me again", and nothing asks it to.
+
+The motivating case is a filesystem view listing the working directory, which the user can navigate.
+Enumerating every directory on the machine is not a slow correct answer; it is a wrong one. And the
+source is not told when a directory changes, so what is on screen has to be re-read — on navigation, or
+because someone asked.
+
+### What already exists, and is not being reinvented
+
+| | |
+|---|---|
+| `Subscribe.filter`, `SubscribeUpdate.filter` | the client can already express a scope and **re-point a live subscription with no teardown** — wired end to end by ADR-0033's view params (#180) |
+| `snapshot(TableSpec, SnapshotRequest{filter, maxRows})` | push-down filtering **already exists**, on the one-shot path |
+| `TABLE_STATUS: LIVE \| STALE \| ERROR` | a staleness signal already driving panel UX (doc 08) |
+| `SubscriptionListener.onClear()` | a source can already invalidate wholesale |
+| `Capability.SUBSCRIBE \| QUERY \| COMMAND` | declared per plugin, routed by the host, validated at publish |
+
+So the client half is largely built. What is missing is below it.
+
+### Constraints that decide most of the design
+
+**The plugin SPI is a published contract.** Plugins ship as independently built, shaded jars behind a
+version header (`SolisCode-SPI-Version`) and a child-first classloader. Any change here has to leave
+every existing plugin compiling and behaving exactly as before.
+
+**Demand is not a local ref-count.** It is a Kafka **compacted topic keyed `(uiServerId, tableId)`**,
+with full-set semantics, tombstones on release, a liveness TTL, and a union the adapters materialise
+(transport-spi.md). Scoping demand changes that key, that union, and the expiry story.
+
+**The scope space can be unbounded.** A machine has effectively unlimited directories. Anything that
+caches per scope must evict, and demand must genuinely release, or the filesystem source is a memory
+leak with a navigation UI.
+
+## Decision
+
+### 1. Two channels, told apart by the question they answer
+
+A subscription carries **`params`** and a **`filter`**, and they are different in kind:
+
+> **`params` say which data exists. `filter` narrows data that already does.**
+
+| | `params` | `filter` |
+| --- | --- | --- |
+| what it answers | **which data exists** | **which of it to show** |
+| who must honour it | the **source**, always | nobody must; the view engine re-applies it |
+| shape | named, typed values | a predicate over columns |
+| may be obligatory | yes | **yes** — see below |
+
+The test is about the QUESTION, not about the consequence: **would the source have to invent a value to
+proceed?** A filesystem source handed no directory has nothing to enumerate *from* — there is no
+"all files" it could fall back to that anyone wanted — so `dir` is a param. A SQL source handed no
+`price > 100` has a perfectly good table to read; the predicate selects from it, so it is a filter.
+
+**Obligatory is a separate axis from kind**, and an earlier draft got this wrong by putting
+"may be required" only on params. Two things are obligatory for different reasons:
+
+- A **required param**, because the source cannot produce anything without it. *Correctness.*
+- A **required bound** — a filter the table insists on, declared as `requiresBound: ["ts"]`. A
+  time-series source *could* correctly return ten years; being correct is not the problem. *Feasibility.*
+
+Both make a subscription UNSET when unmet, and both are publish-checked. Keeping them on one axis
+would have forced a time-series window to be modelled as a param, which it is not: `ts > X` genuinely
+selects from a table that exists, and modelling it as a param would mean a source cannot be asked for
+an unbounded read even where that is the right thing.
+
+**A param with a default is not UNSET.** Absence means the default; only a *required* param with no
+value and no default leaves the subscription UNSET. An earlier draft said absence always means
+"nothing yet", which contradicted the existence of defaults.
+
+Two channels rather than one is a deliberate cost. The alternative — folding scope into `filter` as
+push-down — was rejected because push-down is necessarily **advisory** (the engine must re-apply it,
+since a source may ignore it), and a source that *cannot* be correct without the value needs a channel
+that is a contract. Calling both things "filter" would make "must" and "may" the same word.
+
+```jsonc
+{
+  "id": "files",
+  "type": "source",
+  "source": "fs",
+  "key": ["path"],
+  "params": [{ "id": "dir", "type": "string", "required": true }],
+  "columns": [ /* … */ ]
+}
+```
+
+A table declaring a **required** param is never subscribed without one: publish rejects a view bound to
+it that cannot supply one, and at runtime the subscription is UNSET until a value arrives — the same
+state ADR-0033's record view already shows rather than displaying an arbitrary row.
+
+### 2. The SPI change, and what an existing plugin sees
+
+**Both entry points take params, or the pull path is unusable.** An earlier draft widened only
+`subscribe` and then told a pull source to implement the existing
+`snapshot(TableSpec, SnapshotRequest{filter, maxRows})` — which has no params, so the motivating source
+could not receive `dir` through the very path §4 assigns it, and would have had to smuggle the
+directory back through `filter`, which §1 exists to forbid. `SnapshotRequest` gains `params` too, and
+the two requests carry the same three things for the same reasons.
+
+```java
+/** What a subscription asks of a source. `params` are a contract; `filter` and `maxRows` are hints. */
+public record SubscriptionRequest(Map<String, FieldValue> params,
+                                  Optional<FilterExpr> filter,
+                                  int maxRows) {}
+
+/** The same three, on the pull path. `params` is new; the other two already existed. */
+public record SnapshotRequest(Map<String, FieldValue> params,
+                              Optional<FilterExpr> filter,
+                              int maxRows) {}
+
+public interface DataSourcePlugin {
+    /** Existing signature — unchanged, and still the whole contract for a whole-table source. */
+    default Subscription subscribe(TableSpec table, SubscriptionListener listener) { … }
+
+    /** Widened: the default delegates, so every existing plugin keeps working untouched. */
+    default Subscription subscribe(TableSpec table, SubscriptionRequest request,
+                                   SubscriptionListener listener) {
+        return subscribe(table, listener);   // ignores params: correct iff none are required
+    }
+}
+
+public interface Subscription extends AutoCloseable {
+    /** Re-point to new params without teardown. Default: closed and reopened by the host. */
+    default void repoint(Map<String, FieldValue> params) { throw new UnsupportedOperationException(); }
+    @Override void close();
+}
+```
+
+**The default delegation is safe exactly where it is honest.** A plugin that has not been widened
+ignores `params` — which is correct for a table that declares none, and wrong for one that declares
+some. So the host **refuses to start a source** whose plugin has not widened `subscribe` if any of its
+tables declare params, at reconcile, with the plugin named. That is the difference between a default
+that preserves behaviour and one that silently drops a requirement.
+
+**But that refusal is a compatibility guard, not a trust mechanism**, and the difference matters. It
+catches a plugin nobody rebuilt. It cannot catch a plugin that overrides the widened method and then
+delegates to the old one, ignoring `params` while appearing to honour them — which is exactly what a
+half-finished migration looks like. So the real contract is declared, not inferred:
+
+- the plugin's **descriptor** names which of its tables' params it honours, the way it already declares
+  capabilities, and the host checks the declaration against the metadata;
+- a **TCK** — a small harness a plugin author runs — asserts the behaviour: given a required param, the
+  rows come back scoped. Declaring is cheap to get wrong; the TCK is what makes it true.
+
+The reflection check stays as the first line, because a plugin built against the old SPI cannot declare
+anything and should fail early with a clear message rather than at the first subscription:
+
+```java
+Method m = plugin.getClass().getMethod("subscribe", TableSpec.class,
+                                       SubscriptionRequest.class, SubscriptionListener.class);
+boolean widened = !m.isDefault();          // verified: false for an un-overridden default, true otherwise
+```
+
+`Class.getMethod` resolves to the most specific implementation, so an un-overridden default reports
+`isDefault() == true` and `getDeclaringClass() == DataSourcePlugin.class`, while any override — in the
+plugin class or in an abstract base inside its own jar — reports the plugin's own class. The
+child-first classloader does not interfere: the SPI package is parent-pinned, so there is exactly one
+`DataSourcePlugin` to compare against.
+
+`repoint` has a default that throws, and the host catches it: a plugin that cannot re-point gets
+close-then-reopen, which is correct for any source and free for a stateless one. Only a plugin with an
+expensive connection needs to implement it.
+
+### 3. Scoped demand, and what that costs
+
+A **scope** is the canonicalised param tuple — sorted by param name, values in their declared type's
+canonical form — so two sessions asking for the same thing produce the same scope.
+
+**The topic key does not change. The scope set goes in the VALUE.**
+
+```
+key    (uiServerId, tableId)          ← unchanged from today
+value  { scopes: [ … ] }              ← was a presence marker
+```
+
+An earlier draft said both — that the key gained a scope segment *and* that full-set semantics still
+held per `(uiServerId, tableId)`. Those are different models and it cannot be both: with scope in the
+key, compaction gives latest-per-scope membership and a release is a per-scope tombstone; with the set
+in the value, there are no per-scope tombstones and a release is a smaller set. Naming the wrong one
+would have been found in slice 3, in Kafka, at the worst possible altitude.
+
+**The set-in-value model is chosen because it preserves every existing invariant exactly:**
+
+| | today | with scopes |
+| --- | --- | --- |
+| key cardinality | one per (server, table) | **the same** — bounded, not unbounded |
+| full-set semantics | the whole demanded table set | the whole demanded **scope** set, per table |
+| release | tombstone the key | publish the smaller set; tombstone when empty |
+| liveness TTL | expires a dead server's demand | **unchanged**, and still per (server, table) |
+| a table with no params | one key, presence | one key, one empty scope — **encoded as today's presence marker**, explicitly, so an existing deployment's bytes do not move |
+
+The cost is that every scope change republishes the whole set for that table, and the value grows with
+**concurrently demanded** scopes — bounded by live subscriptions, not by navigation history. That is
+the right thing to bound by. Key-per-scope would have accumulated a key for every directory ever
+visited, and compaction only reclaims a tombstoned key after its retention.
+
+**The union an adapter observes becomes a set of scopes**, not a boolean; an adapter producing for a
+union must be able to produce for each, which is §2's "honour params" one layer out.
+
+#### Records carry no scope, so the KEY must carry it
+
+Demand is scoped; the record stream is not. Rows flow on `swp.records.<tableId>`, partitioned by
+murmur2 on `RecordKey`, with no scope in the key, the value or the headers. So an adapter producing
+two scopes of one table puts both on one topic, and a consumer cannot tell them apart: `/home`'s files
+and `/etc`'s merge, and tenant B's `orderId=7` arrives as an update to tenant A's.
+
+The fix is not to tag records. It is to recognise what the collision means:
+
+> **A scoped table's key must be unique across its scopes.** If two scopes can produce the same key
+> with different data, they were never two scopes of one table — they were two tables.
+
+That reads as a constraint and is really a definition. A table is a keyed set of rows; a key that
+means different things depending on how you asked is not a key. The motivating case satisfies it
+without trying: a file's key is its **path**, which is globally unique and already contains the
+directory. A tenanted table does not satisfy it with `orderId` alone — and the honest reading is that
+`orderId` was never its key; `(tenantId, orderId)` is.
+
+**But unique keys stop rows MERGING, not rows ARRIVING.** Two UI servers demanding different scopes of
+one table both consume `swp.records.<tableId>`, so a server that demanded `/home` receives `/etc`'s
+rows as well. Nothing collides — the keys differ — and the server still has no way to know that
+`/etc/passwd` is not its business. Identity and routing are two problems and the invariant above only
+solves the first.
+
+So a scoped table carries **both** properties, and they are separately checked:
+
+| | requirement | why | checked |
+| --- | --- | --- | --- |
+| **identity** | the key is unique across scopes | so two scopes' rows do not merge | a param that is a column must be a **key** column |
+| **routing** | every param is **a column of the table** | so a consumer can tell which scope a row belongs to | publish: each param names a column |
+
+With both, routing needs no transport change and no header: a row's scope **is** its param columns'
+values, so a consumer keeps the rows whose param columns match a scope it demanded and drops the rest.
+For the filesystem that means the table carries a `dir` column beside its `path` key — which it would
+anyway — and for a tenanted table it means `tenantId` is a column *and* part of the key.
+
+The alternative was a scope header on every record, with the UI server routing by it. That costs a
+field on the hottest path in the system to buy what a declared column gives for free, and a header is
+not queryable, sortable or visible to a filter.
+
+**What this does not buy, stated so nobody assumes it:** scoping bounds what a **source produces**, not
+what a **UI server receives**. A server consuming a table's topic sees every demanded scope's rows,
+including scopes only another server asked for, and discards what it did not demand. That is
+bandwidth, not a correctness or an entitlement boundary — and it is no worse than today, where a
+demanded table arrives whole. A deployment needing rows for one tenant never to reach another tenant's
+UI server needs topic-per-scope or separate deployments, and neither is in this ADR.
+
+**Limits are part of the design, not an operational afterthought.** An unbounded scope space is only
+survivable with numbers attached: a maximum scope count per (session, table) and per UI server, a
+maximum canonicalised param byte length, a maximum materialised row count per scope (C3's existing
+accounting, now per scope), and — because the whole set is one Kafka message — a maximum **serialized
+demand value size**, which the first three bound but do not cap. Exceeding any of them is a
+`SUBSCRIBE_REJECT`, not a silent truncation: a demand message that will not publish must fail where a
+user can be told, not on a broker. The
+liveness TTL is **not** an eviction policy for scopes — it expires a dead server's demand, which is a
+different problem — so eviction is explicit: demand releases on last unsubscribe, and a materialisation
+with no demand is dropped.
+
+### 4. Freshness: a pull source stays stateless
+
+A source that cannot push implements **one method** and holds nothing:
+
+```java
+SnapshotResult snapshot(TableSpec table, SnapshotRequest request);   // already exists
+```
+
+No subscription, no listener, no timer, no diffing. The **framework** re-materialises and computes the
+delta against what it already holds, so the client still receives ordinary record/patch/delete traffic
+and cannot tell a pull source from a push one.
+
+That placement is the decision. The alternative — the source polls internally and pushes diffs — means
+every pull source re-implements polling, backoff, diffing and per-scope timers, and gets them subtly
+different. The framework already holds the previous rows; it is the only party that can diff without
+being told how.
+
+**The diff needs a contract, or it invents deletions.** Four rules, each closing a way the naive
+version is wrong:
+
+- **A truncated snapshot never generates deletes.** `SnapshotResponse.truncated` already exists, and a
+  snapshot cut at `maxRows` says nothing about the rows beyond the cut — treating their absence as a
+  deletion would delete most of a large scope on every refresh. A truncated refresh updates and inserts
+  only, and the table is flagged as incomplete.
+- **A key change is a delete plus an insert**, never a patch. Identity is the key; a row whose key
+  changed is a different row.
+- **A refresh carries a per-scope generation**, and a result from an older generation is discarded. Two
+  refreshes can overlap when a source is slow — a navigation on top of a cadence tick — and the later
+  answer must not lose to the earlier one arriving second.
+- **Ordering is only required when truncating.** A source that returns a whole scope may return it in
+  any order, because the diff is by key; one that truncates must be stably ordered, or `maxRows`
+  selects a different arbitrary subset each time and the diff churns.
+
+**Four triggers, in increasing order of who asked:**
+
+1. **A param change.** Navigating from `/home` to `/home/user` is a new scope, so it materialises
+   because it is a different thing, not because anything went stale.
+
+   **A re-point CLEARS; it does not diff.** The diff rules below are within one scope. Diffing across
+   a re-point would emit a delete for every row of the old directory and an insert for every row of the
+   new one, which is the right screen reached by the wrong story — and on a subscription the client
+   must be told "this is now a different thing" so it can drop its selection, its scroll position and
+   its pending edits. ADR-0033's record view already learned this: an empty delta clears nothing, and
+   `repoint()` is the atomic re-scope.
+2. **An explicit refresh.** A framework action on the panel — the same mechanism as the framework
+   actions ADR-0019 already defines, not a new frame — routed to a re-materialise of the scopes that
+   panel holds.
+3. **A declared cadence.** `refreshMs` on the table, for a source whose data drifts and whose cost is
+   known. Absent means never: a table that only refreshes when asked is the default, because a cadence
+   nobody chose is a poll nobody budgeted.
+4. **A source-signalled invalidation** (optional, and the reason §1 matters): a source that *can*
+   cheaply watch what is open may say so. It knows which scopes are open, because params told it.
+
+```java
+/** From the source, on the context it was given: "what you hold for this scope is stale." */
+void invalidate(String tableId, Map<String, FieldValue> params);
+```
+
+The source sends **no data** — just the fact. A filesystem source watches only the directories
+currently in view, which is a handful of watches rather than a filesystem crawl, and the framework does
+the re-read. A source that implements none of this is still correct; it is simply only as fresh as its
+triggers.
+
+**A refresh in flight is not `STALE`.** `TABLE_STATUS: LIVE | STALE | ERROR` already means something —
+degraded freshness from source health, lag or failure — and an ordinary reload is not a degradation.
+Overloading it would make a panel that is working perfectly indistinguishable from one whose source is
+failing, which is the one distinction that status exists to draw. A refresh in flight is its own
+signal (`REFRESHING`), and a refresh that *fails* is where `STALE` is correct: the data on screen is
+now of unknown age, which is exactly what it has always meant.
+
+### 5. Virtual tables: a scope must travel through
+
+A virtual table over a scoped source is useless unless the scope reaches the source. So params
+propagate **down** a pipeline the way demand already does (#45's transitive demand): a virtual table
+declares which of its params map onto which input's params, and a pipeline whose input requires a param
+that nothing supplies is a **reconcile** error, where the compiled schema already lives.
+
+The mapping is **per input**, because the interesting pipelines have more than one:
+
+```jsonc
+{ "id": "files-with-owners", "type": "virtual",
+  "params": [{ "id": "dir", "type": "string", "required": true }],
+  "pipeline": [
+    { "op": "join", "input": "files", "right": "owners",
+      "paramMap": { "files": { "dir": "$dir" }, "owners": {} } } ]
+}
+```
+
+- A **join** maps each side independently. A side needing no params gets an empty map; a side needing
+  one that nothing supplies fails reconcile, naming the input and the param. The two sides need not
+  agree on names, which is why this is a map and not an inheritance.
+- An **aggregate** collapses rows but **not** scope: its output is still scoped by whatever its input
+  required, because a `last(by: sampleTime)` over one directory is a different table from the same
+  aggregate over another. An aggregate cannot *introduce* a scope, and cannot drop one.
+
+  Which means **an aggregate must carry its scope into its own key**, and reconcile checks it: a
+  `count` over a scoped input, grouped by nothing, produces one row with a constant key in every
+  scope — and those rows collide exactly the way §3's invariant forbids, even though the input table
+  was safe. The rule is that a scoped aggregate's `groupBy` must include the input's param columns,
+  and a pipeline that does not is a reconcile error naming the param. This is the one place the key
+  invariant can be broken by a table that never declared a param itself.
+- No operator may **enumerate** scopes. There is no "aggregate over every directory", because there is
+  no way to ask a source what scopes exist — that would be the whole-table materialisation this ADR
+  exists to avoid, wearing a pipeline.
+
+### 6. A param is user input reaching a plugin, which is a new trust boundary
+
+This is the part with teeth, and it does not exist today. A role either entitles a table or it does
+not; every session that can see `processes` sees the same `processes`. A param breaks that: the table
+is the same and the **data varies by a value the user supplies**. On the motivating source, that value
+is a path.
+
+So `params: { dir: "/etc" }` — or `"../../"` — is a request to read somewhere, arriving from a browser,
+routed to a plugin, phrased as metadata. Nothing in ADR-0009's model was built to carry that.
+
+**First, the fact that makes the rest tractable: a source is caller-blind.** There is no principal,
+session or role anywhere in the datasource SPI — a plugin cannot know who is asking, by construction.
+So a scope-keyed materialisation shared between two sessions cannot leak *through the source*: given
+the same params it produces the same rows for everyone, and sharing is safe.
+
+**Which means the risk is not sharing. It is that a param can WIDEN an entitlement.** Roles gate
+tables; if `tenant_id` is a param the client supplies, a user types another tenant's id and the source
+— caller-blind, doing exactly as asked — returns it. An earlier draft said "params narrow within an
+entitlement; they never widen one", which was an assertion, not a mechanism.
+
+**So a param declares where its value may come from**, and that is the mechanism:
+
+| provenance | supplied by | for |
+| --- | --- | --- |
+| `client` | the view, a link, or a user control | navigation — a directory, a selected pid |
+| `literal` | the table declaration | a fixed scope |
+| **`principal`** | the **session**, never the client | `tenant_id`, `desk`, `region` — anything entitlement-bearing |
+
+A `principal` param names a claim on the session, and a client-supplied value for it is **rejected, not
+overridden** — a document or a frame that tries is out of contract, and silently preferring the session
+value would hide a client that believes it is choosing. Nor may one be supplied by a **link** or a
+**literal default**: both are client-side or author-side values wearing a different hat, and both are
+publish errors rather than runtime ones, because the document says statically that they are wrong.
+
+**And the source declares which of its params are entitlement-bearing**, which turns the one mistake
+this design otherwise could not catch into a publish error:
+
+```java
+// in PluginDescriptor, beside the capabilities it already declares
+Set<String> entitlementParams;   // e.g. {"tenantId"} — values that decide WHOSE data this is
+```
+
+The plugin author knows. They wrote the `WHERE tenant_id = ?`. An app author declaring such a param as
+`client` is then refused at publish, naming the plugin and the param, rather than shipping a table
+where a user can type another tenant's id. An earlier draft called this "a smell the ADR cannot detect
+and the reviewer must", which was giving up one step too early: the framework cannot detect that a
+value is entitlement-bearing, but the source can *say so*, and saying so is cheap.
+
+**The invariant this leaves, stated plainly:** every value a `client` param may take must be safe for
+**every** role entitled to the table. If it is not, the dimension belongs in `principal`, in a
+`literal`, or in the source's own configuration — and a source that knows this declares it.
+
+**What this does NOT solve, so nobody assumes it does:** row-level entitlement. A `positions` table
+whose rows carry a `desk` each user may or may not see is not a scoping problem and this ADR does not
+address it; scopes are chosen by the asker, and a row-level policy is applied regardless of what was
+asked. That is a separate mechanism and it does not exist today either.
+
+This composes with §3 rather than complicating it: a principal-derived value is part of the
+canonicalised scope, so two tenants produce two scopes and therefore two materialisations **naturally**,
+with no role-aware cache key and no cross-tenant sharing to reason about. The entitlement is *in* the
+scope.
+
+It also gives the honest answer to "what if a role changes mid-session": the session's claims change,
+so the scope changes, so it is a re-point — the same path as navigating. Nothing needs invalidating,
+because the old scope was never this session's to begin with.
+
+**Beyond that, the framework cannot validate a param's meaning, and must not pretend to.** It does not
+know that `dir` is a path, that paths have a root, or that `..` traverses. Only the source knows its
+own domain. What the framework owes is to make that responsibility **explicit and un-skippable**:
+
+- **The SPI states it.** A param reaching `subscribe` or `snapshot` is **untrusted input**, documented
+  as such on `SubscriptionRequest`, in the same register as the redaction rule demo-system already
+  carries. A source that resolves a param against a filesystem, a URL, a table name or a query
+  fragment is responsible for confining it, and the SPI says so where an implementer will read it.
+- **Metadata constrains what it can.** A param declares its type, and may declare `values` (an
+  enumeration) or a `pattern`. Where an app can name the legal set up front, publish enforces it and
+  the source never sees anything else. That covers a "region" or an "environment" param completely; it
+  does not cover a filesystem path, and the ADR does not claim it does.
+- **The source is configured with its own bound.** The filesystem source takes a **root** in its
+  `sourceOptions` — static configuration an operator sets, not a value a session supplies — and
+  resolves every `dir` beneath it, rejecting anything that escapes after normalisation. The bound is
+  the operator's; the navigation within it is the user's.
+- **Roles still gate the table.** A session that cannot subscribe to `files` cannot reach the source at
+  all, whatever it puts in `dir`. That remains necessary and — per the provenance rule above — is no
+  longer assumed to be sufficient.
+
+**A rejected param is a rejected subscription**, not an empty table: `SUBSCRIBE_REJECT` with a reason,
+because "you may not read that" and "that directory is empty" are different facts and a user can act on
+only one of them. The same goes for a param that is merely *wrong* — a directory that does not exist is
+a rejection too, for the same reason.
+
+This section is why slice 4 builds the filesystem source last. It is the first source whose params are
+a path, and it is the one that proves the boundary rather than assuming it.
+
+### 7. Validation
+
+**At publish**, where the table's declared params are known: a param `id` is unique within its table
+and is a known scalar type; a view bound to a table with a **required** param must supply it — a
+`client` param from a view param (ADR-0033), a link or a literal default, a `principal` param from the
+session and **from nothing else**, so a link rule or a default targeting one is a publish error — and a
+view that cannot supply a required param is rejected with the param named, and a table declaring a
+**required bound** (`requiresBound`) is rejected unless the bound names a real column and every view
+bound to it can supply a predicate over that column — the same rule as a required param, on the other
+axis of §1. A param declared `entitlementParams` by its plugin must be `principal` (§6).
+
+**Both halves of §3's scoped-table contract are checked here, because they are different rules:**
+every param must **be a column** of its table (routing — a consumer derives a row's scope from its
+param columns), and a param that is a column must be a **key** column (identity — two scopes' rows
+must not merge). An earlier draft of this paragraph carried only the second, which would have let a
+table publish that no consumer could route.
+
+A `filter` referencing a param is a param, not a filter, and is rejected as a category error rather
+than silently narrowing nothing.
+
+**At reconcile**, where compiled schemas live: a virtual table's param mapping resolves per input
+(§5), and every required input param is supplied. A scoped **aggregate**'s `groupBy` must include its
+input's param columns, or its rows collide across scopes — the one way a table that declares no params
+of its own can still break §3's key invariant, and therefore the one rule here that is not simply a
+restatement of a publish-time check.
+
+**At publish, on provenance and limits** (§6, §3): a `principal` param names a claim the session model
+defines; a declared `values` or `pattern` is well-formed, and a `pattern` is bounded in length and
+checked against catastrophic backtracking the way this project already checks its own regexes.
+
+**At reconcile** (not at runtime — §2 and the slice list both say reconcile, and an earlier draft of
+this line said runtime): a source whose plugin has not widened `subscribe`, or whose descriptor does
+not declare the params its tables use, refuses to start, naming the plugin.
+
+**At runtime**: A client-supplied value for a `principal` param is a `SUBSCRIBE_REJECT`. Exceeding
+a scope, param-size or row limit is a `SUBSCRIBE_REJECT` — never a silent truncation. A subscription
+missing a required param or bound is UNSET, not empty: the client shows "nothing selected yet", never
+"no rows", because those are different facts and a user can act on only one of them.
+
+`SUBSCRIBE_REJECT` already exists with a reason code (doc 08), so the transport path is the existing
+one; the codes this adds — a **refused** param value and a **limit exceeded** — are new enum members
+within it.
+
+**A missing required param is not among them.** It is UNSET, and the distinction is the whole point:
+"you have not chosen a directory yet" is the ordinary opening state of a navigable panel, and
+rejecting the subscription would make the normal case an error. A *refused* value — one the source or
+the provenance rules will not accept — is a rejection, because someone asked for something they may
+not have. An earlier draft listed the missing case as a reject code and contradicted §1's UNSET.
+
+## Consequences
+
+**Positive.** A source can be asked for what is needed rather than everything, which is what makes a
+filesystem, a large database table, or any naturally-scoped source viable at all. A pull-based source
+becomes a single method with no lifecycle. The client half is already built, so most of this is below
+the protocol.
+
+**Negative.** Two channels reaching a source is a teaching burden, and a second axis — obligatory or
+not — crosses both; §1's test reduces it but does not remove it. Demand's value grows with concurrent
+scopes, and every scope change republishes a table's whole set. A scope-keyed materialisation needs
+explicit eviction and explicit limits, which is new operational surface with numbers an operator has to
+choose. A pull source's freshness becomes a property of its triggers rather than of the data, which is
+a thing to explain in a panel rather than a thing that is simply true. And **param provenance is a new
+concept an app author must get right**: declaring an entitlement-bearing param as `client` rather than
+`principal` is a mistake the framework cannot detect, only refuse to make silently.
+
+**Not addressed.** Paging *within* a scope — a directory with a million entries is still a whole
+materialisation, and `Capability.QUERY` with its cursor is the existing answer for that shape. Nor
+partial refresh: a re-materialisation reads a whole scope, and a scope is therefore the unit of both
+demand and refresh, which is a deliberate simplification and the reason a scope should be small enough
+to re-read.
+
+## Implementation slices
+
+1. **The SPI and the source half.** `SubscriptionRequest` **and `SnapshotRequest.params`** — both
+   entry points, because a pull source reaches the second and only the second (§2) — the widened
+   `subscribe`, `Subscription.repoint`,
+   the reconcile refusal and descriptor declaration, and the metadata `params` declaration with its
+   publish validation, provenance rules and limits.
+
+   **In-process only, and the ADR says so rather than implying otherwise.** Demand stays binary here,
+   and in a distributed deployment an adapter observes demand *only* through the transport — which
+   carries no params until slice 3. So a scoped source is genuinely driven end-to-end in the monolith
+   and **not** in a Kafka deployment, where it would be demanded whole. That makes slice 1 a real
+   milestone for the monolith and a partial one elsewhere; claiming otherwise would have someone
+   deploy it and find out.
+2. **Pull sources.** The framework-side re-materialise-and-diff, the three non-optional triggers (param
+   change, explicit refresh, declared cadence), and the `REFRESHING` signal while in flight — not `STALE`, which §4 keeps for a refresh that
+   FAILED.
+3. **Scoped demand.** The scope **set in the demand value** under today's unchanged
+   `(uiServerId, tableId)` key (§3 — an earlier draft of this line said the key gains a scope segment,
+   which is the model §3 rejects), the adapter-side union, release, eviction and the limits. Separated
+   because it is the only part that touches the distributed layer, and because slices 1 and 2 are
+   already useful in a single-process deployment.
+4. **The filesystem source in demo-system**, and `invalidate`. The motivating case, last, where it
+   exercises the whole path rather than shaping it.
+
+## Testing
+
+Each fails when the property is removed, rather than restating it:
+
+0. A param that escapes its source's configured root is **rejected**, after normalisation, with
+   `..`, a symlink out, an absolute path, and a unicode-normalised lookalike each its own case — the
+   trust boundary §6 introduces, and the one place in this design where being wrong is a breach rather
+   than a defect.
+1. A source declaring a required param is **never called without one** — asserted by a source that
+   throws if its params are empty, which a whole-table subscription would trip immediately.
+2. A plugin that has **not** widened `subscribe` refuses to start when its table declares params, and
+   starts cleanly when it does not. The second half is the one that matters: it is what proves the
+   default delegation still preserves every existing plugin.
+3. Two sessions on the same scope produce **one** materialisation; on different scopes, two. Asserted by
+   counting source calls, since sharing is a property no output reveals.
+4. The last unsubscribe of a scope **releases** its demand — the leak this design would otherwise be.
+5. A param change re-materialises; an unrelated param's change does not.
+6. A pull source's rows reach the client as ordinary record/patch/delete traffic, so a client test
+   cannot tell it from a push source.
+7. A re-materialisation that returns identical rows produces **no** client traffic — the diff is real,
+   not a re-send.
+8. A subscription missing a required param is UNSET and **not** empty, asserted on the distinct states
+   rather than on the row count, which is zero in both.
+9. A virtual table whose input requires an unmapped param fails at **reconcile**, with the param named.
+10. A `filter` referencing a param is rejected at publish as a category error — the case that keeps §1's
+    distinction from eroding back into one channel.
+10a. A `client` param that its plugin declares `entitlementParams` is a **publish** error, and a link
+    rule or a literal default targeting a `principal` param likewise — the three static halves of §6,
+    each of which would otherwise be a runtime rejection at best.
+10b. Two scopes of one table **cannot collide on the record stream**: a param that is not a column of
+    its table is a publish error (routing), and a param that is a column but not a KEY column is a
+    publish error (identity). The case to write is a tenanted table keyed on `orderId` alone, which is
+    the shape that merges two tenants' rows into one.
+10c. A **pull** source receives its params: asserted against a source that throws when `params` is
+    empty, reached through `snapshot` rather than `subscribe`. Without it the motivating source cannot
+    work at all, and an earlier draft of this ADR shipped that gap.
+10d. An aggregate over a scoped input whose `groupBy` omits the param columns is a **reconcile** error
+    — the one way a table that declares no params of its own can still break §3's key invariant.
+10e. A **re-point clears**: after navigating, the client holds only the new scope's rows, asserted on
+    the store rather than the render, because a render can look right while the store holds both.
+10f. A table declaring a **required bound** is UNSET until a view supplies a predicate over that
+    column, and a view that cannot is rejected at publish — §1's second axis, which had a rule and no
+    test.
+11. A **client-supplied value for a `principal` param is rejected**, not silently overridden by the
+    session's — asserted on the rejection, because an override would pass a test that only checked the
+    rows and would hide a client that believes it is choosing.
+12. Two sessions whose **principal params differ** get two materialisations; whose params match
+    entirely, one. The entitlement is in the scope, so this is the same counting test as case 3 — and
+    it is the one that proves it.
+13. A **truncated** refresh emits no deletes, asserted against a source that returns `maxRows` of a
+    larger scope twice: the naive diff deletes everything beyond the cut on the second pass.
+14. An **overlapping** refresh discards the older generation, asserted by resolving two refreshes out
+    of order and expecting the later scope's rows.
+15. A **row whose key changes** arrives as a delete and an insert, never a patch.
+16. Exceeding the scope limit is a `SUBSCRIBE_REJECT`, not a truncation — asserted on the frame, since
+    a truncation looks like success.
+17. A demand release for the last scope of a table **tombstones** the key; releasing one of several
+    republishes the smaller set. The two halves differ and only one of them is the leak.
