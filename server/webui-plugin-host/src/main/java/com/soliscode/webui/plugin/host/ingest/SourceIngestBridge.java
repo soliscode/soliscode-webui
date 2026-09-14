@@ -118,11 +118,13 @@ public final class SourceIngestBridge implements SubscriptionListener {
     // (see class javadoc) and against another bridge of the same table. The detached check is inside the
     // lock so a fence applies the moment no in-flight emit holds it.
     private void emit(final RecordDelta delta) {
-        if (unattributable(delta)) {
-            return;
-        }
         synchronized (writeLock) {
             if (detached) {
+                return;
+            }
+            // Inside the lock because the check reads the cache: whether a patch INSERTS depends on
+            // what is held, and that must not change under it.
+            if (unattributable(delta)) {
                 return;
             }
             cache.apply(delta);
@@ -139,21 +141,35 @@ public final class SourceIngestBridge implements SubscriptionListener {
      * outlives every subscription that could explain it. The plugin is broken, so the row is dropped
      * and said so once, rather than admitted and quietly kept forever.
      *
-     * <p>Only upserts carry fields. A patch reaches an existing row (already attributed), and a
-     * delete/clear removes rather than adds, so neither can create an unattributable row.
+     * <p><strong>A patch can insert.</strong> {@link LastValueCache} applies one with
+     * {@code Map.merge}, which creates the row when the key is absent — so a patch for a key nobody
+     * holds is an upsert wearing a patch's clothes, and must carry the param columns like one. A patch
+     * onto a row already held is exempt: that row was attributed when it arrived, and a patch
+     * legitimately carries only what changed. Deletes and clears remove rather than add.
      */
     private boolean unattributable(final RecordDelta delta) {
-        if (paramColumns.isEmpty() || !(delta instanceof final RecordDelta.Upsert upsert)) {
+        if (paramColumns.isEmpty()) {
             return false;
         }
+        return switch (delta) {
+            case RecordDelta.Upsert upsert -> missingParam(upsert.key(), upsert.fields());
+            case RecordDelta.Patch patch -> !cache.contains(patch.key())
+                    && missingParam(patch.key(), patch.changed());
+            case RecordDelta.Delete ignored -> false;
+            case RecordDelta.Clear ignored -> false;
+        };
+    }
+
+    /** True when {@code fields} omits a declared param column, warning once per bridge. */
+    private boolean missingParam(final RecordKey key, final FieldMap fields) {
         for (final String column : paramColumns) {
-            if (upsert.fields().get(column) == null) {
+            if (fields.get(column) == null) {
                 if (!warnedUnattributable) {
                     warnedUnattributable = true;
                     LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
                             + " received a row without its param column '" + column
                             + "' — it belongs to no scope and is dropped; a scoped table's rows must"
-                            + " carry every declared param (ADR-0035 §3). Key: " + upsert.key());
+                            + " carry every declared param (ADR-0035 §3). Key: " + key);
                 }
                 return true;
             }

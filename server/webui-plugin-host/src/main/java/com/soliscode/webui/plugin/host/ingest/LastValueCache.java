@@ -108,6 +108,11 @@ public final class LastValueCache {
         return true;
     }
 
+    /** Whether a key is currently held — used to tell an insert-shaped patch from a real one. */
+    public boolean contains(final RecordKey key) {
+        return rows.containsKey(key);
+    }
+
     public int size() {
         return rows.size();
     }
