@@ -108,7 +108,10 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
             table.path("params").forEach(node -> {
                 final String paramId = node.path("id").asText("");
                 if (!paramId.isEmpty()) {
-                    params.add(new TableSpec.Param(paramId, provenance(node)));
+                    // The COLUMN, not just the id: metadata lets them differ, and dropping the
+                    // column here made the adapter look for a field no row carries.
+                    params.add(new TableSpec.Param(paramId,
+                            node.path("column").asText(paramId), provenance(node)));
                 }
             });
             bySource.computeIfAbsent(source, s -> new ArrayList<>())

@@ -34,23 +34,43 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
     }
 
     /**
-     * One declared param: the name a source is handed, and where its value may come from.
+     * One declared param: the name a source is handed, the COLUMN a row carries it in, and where its
+     * value may come from.
      *
-     * @param id         the param name, as the plugin knows it
+     * <p><strong>The id and the column are two different names and must both be kept.</strong> A param
+     * is addressed by `id` everywhere a value travels — demand scopes, `SubscriptionRequest`, a
+     * plugin's `supportedParams` — and by `column` everywhere a ROW is examined, because that is the
+     * field a row actually carries. Metadata lets them differ (`{"id": "directory", "column": "dir"}`)
+     * and an earlier version of this record kept only the id, so the attribution guard looked for a
+     * column named `directory`, found none, and dropped every row of a table that had published
+     * cleanly. A naming convenience became total data loss, which is why the column is a component
+     * rather than something a caller is trusted to remember.
+     *
+     * @param id         the param name, as the plugin and the demand scope know it
+     * @param column     the column a row carries this param's value in; defaults to {@code id}
      * @param provenance where its value is permitted to originate
      */
-    public record Param(String id, Provenance provenance) {
+    public record Param(String id, String column, Provenance provenance) {
         public Param {
             Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(column, "column");
             Objects.requireNonNull(provenance, "provenance");
             if (id.isBlank()) {
                 throw new IllegalArgumentException("a param id must not be blank");
             }
+            if (column.isBlank()) {
+                throw new IllegalArgumentException("a param column must not be blank: " + id);
+            }
         }
 
-        /** A client-supplied param — the ordinary case, and the untrusted one. */
+        /** A param whose column is its id — the ordinary case. */
+        public Param(final String paramId, final Provenance origin) {
+            this(paramId, paramId, origin);
+        }
+
+        /** A client-supplied param whose column is its id — the ordinary case, and the untrusted one. */
         public static Param of(final String id) {
-            return new Param(id, Provenance.CLIENT);
+            return new Param(id, id, Provenance.CLIENT);
         }
     }
 

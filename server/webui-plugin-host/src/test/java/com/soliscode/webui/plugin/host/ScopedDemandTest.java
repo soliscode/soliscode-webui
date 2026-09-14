@@ -56,6 +56,8 @@ final class ScopedDemandTest {
     private static final String TABLE = "files";
     /** A table that genuinely declares NO params — the unscoped claims are about this one. */
     private static final String PLAIN = "plain";
+    /** A table whose param id ("directory") differs from the column rows carry it in ("dir"). */
+    private static final String RENAMED = "renamed";
     private static final long AWAIT_SECONDS = 5;
     /** Long enough that a wrong reopen would have happened, short enough not to pad the suite. */
     private static final long SETTLE_MILLIS = 250;
@@ -76,13 +78,14 @@ final class ScopedDemandTest {
         RecordingScopedPlugin.SUBSCRIBED.clear();
         RecordingScopedPlugin.CLOSED.clear();
         RecordingScopedPlugin.omitParamColumn = false;
+        RecordingScopedPlugin.answerWith = null;
     }
 
     /** A host serving one scoped table and one unscoped one, with a UI server ready to declare demand. */
     private DemandPublisher start() {
         final PluginDescriptor descriptor = new PluginDescriptor(RecordingScopedPlugin.PLUGIN_ID,
                 Version.of(1, 0, 0), Version.of(0, 1, 0), Set.of(Capability.SUBSCRIBE), Set.of(), null,
-                Set.of("dir"), Set.of());
+                Set.of("dir", "directory"), Set.of());
         host = new DefaultPluginHost(
                 PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, RecordingScopedPlugin.class))),
                 transport, Clock.systemUTC(), RestartPolicy::defaults, SupervisionConfig.defaults(),
@@ -90,8 +93,11 @@ final class ScopedDemandTest {
         final TableSpec scoped = new TableSpec(TABLE, List.of("dir"),
                 TableSpec.of(TABLE, List.of("dir")).schema(), Map.of(),
                 List.of(TableSpec.Param.of("dir")));
+        final TableSpec renamed = new TableSpec(RENAMED, List.of("dir"),
+                TableSpec.of(RENAMED, List.of("dir")).schema(), Map.of(),
+                List.of(new TableSpec.Param("directory", "dir", TableSpec.Provenance.CLIENT)));
         host.startSource(new SourceDefinition("fs", RecordingScopedPlugin.PLUGIN_ID, Map.of(),
-                List.of(scoped, TableSpec.of(PLAIN, List.of("dir")))));
+                List.of(scoped, renamed, TableSpec.of(PLAIN, List.of("dir")))));
         demand = transport.demandPublisher("ui-1");
         return demand;
     }
@@ -273,6 +279,63 @@ final class ScopedDemandTest {
                 "an unattributable row must not enter the cache: " + rowsOf(TABLE));
     }
 
+    /**
+     * A param whose ID differs from its COLUMN works — the value travels by id, the row is matched by
+     * column.
+     *
+     * <p>Metadata has always allowed `{"id": "directory", "column": "dir"}` and publish accepts it.
+     * `TableSpec.Param` carried only the id, so the adapter asked every row for a field called
+     * `directory`, found none, and dropped the lot: a table that published cleanly served nothing at
+     * all. A naming convenience became total data loss, and no test looked because every fixture had
+     * used the same word for both.
+     */
+    @Test
+    void aParamWhoseIdDiffersFromItsColumnStillMatchesRows() throws Exception {
+        final DemandPublisher publisher = start();
+        publisher.demandScopes(Set.of(new TableScope(RENAMED,
+                FieldMap.builder().put("directory", "/home").build())));
+
+        // The plugin is handed the param by ID...
+        assertEquals("/home", awaitSubscribe(), "the source is told the value under the param's id");
+        // ...and the row it emits, carrying `dir`, survives attribution and is snapshot-visible.
+        assertEquals(1, rowsOf(RENAMED).size(),
+                "a row carrying the param's COLUMN must not be dropped as unattributable");
+    }
+
+    /** ...and releasing that scope evicts by column too, rather than matching nothing and keeping it. */
+    @Test
+    void releasingARenamedParamScopeEvictsByColumn() throws Exception {
+        final DemandPublisher publisher = start();
+        final TableScope home = new TableScope(RENAMED,
+                FieldMap.builder().put("directory", "/home").build());
+        publisher.demandScopes(Set.of(home));
+        assertEquals("/home", awaitSubscribe());
+        assertEquals(1, rowsOf(RENAMED).size());
+
+        publisher.demandScopes(Set.of());
+        assertNotNull(RecordingScopedPlugin.CLOSED.poll(AWAIT_SECONDS, TimeUnit.SECONDS));
+        assertTrue(rowsOf(RENAMED).isEmpty(), "the released scope's rows should be evicted by column");
+    }
+
+    /**
+     * A source that answers with the WRONG scope has its rows refused.
+     *
+     * <p>The contamination is the point: a row for `/etc` arriving on the `/home` stream lands in the
+     * table's SHARED cache, where it is indistinguishable from a row the `/etc` subscriber
+     * legitimately demanded. The view-side predicate hides it from the subscription that caused it
+     * and does nothing at all for the one that then reads it as its own data — so it is refused where
+     * the scope that was asked for is still known.
+     */
+    @Test
+    void aRowFromAScopeTheStreamDidNotAskForIsRefused() throws Exception {
+        RecordingScopedPlugin.answerWith = "/etc";
+        start().demandScopes(Set.of(scope("/home")));
+        assertEquals("/home", awaitSubscribe());
+
+        assertTrue(rowsOf(TABLE).isEmpty(),
+                "a row for another scope must not reach the shared cache: " + rowsOf(TABLE));
+    }
+
     /** A plugin that records the params of every scoped subscribe, and emits one row per scope. */
     public static final class RecordingScopedPlugin implements DataSourcePlugin {
 
@@ -281,6 +344,8 @@ final class ScopedDemandTest {
         static final LinkedBlockingQueue<String> CLOSED = new LinkedBlockingQueue<>();
         /** When set, the plugin emits a row WITHOUT its param column — a broken plugin. */
         static volatile boolean omitParamColumn;
+        /** When set, the plugin answers every scope with THIS one — a source ignoring its params. */
+        static volatile String answerWith;
 
         public RecordingScopedPlugin() {
         }
@@ -288,18 +353,20 @@ final class ScopedDemandTest {
         @Override
         public PluginDescriptor descriptor() {
             return new PluginDescriptor(PLUGIN_ID, Version.of(1, 0, 0), Version.of(0, 1, 0),
-                    Set.of(Capability.SUBSCRIBE), Set.of(), null, Set.of("dir"), Set.of());
+                    Set.of(Capability.SUBSCRIBE), Set.of(), null, Set.of("dir", "directory"), Set.of());
         }
 
         @Override
         public Subscription subscribe(final TableSpec table, final SubscriptionRequest request,
                 final SubscriptionListener listener) {
-            final String dir = request.params().has("dir") ? request.params().getString("dir") : "";
+            final String dir = request.params().has("dir") ? request.params().getString("dir")
+                    : request.params().has("directory") ? request.params().getString("directory") : "";
             // One row per scope, carrying its param column — which is what makes the row's scope
             // derivable later, and why §3 requires every param to be a column.
             listener.onRecord(RecordKey.of(table.tableId() + ":" + dir),
                     omitParamColumn ? FieldMap.builder().put("name", "orphan").build()
-                            : FieldMap.builder().put("dir", dir).build());
+                            : FieldMap.builder().put("dir", answerWith == null ? dir : answerWith).build());
+            // Every fixture table above carries its param in `dir`, whatever the param is CALLED.
             SUBSCRIBED.add(dir);
             return () -> CLOSED.add(dir);
         }

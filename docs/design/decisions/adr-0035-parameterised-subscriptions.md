@@ -639,7 +639,13 @@ to re-read.
    the same rule applies to a caller that declares demand as bare table ids, wherever it lives. The
    filter belongs at the single point every demand path converges on, not at each caller: guarding one
    leaves the other open, and the other is the one production uses.
-3. **The scope origin: a client's params become demand — with the caller that proves it.** Slice 2
+3. **The scope origin: a client's params become demand — with the caller that proves it.**
+
+   Two landings, **3a** and **3b**. Everything below is 3a except where marked, because 3a is the set
+   that is correct on its own: the wire, the narrowing, the guards and a caller. 3b is the pair that
+   cannot be specified yet — see the end.
+
+   Slice 2
    made the adapter tier scope-driven and left the values coming from whoever calls
    `DemandPublisher`, which in production is a metadata-derived set that knows nothing about any
    client. This slice connects the ends.
@@ -660,9 +666,17 @@ to re-read.
    **`Subscribe` gains `params`; `SubscribeUpdate` does not.** An additive SWP minor, **capability-
    gated** like every comparable addition (`locate`, `range`, `action-params`) — because version skew
    here is a wrong answer rather than a degradation: proto3 drops an unknown field, so a params-capable
-   client talking to a server that ignores them would be served another directory's files. The server
-   rule is stated with it: a SUBSCRIBE to a table declaring a required param with no value for it is a
-   **`SUBSCRIBE_REJECT`**, never an unscoped serve. `SubscribeUpdate` is deliberately left alone —
+   client talking to a server that ignores them would be served another directory's files.
+
+   **Missing a required param stays UNSET; a SUBSCRIBE that arrives without one is a different
+   event.** An earlier draft of this slice made the missing value a `SUBSCRIBE_REJECT`, which
+   contradicts §7 and the testing list, and would have turned the ordinary "nothing selected yet"
+   state into an error. UNSET is a CLIENT state: a client with no value does not subscribe, so the
+   server does not normally see this at all. What the server *can* see is a wire SUBSCRIBE that names
+   a table with a required param and carries no value for it — from a client too old to know about
+   params, or a broken one — and that is the case which rejects, because the only alternative is to
+   serve the table unscoped. Two different situations that an earlier draft had collapsed into one
+   word. `SubscribeUpdate` is deliberately left alone —
    the record view already re-scopes by fresh SUBSCRIBE and says why (a filter update yields no fresh
    `SUBSCRIBED` echo, so the one signal separating *loading* from *not-found* never arrives), a proto3
    map has no presence so "absent" and "empty" are the same bytes, and the worker fills unspecified
@@ -679,6 +693,16 @@ to re-read.
    push-down §1 rejects: the param still travels to the source as a contract. It is the consumer-side
    separation §3 requires, made explicit. It is derivable precisely because every param is a column.
 
+   **And the predicate is not enough on its own, because it protects the wrong subscription.** A
+   source that answers with rows outside the scope it was asked for — a bug, or a source that ignored
+   its params — puts them in the table's SHARED cache, where they are indistinguishable from rows
+   another subscriber legitimately demanded. The view predicate hides them from the subscription that
+   caused the contamination and does nothing for the one that then reads them as its own data. So a
+   scoped stream also DROPS rows whose param columns disagree with the scope it was opened for, at the
+   only point that still knows which scope that was. For the two to compare equal, a value is
+   canonicalised once, before it becomes demand: the value demanded and the value a row carries have
+   to be the same fact, not two spellings of it.
+
    **Demand becomes a union, not a replacement.** Today's demand is the served sources ∪ every virtual
    table's physical-source closure, and that closure exists because a virtual table reads physical
    tables *through taps, with no client subscription on them*. Replacing it with open subscriptions
@@ -692,13 +716,11 @@ to re-read.
    converge, not only at the tidy exit: a session that ends without dropping its subs must not leak
    its scopes.
 
-   **Publishing is coalesced, and release has a grace period.** Demand listeners run inline and the
-   router's fan-out is per source, so publishing on every subscribe/unsubscribe would run a full
-   reconcile on the session thread — and a view re-subscribes on *every* param change. The coordinator
-   marks dirty and publishes from one scheduled task with a short linger (a full-set replace must
-   never be reordered), and a released scope lingers a few seconds before being dropped so navigating
-   away and back does not tear down and re-open the source. That grace is a deliberate deviation from
-   §3's "demand releases on last unsubscribe" and is written here rather than discovered in code.
+   **Publishing is coalesced.** Demand listeners run inline and the router's fan-out is per source, so
+   publishing on every subscribe/unsubscribe would run a full reconcile on the session thread — and a
+   view re-subscribes on *every* param change. The coordinator marks dirty and publishes from one
+   scheduled task with a short linger, and because a full-set replace must never be reordered, that
+   task is single-threaded and always publishes a final state.
 
    **The runtime half of §6 and §7 lands here, because here is where a user's value first exists.**
    A `values` or `pattern` constraint is checked against the *incoming* value; a `principal` param's
@@ -721,16 +743,43 @@ to re-read.
    mapping is total and unambiguous by construction, because every param is a key column and a record
    view must scope every key column exactly once.
 
-   **A cold scope's first paint is defined, not left to chance.** A subscription to a scope nobody has
-   demanded yet is answered from a materialisation that is still empty, so `total_rows` is 0 — and for
-   a record view that 0 is a *boundary signal* meaning "no such record", not a statistic. The
-   subscription is therefore held until the scope's first materialisation completes or a bounded
-   deadline elapses, rather than answering "not found" about a directory that is merely still loading.
+   **The runtime types have to carry both names, and one of them did not.** A value travels by param
+   id; a row is examined by column. `TableSpec.Param` originally kept only the id, so a table
+   declaring `{"id": "directory", "column": "dir"}` — which publish accepts, and a test asserts —
+   had every row dropped by the attribution guard, because the adapter asked for a field called
+   `directory` that no row carries. A table that published cleanly served nothing. Fixed ahead of this
+   slice, since it is a defect in merged code rather than a thing slice 3 introduces.
+
 
    **Deferred from this slice, and refused rather than approximated:** a **virtual** table whose
    physical-source closure contains a parameterised table is a *reconcile error* naming the table and
    the param, until slice 5 makes a scope travel through. Serving it from whatever scope another
    session happened to demand is the failure this refusal exists to prevent.
+
+   **It must be an error, not the silent filter that exists today.** Demand currently publishes bare
+   table ids for a virtual table's closure, and slice 2 makes the adapter *drop* unscoped demand for a
+   parameterised table with a warning. That is the right default for a caller that cannot name a
+   scope, and the wrong answer here: the virtual table would simply never be fed, and the only
+   evidence would be a log line. The union in this slice is well-defined precisely because this case
+   fails at reconcile, before any demand is published.
+   **3b — the two that need a materialisation-complete signal first.** Both were written into 3a and
+   taken back out, because neither is implementable against what exists:
+
+   - **A cold scope's first paint.** A subscription to a scope nobody has demanded yet is answered
+     from a materialisation that is still empty, so `total_rows` is 0 — and for a record view that 0
+     is a *boundary signal* meaning "no such record", not a statistic. "Hold until the scope's first
+     materialisation completes" sounds like the answer and is not one: a view seeds immediately from
+     current rows and the echo is sent immediately, so **a valid empty directory and a scope that has
+     not materialised yet are the same bytes**. The fix needs a per-scope materialised/complete bit or
+     a source acknowledgement — a new signal, not a new rule — and inventing one under a deadline
+     would recreate the loading-versus-not-found ambiguity ADR-0033 already paid to remove.
+   - **Release grace.** A released scope lingering a few seconds, so navigating away and back does not
+     tear down and re-open the source, is a deliberate deviation from §3's "demand releases on last
+     unsubscribe". It belongs in the coordinator and means *keep publishing the scope until the grace
+     expires* — so the adapter's eviction fires once, late, when demand actually drops. Putting the
+     grace at the adapter instead would desynchronise a source's lifetime from its cache eviction,
+     which is the one thing slice 2 spent its review getting to line up.
+
 4. **Pull sources.** The framework-side re-materialise-and-diff, the three non-optional triggers (param
    change, explicit refresh, declared cadence), and the `REFRESHING` signal while in flight — not `STALE`, which §4 keeps for a refresh that
    FAILED.
@@ -739,8 +788,10 @@ to re-read.
    described it and no slice owned it — the gap that let slice 3 defer virtual tables without anywhere
    to defer them *to*. Until this lands, slice 3's reconcile error is what stands in its place.
 6. **Distributed scoped demand.** The scope **set in the demand value** under today's unchanged
-   `(uiServerId, tableId)` key (§3 — an earlier draft of this line said the key gains a scope segment,
-   which is the model §3 rejects), the adapter-side union, release, eviction and the limits — the same
+   `(uiServerId)` key (§3 — two earlier drafts of this line were wrong in different ways: one said the
+   key gains a scope segment, which is the model §3 rejects, and the next said `(uiServerId, tableId)`,
+   which is what the docs claimed and not what `KafkaTransport` writes), the adapter-side union,
+   release, eviction and the limits — the same
    lifecycle slice 2 builds in process, now across a transport, **plus the UI-server liveness TTL** —
    which is specified in prose today and implemented nowhere: a publisher tombstones on `close()`, and
    a server that *dies* writes nothing at all. A TTL also requires a periodic heartbeat republish of
