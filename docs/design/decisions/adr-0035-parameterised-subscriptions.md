@@ -202,7 +202,7 @@ An earlier draft said both — that the key gained a scope segment *and* that fu
 held per `(uiServerId, tableId)`. Those are different models and it cannot be both: with scope in the
 key, compaction gives latest-per-scope membership and a release is a per-scope tombstone; with the set
 in the value, there are no per-scope tombstones and a release is a smaller set. Naming the wrong one
-would have been found in slice 3, in Kafka, at the worst possible altitude.
+would have been found in slice 4, in Kafka, at the worst possible altitude.
 
 **The set-in-value model is chosen because it preserves every existing invariant exactly:**
 
@@ -476,7 +476,7 @@ because "you may not read that" and "that directory is empty" are different fact
 only one of them. The same goes for a param that is merely *wrong* — a directory that does not exist is
 a rejection too, for the same reason.
 
-This section is why slice 4 builds the filesystem source last. It is the first source whose params are
+This section is why slice 5 builds the filesystem source last. It is the first source whose params are
 a path, and it is the one that proves the boundary rather than assuming it.
 
 ### 7. Validation
@@ -563,21 +563,50 @@ to re-read.
    the reconcile refusal and descriptor declaration, and the metadata `params` declaration with its
    publish validation, provenance rules and limits.
 
-   **In-process only, and the ADR says so rather than implying otherwise.** Demand stays binary here,
-   and in a distributed deployment an adapter observes demand *only* through the transport — which
-   carries no params until slice 3. So a scoped source is genuinely driven end-to-end in the monolith
-   and **not** in a Kafka deployment, where it would be demanded whole. That makes slice 1 a real
-   milestone for the monolith and a partial one elsewhere; claiming otherwise would have someone
-   deploy it and find out.
-2. **Pull sources.** The framework-side re-materialise-and-diff, the three non-optional triggers (param
+   **Slice 1 carries no param VALUES, anywhere.** An earlier draft of this paragraph said a scoped
+   source was "genuinely driven end-to-end in the monolith", and that was wrong — it was written from
+   the SPI's shape rather than from the call path. A source learns of demand only through the
+   transport's `DemandView`, which is a `Set<String>` of table ids; nothing in it can carry a scope, so
+   `SourceRuntime` calls the *unscoped* `subscribe` and no plugin receives params in any deployment.
+   What slice 1 actually delivers is the vocabulary and the refusals: a table can *declare* params,
+   publish checks them, and a source whose plugin cannot honour them will not start. That is worth
+   having on its own — it makes the later slices unable to ship a scoped table that was never
+   serveable — but it is not a working scoped source, and saying otherwise would have someone deploy
+   it and find out.
+2. **Scoped demand, in process.** The value path, and the slice that makes the SPI added above
+   reachable: a `TableScope` (table id + params) as the unit of demand, a scoped `DemandView` that the
+   in-process transport implements, a `DemandRouter` that fans scopes rather than table ids, a
+   `SourceRuntime` whose open streams are keyed by scope, and the widened `subscribe` finally called
+   with the scope's params.
+
+   **Per scope, not per table with a re-point.** Two viewers on two directories need both scopes live
+   at once, which one stream cannot represent; `repoint` stays what §4 says it is — the atomic
+   re-scope of one logical subscription, told to the client so it drops selection and scroll — and is
+   *not* the primitive an aggregate demand union is reconciled through. A router that tried to infer a
+   re-point from a set difference would be guessing which of two scope changes was the "same" viewer.
+
+   **Scope lifecycle comes with it, because a shared cache outlives a scope.** All scopes of a table
+   share one last-value cache (safe: §3's key rules mean two scopes' rows cannot collide), so a
+   snapshot must be *filtered* to the requesting scope and the last release of a scope must *evict*
+   that scope's rows. Without both, releasing `/etc` and opening `/home` serves `/etc`'s rows to the
+   new subscriber, and a table's memory bound becomes a navigation-history bound. Scope membership is
+   decided by the param **columns in a row's fields**, never by its `RecordKey` — the key is an opaque
+   plugin-chosen string, which is exactly why §3 requires every param to be a column.
+
+   **And Kafka must not fake it.** The default `demandedScopes()` derived from a binary union is
+   honest only for a table that declares no params; inventing an empty scope for one that does would
+   hand a source a scope it never asked for. Until slice 4 carries scope sets, a Kafka deployment
+   suppresses rather than approximates demand for a parameterised table.
+3. **Pull sources.** The framework-side re-materialise-and-diff, the three non-optional triggers (param
    change, explicit refresh, declared cadence), and the `REFRESHING` signal while in flight — not `STALE`, which §4 keeps for a refresh that
    FAILED.
-3. **Scoped demand.** The scope **set in the demand value** under today's unchanged
+4. **Distributed scoped demand.** The scope **set in the demand value** under today's unchanged
    `(uiServerId, tableId)` key (§3 — an earlier draft of this line said the key gains a scope segment,
-   which is the model §3 rejects), the adapter-side union, release, eviction and the limits. Separated
-   because it is the only part that touches the distributed layer, and because slices 1 and 2 are
-   already useful in a single-process deployment.
-4. **The filesystem source in demo-system**, and `invalidate`. The motivating case, last, where it
+   which is the model §3 rejects), the adapter-side union, release, eviction and the limits — the same
+   lifecycle slice 2 builds in process, now across a transport. Separated because it is the only part
+   that touches the distributed layer, and because slices 1–3 are already useful in a single-process
+   deployment.
+5. **The filesystem source in demo-system**, and `invalidate`. The motivating case, last, where it
    exercises the whole path rather than shaping it.
 
 ## Testing
