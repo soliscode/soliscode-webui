@@ -110,11 +110,23 @@ state ADR-0033's record view already shows rather than displaying an arbitrary r
 
 ### 2. The SPI change, and what an existing plugin sees
 
+**Both entry points take params, or the pull path is unusable.** An earlier draft widened only
+`subscribe` and then told a pull source to implement the existing
+`snapshot(TableSpec, SnapshotRequest{filter, maxRows})` — which has no params, so the motivating source
+could not receive `dir` through the very path §4 assigns it, and would have had to smuggle the
+directory back through `filter`, which §1 exists to forbid. `SnapshotRequest` gains `params` too, and
+the two requests carry the same three things for the same reasons.
+
 ```java
 /** What a subscription asks of a source. `params` are a contract; `filter` and `maxRows` are hints. */
 public record SubscriptionRequest(Map<String, FieldValue> params,
                                   Optional<FilterExpr> filter,
                                   int maxRows) {}
+
+/** The same three, on the pull path. `params` is new; the other two already existed. */
+public record SnapshotRequest(Map<String, FieldValue> params,
+                              Optional<FilterExpr> filter,
+                              int maxRows) {}
 
 public interface DataSourcePlugin {
     /** Existing signature — unchanged, and still the whole contract for a whole-table source. */
@@ -223,15 +235,34 @@ without trying: a file's key is its **path**, which is globally unique and alrea
 directory. A tenanted table does not satisfy it with `orderId` alone — and the honest reading is that
 `orderId` was never its key; `(tenantId, orderId)` is.
 
-**The checkable half is checked.** Where a param corresponds to a column of the table, publish
-**requires that column to be a key column** — so `dir` on a table keyed by `path` is fine because the
-param is not a column, while `tenantId` as a param of a table that does not key on it is rejected,
-naming both. Where a param is not a column, the invariant rests on the source and belongs in the TCK
-(§2) rather than in a validator that cannot see the data.
+**But unique keys stop rows MERGING, not rows ARRIVING.** Two UI servers demanding different scopes of
+one table both consume `swp.records.<tableId>`, so a server that demanded `/home` receives `/etc`'s
+rows as well. Nothing collides — the keys differ — and the server still has no way to know that
+`/etc/passwd` is not its business. Identity and routing are two problems and the invariant above only
+solves the first.
 
-This is why no transport change is needed, and it is worth being clear that the alternative was
-available: a scope header on every record, with the UI server routing by it, costs a field on the
-hottest path in the system to buy something a well-chosen key gives for free.
+So a scoped table carries **both** properties, and they are separately checked:
+
+| | requirement | why | checked |
+| --- | --- | --- | --- |
+| **identity** | the key is unique across scopes | so two scopes' rows do not merge | a param that is a column must be a **key** column |
+| **routing** | every param is **a column of the table** | so a consumer can tell which scope a row belongs to | publish: each param names a column |
+
+With both, routing needs no transport change and no header: a row's scope **is** its param columns'
+values, so a consumer keeps the rows whose param columns match a scope it demanded and drops the rest.
+For the filesystem that means the table carries a `dir` column beside its `path` key — which it would
+anyway — and for a tenanted table it means `tenantId` is a column *and* part of the key.
+
+The alternative was a scope header on every record, with the UI server routing by it. That costs a
+field on the hottest path in the system to buy what a declared column gives for free, and a header is
+not queryable, sortable or visible to a filter.
+
+**What this does not buy, stated so nobody assumes it:** scoping bounds what a **source produces**, not
+what a **UI server receives**. A server consuming a table's topic sees every demanded scope's rows,
+including scopes only another server asked for, and discards what it did not demand. That is
+bandwidth, not a correctness or an entitlement boundary — and it is no worse than today, where a
+demanded table arrives whole. A deployment needing rows for one tenant never to reach another tenant's
+UI server needs topic-per-scope or separate deployments, and neither is in this ADR.
 
 **Limits are part of the design, not an operational afterthought.** An unbounded scope space is only
 survivable with numbers attached: a maximum scope count per (session, table) and per UI server, a
@@ -281,6 +312,13 @@ version is wrong:
 
 1. **A param change.** Navigating from `/home` to `/home/user` is a new scope, so it materialises
    because it is a different thing, not because anything went stale.
+
+   **A re-point CLEARS; it does not diff.** The diff rules below are within one scope. Diffing across
+   a re-point would emit a delete for every row of the old directory and an insert for every row of the
+   new one, which is the right screen reached by the wrong story — and on a subscription the client
+   must be told "this is now a different thing" so it can drop its selection, its scroll position and
+   its pending edits. ADR-0033's record view already learned this: an empty delta clears nothing, and
+   `repoint()` is the atomic re-scope.
 2. **An explicit refresh.** A framework action on the panel — the same mechanism as the framework
    actions ADR-0019 already defines, not a new frame — routed to a re-materialise of the scopes that
    panel holds.
@@ -331,6 +369,13 @@ The mapping is **per input**, because the interesting pipelines have more than o
 - An **aggregate** collapses rows but **not** scope: its output is still scoped by whatever its input
   required, because a `last(by: sampleTime)` over one directory is a different table from the same
   aggregate over another. An aggregate cannot *introduce* a scope, and cannot drop one.
+
+  Which means **an aggregate must carry its scope into its own key**, and reconcile checks it: a
+  `count` over a scoped input, grouped by nothing, produces one row with a constant key in every
+  scope — and those rows collide exactly the way §3's invariant forbids, even though the input table
+  was safe. The rule is that a scoped aggregate's `groupBy` must include the input's param columns,
+  and a pipeline that does not is a reconcile error naming the param. This is the one place the key
+  invariant can be broken by a table that never declared a param itself.
 - No operator may **enumerate** scopes. There is no "aggregate over every directory", because there is
   no way to ask a source what scopes exist — that would be the whole-table materialisation this ADR
   exists to avoid, wearing a pipeline.
@@ -447,15 +492,24 @@ required input param is supplied.
 defines; a declared `values` or `pattern` is well-formed, and a `pattern` is bounded in length and
 checked against catastrophic backtracking the way this project already checks its own regexes.
 
-**At runtime**: a source whose plugin has not widened `subscribe` refuses to start if any of its tables
-declare params (§2). A client-supplied value for a `principal` param is a `SUBSCRIBE_REJECT`. Exceeding
+**At reconcile** (not at runtime — §2 and the slice list both say reconcile, and an earlier draft of
+this line said runtime): a source whose plugin has not widened `subscribe`, or whose descriptor does
+not declare the params its tables use, refuses to start, naming the plugin.
+
+**At runtime**: A client-supplied value for a `principal` param is a `SUBSCRIBE_REJECT`. Exceeding
 a scope, param-size or row limit is a `SUBSCRIBE_REJECT` — never a silent truncation. A subscription
 missing a required param or bound is UNSET, not empty: the client shows "nothing selected yet", never
 "no rows", because those are different facts and a user can act on only one of them.
 
 `SUBSCRIBE_REJECT` already exists with a reason code (doc 08), so the transport path is the existing
-one; the codes this adds — a missing required param, a refused param value, a limit exceeded — are new
-enum members within it.
+one; the codes this adds — a **refused** param value and a **limit exceeded** — are new enum members
+within it.
+
+**A missing required param is not among them.** It is UNSET, and the distinction is the whole point:
+"you have not chosen a directory yet" is the ordinary opening state of a navigable panel, and
+rejecting the subscription would make the normal case an error. A *refused* value — one the source or
+the provenance rules will not accept — is a rejection, because someone asked for something they may
+not have. An earlier draft listed the missing case as a reject code and contradicted §1's UNSET.
 
 ## Consequences
 
@@ -531,9 +585,17 @@ Each fails when the property is removed, rather than restating it:
 10a. A `client` param that its plugin declares `entitlementParams` is a **publish** error, and a link
     rule or a literal default targeting a `principal` param likewise — the three static halves of §6,
     each of which would otherwise be a runtime rejection at best.
-10b. Two scopes of one table **cannot collide on the record stream**: a param corresponding to a
-    non-key column is a publish error. The case to write is a tenanted table keyed on `orderId` alone,
-    which is the shape that merges two tenants' rows into one.
+10b. Two scopes of one table **cannot collide on the record stream**: a param that is not a column of
+    its table is a publish error (routing), and a param that is a column but not a KEY column is a
+    publish error (identity). The case to write is a tenanted table keyed on `orderId` alone, which is
+    the shape that merges two tenants' rows into one.
+10c. A **pull** source receives its params: asserted against a source that throws when `params` is
+    empty, reached through `snapshot` rather than `subscribe`. Without it the motivating source cannot
+    work at all, and an earlier draft of this ADR shipped that gap.
+10d. An aggregate over a scoped input whose `groupBy` omits the param columns is a **reconcile** error
+    — the one way a table that declares no params of its own can still break §3's key invariant.
+10e. A **re-point clears**: after navigating, the client holds only the new scope's rows, asserted on
+    the store rather than the render, because a render can look right while the store holds both.
 11. A **client-supplied value for a `principal` param is rejected**, not silently overridden by the
     session's — asserted on the rejection, because an override would pass a test that only checked the
     rows and would hide a client that believes it is choosing.
