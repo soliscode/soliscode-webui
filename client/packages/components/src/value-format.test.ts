@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { COLUMN_TYPE, expandDecimal, resolveFormatter } from './value-format.js';
+import { COLUMN_TYPE, expandDecimal, resolveFormatter, type ColumnFormat } from './value-format.js';
 
 /** A fixed instant, asserted through the SAME local-zone arithmetic the formatter uses (§5). */
 const INSTANT_MS = Date.UTC(2026, 8, 10, 17, 43, 40);
@@ -167,9 +167,27 @@ describe('expandDecimal', () => {
   });
 });
 
+/**
+ * A format as the INTERPRETER produces it: pattern plus the grammar already chosen.
+ *
+ * The renderer only ever sees resolved formats — the grammar is decided once, at interpret time,
+ * from the column's declared type (ADR-0034 §6). These helpers exist so a test cannot accidentally
+ * hand it a bare pattern and re-create the ambiguity the design removes.
+ */
+const num = (pattern: string, rest: Record<string, unknown> = {}): ColumnFormat => ({
+  grammar: 'number',
+  pattern,
+  ...rest,
+});
+const time = (pattern: string, rest: Record<string, unknown> = {}): ColumnFormat => ({
+  grammar: 'time',
+  pattern,
+  ...rest,
+});
+
 describe('a declared format (ADR-0034 §2)', () => {
   it('renders a decimal carrier through the pattern, exactly', () => {
-    const formatter = resolveFormatter(COLUMN_TYPE.decimal, '#,##0.00');
+    const formatter = resolveFormatter(COLUMN_TYPE.decimal, num('#,##0.00'));
     // The mutation that catches this is the obvious implementation, `Number(v).toFixed(2)`: the
     // double nearest this carrier is 0.12345678901234568, and rounding it to 17 places diverges.
     expect(formatter.text('0.1234567890123456789')).toBe('0.12');
@@ -177,22 +195,21 @@ describe('a declared format (ADR-0034 §2)', () => {
   });
 
   it('keeps `raw` the carrier verbatim, so search still matches what an external system quotes', () => {
-    const formatter = resolveFormatter(COLUMN_TYPE.decimal, "0.0'%'");
+    const formatter = resolveFormatter(COLUMN_TYPE.decimal, num("0.0'%'"));
     expect(formatter.text('12.345')).toBe('12.3%');
     expect(formatter.raw('12.345')).toBe('12.345');
   });
 
   it('applies a pattern to a float64 and an int64 too', () => {
-    expect(resolveFormatter(COLUMN_TYPE.float64, "0.0'%'").text(12.437500000000002)).toBe('12.4%');
-    expect(resolveFormatter(COLUMN_TYPE.int64, '#,##0').text(12345678)).toBe('12,345,678');
+    expect(resolveFormatter(COLUMN_TYPE.float64, num("0.0'%'")).text(12.437500000000002)).toBe(
+      '12.4%'
+    );
+    expect(resolveFormatter(COLUMN_TYPE.int64, num('#,##0')).text(12345678)).toBe('12,345,678');
   });
 
   it('carries the object form’s rounding mode', () => {
-    const half = resolveFormatter(COLUMN_TYPE.decimal, {
-      pattern: '#,##0',
-      roundingMode: 'halfEven',
-    });
-    const away = resolveFormatter(COLUMN_TYPE.decimal, '#,##0');
+    const half = resolveFormatter(COLUMN_TYPE.decimal, num('#,##0', { roundingMode: 'halfEven' }));
+    const away = resolveFormatter(COLUMN_TYPE.decimal, num('#,##0'));
     expect(half.text('2.5')).toBe('2');
     expect(away.text('2.5')).toBe('3'); // halfExpand is the default (ADR-0034 §2)
   });
@@ -201,12 +218,12 @@ describe('a declared format (ADR-0034 §2)', () => {
   // changed under it. Each of these lands on the TYPE default — never on the raw carrier, which is
   // the noise this module exists to remove.
   it('degrades an unparseable pattern to the type default', () => {
-    const formatter = resolveFormatter(COLUMN_TYPE.decimal, "0.0'%");
+    const formatter = resolveFormatter(COLUMN_TYPE.decimal, num("0.0'%"));
     expect(formatter.text('1E+10')).toBe('10000000000'); // the decimal default: expanded, ungrouped
   });
 
   it('degrades a number pattern on a string column to the type default', () => {
-    expect(resolveFormatter(COLUMN_TYPE.string, '#,##0.00').text('hello')).toBe('hello');
+    expect(resolveFormatter(COLUMN_TYPE.string, num('#,##0.00')).text('hello')).toBe('hello');
   });
 
   it('degrades a VALID number pattern on a timestamp column to the date default', () => {
@@ -214,7 +231,7 @@ describe('a declared format (ADR-0034 §2)', () => {
     // whether or not the type guard exists, because the date pattern fails to parse anyway — the
     // guard would be protected by a test that cannot see it. Without the guard this renders the
     // epoch micros as `1,757,520,220,197,000.00`.
-    const formatter = resolveFormatter(COLUMN_TYPE.timestamp, '#,##0.00');
+    const formatter = resolveFormatter(COLUMN_TYPE.timestamp, num('#,##0.00'));
     expect(formatter.text(1757520220197000)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   });
 
@@ -222,13 +239,13 @@ describe('a declared format (ADR-0034 §2)', () => {
     // `yyyy-MM-dd` contains no digit placeholders, so a decimal parser refuses it. If it did not,
     // every cell would render the literal text `yyyy-MM-dd` — the failure mode ADR-0034's first
     // design review called Critical, reachable here by a different route.
-    const formatter = resolveFormatter(COLUMN_TYPE.timestamp, 'yyyy-MM-dd');
+    const formatter = resolveFormatter(COLUMN_TYPE.timestamp, num('yyyy-MM-dd'));
     expect(formatter.text(1757520220197000)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-    expect(resolveFormatter(COLUMN_TYPE.float64, 'yyyy-MM-dd').text(1.5)).toBe('1.5');
+    expect(resolveFormatter(COLUMN_TYPE.float64, time('yyyy-MM-dd')).text(1.5)).toBe('1.5');
   });
 
   it('degrades when the runtime type is unknown', () => {
-    expect(resolveFormatter(undefined, '#,##0.00').text('12.5')).toBe('12.5');
+    expect(resolveFormatter(undefined, num('#,##0.00')).text('12.5')).toBe('12.5');
   });
 });
 
@@ -237,20 +254,22 @@ describe('the object form reaches the renderer (ADR-0034 §2)', () => {
   // arrived here at all. These pin the half that lives in this module: given the spec, the formatter
   // uses it. `currency` had no test anywhere, and it is the only way to render money.
   it('renders a currency from the code, not from the viewer', () => {
-    const usd = resolveFormatter(COLUMN_TYPE.decimal, { pattern: '¤#,##0.00', currency: 'USD' });
+    const usd = resolveFormatter(COLUMN_TYPE.decimal, num('¤#,##0.00', { currency: 'USD' }));
     expect(usd.text('1234.5678')).toBe('$1,234.57');
     // A different code through the SAME pattern — proving the code is read, not the pattern's shape.
-    const jpy = resolveFormatter(COLUMN_TYPE.decimal, { pattern: '¤#,##0.00', currency: 'JPY' });
+    const jpy = resolveFormatter(COLUMN_TYPE.decimal, num('¤#,##0.00', { currency: 'JPY' }));
     expect(jpy.text('1234.5678')).toBe('¥1,234.57');
   });
 
   it('renders a quoted currency sign as text, needing no code', () => {
-    expect(resolveFormatter(COLUMN_TYPE.decimal, "0.0'¤'").text('12.345')).toBe('12.3¤');
+    expect(resolveFormatter(COLUMN_TYPE.decimal, num("0.0'¤'")).text('12.345')).toBe('12.3¤');
   });
 
   it('degrades a currency pattern with no code rather than inventing one', () => {
     // Publish rejects this, but the client has no publish step and can meet the document anyway.
     // The type default is the answer, never a currency guessed from the viewer's locale.
-    expect(resolveFormatter(COLUMN_TYPE.decimal, '¤#,##0.00').text('1234.5678')).toBe('1234.5678');
+    expect(resolveFormatter(COLUMN_TYPE.decimal, num('¤#,##0.00')).text('1234.5678')).toBe(
+      '1234.5678'
+    );
   });
 });

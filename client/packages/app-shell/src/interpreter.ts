@@ -23,12 +23,13 @@ import type {
   TableViewConfig,
 } from '@soliscode/components';
 import {
+  isRenderableFormat,
   isRoundingMode,
   isSafeAssetRef,
   loadIconSet,
   type BuiltinIcon,
   type ColumnFormat,
-  type PatternFormatSpec,
+  type FormatGrammar,
 } from '@soliscode/components';
 import { formatActionId } from '@soliscode/protocol';
 import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
@@ -86,22 +87,35 @@ export interface TableModel {
  * error, and the column renders by its type. The client has no publish step and can meet a document
  * from a newer minor than it knows, so a format it cannot read degrades to correct-and-plain.
  */
-function readColumnFormat(raw: unknown, gated: boolean): ColumnFormat | undefined {
+function readColumnFormat(
+  raw: unknown,
+  gated: boolean,
+  grammarOf: (kind: string) => FormatGrammar | undefined
+): ColumnFormat | undefined {
   if (!gated) {
     return undefined; // pre-1.13: the field exists but the grammar does not (see SchemaGates.v113)
   }
-  if (typeof raw === 'string') {
-    return raw === '' ? undefined : raw;
-  }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  const source =
+    typeof raw === 'string'
+      ? { pattern: raw }
+      : typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : undefined;
+  if (source === undefined) {
     return undefined;
   }
-  const source = raw as Record<string, unknown>;
   const pattern = str(source['pattern']);
   if (pattern === '') {
     return undefined;
   }
-  const spec: PatternFormatSpec = { pattern };
+  // The GRAMMAR, decided HERE and carried — never re-derived at render time from the runtime type,
+  // which is a question a pattern cannot answer honestly (`#,##0.00` is also a perfectly valid
+  // all-literal LDML pattern, so a retyped column raises no contradiction to detect). ADR-0034 §6.
+  const grammar = grammarOf(str(source['kind']));
+  if (grammar === undefined) {
+    return undefined; // nothing in the document can say; the column renders its type default
+  }
+  const spec: ColumnFormat = { grammar, pattern };
   const mode = str(source['roundingMode']);
   if (mode !== '' && isRoundingMode(mode)) {
     spec.roundingMode = mode;
@@ -110,9 +124,66 @@ function readColumnFormat(raw: unknown, gated: boolean): ColumnFormat | undefine
   if (currency !== '') {
     spec.currency = currency;
   }
-  // No `kind` here. It belongs to the date grammar and nothing reads it yet, so parsing it would
-  // record a request the renderer silently ignores — publish refuses it by name instead.
-  return spec;
+  const timeZone = str(source['timeZone']);
+  if (timeZone !== '') {
+    spec.timeZone = timeZone;
+  }
+  // A format that survives interpretation is one that will RENDER. Keeping a pattern that does not
+  // parse in the grammar it was resolved as would leave the interpreted model disagreeing with the
+  // screen, where it would be dropped anyway — and a model that says a column is formatted when it
+  // is not is the sort of thing a later reader trusts.
+  return isRenderableFormat(spec) ? spec : undefined;
+}
+
+/**
+ * Which grammar a column's `format` is written in, from the bound table (ADR-0034 §6).
+ *
+ * A **source** table declares the column's type, and that answers it — except on `int64`, where
+ * epoch microseconds in an integer column is a real thing and the type genuinely does not say, so
+ * `kind: "time"` is the author's override. A **virtual** table's output schema is derived, so nobody
+ * can infer it and `kind` is required; the client trusts what publish demanded.
+ *
+ * `undefined` means "nothing here can say", and the column falls back to its type default rather
+ * than to a guess. This is the same route `validateGauge` and the chart history source already take
+ * to a declared column type, which is why no field needs stamping onto the wire.
+ */
+function grammarResolver(
+  table: TableModel | undefined,
+  ref: string
+): (kind: string) => FormatGrammar | undefined {
+  return (kind) => {
+    const declared = kind === 'number' || kind === 'time' ? kind : undefined;
+    if (table === undefined) {
+      return undefined;
+    }
+    if (table.kind === 'virtual') {
+      return declared; // only `kind` can answer, and publish requires it
+    }
+    const type = table.columns.find((c) => c.id === ref)?.type;
+    if (type === undefined) {
+      return undefined; // a ref that does not resolve
+    }
+    // `int64` is the one type where a `kind` adds something the declaration does not carry: epoch
+    // microseconds in an integer column is real, and the type genuinely does not say.
+    if (type === 'int64') {
+      return declared === undefined || declared === 'time' ? (declared ?? 'number') : undefined;
+    }
+    // Anywhere else a `kind` is refused rather than ignored, because publish refuses it — and the
+    // client being the MORE permissive of the two is the drift that matters: a document the server
+    // would never accept would render here, and whatever it rendered would be nobody's intent. A
+    // contradicting `kind` reaching this point is a document out of contract, so the column falls
+    // back to its type default.
+    if (declared !== undefined) {
+      return undefined;
+    }
+    if (type === 'timestamp') {
+      return 'time';
+    }
+    if (type === 'float64' || type === 'decimal') {
+      return 'number';
+    }
+    return undefined; // a string/bool/enum/bytes column
+  };
 }
 
 /** A column as configured in a view (a ref into the bound table's schema, plus presentation). */
@@ -3078,12 +3149,13 @@ function interpretView(
   // Columns are a presentation overlay from the view config. An empty list means "render every
   // column from the runtime SUBSCRIBED schema" — which is also the only correct default for virtual
   // tables (their schema is derived from the pipeline, not a static `columns` list, doc 07).
+  const bound = tables.get(str(v['table']));
   const columns: ViewColumn[] = arr(config['columns'])
     .map(obj)
     .filter((c) => str(c['ref']) !== '')
     .map((c) => ({
       ref: str(c['ref']),
-      format: readColumnFormat(c['format'], gates.v113),
+      format: readColumnFormat(c['format'], gates.v113, grammarResolver(bound, str(c['ref']))),
       flashOnChange: c['flashOnChange'] === true,
       pinned: str(c['pinned']) || undefined,
     }));
@@ -3124,7 +3196,7 @@ function interpretView(
     // schema order. That also made every declared `format` on a record view invisible.
     tableConfig:
       type === 'table' || type === RECORD_VIEW_TYPE
-        ? interpretTableConfig(config, gates)
+        ? interpretTableConfig(config, gates, tables.get(str(v['table'])))
         : undefined,
     chartConfig: chartConfig,
     chartHistory:
@@ -3323,7 +3395,11 @@ function interpretChartConfig(
 }
 
 /** Parse a table panel's `config` block into the normalized {@link TableViewConfig} (grid v2). */
-function interpretTableConfig(config: Json, gates: SchemaGates): TableViewConfig {
+function interpretTableConfig(
+  config: Json,
+  gates: SchemaGates,
+  boundTable: TableModel | undefined
+): TableViewConfig {
   const columns: TableColumnConfig[] = arr(config['columns'])
     .map(obj)
     .filter((c) => str(c['ref']) !== '')
@@ -3334,7 +3410,7 @@ function interpretTableConfig(config: Json, gates: SchemaGates): TableViewConfig
       // non-string, so `{ pattern, currency }` became `undefined` right here — the one place a table
       // view's format reaches the grid. The bare-string case survived, which is exactly why nothing
       // noticed: the documented escape hatch, and the only way to render a currency, was dead.
-      format: readColumnFormat(c['format'], gates.v113),
+      format: readColumnFormat(c['format'], gates.v113, grammarResolver(boundTable, str(c['ref']))),
       width: num(c['width']),
       align: alignOf(c['align']),
       flashOnChange: c['flashOnChange'] === true,

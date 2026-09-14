@@ -1,0 +1,402 @@
+{
+  "description": "ADR-0034 §6 — GRAMMAR SELECTION, pinned for both languages. This fixture exists because the render corpora cannot see the failure the rule prevents: `#,##0.00` is a valid all-literal LDML pattern, so choosing the date grammar for it renders the literal text `#,##0.00` in every cell — identically in both implementations, with every render vector still green. Each case builds a one-panel document with the given table and view column, feeds it to the Java MetadataValidator (asserting `server`) and to the TS interpreter (asserting `clientGrammar`, where null means the format is dropped and the column falls back to its type default). The two sides pin different halves on purpose: the server REJECTS at publish, while the client has no publish step and its contract is the narrower one — drop what nothing in the document can explain.",
+  "cases": [
+    {
+      "name": "a decimal column takes the NUMBER grammar",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "price",
+      "format": "#,##0.00",
+      "server": "accept",
+      "clientGrammar": "number"
+    },
+    {
+      "name": "a float column too",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "float64"
+          }
+        ]
+      },
+      "ref": "price",
+      "format": "0.0",
+      "server": "accept",
+      "clientGrammar": "number"
+    },
+    {
+      "name": "a timestamp column takes the DATE grammar",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "at",
+      "format": "yyyy-MM-dd",
+      "server": "accept",
+      "clientGrammar": "time"
+    },
+    {
+      "name": "an int64 column defaults to NUMBER",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "micros",
+      "format": "#,##0",
+      "server": "accept",
+      "clientGrammar": "number"
+    },
+    {
+      "name": "a NUMBER pattern on a timestamp column is refused, not read as literals",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "at",
+      "format": "#,##0.00",
+      "server": {
+        "error": "invalid date format pattern"
+      },
+      "clientGrammar": null,
+      "comment": "`#,##0.00` is a perfectly valid all-literal LDML pattern. Chosen as a date pattern it renders the text `#,##0.00` in every cell, identically on both sides, and every render vector passes. This is the case the whole grammar-selection rule exists for, and only a fixture that pins the RESOLVED GRAMMAR can see it."
+    },
+    {
+      "name": "...and a DATE pattern on a decimal column likewise",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "price",
+      "format": "yyyy-MM-dd",
+      "server": {
+        "error": "invalid number format pattern"
+      },
+      "clientGrammar": null,
+      "comment": "The error names the grammar the pattern was checked in, which is the selection working: a decimal column resolves NUMBER, so `yyyy-MM-dd` is judged as a number pattern and refused for having no digit placeholders. The mirror case above is the one that matters more, because `#,##0.00` judged as a DATE pattern would not error at all — it is all literals, and would render itself in every cell."
+    },
+    {
+      "name": "`kind: time` turns an int64 into epoch micros",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "micros",
+      "format": {
+        "pattern": "yyyy-MM-dd HH:mm:ss",
+        "kind": "time"
+      },
+      "server": "accept",
+      "clientGrammar": "time",
+      "comment": "A virtual table's derived schema can widen a timestamp to an integer, and epoch micros in an int64 is a real column. It is the ONE type where the declaration genuinely does not say."
+    },
+    {
+      "name": "`kind: number` on an int64 is the default, spelled out",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "micros",
+      "format": {
+        "pattern": "#,##0",
+        "kind": "number"
+      },
+      "server": {
+        "error": "kind"
+      },
+      "clientGrammar": null,
+      "comment": "Refused rather than tolerated: on a source table the declared type already answers, so a `kind` that agrees is a second source of truth for the same fact and one that disagrees is a contradiction. Only the int64 `time` override earns an exception. The CLIENT drops it too, and that is the rule rather than an accident: it never honours a `kind` publish would reject. Being MORE permissive than the server is the drift direction that matters — a document the server would never accept rendering here as something nobody asked for — and 'drop whatever publish refuses' is one rule with no exceptions to remember, where 'honour the harmless ones' is a judgement call at every future key."
+    },
+    {
+      "name": "`kind: time` on a decimal contradicts the declared type",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "price",
+      "format": {
+        "pattern": "yyyy-MM-dd",
+        "kind": "time"
+      },
+      "server": {
+        "error": "kind"
+      },
+      "clientGrammar": null
+    },
+    {
+      "name": "...and the dangerous variant, where the pattern parses anyway",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "price",
+      "format": {
+        "pattern": "0.0",
+        "kind": "time"
+      },
+      "server": {
+        "error": "'kind' is redundant"
+      },
+      "clientGrammar": null,
+      "comment": "The case above fails on BOTH sides for the wrong reason — a date pattern on a decimal column does not parse as a number pattern, so the contradiction never has to be noticed. Here the pattern is a perfectly good number pattern, so the only thing that can refuse it is the `kind` rule itself. Without this row the client could ignore `kind` entirely and stay green while being MORE permissive than publish, which is the drift direction that matters: a document the server would never accept, rendering here as something nobody asked for."
+    },
+    {
+      "name": "a string column takes no format at all",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "name",
+      "format": "#,##0.00",
+      "server": {
+        "error": "column"
+      },
+      "clientGrammar": null
+    },
+    {
+      "name": "a ref that does not resolve",
+      "table": {
+        "kind": "source",
+        "columns": [
+          {
+            "id": "price",
+            "type": "decimal"
+          },
+          {
+            "id": "at",
+            "type": "timestamp"
+          },
+          {
+            "id": "micros",
+            "type": "int64"
+          },
+          {
+            "id": "name",
+            "type": "string"
+          }
+        ]
+      },
+      "ref": "nosuch",
+      "format": "#,##0.00",
+      "server": {
+        "error": "declared column"
+      },
+      "clientGrammar": null
+    },
+    {
+      "name": "a virtual column REQUIRES kind",
+      "table": {
+        "kind": "virtual",
+        "columns": []
+      },
+      "ref": "anything",
+      "format": "#,##0.00",
+      "server": {
+        "error": "kind"
+      },
+      "clientGrammar": null,
+      "comment": "The output schema is derived and belongs to reconcile, so nobody — publish, the client, or the author re-reading their own document — can infer the grammar. Requiring it is the alternative to guessing."
+    },
+    {
+      "name": "...and with it, renders",
+      "table": {
+        "kind": "virtual",
+        "columns": []
+      },
+      "ref": "anything",
+      "format": {
+        "pattern": "#,##0.00",
+        "kind": "number"
+      },
+      "server": "accept",
+      "clientGrammar": "number"
+    },
+    {
+      "name": "...including the date grammar",
+      "table": {
+        "kind": "virtual",
+        "columns": []
+      },
+      "ref": "anything",
+      "format": {
+        "pattern": "yyyy-MM-dd",
+        "kind": "time"
+      },
+      "server": "accept",
+      "clientGrammar": "time"
+    }
+  ]
+}

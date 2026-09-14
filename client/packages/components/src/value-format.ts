@@ -19,6 +19,13 @@
 import type { FieldVal } from '@soliscode/connection';
 
 import {
+  DatePatternError,
+  formatWithDatePattern,
+  isUsableTimeZone,
+  parseDatePattern,
+  type DatePattern,
+} from './date-pattern.js';
+import {
   PatternError,
   formatWithPattern,
   parseNumberPattern,
@@ -37,10 +44,27 @@ export interface PatternFormatSpec {
   pattern: string;
   roundingMode?: RoundingMode;
   currency?: string;
+  timeZone?: string;
 }
 
-/** What a column's `format` may be: the bare pattern (the authoring surface) or the object form. */
-export type ColumnFormat = string | PatternFormatSpec;
+/** Which grammar a pattern is written in (ADR-0034 §6). */
+export type FormatGrammar = 'number' | 'time';
+
+/**
+ * A `format` with its grammar already chosen — the shape the renderer receives.
+ *
+ * The grammar is resolved ONCE, at interpret time, from the column's **declared** type in the
+ * document (or from the author's `kind` where the bound table is virtual and nothing else can say).
+ * It is deliberately not re-derived here from the runtime SUBSCRIBED type, because that question has
+ * no honest answer: `#,##0.00` is a perfectly valid all-literal LDML pattern, so a column a virtual
+ * table retypes raises no contradiction to detect — the renderer would produce literal text in every
+ * cell and report success. ADR-0034 §6, and the first design review's Critical.
+ *
+ * The runtime type keeps exactly one job, in {@link resolveFormatter}: the compatibility fallback.
+ */
+export interface ColumnFormat extends PatternFormatSpec {
+  readonly grammar: FormatGrammar;
+}
 
 /**
  * The protocol's column-type ordinals (doc 08). Mirrored rather than imported: `@soliscode/components`
@@ -70,6 +94,19 @@ const NUMERIC_TYPES: ReadonlySet<number> = new Set<number>([
   COLUMN_TYPE.int64,
   COLUMN_TYPE.float64,
   COLUMN_TYPE.decimal,
+]);
+
+/**
+ * The types a DATE pattern may be pointed at.
+ *
+ * `int64` is here as well as in {@link NUMERIC_TYPES}, and that is the point: an integer column
+ * carrying epoch microseconds is a real thing, which is why `kind: "time"` exists as an override on
+ * exactly that type. Membership of both sets is what makes the check below a test of the RESOLVED
+ * grammar rather than a guess from the type alone.
+ */
+const TEMPORAL_TYPES: ReadonlySet<number> = new Set<number>([
+  COLUMN_TYPE.timestamp,
+  COLUMN_TYPE.int64,
 ]);
 
 /** What a resolved column can do with a value. */
@@ -252,10 +289,17 @@ function resolvePatternFormatter(
   columnType: number | undefined,
   format: ColumnFormat
 ): ColumnFormatter | undefined {
-  if (columnType === undefined || !NUMERIC_TYPES.has(columnType)) {
-    return undefined; // the runtime type contradicts the format; the type default wins
+  // The COMPATIBILITY FALLBACK, and the only thing the runtime type decides. The grammar was chosen
+  // at interpret time from the DECLARED type; if what actually arrived belongs to the other family,
+  // the resolved format cannot apply and the column renders its type default.
+  const family = format.grammar === 'time' ? TEMPORAL_TYPES : NUMERIC_TYPES;
+  if (columnType === undefined || !family.has(columnType)) {
+    return undefined;
   }
-  const spec: PatternFormatSpec = typeof format === 'string' ? { pattern: format } : format;
+  if (format.grammar === 'time') {
+    return resolveDateFormatter(format);
+  }
+  const spec: PatternFormatSpec = format;
   let parsed: NumberPattern;
   // Declared below, after the pattern parses: a currency placeholder with no code would otherwise
   // render the VIEWER's currency — a different amount of money per reader, and in a currency with no
@@ -290,6 +334,55 @@ function resolvePatternFormatter(
       return carrier === undefined ? '' : formatWithPattern(parsed, carrier, options);
     },
     raw: (value) => carrierOf(value) ?? '',
+    opaque: false,
+  };
+}
+
+/**
+ * Whether a resolved format's pattern actually parses in the grammar it was resolved as.
+ *
+ * The interpreter asks this before keeping a format, so that a `format` surviving interpretation is
+ * one that will render. Without it a pattern could be resolved into a grammar it does not belong to
+ * — `yyyy-MM-dd` on a decimal column, say — and travel all the way to the renderer before being
+ * silently dropped, which makes the interpreted model disagree with what the screen shows.
+ */
+export function isRenderableFormat(format: ColumnFormat): boolean {
+  try {
+    if (format.grammar === 'time') {
+      parseDatePattern(format.pattern);
+      // The zone too. `Intl.DateTimeFormat` throws a RangeError for an unknown one, and the
+      // formatter it would throw from sits on the cell, clipboard and quick-search paths.
+      return isUsableTimeZone(format.timeZone);
+    } else {
+      parseNumberPattern(format.pattern);
+    }
+    return true;
+  } catch (error) {
+    if (error instanceof DatePatternError || error instanceof PatternError) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/** A date formatter: the carrier is epoch MICROseconds, and `raw` is that number, as digits. */
+function resolveDateFormatter(format: ColumnFormat): ColumnFormatter | undefined {
+  let parsed: DatePattern;
+  try {
+    parsed = parseDatePattern(format.pattern);
+  } catch (error) {
+    if (error instanceof DatePatternError) {
+      return undefined;
+    }
+    throw error;
+  }
+  const options = format.timeZone === undefined ? {} : { timeZone: format.timeZone };
+  return {
+    text: (value) =>
+      typeof value === 'number' ? formatWithDatePattern(parsed, value, options) : '',
+    // The epoch itself — what an external system or a support ticket quotes, and the reason quick
+    // search matches `raw` as well as `text`.
+    raw: (value) => (typeof value === 'number' ? String(value) : ''),
     opaque: false,
   };
 }

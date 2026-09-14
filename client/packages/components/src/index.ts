@@ -70,11 +70,21 @@ export {
 export {
   COLUMN_TYPE,
   expandDecimal,
+  isRenderableFormat,
   resolveFormatter,
   type ColumnFormat,
   type ColumnFormatter,
+  type FormatGrammar,
   type PatternFormatSpec,
 } from './value-format.js';
+export {
+  DatePatternError,
+  formatWithDatePattern,
+  isUsableTimeZone,
+  parseDatePattern,
+  type DateFormatOptions,
+  type DatePattern,
+} from './date-pattern.js';
 export {
   PatternError,
   formatWithPattern,

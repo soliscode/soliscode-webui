@@ -1,0 +1,770 @@
+{
+  "description": "ADR-0034 §6 — LDML date-pattern rendering vectors (UTS #35). Each case is rendered by the TS date engine and, where `oracle` is true, by ICU4J's SimpleDateFormat in the Java FormatVectorTest; both must equal `expect`. `oracle: false` marks the rows ICU CANNOT check: it formats a millisecond-precision java.util.Date, so `HH:mm:ss.SSSSSS` yields `.197000` where a correct implementation reading the epoch-MICROSECOND carrier yields `.197231`. Generating those from the oracle would pin the wrong answer and a correct implementation would fail its own test, so they are authored by hand — the same treatment halfCeil/halfFloor get in decimal.json, and for the same reason. A second hazard is recorded here rather than rediscovered: these expectations are GENERATED from ICU4J 77.1 (CLDR 77.1) and checked at test time by Node (CLDR 48), so a case whose value is pure locale DATA can break on a Node upgrade without anything in this repo changing. The corpus deliberately avoids the classes where the two already disagree — abbreviated German months, historical zone NAMES, translated zone names — which a cross-locale matrix found and which are data, not logic.",
+  "cases": [
+    {
+      "name": "the workhorse",
+      "pattern": "yyyy-MM-dd HH:mm:ss",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "2025-09-10 16:03:40",
+      "oracle": true
+    },
+    {
+      "name": "...with a literal T and Z",
+      "pattern": "yyyy-MM-dd'T'HH:mm:ss'Z'",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "2025-09-10T16:03:40Z",
+      "oracle": true
+    },
+    {
+      "name": "a spelled-out date",
+      "pattern": "EEEE, d MMMM yyyy",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "Wednesday, 10 September 2025",
+      "oracle": true
+    },
+    {
+      "name": "a short date",
+      "pattern": "dd MMM yyyy",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "10 Sep 2025",
+      "oracle": true
+    },
+    {
+      "name": "twelve-hour with a day period",
+      "pattern": "h:mm:ss a",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "4:03:40 PM",
+      "oracle": true
+    },
+    {
+      "name": "date only",
+      "pattern": "yyyy-MM-dd",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "2025-09-10",
+      "oracle": true
+    },
+    {
+      "name": "time only",
+      "pattern": "HH:mm",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "16:03",
+      "oracle": true
+    },
+    {
+      "name": "era, short",
+      "pattern": "G",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "AD",
+      "oracle": true
+    },
+    {
+      "name": "era, long",
+      "pattern": "GGGG",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "Anno Domini",
+      "oracle": true
+    },
+    {
+      "name": "era, narrow",
+      "pattern": "GGGGG",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "A",
+      "oracle": true
+    },
+    {
+      "name": "year",
+      "pattern": "y",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "2025",
+      "oracle": true
+    },
+    {
+      "name": "year, two digits",
+      "pattern": "yy",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "25",
+      "oracle": true
+    },
+    {
+      "name": "year, padded",
+      "pattern": "yyyy",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "2025",
+      "oracle": true
+    },
+    {
+      "name": "quarter",
+      "pattern": "Q",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "3",
+      "oracle": true
+    },
+    {
+      "name": "quarter, padded",
+      "pattern": "QQ",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "03",
+      "oracle": true
+    },
+    {
+      "name": "month, numeric",
+      "pattern": "M",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "9",
+      "oracle": true
+    },
+    {
+      "name": "month, padded",
+      "pattern": "MM",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "09",
+      "oracle": true
+    },
+    {
+      "name": "month, short",
+      "pattern": "MMM",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "Sep",
+      "oracle": true
+    },
+    {
+      "name": "month, long",
+      "pattern": "MMMM",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "September",
+      "oracle": true
+    },
+    {
+      "name": "month, narrow",
+      "pattern": "MMMMM",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "S",
+      "oracle": true
+    },
+    {
+      "name": "day",
+      "pattern": "d",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "10",
+      "oracle": true
+    },
+    {
+      "name": "day, padded",
+      "pattern": "dd",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "10",
+      "oracle": true
+    },
+    {
+      "name": "weekday, short",
+      "pattern": "E",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "Wed",
+      "oracle": true
+    },
+    {
+      "name": "weekday, long",
+      "pattern": "EEEE",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "Wednesday",
+      "oracle": true
+    },
+    {
+      "name": "weekday, narrow",
+      "pattern": "EEEEE",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "W",
+      "oracle": true
+    },
+    {
+      "name": "day period",
+      "pattern": "a",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "PM",
+      "oracle": true
+    },
+    {
+      "name": "hour 0-23",
+      "pattern": "H",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "16",
+      "oracle": true
+    },
+    {
+      "name": "hour 0-23, padded",
+      "pattern": "HH",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "16",
+      "oracle": true
+    },
+    {
+      "name": "hour 1-12",
+      "pattern": "h",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "4",
+      "oracle": true
+    },
+    {
+      "name": "hour 1-12, padded",
+      "pattern": "hh",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "04",
+      "oracle": true
+    },
+    {
+      "name": "hour 0-11",
+      "pattern": "K",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "4",
+      "oracle": true
+    },
+    {
+      "name": "hour 1-24",
+      "pattern": "k",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "16",
+      "oracle": true
+    },
+    {
+      "name": "minute",
+      "pattern": "m",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "3",
+      "oracle": true
+    },
+    {
+      "name": "minute, padded",
+      "pattern": "mm",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "03",
+      "oracle": true
+    },
+    {
+      "name": "second",
+      "pattern": "s",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "40",
+      "oracle": true
+    },
+    {
+      "name": "second, padded",
+      "pattern": "ss",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "40",
+      "oracle": true
+    },
+    {
+      "name": "fraction, one digit",
+      "pattern": "S",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "1",
+      "oracle": true
+    },
+    {
+      "name": "fraction, two",
+      "pattern": "SS",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "19",
+      "oracle": true
+    },
+    {
+      "name": "fraction, three",
+      "pattern": "SSS",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "197",
+      "oracle": true
+    },
+    {
+      "name": "zone, short",
+      "pattern": "z",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "UTC",
+      "oracle": true
+    },
+    {
+      "name": "zone, long",
+      "pattern": "zzzz",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "Coordinated Universal Time",
+      "oracle": true
+    },
+    {
+      "name": "zone offset",
+      "pattern": "Z",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "+0000",
+      "oracle": true
+    },
+    {
+      "name": "zone offset, ISO",
+      "pattern": "X",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "Z",
+      "oracle": true
+    },
+    {
+      "name": "zone offset, ISO extended",
+      "pattern": "XXX",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "Z",
+      "oracle": true
+    },
+    {
+      "name": "a single-digit month and day, unpadded",
+      "pattern": "M/d/yyyy",
+      "micros": "1735735445000006",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "1/1/2025",
+      "oracle": true
+    },
+    {
+      "name": "...and padded",
+      "pattern": "MM/dd/yyyy",
+      "micros": "1735735445000006",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "01/01/2025",
+      "oracle": true
+    },
+    {
+      "name": "a single-digit hour, unpadded",
+      "pattern": "H:mm",
+      "micros": "1735735445000006",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "12:44",
+      "oracle": true
+    },
+    {
+      "name": "...and padded",
+      "pattern": "HH:mm",
+      "micros": "1735735445000006",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "12:44",
+      "oracle": true
+    },
+    {
+      "name": "...twelve-hour, morning",
+      "pattern": "h:mm a",
+      "micros": "1735735445000006",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "12:44 PM",
+      "oracle": true
+    },
+    {
+      "name": "the first quarter",
+      "pattern": "QQ",
+      "micros": "1735735445000006",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "01",
+      "oracle": true
+    },
+    {
+      "name": "a quoted literal",
+      "pattern": "'at' HH:mm",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "at 16:03",
+      "oracle": true
+    },
+    {
+      "name": "an escaped apostrophe",
+      "pattern": "'it''s' HH:mm",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "it's 16:03",
+      "oracle": true
+    },
+    {
+      "name": "punctuation is literal without quoting",
+      "pattern": "yyyy/MM/dd",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "2025/09/10",
+      "oracle": true
+    },
+    {
+      "name": "a western zone crosses no date line",
+      "pattern": "yyyy-MM-dd HH:mm:ss",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "America/New_York",
+      "expect": "2025-09-10 12:03:40",
+      "oracle": true
+    },
+    {
+      "name": "an eastern zone crosses the DAY",
+      "pattern": "yyyy-MM-dd HH:mm:ss",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "Asia/Tokyo",
+      "expect": "2025-09-11 01:03:40",
+      "oracle": true
+    },
+    {
+      "name": "a half-hour offset",
+      "pattern": "yyyy-MM-dd HH:mm",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "Asia/Kolkata",
+      "expect": "2025-09-10 21:33",
+      "oracle": true
+    },
+    {
+      "name": "...and its offset renders",
+      "pattern": "Z",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "Asia/Kolkata",
+      "expect": "+0530",
+      "oracle": true
+    },
+    {
+      "name": "...in ISO form",
+      "pattern": "XXX",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "Asia/Kolkata",
+      "expect": "+05:30",
+      "oracle": true
+    },
+    {
+      "name": "a zone in summer time",
+      "pattern": "yyyy-MM-dd HH:mm z",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "Europe/London",
+      "expect": "2025-09-10 17:03 GMT+1",
+      "oracle": true
+    },
+    {
+      "name": "month and weekday names follow the locale",
+      "pattern": "EEEE, d MMMM yyyy",
+      "micros": "1757520220197231",
+      "locale": "de-DE",
+      "timeZone": "UTC",
+      "expect": "Mittwoch, 10 September 2025",
+      "oracle": true
+    },
+    {
+      "name": "...and in French",
+      "pattern": "EEEE d MMMM yyyy",
+      "micros": "1757520220197231",
+      "locale": "fr-FR",
+      "timeZone": "UTC",
+      "expect": "mercredi 10 septembre 2025",
+      "oracle": true
+    },
+    {
+      "name": "a non-Latin numbering system changes the DIGITS",
+      "pattern": "yyyy-MM-dd",
+      "micros": "1757520220197231",
+      "locale": "hi-IN-u-nu-deva",
+      "timeZone": "UTC",
+      "expect": "\u0968\u0966\u0968\u096b-\u0966\u096f-\u0967\u0966",
+      "oracle": true
+    },
+    {
+      "name": "...including the time",
+      "pattern": "HH:mm:ss",
+      "micros": "1757520220197231",
+      "locale": "ar-EG",
+      "timeZone": "UTC",
+      "expect": "\u0661\u0666:\u0660\u0663:\u0664\u0660",
+      "oracle": true
+    },
+    {
+      "name": "an offset is the same under any display locale",
+      "pattern": "Z",
+      "micros": "1757520220197231",
+      "locale": "fr-FR",
+      "timeZone": "America/New_York",
+      "expect": "-0400",
+      "oracle": true
+    },
+    {
+      "name": "...and in a locale with its own digits",
+      "pattern": "Z",
+      "micros": "1757520220197231",
+      "locale": "ar-EG",
+      "timeZone": "America/New_York",
+      "expect": "-0400",
+      "oracle": true
+    },
+    {
+      "name": "...ISO form likewise",
+      "pattern": "XXX",
+      "micros": "1757520220197231",
+      "locale": "fr-FR",
+      "timeZone": "America/New_York",
+      "expect": "-04:00",
+      "oracle": true
+    },
+    {
+      "name": "a month carries its counter where the locale needs one",
+      "pattern": "MMMM",
+      "micros": "1757520220197231",
+      "locale": "ja-JP",
+      "timeZone": "UTC",
+      "expect": "9\u6708",
+      "oracle": true
+    },
+    {
+      "name": "...at the short width too",
+      "pattern": "MMM",
+      "micros": "1757520220197231",
+      "locale": "ja-JP",
+      "timeZone": "UTC",
+      "expect": "9\u6708",
+      "oracle": true
+    },
+    {
+      "name": "...but the narrow width is the bare number",
+      "pattern": "MMMMM",
+      "micros": "1757520220197231",
+      "locale": "ja-JP",
+      "timeZone": "UTC",
+      "expect": "9",
+      "oracle": true
+    },
+    {
+      "name": "...and a weekday likewise",
+      "pattern": "EEEE",
+      "micros": "1757520220197231",
+      "locale": "ja-JP",
+      "timeZone": "UTC",
+      "expect": "\u6c34\u66dc\u65e5",
+      "oracle": true
+    },
+    {
+      "name": "a historical sub-minute offset",
+      "pattern": "Z",
+      "micros": "-2208988800000000",
+      "locale": "en-US",
+      "timeZone": "Asia/Kolkata",
+      "expect": "+052110",
+      "oracle": true
+    },
+    {
+      "name": "...which the ISO form truncates to minutes",
+      "pattern": "X",
+      "micros": "-2208988800000000",
+      "locale": "en-US",
+      "timeZone": "Asia/Kolkata",
+      "expect": "+0521",
+      "oracle": true
+    },
+    {
+      "name": "midnight: hour 0-23",
+      "pattern": "HH",
+      "micros": "1735689600000000",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "00",
+      "oracle": true
+    },
+    {
+      "name": "midnight: hour 1-24",
+      "pattern": "kk",
+      "micros": "1735689600000000",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "24",
+      "oracle": true
+    },
+    {
+      "name": "midnight: hour 1-12 with a day period",
+      "pattern": "hh a",
+      "micros": "1735689600000000",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "12 AM",
+      "oracle": true
+    },
+    {
+      "name": "midnight: hour 0-11",
+      "pattern": "KK",
+      "micros": "1735689600000000",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "00",
+      "oracle": true
+    },
+    {
+      "name": "the epoch",
+      "pattern": "yyyy-MM-dd HH:mm:ss",
+      "micros": "0",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "1970-01-01 00:00:00",
+      "oracle": true
+    },
+    {
+      "name": "a DST transition instant",
+      "pattern": "yyyy-MM-dd HH:mm z",
+      "micros": "1762045200000000",
+      "locale": "en-US",
+      "timeZone": "America/New_York",
+      "expect": "2025-11-01 21:00 EDT",
+      "oracle": true
+    },
+    {
+      "name": "a locale's own CALENDAR decides the year",
+      "pattern": "G y",
+      "micros": "1757520220197231",
+      "locale": "th-TH",
+      "timeZone": "UTC",
+      "expect": "\u0e1e.\u0e28. 2568",
+      "oracle": true
+    },
+    {
+      "name": "...and the date with it",
+      "pattern": "yyyy-MM-dd",
+      "micros": "1757520220197231",
+      "locale": "th-TH",
+      "timeZone": "UTC",
+      "expect": "2568-09-10",
+      "oracle": true
+    },
+    {
+      "name": "a non-contiguous numbering system",
+      "pattern": "yyyy-MM-dd HH:mm:ss",
+      "micros": "1757520220197231",
+      "locale": "zh-Hans-CN-u-nu-hanidec",
+      "timeZone": "UTC",
+      "expect": "\u4e8c\u3007\u4e8c\u4e94-\u3007\u4e5d-\u4e00\u3007 \u4e00\u516d:\u3007\u4e09:\u56db\u3007",
+      "oracle": true
+    },
+    {
+      "name": "...at a single field",
+      "pattern": "yyyy",
+      "micros": "1757520220197231",
+      "locale": "zh-Hans-CN-u-nu-hanidec",
+      "timeZone": "UTC",
+      "expect": "\u4e8c\u3007\u4e8c\u4e94",
+      "oracle": true
+    },
+    {
+      "name": "fraction, six digits \u2014 MICROSECONDS from the carrier",
+      "pattern": "HH:mm:ss.SSSSSS",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "16:03:40.197231",
+      "oracle": false
+    },
+    {
+      "name": "...four digits",
+      "pattern": "HH:mm:ss.SSSS",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "16:03:40.1972",
+      "oracle": false
+    },
+    {
+      "name": "...five digits",
+      "pattern": "HH:mm:ss.SSSSS",
+      "micros": "1757520220197231",
+      "locale": "en-US",
+      "timeZone": "UTC",
+      "expect": "16:03:40.19723",
+      "oracle": false
+    }
+  ]
+}

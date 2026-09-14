@@ -38,7 +38,12 @@ describe('resolveColumnModel', () => {
       config({
         columns: [
           col('symbol'),
-          col('price', { format: 'price', align: 'right', width: 90, flashOnChange: true }),
+          col('price', {
+            format: { grammar: 'number' as const, pattern: 'price' },
+            align: 'right',
+            width: 90,
+            flashOnChange: true,
+          }),
         ],
       }),
       ['symbol', 'price'],
@@ -49,7 +54,7 @@ describe('resolveColumnModel', () => {
       {
         id: 'price',
         title: 'Price',
-        format: 'price',
+        format: { grammar: 'number' as const, pattern: 'price' },
         align: 'right',
         width: 90,
         flashOnChange: true,
