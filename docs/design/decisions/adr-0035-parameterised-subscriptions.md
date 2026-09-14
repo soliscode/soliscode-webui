@@ -117,14 +117,19 @@ could not receive `dir` through the very path §4 assigns it, and would have had
 directory back through `filter`, which §1 exists to forbid. `SnapshotRequest` gains `params` too, and
 the two requests carry the same three things for the same reasons.
 
+Params are a **`FieldMap`** — already "the cross-SPI currency for record fields", already immutable and
+typed, and already in the parent-pinned `webui-common` that every plugin shares. An earlier draft of
+this section wrote `Map<String, FieldValue>`, which is not a type this project has; inventing a second
+typed-scalar-map for params would have been a vocabulary nobody asked for.
+
 ```java
 /** What a subscription asks of a source. `params` are a contract; `filter` and `maxRows` are hints. */
-public record SubscriptionRequest(Map<String, FieldValue> params,
+public record SubscriptionRequest(FieldMap params,
                                   Optional<FilterExpr> filter,
                                   int maxRows) {}
 
 /** The same three, on the pull path. `params` is new; the other two already existed. */
-public record SnapshotRequest(Map<String, FieldValue> params,
+public record SnapshotRequest(FieldMap params,
                               Optional<FilterExpr> filter,
                               int maxRows) {}
 
