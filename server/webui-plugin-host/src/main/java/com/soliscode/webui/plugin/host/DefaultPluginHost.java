@@ -48,6 +48,7 @@ import com.soliscode.webui.plugin.host.supervise.SupervisionState;
 import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.SourceLease;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.transport.spi.Transport;
 
@@ -916,6 +917,11 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         @Override
         public void demand(final Set<String> tableIds) {
             controller.runtime().demand(tableIds);
+        }
+
+        @Override
+        public void demandScopes(final Set<TableScope> scopes) {
+            controller.runtime().demandScopes(scopes);
         }
     }
 }

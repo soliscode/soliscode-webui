@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.transport.spi.DemandView;
+import com.soliscode.webui.transport.spi.TableScope;
 
 /**
  * Drives source subscriptions from bus demand (plugin-host.md: "demand signaling in"). On a host-level
@@ -41,7 +42,7 @@ final class DemandRouter implements AutoCloseable {
     private final Scheduler scheduler;
     private final Duration pollInterval;
     private final Supplier<Collection<DemandTarget>> targets;
-    private final AtomicReference<Set<String>> latest = new AtomicReference<>(Set.of());
+    private final AtomicReference<Set<TableScope>> latest = new AtomicReference<>(Set.of());
 
     private volatile ScheduledHandle pollHandle;
     private volatile boolean closed;
@@ -75,7 +76,7 @@ final class DemandRouter implements AutoCloseable {
         if (closed) {
             return; // a push hint racing teardown must not enqueue reconcile work on a closing host
         }
-        final Set<String> now = liveDemand();
+        final Set<TableScope> now = liveDemand();
         if (now.equals(latest.get())) {
             return;
         }
@@ -88,12 +89,12 @@ final class DemandRouter implements AutoCloseable {
     }
 
     /** The last-observed demand union — the single authority targets reconcile to, read under their lock. */
-    Set<String> currentDemand() {
+    Set<TableScope> currentDemand() {
         return latest.get();
     }
 
-    private Set<String> liveDemand() {
-        return Set.copyOf(demandView.demandedTables());
+    private Set<TableScope> liveDemand() {
+        return Set.copyOf(demandView.demandedScopes());
     }
 
     @Override

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -40,6 +41,7 @@ import com.soliscode.webui.transport.spi.SnapshotProvider;
 import com.soliscode.webui.transport.spi.SnapshotRequest;
 import com.soliscode.webui.transport.spi.SnapshotResponse;
 import com.soliscode.webui.transport.spi.SnapshotServer;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.transport.spi.Transport;
 
@@ -61,7 +63,7 @@ public final class InProcTransport implements Transport {
     private final Map<String, CopyOnWriteArrayList<RecordHandler>> subscribers =
             new ConcurrentHashMap<>();
     private final Map<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
-    private final Map<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
+    private final Map<String, Set<TableScope>> demandByServer = new ConcurrentHashMap<>();
     // Best-effort demand-change hints (#45): fired after demandByServer mutates so a DemandView.onChange
     // listener (the plugin host's demand router) can re-poll promptly instead of waiting a poll cycle.
     private final CopyOnWriteArrayList<Runnable> demandListeners = new CopyOnWriteArrayList<>();
@@ -264,7 +266,16 @@ public final class InProcTransport implements Transport {
         return new DemandPublisher() {
             @Override
             public void demand(final Set<String> tableIds) {
-                demandByServer.put(uiServerId, Set.copyOf(tableIds));
+                final Set<TableScope> scopes = new LinkedHashSet<>();
+                for (final String tableId : tableIds) {
+                    scopes.add(TableScope.unscoped(tableId));
+                }
+                demandScopes(scopes);
+            }
+
+            @Override
+            public void demandScopes(final Set<TableScope> scopes) {
+                demandByServer.put(uiServerId, Set.copyOf(scopes));
                 fireDemandChanged();
             }
 
@@ -293,7 +304,18 @@ public final class InProcTransport implements Transport {
             @Override
             public Set<String> demandedTables() {
                 final Set<String> union = new HashSet<>();
-                for (final Set<String> demanded : demandByServer.values()) {
+                for (final Set<TableScope> demanded : demandByServer.values()) {
+                    for (final TableScope scope : demanded) {
+                        union.add(scope.tableId());
+                    }
+                }
+                return Set.copyOf(union);
+            }
+
+            @Override
+            public Set<TableScope> demandedScopes() {
+                final Set<TableScope> union = new HashSet<>();
+                for (final Set<TableScope> demanded : demandByServer.values()) {
                     union.addAll(demanded);
                 }
                 return Set.copyOf(union);

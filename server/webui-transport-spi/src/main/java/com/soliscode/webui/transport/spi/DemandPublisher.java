@@ -1,11 +1,31 @@
 package com.soliscode.webui.transport.spi;
 
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 /** UI-server-side demand signaling: declares the demanded table set (idempotent, full-set). */
 public interface DemandPublisher extends AutoCloseable {
 
     void demand(Set<String> tableIds);
+
+    /**
+     * Declare demand as {@linkplain TableScope scopes} rather than bare table ids (ADR-0035 §3).
+     *
+     * <p>Full-set and idempotent, exactly like {@link #demand}: this replaces everything this UI server
+     * previously demanded, so a scope nobody is viewing any more simply stops being named — which is
+     * how a scope is released, and therefore how its rows become evictable.
+     *
+     * <p>The default drops the params and declares the table ids, which is correct for a transport that
+     * cannot carry a scope and wrong to rely on for a table that declares params — see
+     * {@link DemandView#demandedScopes()} for why that asymmetry is deliberate rather than an omission.
+     */
+    default void demandScopes(final Set<TableScope> scopes) {
+        final Set<String> tableIds = new LinkedHashSet<>();
+        for (final TableScope scope : scopes) {
+            tableIds.add(scope.tableId());
+        }
+        demand(tableIds);
+    }
 
     @Override
     void close();

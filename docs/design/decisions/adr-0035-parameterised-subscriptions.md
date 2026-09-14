@@ -593,6 +593,15 @@ to re-read.
    decided by the param **columns in a row's fields**, never by its `RecordKey` — the key is an opaque
    plugin-chosen string, which is exactly why §3 requires every param to be a column.
 
+   **Where this slice stops, stated so it is not rediscovered.** It makes the *adapter tier*
+   scope-driven: demand carries scopes, and a source is subscribed, snapshotted and evicted per scope.
+   It does not add the production caller that turns a client's view params into demanded scopes —
+   `Subscribe` carries no `params` field, and today demand is computed from metadata rather than from
+   any client subscription at all. So the values a source receives here come from whoever calls
+   `DemandPublisher`, which in production is still the metadata-derived set. Wiring a client's params
+   through to demand is the next slice, and until it lands this one must not be described as a scoped
+   source driven by a user.
+
    **And Kafka must not fake it.** The default `demandedScopes()` derived from a binary union is
    honest only for a table that declares no params; inventing an empty scope for one that does would
    hand a source a scope it never asked for. Until slice 4 carries scope sets, a Kafka deployment

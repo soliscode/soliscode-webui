@@ -3,6 +3,8 @@ package com.soliscode.webui.plugin.host;
 import java.util.Set;
 import java.util.function.Supplier;
 
+import com.soliscode.webui.transport.spi.TableScope;
+
 /**
  * Something the {@link DemandRouter} can reconcile against current bus demand — implemented by
  * {@link SourceRuntime} (which filters to the tables it serves). A seam so the router can be tested
@@ -17,6 +19,11 @@ import java.util.function.Supplier;
 @FunctionalInterface
 public interface DemandTarget {
 
-    /** Reconcile to the demand returned by {@code currentDemand}, read under the target's own lock. */
-    void reconcileDemand(Supplier<Set<String>> currentDemand);
+    /**
+     * Reconcile to the demand returned by {@code currentDemand}, read under the target's own lock.
+     *
+     * <p>Since ADR-0035 the unit is a {@link TableScope} — a table id plus the params it was demanded
+     * with — because a table can be demanded at two scopes at once and a bare id cannot say which.
+     */
+    void reconcileDemand(Supplier<Set<TableScope>> currentDemand);
 }

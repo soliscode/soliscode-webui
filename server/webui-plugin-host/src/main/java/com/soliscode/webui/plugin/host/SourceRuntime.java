@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -16,6 +17,7 @@ import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
+import com.soliscode.webui.datasource.spi.SubscriptionRequest;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.ingest.LastValueCache;
 import com.soliscode.webui.plugin.host.ingest.SourceIngestBridge;
@@ -25,6 +27,7 @@ import com.soliscode.webui.plugin.host.supervise.InstanceListener;
 import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.SnapshotServer;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.transport.spi.Transport;
 
 /**
@@ -61,10 +64,16 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     /** Scheduler for throttle drain ticks; required when {@link #throttle} is non-null. */
     private final Scheduler scheduler;
 
-    /** Demanded tables this source serves (already intersected with {@link #tables}). */
-    private final Set<String> demanded = new HashSet<>();
-    /** Open streams on the active instance, keyed by tableId. */
-    private final Map<String, OpenStream> open = new LinkedHashMap<>();
+    /** Demanded SCOPES this source serves (already intersected with {@link #tables}). */
+    private final Set<TableScope> demanded = new HashSet<>();
+    /**
+     * Open streams on the active instance, keyed by SCOPE (ADR-0035 §3).
+     *
+     * <p>Keyed by scope rather than table because a table can be demanded at two scopes at once — two
+     * viewers on two directories — and each is its own subscription with its own params. A per-table
+     * map could hold only one of them, so the second viewer would silently get the first one's data.
+     */
+    private final Map<TableScope, OpenStream> open = new LinkedHashMap<>();
     private Plugin active;
     private boolean started;
     private boolean closed;
@@ -171,7 +180,20 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         if (closed) {
             return;
         }
-        applyDemanded(tableIds);
+        final Set<TableScope> scopes = new LinkedHashSet<>();
+        for (final String tableId : tableIds) {
+            scopes.add(TableScope.unscoped(tableId));
+        }
+        applyDemanded(scopes);
+        reconcile();
+    }
+
+    /** The scoped form of {@link #demand(Set)} — the full-set replace a scoped caller declares. */
+    public synchronized void demandScopes(final Set<TableScope> scopes) {
+        if (closed) {
+            return;
+        }
+        applyDemanded(scopes);
         reconcile();
     }
 
@@ -183,7 +205,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * scheduler ordered the tasks (plugin-host.md §Source instantiation; demand is full-set/idempotent).
      */
     @Override
-    public synchronized void reconcileDemand(final Supplier<Set<String>> currentDemand) {
+    public synchronized void reconcileDemand(final Supplier<Set<TableScope>> currentDemand) {
         if (closed) {
             return;
         }
@@ -191,12 +213,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         reconcile();
     }
 
-    /** Replace the demanded set with the served subset of {@code tableIds}. Caller holds the lock. */
-    private void applyDemanded(final Set<String> tableIds) {
+    /** Replace the demanded set with the served subset of {@code scopes}. Caller holds the lock. */
+    private void applyDemanded(final Set<TableScope> scopes) {
         demanded.clear();
-        for (final String tableId : tableIds) {
-            if (tables.containsKey(tableId)) {
-                demanded.add(tableId);
+        for (final TableScope scope : scopes) {
+            if (tables.containsKey(scope.tableId())) {
+                demanded.add(scope);
             }
         }
     }
@@ -271,6 +293,13 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 return false;
             }
             entry.getValue().fenceAndClose();
+            // A released scope's rows must leave the shared cache, or they outlive the demand that
+            // created them: every scope of a table shares one LastValueCache, so releasing /etc and
+            // opening /home would serve /home's first subscriber a snapshot containing /etc. A release
+            // is NOT the source saying those rows ceased to exist, so this evicts locally rather than
+            // publishing deletes — nobody is told the rows are gone, because for anyone still holding
+            // that scope they are not.
+            evictScope(entry.getKey());
             return true;
         });
         // A configured instance need not be a data source at all since ADR-0029 §8 (an action-only
@@ -282,10 +311,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             return;
         }
         // Open subscriptions for demanded-but-not-yet-open served tables on the active instance.
-        for (final String tableId : demanded) {
-            if (open.containsKey(tableId)) {
+        for (final TableScope scope : demanded) {
+            if (open.containsKey(scope)) {
                 continue;
             }
+            final String tableId = scope.tableId();
             final Table table = tables.get(tableId);
             final SourceIngestBridge bridge = table.newBridge(leaseEpoch);
             // When throttling, the plugin feeds a throttle stage that forwards to the bridge; otherwise it
@@ -297,7 +327,13 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
             final SubscriptionListener listener = throttleListener != null ? throttleListener : bridge;
             try {
-                final Subscription subscription = dataSource.subscribe(table.spec, listener);
+                // The SCOPED overload (ADR-0035 §2). For an unscoped table this carries empty params
+                // and the SPI default delegates to the old signature, so a plugin nobody rebuilt sees
+                // exactly what it saw before; for a scoped one this is the only call that tells the
+                // source which data to load, and until it existed no plugin ever received params.
+                final Subscription subscription = dataSource.subscribe(table.spec,
+                        new SubscriptionRequest(scope.params(), Optional.empty(),
+                                SubscriptionRequest.UNBOUNDED), listener);
                 if (subscription == null) {
                     // A misbehaving plugin: treat as a failed open rather than storing a null we'd later
                     // NPE on. Fence the bridge in case the plugin captured it before returning null, so an
@@ -307,7 +343,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                             () -> "source " + sourceId + " subscribe returned null for table " + tableId);
                     continue;
                 }
-                open.put(tableId, new OpenStream(bridge, throttleListener, subscription));
+                open.put(scope, new OpenStream(bridge, throttleListener, subscription));
             } catch (final Throwable t) {
                 // Contain the plugin SPI call (Error included, per the SPI containment pattern). Fence the
                 // bridge first: subscribe may have captured it as the listener before throwing, and it was
@@ -318,6 +354,30 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 LOG.log(Level.WARNING,
                         () -> "source " + sourceId + " failed to subscribe table " + tableId, t);
             }
+        }
+    }
+
+    /**
+     * Drop a released scope's rows from its table's shared cache. Caller holds the lock.
+     *
+     * <p>Scopes of one table are disjoint — §3 requires every param to be a KEY column, so a row
+     * belongs to exactly one scope — which is what makes this safe to do without consulting the other
+     * open scopes: if this scope is no longer demanded, nothing else holds its rows. An unscoped
+     * release evicts nothing, because "the whole table" is not a scope that can be released while the
+     * table itself still exists.
+     */
+    private void evictScope(final TableScope scope) {
+        if (scope.isUnscoped()) {
+            return;
+        }
+        final Table table = tables.get(scope.tableId());
+        if (table == null) {
+            return;
+        }
+        final int evicted = table.cache.evictScope(scope.params());
+        if (evicted > 0) {
+            LOG.log(Level.DEBUG, () -> "source " + sourceId + " evicted " + evicted
+                    + " row(s) for released scope " + scope);
         }
     }
 
@@ -395,8 +455,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         }
 
         void registerSnapshotProvider(final long tenureLeaseEpoch) {
-            snapshotServer =
-                    transport.snapshotServer(spec.tableId(), tenureLeaseEpoch, request -> cache.rows(spec.tableId()));
+            // The request's scope is honoured, not ignored: all scopes of this table share `cache`,
+            // so serving `cache.rows(tableId)` would hand a caller rows from scopes it never asked
+            // for. An unscoped request still means the whole table.
+            snapshotServer = transport.snapshotServer(spec.tableId(), tenureLeaseEpoch,
+                    request -> cache.rows(spec.tableId(), request.params()));
         }
 
         void deregisterSnapshotProvider() {
