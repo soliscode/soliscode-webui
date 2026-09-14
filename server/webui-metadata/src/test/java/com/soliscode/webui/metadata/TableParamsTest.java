@@ -200,4 +200,111 @@ final class TableParamsTest {
                 }
                 """);
     }
+
+    /** A document with a scoped `files` table and one view over it, at `version`. */
+    private static String withView(final String version, final String params, final String view) {
+        return """
+                {
+                  "metadataVersion": "%s",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "fs", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ {
+                    "id": "files", "type": "source", "source": "fs",
+                    "key": ["dir", "path"],
+                    "columns": [
+                      { "id": "path", "type": "string" },
+                      { "id": "dir", "type": "string" }
+                    ],
+                    "params": %s
+                  } ],
+                  "contextTypes": [ { "type": "t" } ],
+                  "panels": [ { "id": "p", "title": "P", "view": %s } ]
+                }
+                """.formatted(version, params, view);
+    }
+
+    /**
+     * A view bound to a table with a REQUIRED param must supply it (ADR-0035 §7).
+     *
+     * <p>Without one the view mounts UNSET forever with nothing able to change it — the same failure
+     * as a record view that declares no params, and the reason both are caught at publish rather than
+     * discovered in a panel. This rule was described in the ADR and implemented nowhere:
+     * `MetadataValidator` collected each table's params for it and read them nowhere.
+     */
+    @Test
+    void rejectsAViewThatCannotSupplyARequiredParam() {
+        rejects(withView("1.15",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\" }"),
+                "is required, so this view must declare a param scoping its column");
+    }
+
+    /** ...and one that declares a param scoping that column publishes. */
+    @Test
+    void acceptsAViewThatSuppliesTheRequiredParam() {
+        accepts(withView("1.15",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\","
+                        + " \"params\": { \"d\": { \"scopes\": \"dir\" } } }"));
+    }
+
+    /** A param that is NOT required needs no view param — absence means the default (§1). */
+    @Test
+    void aViewNeedNotSupplyAnOptionalParam() {
+        accepts(withView("1.15", "[ { \"id\": \"dir\", \"type\": \"string\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\" }"));
+    }
+
+    /**
+     * A link that FILTERS on a param column is a category error (§1, §7).
+     *
+     * <p>A param says which data exists; a filter narrows data that already does. Filtering on a param
+     * column narrows a scope the source was never told to load — which yields nothing, reliably and
+     * silently, and looks like an empty directory rather than a mistake.
+     */
+    @Test
+    void rejectsAFilterReactionTargetingAParamColumn() {
+        rejects(withView("1.15", "[ { \"id\": \"dir\", \"type\": \"string\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\","
+                        + " \"linking\": { \"consumes\": [ { \"type\": \"t\","
+                        + " \"reaction\": \"filter\", \"fields\": { \"dir\": \"x.y\" } } ] } }"),
+                "cannot target it");
+    }
+
+    /** ...while filtering on an ORDINARY column of the same table is exactly what a filter is for. */
+    @Test
+    void acceptsAFilterReactionTargetingANonParamColumn() {
+        accepts(withView("1.15", "[ { \"id\": \"dir\", \"type\": \"string\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\","
+                        + " \"linking\": { \"consumes\": [ { \"type\": \"t\","
+                        + " \"reaction\": \"filter\", \"fields\": { \"path\": \"x.y\" } } ] } }"));
+    }
+
+    /** A table view may declare params from 1.15, and not before. */
+    @Test
+    void tableViewParamsRequireTheirVersion() {
+        final String view = "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\","
+                + " \"params\": { \"d\": { \"scopes\": \"dir\" } } }";
+        accepts(withView("1.15", "[ { \"id\": \"dir\", \"type\": \"string\" } ]", view));
+        rejects(withView("1.14", "[ { \"id\": \"dir\", \"type\": \"string\" } ]", view),
+                "require metadataVersion 1.15");
+    }
+
+    /**
+     * A table view's param must scope a real column — but NOT every key column.
+     *
+     * <p>"Every key column is scoped" is the record view's contract, and it is what makes "exactly one
+     * row" true by construction. A listing scoped to one directory scopes `dir` and leaves `path`
+     * free; carrying the record rule across the widening would forbid the case the widening exists for.
+     */
+    @Test
+    void aTableViewScopesSomeKeyColumnsNotAll() {
+        accepts(withView("1.15", "[ { \"id\": \"dir\", \"type\": \"string\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\","
+                        + " \"params\": { \"d\": { \"scopes\": \"dir\" } } }"));
+        rejects(withView("1.15", "[ { \"id\": \"dir\", \"type\": \"string\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\","
+                        + " \"params\": { \"d\": { \"scopes\": \"nosuch\" } } }"),
+                "must name a column of the view's table");
+    }
 }

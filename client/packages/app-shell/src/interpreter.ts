@@ -1750,6 +1750,8 @@ interface SchemaGates {
   v112: boolean;
   /** 1.13+: a column `format` as an ICU decimal pattern (ADR-0034, #182). */
   v113: boolean;
+  /** 1.15+: a `table` view may declare `params` too, not only a `record` view (ADR-0035, #184). */
+  v115: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -1875,6 +1877,10 @@ export function parseAppModel(json: string): AppModel {
     // predates the grammar, which publish rejects and which may well hold a pre-1.13 value meaning
     // something else entirely.
     v113: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 13,
+    // 1.15 (ADR-0035): params widen to `table` views. Gated for the same reason 1.13 is — the field
+    // is older than the version, so an un-gated reader would scope a subscription from a document
+    // written when publish rejected the very thing it is now acting on.
+    v115: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 15,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3310,10 +3316,14 @@ function interpretView(
     command: str(config['command']) || str(v['command']) || undefined,
     columns,
     defaultSort,
-    // `record` views only (ADR-0033 §1). A `table` view carrying params is a document the server
-    // rejected; interpreting them here would give it a behaviour on the client that publish denies,
-    // which is how the two ends of one rule start to disagree.
-    params: type === RECORD_VIEW_TYPE ? interpretViewParams(v['params'], gates) : undefined,
+    // `record` views always; `table` views from 1.15 (ADR-0035 §7). Every other type, and a `table`
+    // view in an older document, is one publish rejects — interpreting its params here would give it
+    // a behaviour on the client that publish denies, which is how the two ends of one rule start to
+    // disagree.
+    params:
+      type === RECORD_VIEW_TYPE || (type === 'table' && gates.v115)
+        ? interpretViewParams(v['params'], gates)
+        : undefined,
     // A `record` view builds one TOO. It resolves the same column model a table view does
     // (ADR-0033 §4: "a column labelled, ordered or hidden one way in a list is the same in a
     // detail") — which it could not, while this line handed it `undefined` and it fell back to raw

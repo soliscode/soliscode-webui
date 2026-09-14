@@ -1,5 +1,6 @@
 package com.soliscode.webui.metadata;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,17 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 final class TableParams {
 
+    /**
+     * One declared param, as the VIEW-side rules need to see it.
+     *
+     * <p>Three facts, because three different rules ask different questions of it: the {@code id} is
+     * what a value travels under, the {@code column} is what a row carries it in and therefore what a
+     * view param binds to, and {@code required} decides whether a view that cannot supply it may
+     * publish at all.
+     */
+    record Declared(String id, String column, boolean required) {
+    }
+
     /** Scalar types a param may carry — the same set a source column may declare, minus `bytes`. */
     private static final Set<String> PARAM_TYPES =
             Set.of("string", "int64", "float64", "decimal", "bool", "timestamp");
@@ -60,47 +72,54 @@ final class TableParams {
      * @param keyColumns  its declared key columns
      * @param version     the document's {@code metadataVersion}
      * @param err         the error sink
-     * @return the declared param ids, for the view-side checks
+     * @return the declared params, for the view-side checks
      */
-    static Set<String> check(final JsonNode table, final String base,
+    static List<Declared> check(final JsonNode table, final String base,
             final Map<String, String> columnTypes, final List<String> keyColumns,
             final String version, final BiConsumer<String, String> err) {
         final JsonNode params = table.path("params");
         if (params.isMissingNode() || params.isNull()) {
-            return Set.of();
+            return List.of();
         }
         if (versionBelow(version)) {
             err.accept(base + "/params", "table 'params' require metadataVersion " + VERSION
                     + " or later (document declares " + version + ")");
-            return Set.of();
+            return List.of();
         }
         if (!params.isArray() || params.isEmpty()) {
             err.accept(base + "/params", "'params' must be a non-empty array");
-            return Set.of();
+            return List.of();
         }
         if (params.size() > MAX_PARAMS) {
             err.accept(base + "/params", "a table declares at most " + MAX_PARAMS + " params: "
                     + params.size());
-            return Set.of();
+            return List.of();
         }
         final Set<String> ids = new HashSet<>();
+        final List<Declared> declared = new ArrayList<>();
         for (int i = 0; i < params.size(); i++) {
-            checkOne(params.get(i), base + "/params/" + i, columnTypes, keyColumns, ids, err);
+            final JsonNode param = params.get(i);
+            if (checkOne(param, base + "/params/" + i, columnTypes, keyColumns, ids, err)) {
+                final String id = param.path("id").asText("");
+                declared.add(new Declared(id, param.path("column").asText(id),
+                        param.path("required").asBoolean(false)));
+            }
         }
-        return Set.copyOf(ids);
+        return List.copyOf(declared);
     }
 
-    private static void checkOne(final JsonNode param, final String base,
+    /** @return whether the param is well-formed enough for the view-side rules to reason about. */
+    private static boolean checkOne(final JsonNode param, final String base,
             final Map<String, String> columnTypes, final List<String> keyColumns,
             final Set<String> ids, final BiConsumer<String, String> err) {
         final String id = param.path("id").asText("");
         if (id.isBlank()) {
             err.accept(base + "/id", "a param requires an 'id'");
-            return;
+            return false;
         }
         if (!ids.add(id)) {
             err.accept(base + "/id", "duplicate param id: " + id);
-            return;
+            return false;
         }
         final String type = param.path("type").asText("");
         if (!PARAM_TYPES.contains(type)) {
@@ -115,6 +134,7 @@ final class TableParams {
         checkRequired(param, base, err);
         checkScopedTableContract(param, base, id, columnTypes, keyColumns, err);
         checkConstraints(param, base, err);
+        return true;
     }
 
     /**
