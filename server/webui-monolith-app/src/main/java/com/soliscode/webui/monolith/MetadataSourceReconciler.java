@@ -100,7 +100,19 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
             if (source.isEmpty() || id.isEmpty() || key.isEmpty()) {
                 continue;
             }
-            bySource.computeIfAbsent(source, s -> new ArrayList<>()).add(TableSpec.of(id, key));
+            // The table's declared params (ADR-0035) travel with the spec, and without this line
+            // nothing else carries them: the plugin host's refusal would never fire and a scoped
+            // source would never learn its scope — the SPI able to express a thing that never
+            // reaches it.
+            final List<String> params = new ArrayList<>();
+            table.path("params").forEach(node -> {
+                final String paramId = node.path("id").asText("");
+                if (!paramId.isEmpty()) {
+                    params.add(paramId);
+                }
+            });
+            bySource.computeIfAbsent(source, s -> new ArrayList<>())
+                    .add(new TableSpec(id, key, TableSpec.of(id, key).schema(), Map.of(), params));
         }
         return bySource;
     }
