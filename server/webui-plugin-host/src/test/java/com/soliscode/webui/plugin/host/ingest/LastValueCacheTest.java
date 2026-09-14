@@ -87,7 +87,7 @@ class LastValueCacheTest {
         cache.apply(new RecordDelta.Upsert(RecordKey.of("k2"),
                 FieldMap.builder().put("dir", "/etc").build()));
 
-        assertEquals(1, cache.evictScope(FieldMap.builder().put("dir", "/etc").build()));
+        assertEquals(1, cache.evictScope(FieldMap.builder().put("dir", "/etc").build(), List.of()));
         assertEquals(1, cache.size());
         assertEquals("/home", cache.rows("t").get(0).fields().getString("dir"));
     }
@@ -103,7 +103,46 @@ class LastValueCacheTest {
         cache.apply(new RecordDelta.Upsert(RecordKey.of("k1"),
                 FieldMap.builder().put("dir", "/home").build()));
 
-        assertThrows(IllegalArgumentException.class, () -> cache.evictScope(FieldMap.empty()));
+        assertThrows(IllegalArgumentException.class, () -> cache.evictScope(FieldMap.empty(), List.of()));
         assertEquals(1, cache.size(), "nothing was evicted");
+    }
+
+    /**
+     * Releasing a BROADER scope must not evict a narrower one that is still open.
+     *
+     * <p>§3's key rules make two scopes disjoint when both name the same params, and it is tempting to
+     * stop there — but a scope is a FieldMap, and `{dir}` is a subset of `{dir, depth}`. Releasing the
+     * broader one matches the narrower one's rows, so trusting disjointness would delete data a live
+     * subscriber is looking at. Eviction asks what is still held instead of arguing about shapes.
+     */
+    @Test
+    void releasingABroaderScopeSparesANarrowerOneStillHeld() {
+        cache.apply(new RecordDelta.Upsert(RecordKey.of("k1"),
+                FieldMap.builder().put("dir", "/home").put("depth", 2L).build()));
+        cache.apply(new RecordDelta.Upsert(RecordKey.of("k2"),
+                FieldMap.builder().put("dir", "/home").put("depth", 9L).build()));
+
+        final FieldMap released = FieldMap.builder().put("dir", "/home").build();
+        final FieldMap stillHeld = FieldMap.builder().put("dir", "/home").put("depth", 2L).build();
+
+        assertEquals(1, cache.evictScope(released, List.of(stillHeld)),
+                "only the row no retained scope holds should go");
+        assertEquals(1, cache.size());
+        assertEquals(2L, cache.rows("t").get(0).fields().getLong("depth"));
+    }
+
+    /**
+     * A row that does not carry the param column is never evicted.
+     *
+     * <p>It matches no scope, so nothing claims it — and silently deleting data nobody can attribute
+     * is worse than keeping it. Such a row is a plugin bug (§3 requires the param to be a column),
+     * which is a thing to surface, not to tidy away.
+     */
+    @Test
+    void aRowMissingTheParamColumnSurvivesEviction() {
+        cache.apply(new RecordDelta.Upsert(RecordKey.of("k1"), FieldMap.builder().put("name", "x").build()));
+
+        assertEquals(0, cache.evictScope(FieldMap.builder().put("dir", "/home").build(), List.of()));
+        assertEquals(1, cache.size(), "an unattributable row is kept, not deleted");
     }
 }

@@ -585,6 +585,18 @@ to re-read.
    *not* the primitive an aggregate demand union is reconciled through. A router that tried to infer a
    re-point from a set difference would be guessing which of two scope changes was the "same" viewer.
 
+   **A scope's identity is its params, and a subset is not a disjointness proof.** §3's key rules make
+   two scopes disjoint when both name the same params — but a scope is a map, and `{dir:/home}` is a
+   subset of `{dir:/home, depth:2}`, so releasing the broader one would match and evict the narrower
+   one's rows while it is still open. Eviction therefore asks what is *still held* rather than
+   reasoning about shapes: a row goes only when no retained scope claims it.
+
+   **A row that cannot be attributed to a scope is refused at ingest.** §3 requires every param to be a
+   column so a row's scope is derivable; a row of a scoped table that omits one belongs to no scope,
+   would never be evicted, and would sit in whole-table snapshots attributable to nobody — a leak
+   outliving every subscription that could explain it. The plugin is broken, so the row is dropped and
+   said so, which makes the rule enforced rather than assumed.
+
    **Scope lifecycle comes with it, because a shared cache outlives a scope.** All scopes of a table
    share one last-value cache (safe: §3's key rules mean two scopes' rows cannot collide), so a
    snapshot must be *filtered* to the requesting scope and the last release of a scope must *evict*
@@ -602,10 +614,13 @@ to re-read.
    through to demand is the next slice, and until it lands this one must not be described as a scoped
    source driven by a user.
 
-   **And Kafka must not fake it.** The default `demandedScopes()` derived from a binary union is
-   honest only for a table that declares no params; inventing an empty scope for one that does would
-   hand a source a scope it never asked for. Until slice 4 carries scope sets, a Kafka deployment
-   suppresses rather than approximates demand for a parameterised table.
+   **And nobody fakes it — not Kafka, not a bare-table demand.** The default `demandedScopes()`
+   derived from a binary union is honest only for a table that declares no params; inventing an empty
+   scope for one that does would hand a source a scope it never asked for. Until slice 4 carries scope
+   sets, a Kafka deployment suppresses rather than approximates demand for a parameterised table — and
+   the same rule applies to a caller that declares demand as bare table ids, wherever it lives. The
+   filter belongs at the single point every demand path converges on, not at each caller: guarding one
+   leaves the other open, and the other is the one production uses.
 3. **Pull sources.** The framework-side re-materialise-and-diff, the three non-optional triggers (param
    change, explicit refresh, declared cadence), and the `REFRESHING` signal while in flight — not `STALE`, which §4 keeps for a refresh that
    FAILED.

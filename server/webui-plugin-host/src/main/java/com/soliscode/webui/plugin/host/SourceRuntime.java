@@ -6,12 +6,14 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.Config;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.Scheduler;
@@ -213,13 +215,34 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         reconcile();
     }
 
-    /** Replace the demanded set with the served subset of {@code scopes}. Caller holds the lock. */
+    /**
+     * Replace the demanded set with the served, <em>serveable</em> subset of {@code scopes}. Caller
+     * holds the lock.
+     *
+     * <p>The filter is here and only here because every path arrives through it — the explicit
+     * {@link #demand} seam and the bus-driven {@link #reconcileDemand} alike. Guarding one caller
+     * would leave the other open, and the other is the one production uses.
+     */
     private void applyDemanded(final Set<TableScope> scopes) {
         demanded.clear();
         for (final TableScope scope : scopes) {
-            if (tables.containsKey(scope.tableId())) {
-                demanded.add(scope);
+            final Table table = tables.get(scope.tableId());
+            if (table == null) {
+                continue;
             }
+            // An unscoped demand for a PARAMETERISED table is a fabrication, not a broad request:
+            // the source would be asked to serve "all files" when nobody asked for that, and §1's
+            // whole point is that a source handed no directory has nothing to enumerate. A caller
+            // that cannot name a scope does not get one invented — the same rule the Kafka path
+            // follows, applied to whoever declared this demand.
+            if (scope.isUnscoped() && !table.spec.params().isEmpty()) {
+                LOG.log(Level.WARNING, () -> "source " + sourceId + " was handed unscoped demand for '"
+                        + scope.tableId() + "', which declares params "
+                        + table.spec.params().stream().map(TableSpec.Param::id).toList()
+                        + " — a scope cannot be invented, so it is not demanded");
+                continue;
+            }
+            demanded.add(scope);
         }
     }
 
@@ -374,7 +397,24 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         if (table == null) {
             return;
         }
-        final int evicted = table.cache.evictScope(scope.params());
+        // The scopes of this table still demanded AFTER the release — `demanded` has already been
+        // replaced with the new full set by the time reconcile runs, so this is exactly what remains.
+        final List<FieldMap> retained = new ArrayList<>();
+        for (final TableScope other : demanded) {
+            if (other.tableId().equals(scope.tableId())) {
+                retained.add(other.params());
+            }
+        }
+        // Serialized on the table's write lock, the same one every bridge emit takes — and the lock
+        // inside which a bridge's `detached` check happens. Without it, an emit already holding the
+        // lock when the stream was fenced completes AFTER this eviction and re-lands a row for a scope
+        // nobody demands: an orphan nothing would ever evict again, because eviction only runs on
+        // release and the release has already happened. Taking the lock makes the two orders the only
+        // two possible ones, and both are correct — write-then-evict, or detached-so-dropped.
+        final int evicted;
+        synchronized (table.writeLock) {
+            evicted = table.cache.evictScope(scope.params(), retained);
+        }
         if (evicted > 0) {
             LOG.log(Level.DEBUG, () -> "source " + sourceId + " evicted " + evicted
                     + " row(s) for released scope " + scope);
@@ -451,7 +491,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         }
 
         SourceIngestBridge newBridge(final long leaseEpoch) {
-            return new SourceIngestBridge(spec.tableId(), cache, publisher, writeLock, leaseEpoch);
+            return new SourceIngestBridge(spec.tableId(), cache, publisher, writeLock, leaseEpoch,
+                    spec.params().stream().map(TableSpec.Param::id).toList());
         }
 
         void registerSnapshotProvider(final long tenureLeaseEpoch) {
