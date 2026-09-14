@@ -1,5 +1,6 @@
 package com.soliscode.webui.plugin.host.ingest;
 
+import java.util.List;
 import java.util.Objects;
 
 import com.soliscode.webui.common.field.FieldMap;
@@ -34,6 +35,8 @@ import com.soliscode.webui.transport.spi.RecordPublisher;
  */
 public final class SourceIngestBridge implements SubscriptionListener {
 
+    private static final System.Logger LOG = System.getLogger(SourceIngestBridge.class.getName());
+
     private final String tableId;
     private final LastValueCache cache;
     private final RecordPublisher publisher;
@@ -42,7 +45,11 @@ public final class SourceIngestBridge implements SubscriptionListener {
     // subscriber fences a superseded holder's records; 0 for a non-singleton source (unfenced). Constant
     // for the bridge's life — a new tenure is always a fresh bridge (one-shot activation).
     private final long leaseEpoch;
+    /** The table's declared param columns (ADR-0035 §3); empty for an unscoped table. */
+    private final List<String> paramColumns;
     private volatile boolean detached;
+    /** One warning per bridge for a malformed row — a broken plugin must not also flood the log. */
+    private volatile boolean warnedUnattributable;
 
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher) {
@@ -56,6 +63,17 @@ public final class SourceIngestBridge implements SubscriptionListener {
 
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher, final Object tableWriteLock, final long tenureLeaseEpoch) {
+        this(table, lastValueCache, recordPublisher, tableWriteLock, tenureLeaseEpoch, List.of());
+    }
+
+    /**
+     * @param scopeColumns the table's declared param columns, which every row of a scoped table must
+     *                     carry so its scope can be derived (ADR-0035 §3)
+     */
+    public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
+            final RecordPublisher recordPublisher, final Object tableWriteLock,
+            final long tenureLeaseEpoch, final List<String> scopeColumns) {
+        this.paramColumns = List.copyOf(scopeColumns);
         this.tableId = Objects.requireNonNull(table, "table");
         this.cache = Objects.requireNonNull(lastValueCache, "lastValueCache");
         this.publisher = Objects.requireNonNull(recordPublisher, "recordPublisher");
@@ -104,9 +122,59 @@ public final class SourceIngestBridge implements SubscriptionListener {
             if (detached) {
                 return;
             }
+            // Inside the lock because the check reads the cache: whether a patch INSERTS depends on
+            // what is held, and that must not change under it.
+            if (unattributable(delta)) {
+                return;
+            }
             cache.apply(delta);
             publisher.publish(delta, nowMicros(), leaseEpoch);
         }
+    }
+
+    /**
+     * Whether a row cannot be attributed to a scope, and is therefore dropped.
+     *
+     * <p>ADR-0035 §3 requires every param to be a column so a row's scope is derivable from it. A row
+     * of a scoped table that omits one belongs to no scope: it would never be evicted when its scope
+     * was released, and would sit in whole-table snapshots attributable to nobody — a leak that
+     * outlives every subscription that could explain it. The plugin is broken, so the row is dropped
+     * and said so once, rather than admitted and quietly kept forever.
+     *
+     * <p><strong>A patch can insert.</strong> {@link LastValueCache} applies one with
+     * {@code Map.merge}, which creates the row when the key is absent — so a patch for a key nobody
+     * holds is an upsert wearing a patch's clothes, and must carry the param columns like one. A patch
+     * onto a row already held is exempt: that row was attributed when it arrived, and a patch
+     * legitimately carries only what changed. Deletes and clears remove rather than add.
+     */
+    private boolean unattributable(final RecordDelta delta) {
+        if (paramColumns.isEmpty()) {
+            return false;
+        }
+        return switch (delta) {
+            case RecordDelta.Upsert upsert -> missingParam(upsert.key(), upsert.fields());
+            case RecordDelta.Patch patch -> !cache.contains(patch.key())
+                    && missingParam(patch.key(), patch.changed());
+            case RecordDelta.Delete ignored -> false;
+            case RecordDelta.Clear ignored -> false;
+        };
+    }
+
+    /** True when {@code fields} omits a declared param column, warning once per bridge. */
+    private boolean missingParam(final RecordKey key, final FieldMap fields) {
+        for (final String column : paramColumns) {
+            if (fields.get(column) == null) {
+                if (!warnedUnattributable) {
+                    warnedUnattributable = true;
+                    LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
+                            + " received a row without its param column '" + column
+                            + "' — it belongs to no scope and is dropped; a scoped table's rows must"
+                            + " carry every declared param (ADR-0035 §3). Key: " + key);
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     private static long nowMicros() {

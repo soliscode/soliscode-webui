@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.transport.spi.DemandView;
+import com.soliscode.webui.transport.spi.TableScope;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -136,16 +137,18 @@ class DemandRouterTest {
     }
 
     private static final class RecordingTarget implements DemandTarget {
-        private final List<Set<String>> received = new ArrayList<>();
+        private final List<Set<TableScope>> received = new ArrayList<>();
 
         @Override
-        public void reconcileDemand(final Supplier<Set<String>> currentDemand) {
+        public void reconcileDemand(final Supplier<Set<TableScope>> currentDemand) {
             // Read under the "lock" (here, just at reconcile time) and snapshot it, as a real target does.
             received.add(Set.copyOf(currentDemand.get()));
         }
 
+        /** The table ids of the last fan-out — what these tests are about, scope aside. */
         Set<String> last() {
-            return received.get(received.size() - 1);
+            return received.get(received.size() - 1).stream()
+                    .map(TableScope::tableId).collect(java.util.stream.Collectors.toSet());
         }
     }
 

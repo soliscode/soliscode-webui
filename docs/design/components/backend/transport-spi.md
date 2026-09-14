@@ -28,6 +28,8 @@ public interface Transport extends AutoCloseable {
   CommandServer commandServer(String adapterGroup, CommandHandler h);
   DemandPublisher demandPublisher(String uiServerId);               // UI server declares demand
   DemandView demandView();                                          // adapter unions all demand
+  // ADR-0035: the scoped forms — demandScopes(Set<TableScope>) / demandedScopes(), same full-set
+  // semantics, carrying the params that say WHICH DATA a source should load.
 }
 
 public interface RecordHandler {
@@ -59,6 +61,19 @@ record SnapshotResponse(TableSchema schema, Stream<TableRecord> rows,
 - **Demand**: UI servers publish their demanded table set (idempotent, full-set semantics);
   adapters observe the union across UI servers and may stop producing undemanded tables.
   Demand is advisory for naturally-flowing sources (Kafka) and load-bearing for polling sources.
+- **Scoped demand** (ADR-0035 §3): the unit is a `TableScope` — a table id plus the params that say
+  *which data exists* — so a parameterised source learns what to load. `demandScopes` /
+  `demandedScopes()` are the scoped forms of `demand` / `demandedTables()`, with the same full-set,
+  idempotent semantics: a scope that stops being named is released. Both default to deriving unscoped
+  scopes from the table union, which is correct for a table that declares no params and **a lie for one
+  that does** — so a transport that cannot carry params does not approximate them. Today the in-process
+  transport carries scopes; Kafka does not, and until `swp.demand` carries scope sets a parameterised
+  table is simply not demandable there.
+- **Snapshots are scoped too.** `SnapshotRequest.params` names the scope being asked for. All scopes of
+  a table share one last-value cache, so a request that did not say which scope it wanted would be
+  served whatever the table happens to hold — including rows from a directory the caller never opened.
+  Releasing the last demand for a scope evicts its rows locally; nothing is published, because a
+  release is not the source saying those rows ceased to exist.
 
 ### Kafka mapping (`webui-transport-kafka`)
 

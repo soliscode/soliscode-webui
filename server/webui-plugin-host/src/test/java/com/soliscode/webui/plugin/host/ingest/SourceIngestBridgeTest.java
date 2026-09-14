@@ -253,4 +253,30 @@ class SourceIngestBridgeTest {
             // not exercised here
         }
     }
+
+    /**
+     * A PATCH can insert, so an insert-shaped one must carry the param columns like an upsert.
+     *
+     * <p>{@link LastValueCache} applies a patch with {@code Map.merge}, which creates the row when the
+     * key is absent — so exempting every patch (as an earlier version did, on the reasoning that "a
+     * patch reaches an existing row") left the identical leak open through a different delta. A patch
+     * onto a row already held stays exempt: that row was attributed when it arrived.
+     */
+    @Test
+    void anInsertShapedPatchWithoutItsParamColumnIsDropped() {
+        final LastValueCache scopedCache = new LastValueCache();
+        final SourceIngestBridge scoped = new SourceIngestBridge("files", scopedCache,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"));
+
+        // No row held for this key, so the patch would INSERT one — and it carries no `dir`.
+        scoped.onPatch(RecordKey.of("k1"), FieldMap.builder().put("name", "orphan").build());
+        assertEquals(0, scopedCache.size(), "an insert-shaped patch must not create an orphan row");
+
+        // With the row attributed first, a later patch carrying only `name` is legitimate.
+        scoped.onRecord(RecordKey.of("k1"), FieldMap.builder().put("dir", "/home").build());
+        scoped.onPatch(RecordKey.of("k1"), FieldMap.builder().put("name", "real").build());
+        assertEquals(1, scopedCache.size());
+        assertEquals("real", scopedCache.rows("files").get(0).fields().getString("name"));
+        assertEquals("/home", scopedCache.rows("files").get(0).fields().getString("dir"));
+    }
 }

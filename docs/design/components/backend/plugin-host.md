@@ -28,6 +28,7 @@ public interface PluginHost {
 public interface SourceHandle {
   String sourceId(); SupervisionState state();
   void demand(Set<String> tableIds);                      // from Transport demand signaling
+  void demandScopes(Set<TableScope> scopes);              // ADR-0035: demand WITH params
 }
 
 enum SupervisionState { NEW, STARTING, RUNNING, DEGRADED, RESTARTING, FAILED, STANDBY }
@@ -65,6 +66,15 @@ instance (one plugin class → many sources, one instance per source), build its
 `init → start`. Table definitions whose `source` matches are registered as the source's
 `TableSpec`s; subscriptions toward the plugin are opened lazily on bus demand (`demand()`),
 not at start.
+
+Since ADR-0035 the unit of demand is a **scope**, not a table: open streams are keyed by
+`TableScope` and each is subscribed with its own params through the widened
+`subscribe(TableSpec, SubscriptionRequest, SubscriptionListener)`. A table can be demanded at
+several scopes at once — two viewers on two directories — which a per-table stream could not
+represent. All scopes of a table share one last-value cache (safe, because §3 requires every param
+to be a KEY column, so scopes are disjoint), which is why a snapshot is filtered to the requesting
+scope and the last release of a scope evicts its rows. Scope membership is decided by the param
+**columns in a row's fields**, never by its `RecordKey` — the key is an opaque plugin-chosen string.
 
 **Runtime reconciliation (O7, ADR-0021).** On metadata activation the host is driven by
 `reconcile(desired)` (a `MetadataChangeListener` parses the active definition's group `dataSources[]`
