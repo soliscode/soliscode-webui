@@ -480,13 +480,25 @@ a path, and it is the one that proves the boundary rather than assuming it.
 and is a known scalar type; a view bound to a table with a **required** param must supply it — a
 `client` param from a view param (ADR-0033), a link or a literal default, a `principal` param from the
 session and **from nothing else**, so a link rule or a default targeting one is a publish error — and a
-view that cannot supply a required param is rejected with the param named. A param declared
-`entitlementParams` by its plugin must be `principal` (§6). A param corresponding to a column of its
-table must be a **key** column (§3). A `filter` referencing a param is a param, not a filter, and is rejected as a category error
-rather than silently narrowing nothing.
+view that cannot supply a required param is rejected with the param named, and a table declaring a
+**required bound** (`requiresBound`) is rejected unless the bound names a real column and every view
+bound to it can supply a predicate over that column — the same rule as a required param, on the other
+axis of §1. A param declared `entitlementParams` by its plugin must be `principal` (§6).
 
-**At reconcile**, where compiled schemas live: a virtual table's param mapping resolves, and every
-required input param is supplied.
+**Both halves of §3's scoped-table contract are checked here, because they are different rules:**
+every param must **be a column** of its table (routing — a consumer derives a row's scope from its
+param columns), and a param that is a column must be a **key** column (identity — two scopes' rows
+must not merge). An earlier draft of this paragraph carried only the second, which would have let a
+table publish that no consumer could route.
+
+A `filter` referencing a param is a param, not a filter, and is rejected as a category error rather
+than silently narrowing nothing.
+
+**At reconcile**, where compiled schemas live: a virtual table's param mapping resolves per input
+(§5), and every required input param is supplied. A scoped **aggregate**'s `groupBy` must include its
+input's param columns, or its rows collide across scopes — the one way a table that declares no params
+of its own can still break §3's key invariant, and therefore the one rule here that is not simply a
+restatement of a publish-time check.
 
 **At publish, on provenance and limits** (§6, §3): a `principal` param names a claim the session model
 defines; a declared `values` or `pattern` is well-formed, and a `pattern` is bounded in length and
@@ -535,7 +547,9 @@ to re-read.
 
 ## Implementation slices
 
-1. **The SPI and the source half.** `SubscriptionRequest`, the widened `subscribe`, `Subscription.repoint`,
+1. **The SPI and the source half.** `SubscriptionRequest` **and `SnapshotRequest.params`** — both
+   entry points, because a pull source reaches the second and only the second (§2) — the widened
+   `subscribe`, `Subscription.repoint`,
    the reconcile refusal and descriptor declaration, and the metadata `params` declaration with its
    publish validation, provenance rules and limits.
 
@@ -596,6 +610,9 @@ Each fails when the property is removed, rather than restating it:
     — the one way a table that declares no params of its own can still break §3's key invariant.
 10e. A **re-point clears**: after navigating, the client holds only the new scope's rows, asserted on
     the store rather than the render, because a render can look right while the store holds both.
+10f. A table declaring a **required bound** is UNSET until a view supplies a predicate over that
+    column, and a view that cannot is rejected at publish — §1's second axis, which had a rule and no
+    test.
 11. A **client-supplied value for a `principal` param is rejected**, not silently overridden by the
     session's — asserted on the rejection, because an override would pass a test that only checked the
     rows and would hide a client that believes it is choosing.
