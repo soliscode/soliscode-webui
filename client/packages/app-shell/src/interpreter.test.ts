@@ -2923,12 +2923,86 @@ describe('grammar selection (ADR-0034 §6)', () => {
       expect(format).toBeUndefined();
     } else {
       expect(format?.grammar).toBe(testCase.clientGrammar);
-      expect(format?.pattern).toBe(
+      expect(format?.via).toBe('pattern');
+      expect(format?.via === 'pattern' ? format.pattern : undefined).toBe(
         typeof testCase.format === 'string'
           ? testCase.format
           : (testCase.format as { pattern: string }).pattern
       );
     }
+  });
+});
+
+interface IntlCase {
+  name: string;
+  ref: string;
+  format: unknown;
+  server: 'accept' | { error: string };
+  client: { grammar: string; options: Record<string, unknown>; [k: string]: unknown } | null;
+  comment?: string;
+}
+
+const INTL = JSON.parse(readFileSync(join(FORMAT_VECTORS, 'intl.json'), 'utf8')) as {
+  description: string;
+  cases: IntlCase[];
+};
+
+/** The one-panel document each `intl` case describes. Shared with the Java side by shape, not code. */
+function intlDoc(c: IntlCase): string {
+  return JSON.stringify({
+    metadataVersion: '1.13',
+    app: { id: 'a', version: '1' },
+    dataSources: [{ id: 's1', plugin: 'p', adapterGroup: 'g' }],
+    tables: [
+      {
+        id: 't',
+        type: 'source',
+        source: 's1',
+        key: ['k'],
+        columns: [
+          { id: 'k', type: 'string' },
+          { id: 'count', type: 'int64' },
+          { id: 'price', type: 'decimal' },
+          { id: 'rate', type: 'float64' },
+          { id: 'at', type: 'timestamp' },
+          { id: 'name', type: 'string' },
+        ],
+      },
+    ],
+    panels: [
+      {
+        id: 'p',
+        title: 'P',
+        view: {
+          id: 'v',
+          type: 'table',
+          table: 't',
+          config: { columns: [{ ref: c.ref, format: c.format }] },
+        },
+      },
+    ],
+  });
+}
+
+describe('the `intl` escape hatch (ADR-0034 §2)', () => {
+  // Driven by `metadata/vectors/format/intl.json`, the same fixture the Java validator runs. The two
+  // sides pin different halves, as everywhere here: the server REJECTS, the client DROPS — and the
+  // client being the more permissive of the two is the drift that would matter.
+  it('loaded the fixture', () => {
+    expect(INTL.cases.length).toBeGreaterThanOrEqual(20);
+    expect(INTL.cases.some((c) => c.client !== null)).toBe(true);
+    expect(INTL.cases.some((c) => c.client === null)).toBe(true);
+  });
+
+  it.each(INTL.cases.map((c) => [c.name, c] as const))('%s', (_name, testCase) => {
+    const format = firstView(parseAppModel(intlDoc(testCase)), 'p')?.tableConfig?.columns[0]
+      ?.format;
+    if (testCase.client === null) {
+      expect(format).toBeUndefined();
+      return;
+    }
+    expect(format?.via).toBe('intl');
+    expect(format).toEqual({ via: 'intl', ...testCase.client });
   });
 });
 
@@ -2974,6 +3048,7 @@ describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
 
   it('carries a bare pattern on a table view', () => {
     expect(columnOf(doc('table', "0.0'%'"))?.format).toEqual({
+      via: 'pattern',
       grammar: 'number',
       pattern: "0.0'%'",
     });
@@ -2981,6 +3056,7 @@ describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
 
   it('carries the OBJECT form on a table view, which `str()` used to discard', () => {
     expect(columnOf(doc('table', { pattern: '¤#,##0.00', currency: 'USD' }))?.format).toEqual({
+      via: 'pattern',
       grammar: 'number',
       pattern: '¤#,##0.00',
       currency: 'USD',
@@ -2990,16 +3066,17 @@ describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
   it('keeps a rounding mode, and drops one it does not know', () => {
     expect(
       columnOf(doc('table', { pattern: '#,##0.00', roundingMode: 'halfEven' }))?.format
-    ).toEqual({ grammar: 'number', pattern: '#,##0.00', roundingMode: 'halfEven' });
+    ).toEqual({ via: 'pattern', grammar: 'number', pattern: '#,##0.00', roundingMode: 'halfEven' });
     expect(
       columnOf(doc('table', { pattern: '#,##0.00', roundingMode: 'bankers' }))?.format
-    ).toEqual({ grammar: 'number', pattern: '#,##0.00' });
+    ).toEqual({ via: 'pattern', grammar: 'number', pattern: '#,##0.00' });
   });
 
   it('builds a tableConfig for a RECORD view, which had none at all', () => {
     // Without this the record view fell back to raw schema order and saw no formats — so every
     // format declared on demo-system's own detail panel was inert.
-    expect(columnOf(doc('record', "0.0'%'"))?.format?.pattern).toBe("0.0'%'");
+    const format = columnOf(doc('record', "0.0'%'"))?.format;
+    expect(format?.via === 'pattern' ? format.pattern : undefined).toBe("0.0'%'");
   });
 
   it('ignores a `format` in a pre-1.13 document', () => {
@@ -3011,6 +3088,11 @@ describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
     expect(columnOf(json)?.format).toBeUndefined();
     expect(columnOf(json)?.ref).toBe('price');
   });
+
+  // The `intl` shape's own cases live in the fixture-driven block above, driven by
+  // `metadata/vectors/format/intl.json` and shared with the Java validator. An ad-hoc set here as
+  // well would be a second contract to keep in step with the first, and the first one drifted the
+  // moment §6's decimal rules landed.
 
   it('drops a format it cannot read rather than passing something through', () => {
     expect(columnOf(doc('table', 42))?.format).toBeUndefined();

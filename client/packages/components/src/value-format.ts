@@ -27,6 +27,7 @@ import {
 } from './date-pattern.js';
 import {
   PatternError,
+  ROUNDING_MODES,
   formatWithPattern,
   parseNumberPattern,
   type NumberPattern,
@@ -62,9 +63,178 @@ export type FormatGrammar = 'number' | 'time';
  *
  * The runtime type keeps exactly one job, in {@link resolveFormatter}: the compatibility fallback.
  */
-export interface ColumnFormat extends PatternFormatSpec {
+export interface PatternColumnFormat extends PatternFormatSpec {
+  readonly via: 'pattern';
   readonly grammar: FormatGrammar;
 }
+
+/**
+ * The allow-listed `Intl` options (ADR-0034 §2), already checked when this is built.
+ *
+ * Deliberately not `Intl.NumberFormatOptions & Intl.DateTimeFormatOptions`: those are the whole
+ * surface of two constructors, and the point of an allow-list is that publish decides what may reach
+ * them. What arrives here has already been through that list, which is why the renderer can hand it
+ * over without inspecting it.
+ */
+export type IntlFormatOptions = Readonly<Record<string, string | number | boolean>>;
+
+/**
+ * The `Intl` options an author may pass through (ADR-0034 §2's allow-list).
+ *
+ * An allow-list, not a spread: an unknown key is refused rather than handed to a constructor that
+ * would throw at RENDER time — in a cell, on a viewer's screen, long after the author could have
+ * been told. The same list is enforced at publish, in `ColumnFormats.java`, and the two are held to
+ * `metadata/vectors/format/intl.json`.
+ *
+ * `prefix`, `suffix` and `scale` are ours and are handled separately; they are not `Intl` options.
+ */
+export const INTL_NUMBER_KEYS: readonly string[] = [
+  'style',
+  'unit',
+  'unitDisplay',
+  'currency',
+  'currencySign',
+  'signDisplay',
+  'notation',
+  'compactDisplay',
+  'useGrouping',
+  'roundingMode',
+  'minimumIntegerDigits',
+  'minimumFractionDigits',
+  'maximumFractionDigits',
+  'minimumSignificantDigits',
+  'maximumSignificantDigits',
+];
+
+/** The `Intl.DateTimeFormat` options an author may pass through (ADR-0034 §2). */
+export const INTL_DATE_KEYS: readonly string[] = ['dateStyle', 'timeStyle', 'timeZone'];
+
+/** What we add on top of `Intl`, in either grammar. */
+export const INTL_EXTRA_KEYS: readonly string[] = ['prefix', 'suffix', 'scale'];
+
+/**
+ * Options that make an exact value INEXACT, refused on a `DECIMAL` column (ADR-0034 §6).
+ *
+ * Compact notation and unit selection divide by a magnitude the reader must infer; `scale`
+ * multiplies. A `DECIMAL` is a value someone chose to keep exact.
+ */
+const INEXACT_ON_DECIMAL: readonly string[] = ['notation', 'style', 'scale'];
+
+/** Enumerated `Intl` values, mirroring `ColumnFormats.java` and pinned by `intl.json`. */
+const INTL_VALUES: Readonly<Record<string, readonly string[]>> = {
+  style: ['decimal', 'percent', 'currency', 'unit'],
+  notation: ['standard', 'scientific', 'engineering', 'compact'],
+  compactDisplay: ['short', 'long'],
+  unitDisplay: ['short', 'long', 'narrow'],
+  signDisplay: ['auto', 'never', 'always', 'exceptZero', 'negative'],
+  currencySign: ['standard', 'accounting'],
+  roundingMode: ROUNDING_MODES,
+  dateStyle: ['full', 'long', 'medium', 'short'],
+  timeStyle: ['full', 'long', 'medium', 'short'],
+};
+
+/** `Intl`'s own ranges, which differ PER KEY — a single shared range was wrong twice over. */
+const INTL_RANGES: Readonly<Record<string, readonly [number, number]>> = {
+  minimumIntegerDigits: [1, 21],
+  minimumSignificantDigits: [1, 21],
+  maximumSignificantDigits: [1, 21],
+  minimumFractionDigits: [0, 100],
+  maximumFractionDigits: [0, 100],
+};
+
+/**
+ * Whether one `intl` option is legal — the same rules `ColumnFormats.java` applies at publish.
+ *
+ * Written twice on purpose, and pinned by `metadata/vectors/format/intl.json`, because the client
+ * must never be MORE permissive than publish: a document the server would refuse must not render
+ * here as something nobody asked for. The alternative — trusting that publish ran — is exactly the
+ * assumption a client with no publish step cannot make.
+ */
+function isLegalIntlOption(key: string, value: unknown, columnType: number | undefined): boolean {
+  if (columnType === COLUMN_TYPE.decimal && INEXACT_ON_DECIMAL.includes(key)) {
+    return false;
+  }
+  const enumerated = INTL_VALUES[key];
+  if (enumerated !== undefined) {
+    return typeof value === 'string' && enumerated.includes(value);
+  }
+  const range = INTL_RANGES[key];
+  if (range !== undefined) {
+    return (
+      typeof value === 'number' && Number.isInteger(value) && value >= range[0] && value <= range[1]
+    );
+  }
+  if (key === 'currency') {
+    return typeof value === 'string' && knownValues('currency').includes(value);
+  }
+  if (key === 'unit') {
+    return typeof value === 'string' && knownValues('unit').includes(value);
+  }
+  if (key === 'useGrouping') {
+    return typeof value === 'boolean' || typeof value === 'string';
+  }
+  if (key === 'timeZone') {
+    return typeof value === 'string' && isUsableTimeZone(value);
+  }
+  return true;
+}
+
+const supportedCache = new Map<string, readonly string[]>();
+
+/**
+ * The real ISO-4217 codes and sanctioned units, from `Intl` itself.
+ *
+ * `Intl.supportedValuesOf` (ES2022, Safari 15.4 — below this project's 16.4 floor) knows them, and
+ * the constructor does not: `new Intl.NumberFormat('en-US', { style: 'currency', currency: 'ZZZ' })`
+ * happily renders `ZZZ 1.00`, because it only checks the SHAPE. The server uses `java.util.Currency`
+ * for the same reason.
+ */
+function knownValues(kind: 'currency' | 'unit'): readonly string[] {
+  let values = supportedCache.get(kind);
+  if (values === undefined) {
+    try {
+      values = Intl.supportedValuesOf(kind);
+    } catch {
+      values = []; // unavailable: nothing validates, and the format degrades rather than misrenders
+    }
+    supportedCache.set(kind, values);
+  }
+  return values;
+}
+
+/**
+ * Filter an `intl` option bag to what this column may legally carry.
+ *
+ * Returns `undefined` when anything is refused, because a format that half-applies renders something
+ * nobody asked for. The column falls back to its type default instead.
+ */
+export function checkIntlOptions(
+  options: Readonly<Record<string, unknown>>,
+  columnType: number | undefined
+): boolean {
+  return Object.entries(options).every(([key, value]) => isLegalIntlOption(key, value, columnType));
+}
+
+/**
+ * The `Intl` escape hatch: the honest home for what a fixed pattern is the wrong shape for.
+ *
+ * Magnitude-adaptive output (`compact` notation, unit selection) and locale-ORDERED dates — a pattern
+ * fixes the field order, while `dateStyle` asks the locale to choose it, and a locale that writes the
+ * day first is not rendering the same layout differently but answering a different question.
+ */
+export interface IntlColumnFormat {
+  readonly via: 'intl';
+  readonly grammar: FormatGrammar;
+  readonly options: IntlFormatOptions;
+  /** Ours, not `Intl`'s: text either side of the formatted value. */
+  readonly prefix?: string;
+  readonly suffix?: string;
+  /** Ours: a multiplier applied before formatting (basis points as a percent, cents as currency). */
+  readonly scale?: number;
+}
+
+/** A resolved `format` — one of the two shapes, tagged, never discriminated by a missing key. */
+export type ColumnFormat = PatternColumnFormat | IntlColumnFormat;
 
 /**
  * The protocol's column-type ordinals (doc 08). Mirrored rather than imported: `@soliscode/components`
@@ -296,6 +466,9 @@ function resolvePatternFormatter(
   if (columnType === undefined || !family.has(columnType)) {
     return undefined;
   }
+  if (format.via === 'intl') {
+    return resolveIntlFormatter(format);
+  }
   if (format.grammar === 'time') {
     return resolveDateFormatter(format);
   }
@@ -347,6 +520,22 @@ function resolvePatternFormatter(
  * silently dropped, which makes the interpreted model disagree with what the screen shows.
  */
 export function isRenderableFormat(format: ColumnFormat): boolean {
+  if (format.via === 'intl') {
+    // Built rather than inspected. `Intl` throws for a combination no allow-list can describe —
+    // `style: 'unit'` with no `unit`, `dateStyle` beside a field option, a min above its max — and
+    // the constructor is the only thing that knows them all. Building one here is the difference
+    // between an author seeing the error and a viewer seeing a blank column.
+    //
+    // Its OWN try/catch, and a bare one: `Intl` raises `TypeError` and `RangeError` depending on
+    // which rule was broken, so narrowing the way the pattern branch does — to the two error types
+    // this module defines — let a `TypeError` straight through the check meant to catch it.
+    try {
+      buildIntl(format, 'en-US');
+      return true;
+    } catch {
+      return false;
+    }
+  }
   try {
     if (format.grammar === 'time') {
       parseDatePattern(format.pattern);
@@ -365,8 +554,90 @@ export function isRenderableFormat(format: ColumnFormat): boolean {
   }
 }
 
+/**
+ * `Intl.NumberFormat.prototype.format` applied to a decimal carrier STRING.
+ *
+ * The string overload is Intl.NumberFormat **V3** (ES2023), which shipped well below this project's
+ * Safari ≥ 16.4 floor (A4) and is measured in ADR-0034 §3 — but TypeScript's lib types still describe
+ * only `number | bigint`. The cast is confined to this one function, with the reason attached, rather
+ * than spread across the call sites: passing the carrier unparsed is the entire mechanism by which a
+ * `decimal` survives `Intl` exactly, and `Number(carrier)` would silently discard it.
+ */
+function formatCarrier(formatter: Intl.NumberFormat, carrier: string): string {
+  return (formatter.format as unknown as (value: string) => string)(carrier);
+}
+
+/** Construct the `Intl` formatter a resolved `intl` format asks for. Throws exactly as `Intl` does. */
+function buildIntl(
+  format: IntlColumnFormat,
+  locale: string
+): Intl.NumberFormat | Intl.DateTimeFormat {
+  return format.grammar === 'time'
+    ? new Intl.DateTimeFormat(locale, format.options)
+    : new Intl.NumberFormat(locale, format.options);
+}
+
+/**
+ * The `Intl` formatter for a resolved `intl` format.
+ *
+ * A NUMBER is handed over as its carrier STRING wherever it is one, which is what keeps a `decimal`
+ * exact through `Intl` — the same property §3 relies on for the pattern path's declared formats.
+ * `scale` is the exception and is a multiply, which is why §6 refuses it on a decimal column: a
+ * value someone chose to keep exact must not pass through a float to be rescaled.
+ */
+function resolveIntlFormatter(format: IntlColumnFormat): ColumnFormatter | undefined {
+  const locale = resolveLocale();
+  let formatter: Intl.NumberFormat | Intl.DateTimeFormat;
+  try {
+    formatter = buildIntl(format, locale);
+  } catch {
+    return undefined; // an option combination `Intl` refuses; the type default wins
+  }
+  const prefix = format.prefix ?? '';
+  const suffix = format.suffix ?? '';
+  if (format.grammar === 'time') {
+    const dates = formatter as Intl.DateTimeFormat;
+    return {
+      text: (value) =>
+        typeof value === 'number' ? prefix + dates.format(dateOf(value)) + suffix : '',
+      raw: (value) => (typeof value === 'number' ? String(value) : ''),
+      opaque: false,
+    };
+  }
+  const numbers = formatter as Intl.NumberFormat;
+  const scale = format.scale;
+  return {
+    text: (value) => {
+      if (typeof value === 'string') {
+        // The carrier, unparsed — `Intl.NumberFormat` accepts a string and keeps its precision.
+        return scale === undefined
+          ? prefix + formatCarrier(numbers, value) + suffix
+          : prefix + numbers.format(Number(value) * scale) + suffix;
+      }
+      if (typeof value === 'number') {
+        return prefix + numbers.format(scale === undefined ? value : value * scale) + suffix;
+      }
+      return '';
+    },
+    raw: (value) => (typeof value === 'string' || typeof value === 'number' ? String(value) : ''),
+    opaque: false,
+  };
+}
+
+/** The viewer's locale, resolved once. */
+let cachedLocale: string | null = null;
+function resolveLocale(): string {
+  cachedLocale ??= new Intl.NumberFormat().resolvedOptions().locale;
+  return cachedLocale;
+}
+
+/** A `Date` from an epoch-MICROsecond carrier, floored so an instant before the epoch stays before it. */
+function dateOf(micros: number): Date {
+  return new Date(Math.floor(micros / 1000));
+}
+
 /** A date formatter: the carrier is epoch MICROseconds, and `raw` is that number, as digits. */
-function resolveDateFormatter(format: ColumnFormat): ColumnFormatter | undefined {
+function resolveDateFormatter(format: PatternColumnFormat): ColumnFormatter | undefined {
   let parsed: DatePattern;
   try {
     parsed = parseDatePattern(format.pattern);

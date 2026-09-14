@@ -49,8 +49,39 @@ final class ColumnFormats {
     private static final Set<String> PATTERN_KEYS =
             Set.of("pattern", "roundingMode", "currency", "kind", "timeZone");
 
-    /** Keys belonging to a later slice; refused by NAME, so the message says "not yet". */
-    private static final Set<String> DEFERRED_KEYS = Set.of("intl");
+    /** The `Intl.NumberFormat` options an author may pass through (ADR-0034 §2's allow-list). */
+    private static final Set<String> INTL_NUMBER_KEYS = Set.of(
+            "style", "unit", "unitDisplay", "currency", "currencySign", "signDisplay", "notation",
+            "compactDisplay", "useGrouping", "roundingMode", "minimumIntegerDigits",
+            "minimumFractionDigits", "maximumFractionDigits", "minimumSignificantDigits",
+            "maximumSignificantDigits");
+
+    /** The `Intl.DateTimeFormat` options an author may pass through. */
+    private static final Set<String> INTL_DATE_KEYS = Set.of("dateStyle", "timeStyle", "timeZone");
+
+    /** What this framework adds on top of `Intl`, in either grammar. */
+    private static final Set<String> INTL_EXTRA_KEYS = Set.of("prefix", "suffix", "scale");
+
+    /** Enumerated `Intl` values, so a typo is an error here rather than a throw in a cell. */
+    private static final Set<String> STYLES = Set.of("decimal", "percent", "currency", "unit");
+    private static final Set<String> NOTATIONS =
+            Set.of("standard", "scientific", "engineering", "compact");
+    private static final Set<String> COMPACT_DISPLAYS = Set.of("short", "long");
+    private static final Set<String> UNIT_DISPLAYS = Set.of("short", "long", "narrow");
+    private static final Set<String> SIGN_DISPLAYS =
+            Set.of("auto", "never", "always", "exceptZero", "negative");
+    private static final Set<String> CURRENCY_SIGNS = Set.of("standard", "accounting");
+    private static final Set<String> STYLES_DATE = Set.of("full", "long", "medium", "short");
+
+    /**
+     * Options that make an exact value INEXACT, and are therefore refused on a {@code DECIMAL}
+     * column (ADR-0034 §6).
+     *
+     * <p>Compact notation and unit selection both divide by a magnitude the reader has to infer, and
+     * {@code scale} multiplies. A {@code DECIMAL} is a value someone chose to keep exact; a column
+     * wanting a compact summary of one wants a derived column, computed where the value still is.
+     */
+    private static final Set<String> INEXACT_ON_DECIMAL = Set.of("notation", "style", "scale");
 
     /** The grammars a {@code kind} may name (ADR-0034 §6). */
     private static final Set<String> KINDS = Set.of("number", "time");
@@ -104,6 +135,12 @@ final class ColumnFormats {
         String currency = null;
         if (format.isTextual()) {
             pattern = format.asText();
+        } else if (format.isObject() && format.has("intl")) {
+            // The other half of the discriminated union (ADR-0034 §2). Its own path entirely: an
+            // `intl` format has no pattern to parse and no currency placeholder to match, and the
+            // grammar still decides which allow-list applies.
+            checkIntlForm(column, format, base, schema, virtual, err);
+            return;
         } else if (format.isObject()) {
             pattern = readObjectForm(format, base, err);
             if (pattern == null) {
@@ -217,20 +254,163 @@ final class ColumnFormats {
     }
 
     /** @return the pattern, or {@code null} when the object form is malformed (already reported). */
-    private static String readObjectForm(final JsonNode format, final String base,
+    /**
+     * The {@code intl} shape (ADR-0034 §2) — the escape hatch for what a fixed pattern cannot say.
+     *
+     * <p>Every key is checked against the allow-list for its GRAMMAR, and every enumerated value
+     * against its own set, because {@code Intl} raises for a bad one at CONSTRUCTION — in the
+     * browser, while painting a cell. Publish is where an author can still be told.
+     */
+    private static void checkIntlForm(final JsonNode column, final JsonNode format,
+            final String base, final Map<String, String> schema, final boolean virtual,
             final BiConsumer<String, String> err) {
-        for (final String deferred : new java.util.TreeSet<>(DEFERRED_KEYS)) {
-            if (format.has(deferred)) {
-                // Refused BY NAME, so the message says "not yet" rather than "never". A generic
-                // unknown-key error would send an author looking for a typo in a key the ADR
-                // documents, and an allow-list entry with no enforcement behind it would accept the
-                // request and drop it.
-                err(err, base + "/format/" + deferred, "'" + deferred
-                        + "' is not supported in metadataVersion " + VERSION
-                        + " (it belongs to the date grammar, which arrives with its own slice)");
-                return null;
+        final var names = format.fieldNames();
+        while (names.hasNext()) {
+            final String name = names.next();
+            if (!"intl".equals(name) && !"kind".equals(name)) {
+                err(err, base + "/format/" + name, "'" + name
+                        + "' does not belong beside 'intl'; exactly one of 'pattern' or 'intl'"
+                        + " carries a format, and its options are nested inside it");
+                return;
             }
         }
+        final JsonNode intl = format.path("intl");
+        if (!intl.isObject() || intl.isEmpty()) {
+            err(err, base + "/format/intl", "'intl' requires a non-empty object of options");
+            return;
+        }
+        final String grammar = resolveGrammar(column, format, base, schema, virtual, err);
+        if (grammar == null) {
+            return; // already reported
+        }
+        final boolean temporal = "time".equals(grammar);
+        final Set<String> allowed = temporal ? INTL_DATE_KEYS : INTL_NUMBER_KEYS;
+        final String type = schema == null ? null : schema.get(column.path("ref").asText(""));
+        final var keys = intl.fieldNames();
+        while (keys.hasNext()) {
+            final String key = keys.next();
+            if (INTL_EXTRA_KEYS.contains(key)) {
+                checkIntlExtra(intl, key, base, type, err);
+                continue;
+            }
+            if (!allowed.contains(key)) {
+                err(err, base + "/format/intl/" + key, "unknown " + (temporal ? "date" : "number")
+                        + " option: " + key + " (allowed: " + new java.util.TreeSet<>(allowed) + ")");
+                continue;
+            }
+            if ("decimal".equals(type) && INEXACT_ON_DECIMAL.contains(key)) {
+                err(err, base + "/format/intl/" + key, "'" + key + "' makes an exact value inexact"
+                        + " and is not allowed on a 'decimal' column; a column wanting a compact or"
+                        + " rescaled summary of an exact value wants a derived column, computed"
+                        + " where the value still is exact");
+                continue;
+            }
+            checkIntlValue(intl, key, base, err);
+        }
+        if ("unit".equals(intl.path("style").asText("")) && !intl.has("unit")) {
+            err(err, base + "/format/intl", "style 'unit' requires a 'unit'");
+        }
+        if ("currency".equals(intl.path("style").asText("")) && !intl.has("currency")) {
+            err(err, base + "/format/intl", "style 'currency' requires a 'currency'");
+        }
+        final int minFraction = intl.path("minimumFractionDigits").asInt(-1);
+        final int maxFraction = intl.path("maximumFractionDigits").asInt(-1);
+        if (minFraction >= 0 && maxFraction >= 0 && minFraction > maxFraction) {
+            err(err, base + "/format/intl", "minimumFractionDigits is above maximumFractionDigits");
+        }
+    }
+
+    /** {@code prefix}/{@code suffix}/{@code scale} — ours, not {@code Intl}'s. */
+    private static void checkIntlExtra(final JsonNode intl, final String key, final String base,
+            final String type, final BiConsumer<String, String> err) {
+        if (!"scale".equals(key)) {
+            if (!intl.path(key).isTextual()) {
+                err(err, base + "/format/intl/" + key, "'" + key + "' is a string");
+            }
+            return;
+        }
+        if (!intl.path("scale").isNumber()) {
+            err(err, base + "/format/intl/scale", "'scale' is a number");
+            return;
+        }
+        if ("decimal".equals(type)) {
+            err(err, base + "/format/intl/scale", "'scale' multiplies, which is the one operation a"
+                    + " 'decimal' column exists to avoid; rescale it in the pipeline, where the"
+                    + " value is still exact");
+        }
+    }
+
+    /** One enumerated or ranged option value. */
+    private static void checkIntlValue(final JsonNode intl, final String key, final String base,
+            final BiConsumer<String, String> err) {
+        final JsonNode value = intl.path(key);
+        final String path = base + "/format/intl/" + key;
+        switch (key) {
+            case "style" -> requireOneOf(value, STYLES, path, err);
+            case "notation" -> requireOneOf(value, NOTATIONS, path, err);
+            case "compactDisplay" -> requireOneOf(value, COMPACT_DISPLAYS, path, err);
+            case "unitDisplay" -> requireOneOf(value, UNIT_DISPLAYS, path, err);
+            case "signDisplay" -> requireOneOf(value, SIGN_DISPLAYS, path, err);
+            case "currencySign" -> requireOneOf(value, CURRENCY_SIGNS, path, err);
+            case "roundingMode" -> requireOneOf(value, ROUNDING_MODES, path, err);
+            case "dateStyle", "timeStyle" -> requireOneOf(value, STYLES_DATE, path, err);
+            case "currency" -> {
+                if (!value.isTextual() || !isCurrencyCode(value.asText())) {
+                    err(err, path, "not an ISO-4217 currency code: " + value.asText(""));
+                }
+            }
+            case "useGrouping" -> {
+                if (!value.isBoolean() && !value.isTextual()) {
+                    err(err, path, "'useGrouping' is a boolean or one of 'always'/'auto'/'min2'");
+                }
+            }
+            case "minimumIntegerDigits", "minimumSignificantDigits", "maximumSignificantDigits" -> {
+                // 1..21. A first draft applied "0..21 for all five" digit keys, called it one rule
+                // rather than five near-identical ones, and was wrong twice over: `Intl` raises for
+                // a significant-digit count of ZERO, and allows fraction digits far past 21. The
+                // ranges are per-key because `Intl`'s are.
+                requireIntegerIn(value, 1, 21, key, path, err);
+            }
+            case "minimumFractionDigits", "maximumFractionDigits" ->
+                requireIntegerIn(value, 0, 100, key, path, err);
+            case "timeZone" -> {
+                if (!value.isTextual() || !isTimeZone(value.asText())) {
+                    err(err, path, "not a known IANA time zone: " + value.asText(""));
+                }
+            }
+            case "unit" -> {
+                if (!value.isTextual() || value.asText().isBlank()) {
+                    err(err, path, "'unit' is a sanctioned ECMA-402 unit identifier");
+                }
+            }
+            default -> {
+                // every allow-listed key is handled above
+            }
+        }
+    }
+
+    private static void requireIntegerIn(final JsonNode value, final int low, final int high,
+            final String key, final String path, final BiConsumer<String, String> err) {
+        if (!value.isIntegralNumber() || value.asInt() < low || value.asInt() > high) {
+            err(err, path, "'" + key + "' is an integer in " + low + ".." + high);
+        }
+    }
+
+    private static void requireOneOf(final JsonNode value, final Set<String> allowed,
+            final String path, final BiConsumer<String, String> err) {
+        if (!value.isTextual() || !allowed.contains(value.asText())) {
+            err(err, path, "must be one of " + new java.util.TreeSet<>(allowed) + ": "
+                    + value.asText(""));
+        }
+    }
+
+    /** A zone the JDK knows. `Intl` raises a RangeError for an unknown one, in a cell. */
+    private static boolean isTimeZone(final String zone) {
+        return java.time.ZoneId.getAvailableZoneIds().contains(zone);
+    }
+
+    private static String readObjectForm(final JsonNode format, final String base,
+            final BiConsumer<String, String> err) {
         final var names = format.fieldNames();
         while (names.hasNext()) {
             final String name = names.next();

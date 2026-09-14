@@ -459,7 +459,16 @@
               "format": "#,##0"
             },
             {
-              "ref": "virtualBytes"
+              "ref": "virtualBytes",
+              "format": {
+                "intl": {
+                  "style": "unit",
+                  "unit": "gigabyte",
+                  "unitDisplay": "short",
+                  "maximumFractionDigits": 1,
+                  "scale": 1e-9
+                }
+              }
             },
             {
               "ref": "threadCount"

@@ -186,21 +186,23 @@ type (§6) as it goes.
 
 | shape | keys |
 |---|---|
-| `pattern` | `pattern`, `roundingMode`, `currency`, `timeZone`¹, `kind`¹ |
-| `intl`, passed through | `style`, `unit`, `unitDisplay`, `currency`, `currencySign`, `signDisplay`, `notation`, `compactDisplay`, `useGrouping`, `roundingMode`, `minimumIntegerDigits`, `minimum`/`maximumFractionDigits`, `minimum`/`maximumSignificantDigits`, `dateStyle`, `timeStyle`, `timeZone` |
+| `pattern` | `pattern`, `roundingMode`, `currency`, `timeZone`, `kind` |
+| `intl`, passed through — NUMBER grammar | `style`, `unit`, `unitDisplay`, `currency`, `currencySign`, `signDisplay`, `notation`, `compactDisplay`, `useGrouping`, `roundingMode`, `minimumIntegerDigits`, `minimum`/`maximumFractionDigits`, `minimum`/`maximumSignificantDigits` |
+| `intl`, passed through — DATE grammar | `dateStyle`, `timeStyle`, `timeZone` |
 | `intl`, added by us | `prefix`, `suffix`, `scale` |
 
 This table is the allow-list §6 validates against, so it lists **every** legal key — an allow-list
 that omits a key the ADR's own examples use is a validator that rejects its own documentation.
 
-¹ `timeZone` and `kind` belong to the **date grammar** and are refused by name until the slice that
-implements it, alongside `intl`. By name and not as unknown keys, because the two errors send an
-author to different places — one says "not yet", the other says "you have a typo" — and because
-allow-listing a key nothing enforces is worse than either: `kind: "time"` would publish clean and
-render the raw epoch, which is the defect this ADR opens on, requested explicitly and ignored.
-
 An **allow-list**, not a spread: an unknown key is rejected at publish rather than handed to a
-constructor that throws at render time.
+constructor that throws at render time. The list is **per grammar**, so a `dateStyle` on a numeric
+column is not merely an unknown key but a key from the other grammar, and the error says so.
+
+**`Intl`'s own ranges differ per key**, and are recorded here because a single shared range was wrong
+twice over: a significant-digit count of **1..21** (zero raises), integer digits **1..21**, fraction
+digits **0..100**. A first draft applied one 0..21 rule to all five, called it one rule rather than
+five near-identical ones, and both rejected a fraction count `Intl` renders and accepted a significant
+count `Intl` raises for.
 
 **Rounding defaults to `halfExpand`** — half away from zero, `0.995` at two places is `1.00` — because
 it is what a reader means by "round to two places", and it is `Intl`'s own default, so the pattern path
@@ -835,7 +837,17 @@ surface and ride no bump — see the Consequences note, which states the rollout
    interpreter alike.
 4. **The `Intl` path and the rest of validation.** The object form without a `pattern` (compact
    notation, units, `dateStyle`), the allow-list check, the type-compatibility matrix, `scale`/compact
-   rejection on a decimal, and the client's degrade-to-default.
+   rejection on a decimal, and the client's degrade-to-default. Pinned by
+   `metadata/vectors/format/intl.json`, which is mostly the allow-list and the value sets — and the
+   reason is that **`Intl` raises at CONSTRUCTION**, in the browser, while painting a cell, for a bad
+   option, a bad value, or a combination where each key is legal and the pair is not. Publish is the
+   last place an author can still be told.
+
+   Both ends apply those value rules, which is one rule written twice — the drift this project's
+   vectors exist to catch, and accepted here for the reason the slice-3 review established: a client
+   MORE permissive than publish renders a document the server would refuse, as something nobody
+   asked for. `Intl` itself cannot be the check — it accepts `currency: "ZZZ"` and renders
+   `ZZZ 1.00`, because it validates the shape of a code and not its existence.
 
 Three and four are separable because the number pattern is the piece with the arithmetic risk: it gets
 its own slice, its own vectors and its own review rather than arriving alongside two other grammars.
