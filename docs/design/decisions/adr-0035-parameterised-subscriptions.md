@@ -317,8 +317,20 @@ version is wrong:
   snapshot cut at `maxRows` says nothing about the rows beyond the cut — treating their absence as a
   deletion would delete most of a large scope on every refresh. A truncated refresh updates and inserts
   only, and the table is flagged as incomplete.
+
+  **"Flagged" has no client-visible path yet**, and saying so is the point: `TableStatus` is
+  `LIVE | STALE | ERROR` and none of them means "complete but cut". The adapter-side behaviour — no
+  deletes — is the half that matters for correctness and lands with the driver; the signal a user can
+  see lands with `REFRESHING`, which needs the same wire work.
 - **A key change is a delete plus an insert**, never a patch. Identity is the key; a row whose key
   changed is a different row.
+
+  **Bounded by what the plugin's key expresses.** A `RecordKey` is an opaque string the plugin chose,
+  so the framework sees a key change only when the plugin returns a different key. A source that keeps
+  one key while the entity behind it changes — a recycled thread id under a stable `(pid, tid)`, say —
+  produces no key change to detect, and the right answer there is a full-row REPLACE rather than a
+  patch, which an upsert already is. The rule therefore constrains the diff, not the source: it says
+  what the framework does when it sees a new key, and it cannot say what a source failed to tell it.
 - **A refresh carries a per-scope generation**, and a result from an older generation is discarded. Two
   refreshes can overlap when a source is slow — a navigation on top of a cadence tick — and the later
   answer must not lose to the earlier one arriving second.
@@ -362,6 +374,17 @@ Overloading it would make a panel that is working perfectly indistinguishable fr
 failing, which is the one distinction that status exists to draw. A refresh in flight is its own
 signal (`REFRESHING`), and a refresh that *fails* is where `STALE` is correct: the data on screen is
 now of unknown age, which is exactly what it has always meant.
+
+**`REFRESHING` cannot be half-landed.** The client maps an unrecognised `TableHealth` to `LIVE`, so
+adding the enum value without the client that reads it is worse than sending nothing: a refreshing
+table would report itself healthy through a field specifically added to say it is not. The enum, the
+client, and whatever surfaces it therefore land together — which is why they are one slice and not a
+protocol change with a follow-up.
+
+**And status is TABLE-shaped while a refresh is per SCOPE.** Two panels on two directories share one
+table's status, so "refreshing" cannot be attributed to the one that is actually reloading without a
+scope-addressed signal. That is a real design question rather than a detail, and it belongs with the
+slice that makes the state visible.
 
 ### 5. Virtual tables: a scope must travel through
 
@@ -780,9 +803,35 @@ to re-read.
      grace at the adapter instead would desynchronise a source's lifetime from its cache eviction,
      which is the one thing slice 2 spent its review getting to line up.
 
-4. **Pull sources.** The framework-side re-materialise-and-diff, the three non-optional triggers (param
-   change, explicit refresh, declared cadence), and the `REFRESHING` signal while in flight — not `STALE`, which §4 keeps for a refresh that
-   FAILED.
+4. **Pull sources.** Two landings, for the reason the signals cannot be half-shipped (§4).
+
+   **4a — the driver.** `Capability.SNAPSHOT`, the framework-side re-materialise-and-diff with §4's
+   four rules, and two of the triggers: a param change (a new scope is already a new materialisation)
+   and a declared cadence (`refreshMs`). Server-side only; no protocol change.
+
+   **Snapshot mode is a property of the TABLE, not of the plugin.** `SystemInfoPlugin` is the case
+   that settles it: `processes` and the history tables push, while `threads` polls — one plugin, both
+   modes. A plugin-level flag could not express that, and inferring pull-ness from "implements
+   `snapshot`" would silently re-route every existing source, because `snapshot` has always been a
+   SUBSCRIBE adjunct that plugins implement for the snapshot service. So a table declares its mode,
+   the default stays `subscribe`, and a snapshot-mode table requires a plugin that declares
+   `SNAPSHOT`.
+
+   **The caller is `threads`, converted.** It hand-rolls a timer, an `emitted` map and its own
+   patch/delete diff — precisely the duplication this section argues the framework should absorb — so
+   the conversion proves the claim by DELETING that code rather than by adding an example beside it.
+   Its `refreshMs` matches the sampler's existing interval, so the table refreshes exactly as often as
+   it did; a slower default would be a behaviour change smuggled in under a refactor.
+
+   **Not over Kafka yet.** The Kafka snapshot path drops the request's params when it invokes the
+   provider, so a parameterised pull table is a monolith capability until slice 6 carries scopes
+   across the transport. Stated here because the alternative is someone deploying it and finding out.
+
+   **4b — the signals and the user's refresh.** `REFRESHING` in `TableStatus` and `TableHealth` WITH
+   the client that reads it, the truncated-snapshot "incomplete" state made visible, and the explicit
+   refresh as a framework action routed to re-materialise the scopes a panel holds. Together, because
+   §4 explains why an enum value without its reader is worse than silence — and because a scope-shaped
+   signal over a table-shaped status is a design question, not a field.
 5. **Virtual tables: a scope travels through.** §5's `paramMap`, its reconcile checks, and the rule
    that a scoped aggregate's `groupBy` includes its input's param columns. Its own slice because §5
    described it and no slice owned it — the gap that let slice 3 defer virtual tables without anywhere
