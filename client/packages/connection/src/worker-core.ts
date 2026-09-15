@@ -1359,6 +1359,34 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           // resubscribe() sends on the primary path's gap recovery.
           routeInbound(request.subId, { kind: 'resnapshot', subId: request.subId });
         }
+        // The `table-params` gate, checked HERE because this is where the negotiated capability is
+        // known (SWP 1.18, ADR-0035). proto3 DISCARDS an unknown field, so sending a scope to a server
+        // that predates it would be served the table UNSCOPED — another directory's rows, with
+        // nothing anywhere reporting it. Refusing is the fail-closed direction: the view shows a
+        // rejection rather than someone else's data.
+        //
+        // An earlier version gated this in `client.subscribe`, which is called while the connection
+        // is still coming up and `capabilities` is legitimately absent — so it stripped the scope from
+        // subscriptions bound for a perfectly capable server, producing the very unscoped SUBSCRIBE
+        // the gate exists to prevent.
+        if (
+          Object.keys(request.spec.params ?? {}).length > 0 &&
+          !capabilities.includes('table-params')
+        ) {
+          routeInbound(request.subId, {
+            kind: 'reject',
+            subId: request.subId,
+            code: SubscribeRejectCode.INVALID_PARAMS,
+            message:
+              'this server does not support scoped subscriptions (capability "table-params"), so ' +
+              'the requested scope could not be applied',
+            terminal: true,
+            // Not STALE: the schema is fine. Remounting and re-subscribing would loop, because the
+            // server will refuse the same scope again for as long as it lacks the capability.
+            stale: false,
+          });
+          break;
+        }
         sendFrame(MsgType.SUBSCRIBE, request.subId, subscribePayload(request.spec));
         break;
       case 'subscribeUpdate': {

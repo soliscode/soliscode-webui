@@ -932,16 +932,12 @@ export function createConnectionClient(
     return opts.history ?? globalThis.history;
   }
 
-  const subscribe = (rawSpec: SubscribeSpec): SubscriptionChannel => {
-    // Drop the scope if the server never said it understands one (SWP 1.18, ADR-0035). proto3
-    // DISCARDS an unknown field, so sending params to a server that predates the capability would be
-    // served the table UNSCOPED — another directory's rows, silently. Dropping them here means the
-    // view sees an empty result instead of someone else's data, which is the failure that can be
-    // noticed. `capabilities` is ABSENT while connecting, not empty, so this fails closed.
-    const spec: SubscribeSpec =
-      rawSpec.params === undefined || current.capabilities?.includes('table-params') === true
-        ? rawSpec
-        : { ...rawSpec, params: undefined };
+  const subscribe = (spec: SubscribeSpec): SubscriptionChannel => {
+    // The `table-params` capability is NOT checked here. `subscribe` can be called while the
+    // connection is still coming up, when `capabilities` is legitimately absent — and stripping the
+    // scope then produced an UNSCOPED subscribe on a perfectly capable server, which is the exact
+    // outcome the gate exists to prevent, arriving from the gate itself. The check belongs where the
+    // frame is actually sent and the negotiated capability is known: see the worker's SUBSCRIBE path.
     const subId = idBase + ++idCounter;
     const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
     const deltaCbs = new Set<(delta: DecodedDelta) => void>();

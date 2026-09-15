@@ -42,7 +42,19 @@ final class TableParams {
      * view param binds to, and {@code required} decides whether a view that cannot supply it may
      * publish at all.
      */
-    record Declared(String id, String column, boolean required) {
+    record Declared(String id, String column, boolean required, String provenance) {
+
+        /**
+         * Whether a VIEW can supply this param at all.
+         *
+         * <p>A {@code principal} param's value comes from the session and a client-supplied one is
+         * rejected at SUBSCRIBE (§6) — so requiring a view to declare a param for it would force
+         * authors to write the very thing the server refuses. A {@code literal} is fixed by the
+         * document and is not a view's to supply either.
+         */
+        boolean viewSuppliable() {
+            return "client".equals(provenance);
+        }
     }
 
     /** Scalar types a param may carry — the same set a source column may declare, minus `bytes`. */
@@ -102,7 +114,8 @@ final class TableParams {
             if (checkOne(param, base + "/params/" + i, columnTypes, keyColumns, ids, err)) {
                 final String id = param.path("id").asText("");
                 declared.add(new Declared(id, param.path("column").asText(id),
-                        param.path("required").asBoolean(false)));
+                        param.path("required").asBoolean(false),
+                        param.path("provenance").asText("client")));
             }
         }
         return List.copyOf(declared);

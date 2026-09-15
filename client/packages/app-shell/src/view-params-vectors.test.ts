@@ -34,6 +34,12 @@ interface ViewParamCase {
     consumeReactions?: string[];
     /** The label of every param CONTROL that survived (1.12) — empty where the gate dropped it. */
     controlLabels?: string[];
+    /**
+     * Each SOURCE table's declared params (1.14, ADR-0035): table id → param id → the column it
+     * scopes. Empty where the version gate dropped them, which is the half that keeps the client from
+     * honouring a scope publish refuses.
+     */
+    tableParams?: Record<string, Record<string, string>>;
   };
 }
 
@@ -89,6 +95,15 @@ describe('view-params vectors — the client half of ADR-0033', () => {
               .filter((label): label is string => label !== undefined)
           );
           expect(actual.sort()).toEqual([...expected.controlLabels].sort());
+        }
+        if (expected.tableParams) {
+          const actual: Record<string, Record<string, string>> = {};
+          for (const table of model.tables.values()) {
+            if (table.params.length > 0) {
+              actual[table.id] = Object.fromEntries(table.params.map((p) => [p.id, p.column]));
+            }
+          }
+          expect(actual).toEqual(expected.tableParams);
         }
         if (expected.consumeReactions) {
           const actual = views.flatMap((v) => (v.linking?.consumes ?? []).map((c) => c.reaction));

@@ -1070,7 +1070,7 @@ function mountViewContent(
     // scroll position pointing at rows that no longer mean what they meant.
     const scoped =
       view.params !== undefined && Object.keys(view.params).length > 0
-        ? mountScopedTableView(contentHost, view, (into, scope) => mountTable(into, scope))
+        ? mountScopedTableView(contentHost, view, (into, scope) => mountTable(into, scope), host)
         : undefined;
     const mounted: MountedView = scoped ?? mountTable(contentHost);
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its

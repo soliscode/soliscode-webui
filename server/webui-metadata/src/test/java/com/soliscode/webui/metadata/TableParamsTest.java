@@ -307,4 +307,43 @@ final class TableParamsTest {
                         + " \"params\": { \"d\": { \"scopes\": \"nosuch\" } } }"),
                 "must name a column of the view's table");
     }
+
+    /**
+     * A required PRINCIPAL param does not force a view param — publish must not demand what the
+     * server refuses.
+     *
+     * <p>A `principal` param's value comes from the session, and a client-supplied one is REJECTED at
+     * subscribe (§6). Requiring a view to declare a param scoping it would leave an author with two
+     * options and no good one: omit it and fail publish, or declare it and build a subscription the
+     * server rejects at runtime. Two rules that cannot both be satisfied is worse than either alone.
+     */
+    @Test
+    void aRequiredPrincipalParamDoesNotForceAViewParam() {
+        accepts(withView("1.15",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true,"
+                        + " \"provenance\": \"principal\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\" }"));
+        // ...while a required CLIENT param still does, which is the half that keeps the rule alive.
+        rejects(withView("1.15",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\" }"),
+                "is required, so this view must declare a param scoping its column");
+    }
+
+    /**
+     * Two view params scoping ONE column are refused on a table view, as they already were on a
+     * record view.
+     *
+     * <p>On a record view they are unsatisfiable. On a table view they are worse: as a source param
+     * the second write simply overwrites the first, so the view scopes by whichever param the client
+     * happened to send last — a wrong answer with no error anywhere.
+     */
+    @Test
+    void rejectsTwoTableViewParamsScopingOneColumn() {
+        rejects(withView("1.15", "[ { \"id\": \"dir\", \"type\": \"string\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"files\","
+                        + " \"params\": { \"a\": { \"scopes\": \"dir\" },"
+                        + " \"b\": { \"scopes\": \"dir\" } } }"),
+                "is already scoped by param");
+    }
 }

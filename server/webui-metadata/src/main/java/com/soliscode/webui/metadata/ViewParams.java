@@ -82,7 +82,11 @@ final class ViewParams {
         // mount UNSET forever, with nothing able to change it. That is the same failure as a record
         // view with no params, caught in the same place rather than discovered in a panel.
         for (final TableParams.Declared param : declared) {
-            if (param.required() && !scoped.contains(param.column())) {
+            // Only a param a VIEW can supply. A `principal` param's value comes from the session and
+            // a client-supplied one is REJECTED at subscribe (§6), so requiring a view param for it
+            // would force authors to declare exactly what the server refuses — publish demanding one
+            // thing while runtime forbids it, which is worse than either rule alone.
+            if (param.required() && param.viewSuppliable() && !scoped.contains(param.column())) {
                 err.accept(base + "/params", "the table's param '" + param.id()
                         + "' is required, so this view must declare a param scoping its column '"
                         + param.column() + "' — without one the subscription is never made");
@@ -133,13 +137,27 @@ final class ViewParams {
         if (columns == null) {
             return; // an unknown/virtual table — its columns are not statically known here
         }
+        final Map<String, String> scopedBy = new HashMap<>();
         for (final Map.Entry<String, JsonNode> entry : view.path("params").properties()) {
             final String scopes = entry.getValue().path("scopes").asText("");
             if (scopes.isEmpty()) {
                 err.accept(base + "/params/" + entry.getKey(), "a param requires 'scopes'");
-            } else if (!columns.containsKey(scopes)) {
+                continue;
+            }
+            if (!columns.containsKey(scopes)) {
                 err.accept(base + "/params/" + entry.getKey(),
                         "'scopes' must name a column of the view's table: " + scopes);
+                continue;
+            }
+            // Two params scoping ONE column is unsatisfiable, and the record view already refuses it.
+            // On a table view it is worse than unsatisfiable: as a source param the second write
+            // simply overwrites the first, so the view silently scopes by whichever param the client
+            // happened to send last.
+            final String existing = scopedBy.putIfAbsent(scopes, entry.getKey());
+            if (existing != null) {
+                err.accept(base + "/params/" + entry.getKey(), "'" + scopes
+                        + "' is already scoped by param '" + existing
+                        + "': two params over one column cannot both be satisfied");
             }
         }
     }

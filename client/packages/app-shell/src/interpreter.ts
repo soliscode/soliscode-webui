@@ -1781,6 +1781,8 @@ interface SchemaGates {
   v112: boolean;
   /** 1.13+: a column `format` as an ICU decimal pattern (ADR-0034, #182). */
   v113: boolean;
+  /** 1.14+: a SOURCE table may declare `params` — the scope a subscription carries (ADR-0035). */
+  v114: boolean;
   /** 1.15+: a `table` view may declare `params` too, not only a `record` view (ADR-0035, #184). */
   v115: boolean;
 }
@@ -1908,6 +1910,11 @@ export function parseAppModel(json: string): AppModel {
     // predates the grammar, which publish rejects and which may well hold a pre-1.13 value meaning
     // something else entirely.
     v113: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 13,
+    // 1.14 (ADR-0035): a source table's `params`. Gated for the reason 1.13 is — publish rejects the
+    // field before this version, so an un-gated reader would honour a scope in a document publish
+    // would refuse, and send `Subscribe.params` for it. The field being older than the version is
+    // exactly the case a gate exists for.
+    v114: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 14,
     // 1.15 (ADR-0035): params widen to `table` views. Gated for the same reason 1.13 is — the field
     // is older than the version, so an un-gated reader would scope a subscription from a document
     // written when publish rejected the very thing it is now acting on.
@@ -1938,7 +1945,7 @@ export function parseAppModel(json: string): AppModel {
         .map((c) => ({ id: str(c['id']), type: str(c['type']) })),
       key: roles(t['key']),
       requiredRoles: roles(t['requiredRoles']),
-      params: interpretTableParams(t['params']),
+      params: gates.v114 ? interpretTableParams(t['params']) : [],
       ...(history === undefined ? {} : { historySource: history }),
     });
   }

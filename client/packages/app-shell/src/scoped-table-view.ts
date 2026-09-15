@@ -1,7 +1,12 @@
 import type { ViewModel } from './interpreter.js';
 import type { ParamSink } from './link-coordinator.js';
-import type { MountedView } from './panel-host.js';
+import type { MountedView, PanelHost } from './panel-host.js';
 import { splitViewScope, type ViewScope } from './view-scope.js';
+
+/** What a scoped table view persists: the same shape the record view stores (ADR-0033). */
+interface ScopedTableState {
+  params?: Record<string, string>;
+}
 
 /**
  * A table view whose subscription is SCOPED by declared params (ADR-0035, metadataVersion 1.15).
@@ -24,10 +29,13 @@ export function mountScopedTableView(
   container: HTMLElement,
   view: ViewModel,
   mountInner: (host: HTMLElement, scope: ViewScope) => MountedView,
-  initialValues: Readonly<Record<string, string>> = {}
+  host?: PanelHost
 ): MountedView & { params: ParamSink } {
   const declared = view.params ?? {};
-  let values: Record<string, string | undefined> = { ...initialValues };
+  // Restore the persisted scope, DECLARED params only — a stale document's leftovers are not this
+  // view's state. Without this a linked panel shows the right rows and then reloads back to UNSET,
+  // because this wrapper owns the values and nothing else remembers them.
+  let values: Record<string, string | undefined> = restore(host?.initialViewState, declared);
   let inner: MountedView | undefined;
 
   const body = document.createElement('div');
@@ -69,17 +77,44 @@ export function mountScopedTableView(
     },
     params: {
       set: (next) => {
-        // ONE atomic write, never per-name. A composite scope applied in two steps opens a
-        // subscription on a half-updated key, which matches nothing or — worse — matches the wrong
-        // rows for one frame (ADR-0033 §3, the reason ParamSink takes a whole set).
-        const merged: Record<string, string | undefined> = { ...values, ...next };
-        const changed = Object.keys(declared).some((name) => merged[name] !== values[name]);
-        if (!changed) {
-          return;
+        // A WHOLE answer or nothing — the same rule the record view applies, and it was only a
+        // comment here while the code merged partials. Composing a scope from a partial write opens
+        // a subscription on a half-updated key: it matches nothing, or worse matches the wrong rows
+        // for one frame (ADR-0033 §3, the reason ParamSink takes a whole set at all).
+        const complete: Record<string, string> = {};
+        for (const name of Object.keys(declared)) {
+          const value = next[name];
+          if (value === undefined) {
+            return; // not a whole answer for this view — ignore it rather than compose one
+          }
+          complete[name] = value;
         }
-        values = merged;
+        if (Object.keys(complete).every((name) => values[name] === complete[name])) {
+          return; // re-delivering the same context must not tear down and re-open a subscription
+        }
+        values = complete;
+        host?.setViewState({ params: complete } satisfies ScopedTableState);
         render();
       },
     },
   };
+}
+
+/** The persisted scope, restricted to params this view still declares. */
+function restore(
+  state: unknown,
+  declared: Readonly<Record<string, unknown>>
+): Record<string, string | undefined> {
+  const persisted = (state as ScopedTableState | undefined)?.params;
+  const out: Record<string, string | undefined> = {};
+  if (persisted === undefined) {
+    return out;
+  }
+  for (const name of Object.keys(declared)) {
+    const value = persisted[name];
+    if (typeof value === 'string' && value !== '') {
+      out[name] = value;
+    }
+  }
+  return out;
 }
