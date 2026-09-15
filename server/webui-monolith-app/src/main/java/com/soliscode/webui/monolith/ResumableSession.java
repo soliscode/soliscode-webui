@@ -7,8 +7,10 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,6 +57,7 @@ import com.soliscode.webui.protocol.v1.SubscribeUpdate;
 import com.soliscode.webui.protocol.v1.Subscribed;
 import com.soliscode.webui.protocol.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.v1.Welcome;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.view.FilterCompileException;
 import com.soliscode.webui.view.LocateResult;
 import com.soliscode.webui.view.RangeResult;
@@ -96,6 +99,26 @@ final class ResumableSession {
     // servicer is bound: the string is a statement about this deployment, not about this build, and a
     // client that hears it stops falling back to the values its document declares.
     private static final String CAPABILITY_ACTION_PARAMS = "action-params";
+    // Welcome capability advertising Subscribe.params — a subscription may carry a SCOPE (ADR-0035,
+    // #184). Unconditional, unlike "action-params": this one is a statement about the BUILD, because
+    // whether any table is parameterised is a property of the document and can change on a republish
+    // without a new session. A client that hears it and subscribes to an unparameterised table simply
+    // sends no params.
+    //
+    // The gate matters in the other direction. proto3 DISCARDS an unknown field, so a client that
+    // sent params to a server without this capability would be served the table UNSCOPED — another
+    // directory's files, with nothing anywhere reporting it. Every comparable SWP addition is gated
+    // the same way, and for weaker reasons than this one.
+    private static final String CAPABILITY_TABLE_PARAMS = "table-params";
+    /**
+     * Distinct scopes one session may hold open (ADR-0035 §3).
+     *
+     * <p>A scope is a source subscription: unbounded scopes are unbounded reads on whatever the plugin
+     * talks to, which is a denial of service with a friendly name. Well above any navigation a person
+     * performs, and it only bites a client in a loop or a hostile one — the same reasoning as the
+     * LOCATE prefix and ACTION_PARAMS key caps beside it.
+     */
+    private static final int MAX_SCOPES_PER_SESSION = 64;
     // A selection larger than this cannot usefully drive one set of defaults, and bounding it here
     // keeps one reply well inside the frame budget — the same reasoning as MAX_RANGE_KEYS beside it.
     private static final int MAX_ACTION_PARAM_KEYS = 1_000;
@@ -120,6 +143,16 @@ final class ResumableSession {
     private final SessionLimits limits;
     // The session's role set (doc 09); re-evaluated on every TOKEN_REFRESH / resume.
     private volatile Set<String> roles;
+    /**
+     * The SCOPE each live subscription holds (ADR-0035): sub id → (table, params).
+     *
+     * <p>Two readers with different needs. The cap counts DISTINCT scopes, because two panels on one
+     * directory cost one source subscription, not two. The demand coordinator unions them across
+     * sessions, which is what turns a user's navigation into a source being told what to load — so a
+     * subscription dropped without removing its entry here leaks a scope, and the source keeps
+     * enumerating a directory nobody is looking at.
+     */
+    private final Map<Integer, TableScope> scopes = new ConcurrentHashMap<>();
     // SUBSCRIBE rate token-bucket (touched only on the single-threaded message path).
     private double subscribeTokens;
     private long lastRefillNanos;
@@ -152,6 +185,14 @@ final class ResumableSession {
     // send would buffer-and-lose them, so they are queued and flushed on the next rebind. Guarded by
     // lifecycleLock (populated + drained under it, atomic with the bound-socket transition).
     private final List<DroppedSub> pendingStaleRejects = new ArrayList<>();
+    /**
+     * Told when this session's scope set changes, so demand can be republished (ADR-0035).
+     *
+     * <p>A {@link Runnable} rather than a reference to the coordinator, because the coordinator is a
+     * UI-server concern and a session should not know one exists. Defaults to a no-op so every
+     * existing construction — and every test — keeps working unchanged.
+     */
+    private volatile Runnable onScopesChanged = () -> { };
     private final Object sendLock = new Object();
     private final ResumeBuffer resumeBuffer;
     private final ConflationScheduler conflation;
@@ -512,7 +553,25 @@ final class ResumableSession {
                 // Advertise the recent-history backfill query so a 1.15 client heals gaps (#51).
                 .addCapabilities(CAPABILITY_NOTIFICATION_RECOVERY)
                 .addAllCapabilities(actionParams == null ? List.of() : List.of(CAPABILITY_ACTION_PARAMS))
+                // Advertise scoped subscriptions so a 1.18 client sends params rather than folding
+                // them into `filter` — where a source would never see them (ADR-0035 §1).
+                .addCapabilities(CAPABILITY_TABLE_PARAMS)
                 .build());
+    }
+
+    /** Register the listener told when this session's scope set changes (ADR-0035). */
+    void onScopesChanged(final Runnable listener) {
+        this.onScopesChanged = Objects.requireNonNull(listener, "listener");
+    }
+
+    /**
+     * The distinct scopes this session currently holds.
+     *
+     * <p>Distinct, because two panels on one directory are one source subscription and not two — the
+     * same reason the cap counts distinct scopes rather than subscriptions.
+     */
+    Set<TableScope> heldScopes() {
+        return Set.copyOf(scopes.values());
     }
 
     /** The current binding's negotiated protocol minor — gates version-sensitive unsolicited pushes. */
@@ -653,9 +712,35 @@ final class ResumableSession {
             rejectFilter(subId, "filter is not supported with a hierarchy view");
             return;
         }
+        // A TREE view cannot carry a scope, so a scoped table may not be subscribed as one.
+        //
+        // `createTreeView` takes no filter and `TreeViewInstance.applyUpdate` ignores the one it is
+        // handed — a tree's membership is its parent/child closure, not a predicate. A scoped table
+        // served that way would show every scope resident in the shared store, which is the exact
+        // failure the membership predicate exists to prevent, arriving through the one view type that
+        // cannot apply it. This sits beside the existing "filter is not supported with a hierarchy
+        // view" rule because it is the same limitation seen from the other side.
+        if (parentKey != null && !handle.params().isEmpty()) {
+            rejectParams(subId, "a table that declares params cannot be subscribed as a hierarchy"
+                    + " view: a tree's membership is its parent/child closure, so the scope could not"
+                    + " be applied");
+            return;
+        }
+        // The SCOPE (ADR-0035), resolved before the filter because a rejected scope should not pay for
+        // a filter compile — and because the scope decides what the filter is ANDed onto.
+        final Optional<FieldMap> resolved = resolveScope(subId, sub, handle);
+        if (resolved.isEmpty()) {
+            return;   // already rejected, with the reason
+        }
+        final FieldMap scope = resolved.get();
         final RowFilter filter;
         try {
-            filter = compileFilter(sub.getFilter(), fieldTypes);
+            // Params BOTH demand and narrow (ADR-0035). The scope reaches the source as a contract,
+            // and it ALSO becomes a membership predicate here — because every scope of a table shares
+            // one MaterializedTable, so without it a subscription to /home would see the rows another
+            // subscription pulled in for /etc. This is not the push-down §1 rejects: the param still
+            // travels to the source. It is the consumer-side separation §3 requires.
+            filter = scopedFilter(sub.getFilter(), fieldTypes, scope, handle);
         } catch (final FilterCompileException e) {
             rejectFilter(subId, e.getMessage());
             return;
@@ -686,6 +771,15 @@ final class ResumableSession {
         final ViewDeltaSink conflationSink = conflation.register(subId);
         subSink.activate(conflationSink);
         views.put(subId, view);
+        // Register the scope so the demand coordinator can union it. A scoped table is only fed
+        // BECAUSE something demanded this scope, so the entry and the subscription must have the same
+        // lifetime exactly — see dropSub and closeResources, which are both teardown paths.
+        if (scope.size() > 0) {
+            scopes.put(subId, new TableScope(tableRef, scope));
+        } else {
+            scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
+        }
+        onScopesChanged.run();
         subFieldTypes.put(subId, fieldTypes); // remembered so a later SUBSCRIBE_UPDATE recompiles its filter
         subTableRefs.put(subId, tableRef); // remembered so a role downgrade can re-authorize this sub (#100)
         conflation.flush(subId);
@@ -1088,9 +1182,31 @@ final class ResumableSession {
         }
         // A bad filter rejects the UPDATE (INVALID_FILTER) and leaves the live view/filter untouched;
         // the client treats a post-SUBSCRIBED reject as non-terminal and reverts (handled client-side).
+        final Map<String, FieldType> fieldTypes = subFieldTypes.getOrDefault(subId, Map.of());
         final RowFilter filter;
         try {
-            filter = compileFilter(update.getFilter(), subFieldTypes.getOrDefault(subId, Map.of()));
+            // The scope is RE-APPLIED here, and forgetting it was a real bug found by running this.
+            //
+            // SUBSCRIBE_UPDATE is FULL-STATE: whatever filter it carries REPLACES the live one. The
+            // scope predicate was applied only at SUBSCRIBE, so the first update a table view sends —
+            // a sort, a search, a link overlay — silently dropped it, and the panel then showed every
+            // scope resident in the shared MaterializedTable. It looked like duplicate rows rather
+            // than like a missing predicate, because a tid repeats across processes.
+            //
+            // The ADR says a param says WHICH DATA EXISTS; a filter update cannot be allowed to
+            // withdraw that, any more than a sort can.
+            final FieldMap held = scopeFilterFor(subId);
+            final MarketDataBackend.TableHandle handle = scopeHandleFor(subId);
+            if (held.size() > 0 && handle == null) {
+                // The table is gone (a republish removed it) while this subscription still holds a
+                // scope. There is no way to rebuild the predicate, and serving the update without one
+                // would silently un-scope a LIVE subscription — so the update is refused and the
+                // existing view, which is still correctly scoped, is left untouched.
+                rejectParams(subId, "this table is no longer available, so its scope cannot be"
+                        + " re-applied; re-subscribe");
+                return;
+            }
+            filter = scopedFilter(update.getFilter(), fieldTypes, held, handle);
         } catch (final FilterCompileException e) {
             rejectFilter(subId, e.getMessage());
             return;
@@ -1114,9 +1230,252 @@ final class ResumableSession {
         subFieldTypes.remove(subId);
         lastTotal.remove(subId);
         subTableRefs.remove(subId);
+        if (scopes.remove(subId) != null) {
+            onScopesChanged.run();
+        }
     }
 
     /** Typed reject for an unparseable/invalid user filter (tables.md T8; doc 08 §SUBSCRIBE_REJECT). */
+    /**
+     * The SCOPE a subscription is for, resolved from its wire params (ADR-0035 §6, §7).
+     *
+     * <p>This is where a user-supplied value first reaches this system, so it is where §6's runtime
+     * half lives. Publish constrained the DECLARATION; nothing until now has looked at a VALUE.
+     *
+     * <p>Five refusals and two injections, in the order that makes each one cheap:
+     *
+     * <ol>
+     *   <li>a param the table never declared — a client scoping by something that does not exist;</li>
+     *   <li>a client-supplied value for a {@code principal} param, which is a caller choosing its own
+     *       entitlement. <b>Rejected, never overridden</b>: silently replacing it would let a client
+     *       believe it had asked for one tenant's data and be shown another's;</li>
+     *   <li>a value outside the param's declared {@code values} or {@code pattern};</li>
+     *   <li>more scopes open than the cap allows — unbounded scopes are unbounded source
+     *       subscriptions, which is a denial of service with a friendly name;</li>
+     *   <li>a REQUIRED param with no value. Note this is not the ordinary "nothing selected yet",
+     *       which is UNSET and never reaches the wire because a client with no value does not
+     *       subscribe. This is a SUBSCRIBE that ARRIVED without one — an old client, or a broken
+     *       one — where the only alternative to rejecting is serving the table unscoped.</li>
+     * </ol>
+     *
+     * <p>Then {@code principal} params are injected from the session and {@code literal} ones from the
+     * declaration, so a source receives a complete scope however little the client sent.
+     *
+     * @return the resolved scope, or empty when the subscription was rejected (the caller stops)
+     */
+    private Optional<FieldMap> resolveScope(final int subId, final Subscribe sub,
+            final MarketDataBackend.TableHandle handle) {
+        final ScopeResult result = resolveScope(sub.getParamsMap(), handle.params(), subject,
+                scopesHeldByOthers(subId));
+        if (result.rejection() != null) {
+            rejectParams(subId, result.rejection().message());
+            return Optional.empty();
+        }
+        return Optional.of(result.scope());
+    }
+
+    /** Either the resolved scope or the reason it was refused; exactly one is non-null. */
+    record ScopeResult(FieldMap scope, Rejection rejection) {
+
+        static ScopeResult of(final FieldMap resolved) {
+            return new ScopeResult(resolved, null);
+        }
+
+        static ScopeResult refused(final String message) {
+            return new ScopeResult(null, new Rejection("INVALID_PARAMS", message));
+        }
+    }
+
+    /**
+     * The SCOPE a subscription is for, resolved from its wire params (ADR-0035 §6, §7).
+     *
+     * <p>Pure and package-private for the reason {@link #classifyActionParams} is: this is where a
+     * user-supplied value first reaches this system, and rules that can only be reached over a real
+     * socket tend to be tested once, at the happy path, and then trusted. Publish constrained the
+     * DECLARATION; nothing before this looked at a VALUE.
+     *
+     * <p>Five refusals and two injections, in the order that makes each one cheap:
+     *
+     * <ol>
+     *   <li>a param the table never declared — a client scoping by something that does not exist;</li>
+     *   <li>a client-supplied value for a {@code principal} param, which is a caller choosing its own
+     *       entitlement. <b>Rejected, never overridden</b>: silently replacing it would let a client
+     *       believe it had asked for one tenant's data and be shown another's;</li>
+     *   <li>a value that is not of its declared type, or is outside the declared
+     *       {@code values}/{@code pattern};</li>
+     *   <li>more scopes open than the cap allows — unbounded scopes are unbounded source
+     *       subscriptions, which is a denial of service with a friendly name;</li>
+     *   <li>a REQUIRED param with no value. This is NOT the ordinary "nothing selected yet", which is
+     *       UNSET and never reaches the wire because a client with no value does not subscribe. This
+     *       is a SUBSCRIBE that ARRIVED without one — an old client, or a broken one — where the only
+     *       alternative to rejecting is serving the table unscoped.</li>
+     * </ol>
+     *
+     * <p>Then {@code principal} params are injected from the session. {@code literal} params are NOT
+     * injected here and the comment used to say they were: a `literal` declares that the value is
+     * fixed by the document, and the declaration carries no value to inject — so a required literal
+     * param is reported as missing rather than silently filled with nothing. Wiring a literal's value
+     * through is view-side work and belongs with the link/default rules §7 assigns to a later slice.
+     *
+     * @param wire       the params the client sent
+     * @param declared   the table's declared params; empty for an unparameterised table
+     * @param principal  the session's subject — the only source of a {@code principal} param's value
+     * @param otherScopes how many distinct scopes this session already holds, excluding this one
+     */
+    static ScopeResult resolveScope(final Map<String, FieldValue> wire,
+            final List<ScopeParam> declared, final String principal, final int otherScopes) {
+        if (declared.isEmpty()) {
+            return wire.isEmpty()
+                    ? ScopeResult.of(FieldMap.empty())
+                    : ScopeResult.refused("this table declares no params");
+        }
+        final Map<String, ScopeParam> byId = new LinkedHashMap<>();
+        for (final ScopeParam param : declared) {
+            byId.put(param.id(), param);
+        }
+        final FieldMap.Builder scope = FieldMap.builder();
+        final Set<String> supplied = new LinkedHashSet<>();
+        for (final Map.Entry<String, FieldValue> entry : wire.entrySet()) {
+            final ScopeParam param = byId.get(entry.getKey());
+            if (param == null) {
+                return ScopeResult.refused("unknown param '" + entry.getKey() + "'");
+            }
+            if (!param.clientSuppliable()) {
+                return ScopeResult.refused("param '" + param.id() + "' takes its value from the"
+                        + " session; a client may not supply one");
+            }
+            final Object typed = param.coerce(FieldValues.fromFieldValue(entry.getValue()));
+            if (typed == null) {
+                return ScopeResult.refused("param '" + param.id() + "' is not a valid " + param.type());
+            }
+            if (!param.permits(String.valueOf(typed))) {
+                return ScopeResult.refused("param '" + param.id() + "' does not permit the value given");
+            }
+            scope.put(param.id(), typed);
+            supplied.add(param.id());
+        }
+        // Injection: the client neither sends this nor can influence it.
+        for (final ScopeParam param : declared) {
+            if (!supplied.contains(param.id())
+                    && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
+                scope.put(param.id(), principal);
+                supplied.add(param.id());
+            }
+        }
+        for (final ScopeParam param : declared) {
+            if (param.required() && !supplied.contains(param.id())) {
+                return ScopeResult.refused("param '" + param.id() + "' is required");
+            }
+        }
+        final FieldMap resolved = scope.build();
+        if (resolved.size() > 0 && otherScopes >= MAX_SCOPES_PER_SESSION) {
+            return ScopeResult.refused("too many open scopes (max " + MAX_SCOPES_PER_SESSION + ")");
+        }
+        return ScopeResult.of(resolved);
+    }
+
+    /**
+     * Distinct scopes held by subscriptions OTHER than {@code subId} — what the cap must count.
+     *
+     * <p>Subtracting one from the total was wrong whenever the scope being replaced is SHARED: with
+     * two panels on one directory, re-scoping the first releases nothing, so `total - 1` claims a slot
+     * that was never freed and the cap admits one scope too many. The distinct set of everyone else is
+     * the thing this subscription's new scope is about to be added to, so that is what is counted.
+     */
+    private int scopesHeldByOthers(final int subId) {
+        final Set<TableScope> others = new HashSet<>();
+        for (final Map.Entry<Integer, TableScope> entry : scopes.entrySet()) {
+            if (entry.getKey() != subId) {
+                others.add(entry.getValue());
+            }
+        }
+        return others.size();
+    }
+
+    /**
+     * AND a scope's equality predicate onto the user's filter.
+     *
+     * <p>Keyed by param ID on the way in and by COLUMN on the way out: a value travels under the name
+     * the source knows, and a row carries it in the column the table declares. Conflating the two
+     * silently produces a predicate over a column that does not exist, which matches nothing — an
+     * empty panel that looks exactly like an empty directory.
+     */
+    /**
+     * Compile a wire filter AND the subscription's scope — the ONLY way a subscription's filter is
+     * built, so the scope cannot be left off one path.
+     *
+     * <p>It was left off one path. The scope predicate was applied at SUBSCRIBE and not at
+     * SUBSCRIBE_UPDATE, which is FULL-STATE: the first update a table view sent — a sort, a search, a
+     * link overlay — replaced the live filter with one that had no scope in it, and the panel then
+     * showed every scope resident in the shared MaterializedTable. It did not look like a missing
+     * predicate; it looked like duplicate rows, because a tid repeats across processes.
+     *
+     * <p>So the two steps are one method rather than two calls a site can make in isolation. The
+     * lesson is the one this issue keeps teaching: a rule enforced at each caller is a rule that will
+     * be missed at the caller nobody was thinking about.
+     */
+    private static RowFilter scopedFilter(final String wireFilter,
+            final Map<String, FieldType> fieldTypes, final FieldMap scope,
+            final MarketDataBackend.TableHandle handle) throws FilterCompileException {
+        return andScope(compileFilter(wireFilter, fieldTypes), scope, handle, fieldTypes);
+    }
+
+    private static RowFilter andScope(final RowFilter userFilter, final FieldMap scope,
+            final MarketDataBackend.TableHandle handle, final Map<String, FieldType> fieldTypes) {
+        if (scope == null || scope.size() == 0) {
+            return userFilter;
+        }
+        if (handle == null) {
+            // A held scope with nothing to resolve it against must never degrade to "no predicate":
+            // that is the fail-OPEN direction, and it un-scopes a live subscription silently.
+            throw new IllegalStateException("cannot apply a scope without its table handle");
+        }
+        final Map<String, String> columnById = new LinkedHashMap<>();
+        for (final ScopeParam param : handle.params()) {
+            columnById.put(param.id(), param.column());
+        }
+        final Map<String, Object> byColumn = new LinkedHashMap<>();
+        for (final String id : scope.columns()) {
+            final String column = columnById.getOrDefault(id, id);
+            if (fieldTypes.containsKey(column)) {
+                byColumn.put(column, scope.get(id));
+            }
+        }
+        if (byColumn.isEmpty()) {
+            return userFilter;
+        }
+        final RowFilter membership = (key, row) -> {
+            for (final Map.Entry<String, Object> entry : byColumn.entrySet()) {
+                if (!Objects.equals(row.get(entry.getKey()), entry.getValue())) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        return userFilter == null
+                ? membership
+                : (key, row) -> userFilter.test(key, row) && membership.test(key, row);
+    }
+
+    /** The live scope of a subscription, or empty — the half a full-state update must not withdraw. */
+    private FieldMap scopeFilterFor(final int subId) {
+        final TableScope held = scopes.get(subId);
+        return held == null ? FieldMap.empty() : held.params();
+    }
+
+    /** The handle a scope's columns are resolved against, or null when the table is gone. */
+    private MarketDataBackend.TableHandle scopeHandleFor(final int subId) {
+        final String tableRef = subTableRefs.get(subId);
+        return tableRef == null ? null : backend.tableHandle(tableRef).orElse(null);
+    }
+
+    private void rejectParams(final int subId, final String message) {
+        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_PARAMS)
+                .setMessage("invalid params: " + message)
+                .build());
+    }
+
     private void rejectFilter(final int subId, final String message) {
         send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                 .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_FILTER)
@@ -1197,6 +1556,13 @@ final class ResumableSession {
         lastTotal.clear();
         subFieldTypes.clear();
         subTableRefs.clear();
+        // The OTHER teardown path. `closeResources` clears `views` without going through `dropSub`, so
+        // releasing scopes only there would leak every scope of every session that ends — and a source
+        // would keep enumerating a directory after the last tab holding it closed.
+        if (!scopes.isEmpty()) {
+            scopes.clear();
+            onScopesChanged.run();
+        }
     }
 
     static Delta buildDelta(final List<ViewDelta> batch, final long totalRows) {

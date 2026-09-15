@@ -20,7 +20,6 @@ import {
   type ColumnFormat,
   serializeFilter,
   type ColumnFormatter,
-  type GridFilterClause,
   type TableViewConfig,
 } from '@soliscode/components';
 import {
@@ -33,6 +32,7 @@ import {
 
 import type { ParamChoiceSource, ViewModel, ViewParam } from './interpreter.js';
 import type { ParamSink } from './link-coordinator.js';
+import { splitViewScope, type ViewScope } from './view-scope.js';
 import type { MountedView, PanelHost } from './panel-host.js';
 import { createElement } from 'react';
 
@@ -189,18 +189,8 @@ export function mountRecordView(
   let onValuesChanged: () => void = () => undefined;
   const offs: Array<() => void> = [];
 
-  /** The scope every param composes to: `column = value`, ANDed. Empty when any param is unset. */
-  const scopeClauses = (): GridFilterClause[] | undefined => {
-    const clauses: GridFilterClause[] = [];
-    for (const [name, param] of Object.entries(declared)) {
-      const value = values[name];
-      if (value === undefined) {
-        return undefined; // a partially-scoped record view is an UNSET one, not a broader query
-      }
-      clauses.push({ column: param.scopes, op: 'eq', values: [value] });
-    }
-    return clauses.length > 0 ? clauses : undefined;
-  };
+  /** This view's scope, split between the two channels (ADR-0035 §1). Shared with the table view. */
+  const scopeOf = (): ViewScope | undefined => splitViewScope(declared, values, view.sourceParams);
 
   const render = (): void => {
     body.dataset['state'] = state;
@@ -309,7 +299,7 @@ export function mountRecordView(
     for (const off of offs.splice(0)) {
       off();
     }
-    const clauses = scopeClauses();
+    const scope = scopeOf();
     // Cleared BEFORE the round trip, not after it. Holding the previous row while the new scope
     // resolves shows one record under another's identity — the failure ADR-0033's four states exist
     // to prevent, and the one a reader cannot detect from the screen.
@@ -321,7 +311,7 @@ export function mountRecordView(
     // added for exactly this — the atomic clear of a re-snapshot, without entering gap recovery,
     // because a re-scope is healthy rather than a loss.
     store.repoint();
-    if (clauses === undefined) {
+    if (scope === undefined) {
       state = 'unset';
       render();
       return;
@@ -334,7 +324,11 @@ export function mountRecordView(
       first: 0,
       last: 0, // one row is the whole point; a viewport of one is not an optimisation
       cadenceMs: 100,
-      filter: serializeFilter({ clauses }),
+      // The two channels, told apart by the question they answer (ADR-0035 §1). A source param says
+      // WHICH DATA EXISTS and must reach the source; a clause narrows data that already does. Sending
+      // a source param as a clause is how a scope gets applied on the server and never on the source.
+      filter: scope.clauses.length > 0 ? serializeFilter({ clauses: scope.clauses }) : '',
+      ...(Object.keys(scope.params).length > 0 ? { params: scope.params } : {}),
     };
     const opened = connection.subscribe(spec);
     channel = opened;

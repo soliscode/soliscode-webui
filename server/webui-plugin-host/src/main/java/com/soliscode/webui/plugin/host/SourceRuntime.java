@@ -297,7 +297,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         // open is empty here; close anything left defensively — on the stopSource path the instance may
         // still be alive, in which case these are real demand-drop closes.
         for (final OpenStream stream : new ArrayList<>(open.values())) {
-            stream.fenceAndClose();
+            stream.fence();
+            stream.close();
         }
         open.clear();
         active = null;
@@ -315,7 +316,14 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             if (demanded.contains(entry.getKey())) {
                 return false;
             }
-            entry.getValue().fenceAndClose();
+            // FENCE, then EVICT, then CLOSE — the order is the observable contract.
+            //
+            // Fencing first stops the bridge before its rows are removed, so an emit cannot re-land a
+            // row behind the eviction. Closing LAST means the plugin's close callback — the only
+            // release signal anything outside this class can see — fires after the rows are already
+            // gone. With close first, an observer could be told the scope was released and still read
+            // its rows, which is a race a test will find occasionally and a user will find once.
+            entry.getValue().fence();
             // A released scope's rows must leave the shared cache, or they outlive the demand that
             // created them: every scope of a table shares one LastValueCache, so releasing /etc and
             // opening /home would serve /home's first subscriber a snapshot containing /etc. A release
@@ -323,6 +331,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             // publishing deletes — nobody is told the rows are gone, because for anyone still holding
             // that scope they are not.
             evictScope(entry.getKey());
+            entry.getValue().close();
             return true;
         });
         // A configured instance need not be a data source at all since ADR-0029 §8 (an action-only
@@ -340,7 +349,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
             final String tableId = scope.tableId();
             final Table table = tables.get(tableId);
-            final SourceIngestBridge bridge = table.newBridge(leaseEpoch);
+            final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
             // When throttling, the plugin feeds a throttle stage that forwards to the bridge; otherwise it
             // feeds the bridge directly. The drain must run before subscribe so updates arriving during
             // subscribe are handled; a failed open closes it (cancels the drain) below.
@@ -402,7 +411,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         final List<FieldMap> retained = new ArrayList<>();
         for (final TableScope other : demanded) {
             if (other.tableId().equals(scope.tableId())) {
-                retained.add(other.params());
+                retained.add(byColumn(table.spec, other.params()));
             }
         }
         // Serialized on the table's write lock, the same one every bridge emit takes — and the lock
@@ -413,12 +422,41 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         // two possible ones, and both are correct — write-then-evict, or detached-so-dropped.
         final int evicted;
         synchronized (table.writeLock) {
-            evicted = table.cache.evictScope(scope.params(), retained);
+            evicted = table.cache.evictScope(byColumn(table.spec, scope.params()), retained);
         }
         if (evicted > 0) {
             LOG.log(Level.DEBUG, () -> "source " + sourceId + " evicted " + evicted
                     + " row(s) for released scope " + scope);
         }
+    }
+
+    /**
+     * Re-key a scope from param IDS to row COLUMNS.
+     *
+     * <p>A value travels by param id — that is what a demand scope names, what `SubscriptionRequest`
+     * carries and what a plugin's `supportedParams` declares. A ROW carries it in a column, which
+     * metadata lets differ from the id. Everything that examines rows — the attribution guard, the
+     * scoped snapshot, the eviction predicate — must therefore ask by column, and this is the one
+     * place that knows both names. A param the table does not declare is passed through unchanged
+     * rather than dropped: it cannot match a row either way, and silently discarding it would turn a
+     * caller's mistake into an unexplained empty result.
+     */
+    private static FieldMap byColumn(final TableSpec spec, final FieldMap params) {
+        if (params.size() == 0 || spec.params().isEmpty()) {
+            return params;
+        }
+        final FieldMap.Builder out = FieldMap.builder();
+        for (final String name : params.columns()) {
+            String column = name;
+            for (final TableSpec.Param param : spec.params()) {
+                if (param.id().equals(name)) {
+                    column = param.column();
+                    break;
+                }
+            }
+            out.put(column, params.get(name));
+        }
+        return out.build();
     }
 
     /** Fence and forget every open stream without closing it (the bound instance's stop() does that). */
@@ -459,8 +497,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
         }
 
-        void fenceAndClose() {
-            fence();
+        /** Close the plugin's subscription. Fence FIRST — this is the last step of a release. */
+        void close() {
             try {
                 subscription.close();
             } catch (final Throwable t) {
@@ -491,8 +529,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         }
 
         SourceIngestBridge newBridge(final long leaseEpoch) {
+            return newBridge(leaseEpoch, FieldMap.empty());
+        }
+
+        SourceIngestBridge newBridge(final long leaseEpoch, final FieldMap openedFor) {
             return new SourceIngestBridge(spec.tableId(), cache, publisher, writeLock, leaseEpoch,
-                    spec.params().stream().map(TableSpec.Param::id).toList());
+                    spec.params().stream().map(TableSpec.Param::column).toList(), openedFor);
         }
 
         void registerSnapshotProvider(final long tenureLeaseEpoch) {
@@ -500,7 +542,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             // so serving `cache.rows(tableId)` would hand a caller rows from scopes it never asked
             // for. An unscoped request still means the whole table.
             snapshotServer = transport.snapshotServer(spec.tableId(), tenureLeaseEpoch,
-                    request -> cache.rows(spec.tableId(), request.params()));
+                    request -> cache.rows(spec.tableId(), byColumn(spec, request.params())));
         }
 
         void deregisterSnapshotProvider() {

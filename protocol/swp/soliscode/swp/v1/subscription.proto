@@ -22,6 +22,13 @@ enum SubscribeRejectCode {
   // The table's schema changed under this subscription (a virtual table republished with a different output
   // schema): the stream is torn down and the client should re-subscribe to pick up the new schema (#45).
   SUBSCRIBE_REJECT_CODE_STALE = 6;
+  // The subscription's `params` are not serveable (1.18, ADR-0035): an undeclared param, a value
+  // outside the param's declared `values`/`pattern`, a client-supplied value for a `principal` param,
+  // too many open scopes, or — from a client too old to send params at all — a required param with no
+  // value. That last case is NOT the ordinary "nothing selected yet", which is UNSET and never
+  // reaches the wire: a client with no value does not subscribe. This is a SUBSCRIBE that arrived
+  // without one, where the only alternative to rejecting is serving the table unscoped.
+  SUBSCRIBE_REJECT_CODE_INVALID_PARAMS = 7;
 }
 
 enum TableHealth {
@@ -48,6 +55,20 @@ message Subscribe {
   // (view-engine.md §Tree views; tables.md T18). Set once at SUBSCRIBE — SUBSCRIBE_UPDATE
   // changes only sort + hierarchy_expand, never the tree structure.
   Hierarchy hierarchy = 8;
+  // The SCOPE this subscription is for (1.18, ADR-0035): the params that say WHICH DATA EXISTS, as
+  // opposed to `filter`, which narrows data that already does. Keyed by the table's declared param
+  // `id`; the server maps each to its column.
+  //
+  // Gated by the Welcome capability "table-params", and the gate is not politeness. proto3 DISCARDS
+  // an unknown field, so a params-carrying SUBSCRIBE to a server that predates this would be served
+  // the table UNSCOPED — another directory's files, silently, with no error anywhere. A client must
+  // therefore not send params unless the server said it understands them.
+  //
+  // Deliberately NOT on SubscribeUpdate: a re-scope is a fresh SUBSCRIBE. A proto3 map has no
+  // presence, so "absent" and "empty" are the same bytes, and SUBSCRIBE_UPDATE is full-state with the
+  // client filling unspecified dimensions from a remembered spec — a params field there would
+  // silently re-scope a live subscription to nothing on the next sort change.
+  map<string, FieldValue> params = 9;
 }
 
 // Tree (hierarchical) view descriptor: rows are flattened pre-order over a self-referencing

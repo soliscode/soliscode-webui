@@ -310,7 +310,12 @@ class SystemInfoPluginKillTest {
             final ProcessSample sample = realProcess(victim.pid(), currentUser());
             final SystemInfoPlugin plugin = plugin(new SystemSampler() {
                 @Override
-                public List<ProcessSample> processes(final boolean includeIdentifying) {
+                public List<ThreadSample> threads(final long pid) {
+                return List.of();
+            }
+
+            @Override
+            public List<ProcessSample> processes(final boolean includeIdentifying) {
                     inSampler.countDown();
                     try {
                         releaseSampler.await();
@@ -487,6 +492,11 @@ class SystemInfoPluginKillTest {
     private static SystemSampler sampler(final ProcessSample... processes) {
         final List<ProcessSample> listing = List.of(processes);
         return new SystemSampler() {
+            @Override
+            public List<ThreadSample> threads(final long pid) {
+                return List.of();
+            }
+
             @Override
             public List<ProcessSample> processes(final boolean includeIdentifying) {
                 return listing;

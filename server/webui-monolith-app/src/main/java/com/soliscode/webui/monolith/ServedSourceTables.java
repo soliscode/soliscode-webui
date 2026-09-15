@@ -40,10 +40,13 @@ final class ServedSourceTables {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final Map<String, List<ColumnSchema>> tables;
+    private final Map<String, List<ScopeParam>> params;
     private final List<ColumnSchema> treeSchema;
 
     private ServedSourceTables(final Map<String, List<ColumnSchema>> served,
+            final Map<String, List<ScopeParam>> declaredParams,
             final List<ColumnSchema> treeColumns) {
+        this.params = Map.copyOf(declaredParams);
         // unmodifiableMap (not Map.copyOf) — declaration order is part of the contract.
         this.tables = Collections.unmodifiableMap(served);
         this.treeSchema = treeColumns;
@@ -57,6 +60,7 @@ final class ServedSourceTables {
             groupBySource.put(dataSource.path("id").asText(""), dataSource.path("adapterGroup").asText(""));
         }
         final Map<String, List<ColumnSchema>> served = new LinkedHashMap<>();
+        final Map<String, List<ScopeParam>> declaredParams = new LinkedHashMap<>();
         List<ColumnSchema> treeColumns = null;
         for (final JsonNode table : root.path("tables")) {
             if (!"source".equals(table.path("type").asText())) {
@@ -82,13 +86,23 @@ final class ServedSourceTables {
                 continue;   // reconciler parity: a keyless in-group table is skipped on both sides
             }
             served.put(id, columns(definition, table));
+            // The table's declared SCOPE params (ADR-0035). Carried here because the UI-server tier is
+            // where an incoming value is validated, and validating it needs the declaration.
+            if (table.path("params").isArray()) {
+                declaredParams.put(id, table.path("params").valueStream().map(ScopeParam::of).toList());
+            }
         }
-        return new ServedSourceTables(served, treeColumns);
+        return new ServedSourceTables(served, declaredParams, treeColumns);
     }
 
     /** The bus-fed tables to serve, in declaration order: table id → announced column schema. */
     Map<String, List<ColumnSchema>> tables() {
         return tables;
+    }
+
+    /** A served table's declared scope params (ADR-0035), empty for an unparameterised one. */
+    List<ScopeParam> paramsOf(final String tableId) {
+        return params.getOrDefault(tableId, List.of());
     }
 
     /** The declared {@code tree} fixture schema, or null when the active app doesn't declare it. */

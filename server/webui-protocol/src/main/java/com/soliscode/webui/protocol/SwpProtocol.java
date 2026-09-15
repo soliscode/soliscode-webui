@@ -27,8 +27,12 @@ public final class SwpProtocol {
     // lists, gated by the Welcome capability "action-params" (ADR-0029 §7, #148 slice 6).
     // 1.17: ActionParamsGet.deadline_ms — the caller's own deadline, so the server does not run a
     // servicer (plugin code) for a client that has already given up (ADR-0029 §8, #148 slice 7).
+    // 1.18: Subscribe.params — the SCOPE a subscription is for, gated by the Welcome capability
+    // "table-params" (ADR-0035, #184). Additive on the wire and NOT additive in effect without the
+    // gate: proto3 discards an unknown field, so an ungated params-carrying SUBSCRIBE to an older
+    // server is served the table unscoped rather than rejected.
     // All additive.
-    public static final int VERSION_MINOR = 17;
+    public static final int VERSION_MINOR = 18;
     public static final String VERSION = VERSION_MAJOR + "." + VERSION_MINOR;
 
     /** WebSocket subprotocol tokens (doc 08, section "Transport and negotiation"). */

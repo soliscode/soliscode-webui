@@ -106,7 +106,7 @@ public final class MetadataValidator {
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
-                    "1.11", "1.12", "1.13", "1.14");
+                    "1.11", "1.12", "1.13", "1.14", "1.15");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -235,7 +235,7 @@ public final class MetadataValidator {
         // custom context types (FDC3 standard `fdc3.*` are always known). ADR-0016.
         private final Map<String, Map<String, String>> tableColumns = new HashMap<>();
         /** Param ids per source table (ADR-0035), for the view-side supply checks. */
-        private final Map<String, Set<String>> tableParams = new HashMap<>();
+        private final Map<String, List<TableParams.Declared>> tableParams = new HashMap<>();
         // Source-table declared key columns (tableId → key[]) for the gauge single-key rule (#123).
         private final Map<String, List<String>> tableKeys = new HashMap<>();
         private final Set<String> declaredContextTypes = new HashSet<>();
@@ -454,7 +454,7 @@ public final class MetadataValidator {
             // column is a KEY column — need the columns and the key this method has just read.
             final List<String> key = new ArrayList<>();
             node.path("key").forEach(k -> key.add(k.asText("")));
-            final Set<String> params = TableParams.check(node, base, colTypes, key,
+            final List<TableParams.Declared> params = TableParams.check(node, base, colTypes, key,
                     root.path("metadataVersion").asText(""), this::err);
             if (!params.isEmpty()) {
                 tableParams.put(node.path("id").asText(""), params);
@@ -813,7 +813,12 @@ public final class MetadataValidator {
             if ("chart".equals(type)) {
                 validateChart(view, base);
             }
-            ViewParams.check(view, base, type, tableIds, tableColumns, tableKeys, this::err);
+            ViewParams.check(view, base, type, tableIds, tableColumns, tableKeys,
+                    root.path("metadataVersion").asText(""), this::err);
+            // The view side of a table's SOURCE params (ADR-0035 §7) — the rules that read what
+            // `tableParams` has been collecting since slice 1 and nothing has read since.
+            ViewParams.checkSourceParams(view, base,
+                    tableParams.getOrDefault(view.path("table").asText(""), List.of()), this::err);
             ColumnFormats.check(view, base, tableColumns, root.path("metadataVersion").asText(""), this::err);
             // A command may be named at the view top level or in its config (form views).
             final String configCommand = view.path("config").path("command").asText("");

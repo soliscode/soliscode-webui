@@ -933,6 +933,11 @@ export function createConnectionClient(
   }
 
   const subscribe = (spec: SubscribeSpec): SubscriptionChannel => {
+    // The `table-params` capability is NOT checked here. `subscribe` can be called while the
+    // connection is still coming up, when `capabilities` is legitimately absent — and stripping the
+    // scope then produced an UNSCOPED subscribe on a perfectly capable server, which is the exact
+    // outcome the gate exists to prevent, arriving from the gate itself. The check belongs where the
+    // frame is actually sent and the negotiated capability is known: see the worker's SUBSCRIBE path.
     const subId = idBase + ++idCounter;
     const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
     const deltaCbs = new Set<(delta: DecodedDelta) => void>();

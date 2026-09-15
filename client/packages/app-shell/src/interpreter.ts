@@ -84,6 +84,28 @@ export interface TableModel {
   requiredRoles: string[];
   /** Present only for a virtual table that is a pure single-stage `last` aggregate (#136). */
   historySource?: HistorySource;
+  /**
+   * The table's declared SOURCE params (1.14+, ADR-0035) — empty for an unparameterised table.
+   *
+   * <p>The client needs these to tell a view param that feeds a SOURCE from one that is an ordinary
+   * predicate: the first must travel as `Subscribe.params`, the second stays a filter clause. Without
+   * it every view param would be folded into the filter, which is where a source never sees it.
+   */
+  params: TableParamModel[];
+}
+
+/**
+ * One declared source param, as the client needs it.
+ *
+ * `column` is the join key, never `id`. A view param declares which COLUMN it scopes, and a table
+ * param's column defaults to its id but need not equal it — so matching on the name would silently
+ * mis-map a view param called `process` that scopes `pid`, leaving it a filter and never scoping the
+ * source at all. The value then travels back under `id`, which is the name the source knows.
+ */
+export interface TableParamModel {
+  id: string;
+  column: string;
+  required: boolean;
 }
 
 /**
@@ -433,6 +455,15 @@ export interface ViewModel {
    * read one back.
    */
   keyColumns?: readonly string[];
+  /**
+   * The bound table's declared SOURCE params (ADR-0035), carried onto the view so the mount can tell
+   * a view param that feeds a SOURCE from one that is an ordinary predicate.
+   *
+   * Copied here for the same reason {@link keyColumns} is: the mount has a view, not the table map,
+   * and a view param that quietly stayed a filter would leave the source never told what to load —
+   * a scope that looks applied and is not.
+   */
+  sourceParams?: readonly TableParamModel[];
   /** The bound command id (form views). */
   command?: string;
   columns: ViewColumn[];
@@ -1750,6 +1781,10 @@ interface SchemaGates {
   v112: boolean;
   /** 1.13+: a column `format` as an ICU decimal pattern (ADR-0034, #182). */
   v113: boolean;
+  /** 1.14+: a SOURCE table may declare `params` — the scope a subscription carries (ADR-0035). */
+  v114: boolean;
+  /** 1.15+: a `table` view may declare `params` too, not only a `record` view (ADR-0035, #184). */
+  v115: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -1875,6 +1910,15 @@ export function parseAppModel(json: string): AppModel {
     // predates the grammar, which publish rejects and which may well hold a pre-1.13 value meaning
     // something else entirely.
     v113: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 13,
+    // 1.14 (ADR-0035): a source table's `params`. Gated for the reason 1.13 is — publish rejects the
+    // field before this version, so an un-gated reader would honour a scope in a document publish
+    // would refuse, and send `Subscribe.params` for it. The field being older than the version is
+    // exactly the case a gate exists for.
+    v114: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 14,
+    // 1.15 (ADR-0035): params widen to `table` views. Gated for the same reason 1.13 is — the field
+    // is older than the version, so an un-gated reader would scope a subscription from a document
+    // written when publish rejected the very thing it is now acting on.
+    v115: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 15,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -1901,6 +1945,7 @@ export function parseAppModel(json: string): AppModel {
         .map((c) => ({ id: str(c['id']), type: str(c['type']) })),
       key: roles(t['key']),
       requiredRoles: roles(t['requiredRoles']),
+      params: gates.v114 ? interpretTableParams(t['params']) : [],
       ...(history === undefined ? {} : { historySource: history }),
     });
   }
@@ -3307,13 +3352,22 @@ function interpretView(
     ...(type === 'table' && table !== undefined && tables.get(table) !== undefined
       ? { keyColumns: tables.get(table)?.key }
       : {}),
+    // Only when the table HAS params: an empty array on every view would be noise the model-diff
+    // compares on every metadata update, which is the same reason `keyColumns` is conditional.
+    ...(table !== undefined && (tables.get(table)?.params.length ?? 0) > 0
+      ? { sourceParams: tables.get(table)?.params }
+      : {}),
     command: str(config['command']) || str(v['command']) || undefined,
     columns,
     defaultSort,
-    // `record` views only (ADR-0033 §1). A `table` view carrying params is a document the server
-    // rejected; interpreting them here would give it a behaviour on the client that publish denies,
-    // which is how the two ends of one rule start to disagree.
-    params: type === RECORD_VIEW_TYPE ? interpretViewParams(v['params'], gates) : undefined,
+    // `record` views always; `table` views from 1.15 (ADR-0035 §7). Every other type, and a `table`
+    // view in an older document, is one publish rejects — interpreting its params here would give it
+    // a behaviour on the client that publish denies, which is how the two ends of one rule start to
+    // disagree.
+    params:
+      type === RECORD_VIEW_TYPE || (type === 'table' && gates.v115)
+        ? interpretViewParams(v['params'], gates)
+        : undefined,
     // A `record` view builds one TOO. It resolves the same column model a table view does
     // (ADR-0033 §4: "a column labelled, ordered or hidden one way in a list is the same in a
     // detail") — which it could not, while this line handed it `undefined` and it fell back to raw
@@ -3519,6 +3573,26 @@ function interpretChartConfig(
 }
 
 /** Parse a table panel's `config` block into the normalized {@link TableViewConfig} (grid v2). */
+/**
+ * A source table's declared `params` (ADR-0035 §1).
+ *
+ * A param with no `id` is dropped rather than defaulted: publish rejects it, so a document carrying
+ * one is already broken, and inventing a name here would scope a subscription by something nobody
+ * declared.
+ */
+function interpretTableParams(raw: unknown): TableParamModel[] {
+  const out: TableParamModel[] = [];
+  for (const entry of arr(raw)) {
+    const param = obj(entry);
+    const id = str(param['id']);
+    if (id === '') {
+      continue;
+    }
+    out.push({ id, column: str(param['column']) || id, required: param['required'] === true });
+  }
+  return out;
+}
+
 function interpretTableConfig(
   config: Json,
   gates: SchemaGates,

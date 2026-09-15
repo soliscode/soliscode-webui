@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -82,6 +84,7 @@ public final class MarketDataBackend {
     private CommandService commandService;
     private VirtualTableService virtualTableService;
     private DemandPublisher demandPublisher;
+    private DemandCoordinator demandCoordinator;
     // One gap-recovering drain per bus-fed source table (re-snapshots on a detected gap).
     private final List<SourceTableFeed> feeds = new ArrayList<>();
     private final CommandAudit commandAudit;
@@ -116,7 +119,7 @@ public final class MarketDataBackend {
         served.tables().forEach((tableRef, schema) -> {
             final MaterializedTable materialized = new MaterializedTable(tableRef);
             startFeed(tableRef, materialized);
-            tables.put(tableRef, new TableHandle(materialized, schema));
+            tables.put(tableRef, new TableHandle(materialized, schema, served.paramsOf(tableRef)));
         });
 
         // UI-server side: declare demand BEFORE the source reconciler runs. The demand set is the
@@ -127,7 +130,13 @@ public final class MarketDataBackend {
         // subscriptions at start, no poll wait); on a later REPUBLISH the router adopts a demand change on its
         // next poll — a bounded, self-healing window documented on VirtualTableDemand.
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
-        metadataService.subscribe(new VirtualTableDemand(demandPublisher, served.tables().keySet()));
+        // ONE writer of demand (ADR-0035): metadata and the live subscriptions are both contributors,
+        // because `demand` is a full-set replace per UI server and two writers would clobber.
+        demandCoordinator = new DemandCoordinator(demandPublisher);
+        final Set<String> parameterised = served.tables().keySet().stream()
+                .filter(id -> !served.paramsOf(id).isEmpty()).collect(Collectors.toSet());
+        metadataService.subscribe(
+                new VirtualTableDemand(demandCoordinator, served.tables().keySet(), parameterised));
 
         // Adapter side: run the bundled sources under the plugin host (supervision + demand-driven ingest +
         // snapshot serving) over a preloaded registry rather than discovered jars: the market simulator and
@@ -249,6 +258,9 @@ public final class MarketDataBackend {
         if (commandService != null) {
             commandService.close();
         }
+        if (demandCoordinator != null) {
+            demandCoordinator.close();
+        }
         if (demandPublisher != null) {
             demandPublisher.close();
         }
@@ -262,11 +274,27 @@ public final class MarketDataBackend {
     }
 
     /** The subscribable table + schema for {@code tableRef}, or empty if no such table exists. */
+    /** The single writer of this UI server's demand (ADR-0035); null before {@code start()}. */
+    DemandCoordinator demandCoordinator() {
+        return demandCoordinator;
+    }
+
     public Optional<TableHandle> tableHandle(final String tableRef) {
         return Optional.ofNullable(tables.get(tableRef));
     }
 
     /** A subscribable table and the column schema announced in its SUBSCRIBED frame. */
-    public record TableHandle(MaterializedTable table, List<ColumnSchema> schema) {
+    /**
+     * @param params the table's declared SCOPE params (ADR-0035), empty for an unparameterised table.
+     *               Carried on the handle because the session validates an incoming value against the
+     *               declaration, and the session has a handle rather than the metadata.
+     */
+    public record TableHandle(MaterializedTable table, List<ColumnSchema> schema,
+            List<ScopeParam> params) {
+
+        /** The pre-ADR-0035 shape: a table that declares no scope params. */
+        public TableHandle(final MaterializedTable materialized, final List<ColumnSchema> columns) {
+            this(materialized, columns, List.of());
+        }
     }
 }

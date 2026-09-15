@@ -67,10 +67,10 @@ that uses an unsigned number agree on every value.
 
 | Type | Direction | Purpose |
 |------|-----------|---------|
-| `SUBSCRIBE` | C→S | `{sub_id, view_ref or table_ref, filter, sort[], viewport{first,last,overscan}, hierarchyExpand[], hierarchy{parentKey}, cadence_ms}` |
+| `SUBSCRIBE` | C→S | `{sub_id, view_ref or table_ref, filter, sort[], viewport{first,last,overscan}, hierarchyExpand[], hierarchy{parentKey}, cadence_ms, params{}}` — `params` (1.18) is the SCOPE, keyed by the table's declared param id; gated by `"table-params"` |
 | `SUBSCRIBED` | S→C | Confirms: schema (column ids/types), `total_rows`, initial flags |
-| `SUBSCRIBE_REJECT` | S→C | Code: `UNAUTHORIZED`, `UNKNOWN_TABLE`, `LIMIT_EXCEEDED`, `INVALID_FILTER`, `INVALID_HIERARCHY` |
-| `SUBSCRIBE_UPDATE` | C→S | Change filter/sort/expand without teardown |
+| `SUBSCRIBE_REJECT` | S→C | Code: `UNAUTHORIZED`, `UNKNOWN_TABLE`, `LIMIT_EXCEEDED`, `INVALID_FILTER`, `INVALID_HIERARCHY`, `INVALID_PARAMS` |
+| `SUBSCRIBE_UPDATE` | C→S | Change filter/sort/expand without teardown. **Carries no `params`** — a re-scope is a fresh `SUBSCRIBE` (see 1.18 below) |
 | `VIEWPORT` | C→S | Scroll: new window `{first,last}` |
 | `SNAPSHOT` | S→C | Chunked viewport rows: `{chunk_seq, rows[], done}` — priority above deltas |
 | `DELTA` | S→C | Conflated batch: `{upserts[{index,key,fields}], patches[{index,key,changed_fields}], deletes[{index,key}], moves[], total_rows, freshness_ts}` |
@@ -103,6 +103,24 @@ non-sort column, tree view) or no match — the client then keeps its loaded-win
 answers from the view's order index (`OrderStatisticTree`, O(log n)); match semantics are **case-sensitive on
 the raw field value** (what the index sorts by), so the client matches the same way. Gated by
 `Welcome.capabilities` containing `"locate"` so a `1.12` client never sends `LOCATE` to a `1.11` server.
+
+**`Subscribe.params`** (1.18, ADR-0035, #184) — the **scope** a subscription is for: the values that say
+*which data exists*, as opposed to `filter`, which narrows data that already does. Keyed by the table's
+declared param `id` and carried as `FieldValue`, so a pid stays an int64 rather than becoming the string a
+filter clause would have made of it. Gated by `Welcome.capabilities` containing `"table-params"`.
+
+**The gate is load-bearing in a way the others are not.** proto3 *discards* an unknown field, so a
+params-carrying `SUBSCRIBE` to a server that predates 1.18 is not rejected — it is served the table
+**unscoped**, which for a scoped table means another directory's files, silently, with nothing anywhere
+reporting it. `"locate"` and `"range"` gate a feature that would otherwise be unavailable; this one gates a
+wrong answer.
+
+**`SUBSCRIBE_UPDATE` deliberately carries no `params`.** A re-scope is a fresh `SUBSCRIBE`, for three
+reasons that compound: the record view already re-subscribes rather than updating, because a filter update
+produces no fresh `SUBSCRIBED` echo and that echo is the only signal separating *loading* from *not-found*;
+a proto3 map has no presence, so "absent" and "empty" are the same bytes; and `SUBSCRIBE_UPDATE` is
+full-state, with the client filling unspecified dimensions from a remembered spec — so a `params` field
+there would silently re-scope a live subscription to nothing on the next sort change.
 
 **`RANGE` → `RANGED`** (1.14, #53 slice 2) — a correlated, single-reply query on a LIVE subscription's
 `sub_id` for the **key set of a contiguous selection range** between two row-key anchors in THIS view's

@@ -56,8 +56,15 @@ class DemoSystemDerivedTablesTest {
         final ServedSourceTables served = ServedSourceTables.derive(
                 new AppDefinition("demo-system", "1.0.0", "etag", bundledDemoSystemJson()), "monolith");
 
-        assertEquals(List.of("processes", "cpu-history", "memory-history"),
+        assertEquals(List.of("processes", "threads", "cpu-history", "memory-history"),
                 List.copyOf(served.tables().keySet()));
+        // `threads` is served like any other source table, and is the only one that declares a SCOPE
+        // (ADR-0035). Asserted here because "served" and "demandable unscoped" stopped being the same
+        // thing: a parameterised table is served but is never demanded whole.
+        assertEquals(List.of("pid"),
+                served.paramsOf("threads").stream().map(ScopeParam::id).toList());
+        assertEquals(List.of(), served.paramsOf("processes"),
+                "an unparameterised table declares none, which is every table before this");
         assertEquals(List.of("sampleId", "core", "percent", "sampleTime"),
                 served.tables().get("cpu-history").stream().map(ColumnSchema::getId).toList());
         assertEquals(ColumnType.COLUMN_TYPE_TIMESTAMP,

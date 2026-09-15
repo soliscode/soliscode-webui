@@ -47,9 +47,13 @@ public final class SourceIngestBridge implements SubscriptionListener {
     private final long leaseEpoch;
     /** The table's declared param columns (ADR-0035 §3); empty for an unscoped table. */
     private final List<String> paramColumns;
+    /** The scope this stream was opened for, keyed by COLUMN; empty for an unscoped stream. */
+    private final FieldMap scope;
     private volatile boolean detached;
     /** One warning per bridge for a malformed row — a broken plugin must not also flood the log. */
     private volatile boolean warnedUnattributable;
+    /** Likewise for a row belonging to a scope this stream never asked for. */
+    private volatile boolean warnedOutOfScope;
 
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher) {
@@ -73,6 +77,20 @@ public final class SourceIngestBridge implements SubscriptionListener {
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher, final Object tableWriteLock,
             final long tenureLeaseEpoch, final List<String> scopeColumns) {
+        this(table, lastValueCache, recordPublisher, tableWriteLock, tenureLeaseEpoch, scopeColumns,
+                FieldMap.empty());
+    }
+
+    /**
+     * @param scopeColumns the table's declared param columns, which every row of a scoped table must
+     *                     carry so its scope can be derived (ADR-0035 §3)
+     * @param openedFor    the scope this stream was opened for, keyed by column — rows disagreeing
+     *                     with it are not this stream's to publish
+     */
+    public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
+            final RecordPublisher recordPublisher, final Object tableWriteLock,
+            final long tenureLeaseEpoch, final List<String> scopeColumns, final FieldMap openedFor) {
+        this.scope = Objects.requireNonNull(openedFor, "openedFor");
         this.paramColumns = List.copyOf(scopeColumns);
         this.tableId = Objects.requireNonNull(table, "table");
         this.cache = Objects.requireNonNull(lastValueCache, "lastValueCache");
@@ -152,12 +170,52 @@ public final class SourceIngestBridge implements SubscriptionListener {
             return false;
         }
         return switch (delta) {
-            case RecordDelta.Upsert upsert -> missingParam(upsert.key(), upsert.fields());
-            case RecordDelta.Patch patch -> !cache.contains(patch.key())
-                    && missingParam(patch.key(), patch.changed());
+            case RecordDelta.Upsert upsert -> missingParam(upsert.key(), upsert.fields())
+                    || outOfScope(upsert.key(), upsert.fields());
+            // A patch onto an existing row is exempt from the ATTRIBUTION check (the row was
+            // attributed when it arrived, and a patch legitimately carries only what changed) but NOT
+            // from the scope check: a patch that carries a param column with a different value MOVES
+            // the row to another scope, and this stream has no business moving it there.
+            case RecordDelta.Patch patch -> (!cache.contains(patch.key())
+                    && missingParam(patch.key(), patch.changed()))
+                    || outOfScope(patch.key(), patch.changed());
             case RecordDelta.Delete ignored -> false;
             case RecordDelta.Clear ignored -> false;
         };
+    }
+
+    /**
+     * Whether a row belongs to a scope this stream did not open.
+     *
+     * <p>A source is asked for one scope and is supposed to answer with it. One that returns rows from
+     * another — a bug, or a source that ignored its params — would otherwise land them in the table's
+     * SHARED cache, where they are indistinguishable from rows a different subscriber legitimately
+     * demanded: the contamination is not confined to the stream that caused it, and the other scope's
+     * subscriber sees them as its own data. The view-side predicate hides them from *this*
+     * subscription and is no help at all to that one, so they are refused here, at the only point
+     * that knows which scope was asked for.
+     */
+    private boolean outOfScope(final RecordKey key, final FieldMap fields) {
+        for (final String column : scope.columns()) {
+            final Object got = fields.get(column);
+            // ABSENT counts as out of scope, not as "no opinion". A row that does not carry the
+            // column this stream is scoped by cannot be shown to belong to it, and admitting it is
+            // the fail-OPEN direction — it is also exactly what a mis-keyed scope (ids where columns
+            // were meant) looks like, so treating absence as a pass would let that mistake through
+            // silently rather than emptying the panel and being noticed.
+            if (!java.util.Objects.equals(got, scope.get(column))) {
+                if (!warnedOutOfScope) {
+                    warnedOutOfScope = true;
+                    LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
+                            + " returned a row whose " + column + " is " + got
+                            + " on a stream opened for " + scope.get(column)
+                            + " — a source must answer with the scope it was asked for; dropped."
+                            + " Key: " + key);
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     /** True when {@code fields} omits a declared param column, warning once per bridge. */

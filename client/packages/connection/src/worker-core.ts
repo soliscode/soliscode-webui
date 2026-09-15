@@ -1359,6 +1359,34 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           // resubscribe() sends on the primary path's gap recovery.
           routeInbound(request.subId, { kind: 'resnapshot', subId: request.subId });
         }
+        // The `table-params` gate, checked HERE because this is where the negotiated capability is
+        // known (SWP 1.18, ADR-0035). proto3 DISCARDS an unknown field, so sending a scope to a server
+        // that predates it would be served the table UNSCOPED — another directory's rows, with
+        // nothing anywhere reporting it. Refusing is the fail-closed direction: the view shows a
+        // rejection rather than someone else's data.
+        //
+        // An earlier version gated this in `client.subscribe`, which is called while the connection
+        // is still coming up and `capabilities` is legitimately absent — so it stripped the scope from
+        // subscriptions bound for a perfectly capable server, producing the very unscoped SUBSCRIBE
+        // the gate exists to prevent.
+        if (
+          Object.keys(request.spec.params ?? {}).length > 0 &&
+          !capabilities.includes('table-params')
+        ) {
+          routeInbound(request.subId, {
+            kind: 'reject',
+            subId: request.subId,
+            code: SubscribeRejectCode.INVALID_PARAMS,
+            message:
+              'this server does not support scoped subscriptions (capability "table-params"), so ' +
+              'the requested scope could not be applied',
+            terminal: true,
+            // Not STALE: the schema is fine. Remounting and re-subscribing would loop, because the
+            // server will refuse the same scope again for as long as it lacks the capability.
+            stale: false,
+          });
+          break;
+        }
         sendFrame(MsgType.SUBSCRIBE, request.subId, subscribePayload(request.spec));
         break;
       case 'subscribeUpdate': {
@@ -2044,7 +2072,33 @@ function subscribePayload(spec: SubscribeSpec): ReturnType<typeof create> {
     hierarchy: spec.hierarchyParentKey ? { parentKey: spec.hierarchyParentKey } : undefined,
     // Membership filter (tables.md T8); rides every (re)subscribe so the window restores filtered.
     filter: spec.filter ?? '',
+    // The SCOPE (SWP 1.18, ADR-0035). Rides every (re)subscribe for the same reason the filter does:
+    // a GAP or fresh-session re-subscribe must come back to the SAME data, and for a scoped table
+    // "the same data" is the scope, not the window.
+    params: scopeParams(spec.params),
   });
+}
+
+/**
+ * A scope's values as wire `FieldValue`s.
+ *
+ * A number becomes `int64Value` and anything else `stringValue`. That is deliberately narrow: a scope
+ * value is a key-column value, and every param type a table may declare is a scalar the server
+ * coerces against the DECLARED type on arrival. Guessing more precisely here would put the client in
+ * the business of deciding types it cannot see, which is how the two ends of one rule start to
+ * disagree — the server has the declaration and does the coercion.
+ */
+function scopeParams(
+  params: Readonly<Record<string, string | number>> | undefined
+): Record<string, FieldValue> {
+  const out: Record<string, FieldValue> = {};
+  for (const [name, value] of Object.entries(params ?? {})) {
+    out[name] =
+      typeof value === 'number'
+        ? create(FieldValueSchema, { value: { case: 'int64Value', value: BigInt(value) } })
+        : create(FieldValueSchema, { value: { case: 'stringValue', value } });
+  }
+  return out;
 }
 
 function decodeDelta(delta: Delta): DecodedDelta {

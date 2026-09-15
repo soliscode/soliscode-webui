@@ -279,4 +279,54 @@ class SourceIngestBridgeTest {
         assertEquals("real", scopedCache.rows("files").get(0).fields().getString("name"));
         assertEquals("/home", scopedCache.rows("files").get(0).fields().getString("dir"));
     }
+
+    /**
+     * A PATCH that moves a row to another scope is refused.
+     *
+     * <p>A patch onto an existing row is exempt from the ATTRIBUTION check — that row was attributed
+     * when it arrived, and a patch legitimately carries only what changed. It is NOT exempt from the
+     * SCOPE check: a patch carrying a param column with a different value moves the row into a scope
+     * this stream never opened, and lands it in the table's SHARED cache where another subscriber
+     * reads it as its own data. Exempting every patch left that open.
+     */
+    @Test
+    void aPatchThatMovesARowToAnotherScopeIsRefused() {
+        final LastValueCache scopedCache = new LastValueCache();
+        final SourceIngestBridge scoped = new SourceIngestBridge("files", scopedCache,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").build());
+
+        scoped.onRecord(RecordKey.of("k1"), FieldMap.builder().put("dir", "/home").build());
+        assertEquals(1, scopedCache.size());
+
+        scoped.onPatch(RecordKey.of("k1"), FieldMap.builder().put("dir", "/etc").build());
+        assertEquals("/home", scopedCache.rows("files").get(0).fields().getString("dir"),
+                "a stream opened for /home may not move a row into /etc");
+    }
+
+    /**
+     * A MIS-KEYED scope fails closed — it empties the panel rather than admitting everything.
+     *
+     * <p>The row carries the param's COLUMN (`process_id`), so the attribution check passes and cannot
+     * see this. The scope, wrongly, is keyed by the param's ID (`pid`) — which is what a caller that
+     * forgot to translate ids to columns produces. The old check asked "is this column present and
+     * different?", so an absent column meant "no opinion" and every row was admitted under a scope
+     * that matched nothing.
+     *
+     * <p>Failing closed is the deliberate choice: an empty panel is noticed and a silently-unscoped
+     * one is not. An earlier version of this test used a row missing the param column entirely, which
+     * the ATTRIBUTION check already refuses — so it passed with this guard removed and pinned nothing.
+     */
+    @Test
+    void aScopeKeyedByTheWrongNameRefusesRowsRatherThanAdmittingThemAll() {
+        final LastValueCache scopedCache = new LastValueCache();
+        final SourceIngestBridge scoped = new SourceIngestBridge("files", scopedCache,
+                new CapturingPublisher(), new Object(), 0L, List.of("process_id"),
+                FieldMap.builder().put("pid", 1L).build());
+
+        scoped.onRecord(RecordKey.of("k1"), FieldMap.builder().put("process_id", 2L).build());
+
+        assertEquals(0, scopedCache.size(),
+                "a row that cannot be shown to belong to this scope is not this stream's to publish");
+    }
 }

@@ -248,8 +248,8 @@
       }
     },
     {
-      "name": "params on a NON-record view are rejected, and the client drops them",
-      "comment": "ADR-0033 §1: a param on a table view would have to compose with that view's user filter, its search box and its link overlays. The client half is the narrower contract — a stored document written before this gate still must not act on them.",
+      "name": "params on a table view BEFORE 1.15 are rejected, and the client drops them",
+      "comment": "ADR-0033 §1 restricted params to record views; ADR-0035 widens them to table views at 1.15. This document is 1.11, so the gate is the VERSION, not the view type — and the client half is the narrower contract: a stored document written before the gate still must not act on them.",
       "metadata": {
         "metadataVersion": "1.11",
         "app": {
@@ -301,7 +301,140 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": ["only a record view may declare params"]
+        "errorsContain": ["params on a table view require metadataVersion 1.15"]
+      },
+      "client": {
+        "params": {}
+      }
+    },
+    {
+      "name": "a table view may declare params from 1.15, and the client keeps them",
+      "comment": "ADR-0035 slice 3: the widening ADR-0033 §5 wrote in advance. A param scope is the view's BASE scope; a user filter and the search box AND onto it. Without this case the version gate above would pass just as well if params were rejected on a table view at EVERY version.",
+      "metadata": {
+        "metadataVersion": "1.15",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "t",
+              "config": {},
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "params": {
+          "pid": "pid"
+        }
+      }
+    },
+    {
+      "name": "params on a CHART view are still rejected at 1.15 — the widening is not a removal",
+      "comment": "The composition questions ADR-0033 §5 answers are answered for a table view's filter and search box, and for nothing else. A chart has no defined answer, so it still refuses.",
+      "metadata": {
+        "metadataVersion": "1.15",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "chart",
+              "table": "t",
+              "config": {
+                "chart": {
+                  "kind": "line",
+                  "x": {
+                    "column": "pid"
+                  },
+                  "series": [
+                    {
+                      "column": "name"
+                    }
+                  ]
+                }
+              },
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only a record or table view may declare params"]
       },
       "client": {
         "params": {}
@@ -1528,6 +1661,72 @@
       "server": {
         "valid": false,
         "errorsContain": ["'limit' in 1..1000"]
+      }
+    },
+    {
+      "name": "a source table's params are DROPPED by the client before 1.14",
+      "comment": "ADR-0035: publish rejects a source table's `params` before 1.14, so an un-gated client would honour a scope in a document publish refuses — and send it as `Subscribe.params`. The field is older than the version, which is exactly the case a gate exists for. The server half is the version rejection; the client half is that the table model carries no params at all.",
+      "metadata": {
+        "metadataVersion": "1.13",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1",
+            "params": [
+              {
+                "id": "pid",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "config": {},
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["table 'params' require metadataVersion 1.14"]
+      },
+      "client": {
+        "tableParams": {}
       }
     }
   ]

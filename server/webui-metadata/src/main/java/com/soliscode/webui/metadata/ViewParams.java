@@ -1,6 +1,7 @@
 package com.soliscode.webui.metadata;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -22,11 +23,25 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 final class ViewParams {
 
-    /** The {@code record} view type — the only view that may declare params (ADR-0033 §1). */
+    /** The {@code record} view type — every key column scoped, exactly one row (ADR-0033 §1). */
     static final String RECORD_VIEW = "record";
+
+    /**
+     * The {@code table} view type, which may declare params from metadataVersion 1.15 (ADR-0035).
+     *
+     * <p>ADR-0033 restricted params to record views because the composition surface was empty by
+     * construction — no user filter, no search box, no overlay reactions — and said so rather than
+     * answering questions nobody had. §5 of that ADR then wrote the widening rule in advance: a param
+     * scope is the view's BASE scope, and a user filter or the search box ANDs onto it and may never
+     * widen past it. So this is the amendment §5 anticipated, not a rule being invented here.
+     */
+    static final String TABLE_VIEW = "table";
 
     /** The consume reaction that writes params rather than overlaying the view's own data. */
     static final String PARAMETER_REACTION = "parameter";
+
+    /** Params on a view type other than {@code record} require this metadataVersion (ADR-0035). */
+    private static final String TABLE_PARAMS_VERSION = "1.15";
 
     /** The hard cap on a control's choice list (ADR-0033 §2), mirrored by the client's clamp. */
     private static final int MAX_CHOICES = 1000;
@@ -39,6 +54,127 @@ final class ViewParams {
     private static final Set<String> SCOPING_REACTIONS = Set.of("filter", "resubscribe");
 
     private ViewParams() {
+    }
+
+    /**
+     * The two rules a view owes a table that declares SOURCE params (ADR-0035 §7).
+     *
+     * <p>Both existed in the ADR and in neither the code nor a test: {@code MetadataValidator}
+     * collected each table's declared params for exactly this and read them nowhere — slice-1 residue
+     * of the kind slice 1 was rewritten to stop claiming. A rule that is described and not implemented
+     * reads, from the outside, precisely like one that passes.
+     *
+     * @param declared the SOURCE params of the table this view binds, never null
+     */
+    static void checkSourceParams(final JsonNode view, final String base,
+            final List<TableParams.Declared> declared, final BiConsumer<String, String> err) {
+        if (declared.isEmpty()) {
+            return;
+        }
+        final Set<String> scoped = new HashSet<>();
+        for (final Map.Entry<String, JsonNode> entry : view.path("params").properties()) {
+            final String scopes = entry.getValue().path("scopes").asText("");
+            if (!scopes.isEmpty()) {
+                scoped.add(scopes);
+            }
+        }
+        // REQUIRED: a view that cannot supply a required param can never show anything — it would
+        // mount UNSET forever, with nothing able to change it. That is the same failure as a record
+        // view with no params, caught in the same place rather than discovered in a panel.
+        for (final TableParams.Declared param : declared) {
+            // Only a param a VIEW can supply. A `principal` param's value comes from the session and
+            // a client-supplied one is REJECTED at subscribe (§6), so requiring a view param for it
+            // would force authors to declare exactly what the server refuses — publish demanding one
+            // thing while runtime forbids it, which is worse than either rule alone.
+            if (param.required() && param.viewSuppliable() && !scoped.contains(param.column())) {
+                err.accept(base + "/params", "the table's param '" + param.id()
+                        + "' is required, so this view must declare a param scoping its column '"
+                        + param.column() + "' — without one the subscription is never made");
+            }
+        }
+        // CATEGORY: a link that FILTERS on a param column is asking the wrong channel for it. The
+        // param says which data exists and the filter narrows data that already does, so filtering on
+        // it narrows a scope the source was never told to load — reliably nothing, and silently.
+        final Set<String> paramColumns = new HashSet<>();
+        for (final TableParams.Declared param : declared) {
+            paramColumns.add(param.column());
+        }
+        for (final JsonNode consume : view.path("linking").path("consumes")) {
+            if (!SCOPING_REACTIONS.contains(consume.path("reaction").asText(""))) {
+                continue;
+            }
+            for (final String field : fieldNames(consume)) {
+                if (paramColumns.contains(field)) {
+                    err.accept(base + "/linking", "'" + field + "' is a param of this view's table,"
+                            + " so a '" + consume.path("reaction").asText("") + "' reaction cannot"
+                            + " target it: a param says WHICH DATA EXISTS and a filter narrows data"
+                            + " that already does. Use a 'parameter' reaction");
+                }
+            }
+        }
+    }
+
+    private static Set<String> fieldNames(final JsonNode consume) {
+        final Set<String> names = new HashSet<>();
+        for (final Map.Entry<String, JsonNode> field : consume.path("fields").properties()) {
+            names.add(field.getKey());
+        }
+        return names;
+    }
+
+    /**
+     * A table view's params: each must scope a real column of its table, and that is the whole rule.
+     *
+     * <p>Deliberately NOT "every key column", which is the record view's contract. A listing scoped to
+     * one directory scopes `dir` and leaves `path` free, and requiring both would forbid the listing.
+     */
+    private static void checkTableViewParams(final JsonNode view, final String base,
+            final Map<String, String> columns, final BiConsumer<String, String> err) {
+        if (!view.path("params").isObject() || view.path("params").isEmpty()) {
+            err.accept(base + "/params", "params must be a non-empty object");
+            return;
+        }
+        if (columns == null) {
+            return; // an unknown/virtual table — its columns are not statically known here
+        }
+        final Map<String, String> scopedBy = new HashMap<>();
+        for (final Map.Entry<String, JsonNode> entry : view.path("params").properties()) {
+            final String scopes = entry.getValue().path("scopes").asText("");
+            if (scopes.isEmpty()) {
+                err.accept(base + "/params/" + entry.getKey(), "a param requires 'scopes'");
+                continue;
+            }
+            if (!columns.containsKey(scopes)) {
+                err.accept(base + "/params/" + entry.getKey(),
+                        "'scopes' must name a column of the view's table: " + scopes);
+                continue;
+            }
+            // Two params scoping ONE column is unsatisfiable, and the record view already refuses it.
+            // On a table view it is worse than unsatisfiable: as a source param the second write
+            // simply overwrites the first, so the view silently scopes by whichever param the client
+            // happened to send last.
+            final String existing = scopedBy.putIfAbsent(scopes, entry.getKey());
+            if (existing != null) {
+                err.accept(base + "/params/" + entry.getKey(), "'" + scopes
+                        + "' is already scoped by param '" + existing
+                        + "': two params over one column cannot both be satisfied");
+            }
+        }
+    }
+
+    /** Lexical comparison is wrong across a two-digit minor ("1.10" &lt; "1.9"), so compare numerically. */
+    private static boolean versionBelow(final String version) {
+        final String[] parts = version.split("\\.", -1);
+        if (parts.length < 2) {
+            return true;
+        }
+        try {
+            final int major = Integer.parseInt(parts[0]);
+            final int minor = Integer.parseInt(parts[1]);
+            return major < 1 || (major == 1 && minor < 15);
+        } catch (final NumberFormatException e) {
+            return true;
+        }
     }
 
     /** A record view must bind a table that exists; without one it has nothing to show. */
@@ -64,7 +200,7 @@ final class ViewParams {
      */
     static void check(final JsonNode view, final String base, final String type,
             final Set<String> tableIds, final Map<String, Map<String, String>> tableColumns,
-            final Map<String, List<String>> tableKeys,
+            final Map<String, List<String>> tableKeys, final String version,
             final BiConsumer<String, String> err) {
         if (RECORD_VIEW.equals(type)) {
             checkTable(view, base, tableIds, err);
@@ -81,11 +217,17 @@ final class ViewParams {
             }
             return;
         }
-        // Params are valid on a `record` view and nowhere else (ADR-0033 §1). A param on a table view
-        // would have to compose with that view's user filter, its search box and its link overlays;
-        // restricting it makes those questions moot rather than answered-in-theory.
-        if (!RECORD_VIEW.equals(type)) {
-            err.accept(base + "/params", "only a record view may declare params");
+        // Params are valid on a `record` view, and from 1.15 on a `table` view too (ADR-0035). The
+        // composition questions ADR-0033 declined to answer are answered in its own §5: the param
+        // scope is the view's BASE scope, and a user filter or the search box ANDs onto it and may
+        // never widen past it. Every other view type still has no defined answer, so it still refuses.
+        if (!RECORD_VIEW.equals(type) && !TABLE_VIEW.equals(type)) {
+            err.accept(base + "/params", "only a record or table view may declare params");
+            return;
+        }
+        if (TABLE_VIEW.equals(type) && versionBelow(version)) {
+            err.accept(base + "/params", "params on a table view require metadataVersion "
+                    + TABLE_PARAMS_VERSION + " or later (document declares " + version + ")");
             return;
         }
         if (!params.isObject() || params.isEmpty()) {
@@ -95,6 +237,14 @@ final class ViewParams {
         final String table = view.path("table").asText("");
         final Map<String, String> columns = tableColumns.get(table);
         final List<String> keys = tableKeys.get(table);
+        // "Every key column is scoped" is a RECORD-view rule — it is what makes "exactly one row" true
+        // by construction. A table view scoped by a param is a LISTING: scoping `dir` and leaving
+        // `path` free is the entire point, so carrying that rule across the widening would forbid the
+        // case the widening exists for.
+        if (TABLE_VIEW.equals(type)) {
+            checkTableViewParams(view, base, columns, err);
+            return;
+        }
         // A keyless table would satisfy "every key column is scoped" VACUOUSLY, which is the one way
         // this rule can pass while proving nothing.
         if (keys == null || keys.isEmpty()) {

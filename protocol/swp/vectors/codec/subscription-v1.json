@@ -27,6 +27,32 @@
       "bytesB64": "CAIQFBgHKhwKBnByaWNlcyIKCgZzeW1ib2wQASoEEDEYCjBk"
     },
     {
+      "name": "subscribe-scoped.proto",
+      "comment": "1.18 (ADR-0035): a SUBSCRIBE carrying the SCOPE it is for. Keyed by the table's declared param id, carried as FieldValue so the type survives the wire — a pid is an int64, not the string a filter clause would have made of it. Gated by the Welcome capability \"table-params\"; proto3 discards an unknown field, so an ungated send is served unscoped rather than rejected.",
+      "encoding": "proto",
+      "frame": {
+        "seq": 5,
+        "type": "SUBSCRIBE",
+        "subId": 9,
+        "payload": {
+          "tableRef": "threads",
+          "sort": [],
+          "viewport": {
+            "first": 0,
+            "last": 49,
+            "overscan": 10
+          },
+          "cadenceMs": 100,
+          "params": {
+            "pid": {
+              "int64Value": "4821"
+            }
+          }
+        }
+      },
+      "bytesB64": "CAUQFBgJKh0KB3RocmVhZHMqBBAxGAowZEoKCgNwaWQSAxCqSw=="
+    },
+    {
       "name": "subscribed.proto",
       "encoding": "proto",
       "frame": {

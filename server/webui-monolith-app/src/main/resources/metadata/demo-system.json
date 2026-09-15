@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.13",
+  "metadataVersion": "1.15",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -88,6 +88,58 @@
         },
         {
           "id": "openFiles",
+          "type": "int64"
+        }
+      ]
+    },
+    {
+      "id": "threads",
+      "type": "source",
+      "source": "system-info",
+      "_comment": "ADR-0035's first parameterised table. `pid` is a PARAM, not a filter: a host runs tens of thousands of threads and 'all threads' is a listing nobody wants, while one process's threads is a single cheap read. The key is (pid, tid) because two processes can hold the same tid and every scope of this table shares one keyed store — §3 requires every param to be a KEY column for exactly that reason.",
+      "key": ["pid", "tid"],
+      "params": [
+        {
+          "id": "pid",
+          "type": "int64",
+          "required": true
+        }
+      ],
+      "columns": [
+        {
+          "id": "pid",
+          "type": "int64"
+        },
+        {
+          "id": "tid",
+          "type": "int64"
+        },
+        {
+          "id": "name",
+          "type": "string"
+        },
+        {
+          "id": "state",
+          "type": "string"
+        },
+        {
+          "id": "priority",
+          "type": "int64"
+        },
+        {
+          "id": "kernelTimeMs",
+          "type": "int64"
+        },
+        {
+          "id": "userTimeMs",
+          "type": "int64"
+        },
+        {
+          "id": "upTimeMs",
+          "type": "int64"
+        },
+        {
+          "id": "startTime",
           "type": "int64"
         }
       ]
@@ -497,6 +549,71 @@
             }
           ]
         }
+      }
+    },
+    {
+      "id": "panel.process-threads",
+      "title": "Threads",
+      "description": "The threads of one process. Link it to Processes and select a row.",
+      "view": {
+        "id": "threads",
+        "type": "table",
+        "table": "threads",
+        "params": {
+          "pid": {
+            "scopes": "pid"
+          }
+        },
+        "linking": {
+          "consumes": [
+            {
+              "type": "org.soliscode.process",
+              "reaction": "parameter",
+              "fields": {
+                "pid": "id.pid"
+              }
+            }
+          ]
+        },
+        "config": {
+          "columns": [
+            {
+              "ref": "pid",
+              "width": 90,
+              "align": "right"
+            },
+            {
+              "ref": "tid",
+              "width": 100,
+              "align": "right"
+            },
+            {
+              "ref": "state",
+              "width": 110
+            },
+            {
+              "ref": "priority",
+              "width": 90,
+              "align": "right"
+            },
+            {
+              "ref": "userTimeMs",
+              "width": 120,
+              "align": "right"
+            },
+            {
+              "ref": "kernelTimeMs",
+              "width": 120,
+              "align": "right"
+            },
+            {
+              "ref": "upTimeMs",
+              "width": 120,
+              "align": "right"
+            }
+          ]
+        },
+        "_comment": "No `name` column, and the reason is measured rather than assumed: OSHI reports NO thread names on macOS — a probe over six processes found named=0 for every thread. The column stays in the table schema because Linux and Windows do populate it, but a column that is blank on the platform this demo is usually run on is noise, not a capability."
       }
     },
     {

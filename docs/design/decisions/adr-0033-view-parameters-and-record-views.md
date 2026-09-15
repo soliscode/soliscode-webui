@@ -62,6 +62,15 @@ table**. Its value scopes the view's subscription to `<column> = <value>`, throu
 `SUBSCRIBE_UPDATE` path that the `resubscribe` reaction already uses — no new data-plane mechanism,
 and no new protocol version.
 
+> **Corrected in implementation (and again by ADR-0035).** The record view does **not** re-scope
+> through `SUBSCRIBE_UPDATE`: a filter update produces no fresh `SUBSCRIBED` echo, and that echo is
+> the only signal separating *loading* from *not-found*, so it re-scopes by a fresh `SUBSCRIBE` with
+> a `repoint()` on the store. ADR-0035 then changes the second half too — where a param names a
+> column that is a **source param** of its table, the value travels as a `Subscribe.params` entry
+> rather than as a filter clause, because a param that says which data *exists* cannot be advisory.
+> The server still derives an equality predicate over that column for the subscription's view, so the
+> scoping described above still happens; it is simply no longer the client's filter that does it.
+
 **One state, two writers, last write wins.** A control and a reaction write the same slot; the
 control renders the slot's value. A user picking from the dropdown while the panel is linked
 overrides until the next context arrives. There is no detach mode and no precedence rule — a
