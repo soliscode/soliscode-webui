@@ -2,8 +2,10 @@ package com.soliscode.webui.plugin.host;
 
 import java.lang.System.Logger.Level;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,17 +13,23 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Config;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
+import com.soliscode.webui.datasource.spi.SnapshotRequest;
+import com.soliscode.webui.datasource.spi.SnapshotResult;
 import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.datasource.spi.SubscriptionRequest;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.ingest.LastValueCache;
+import com.soliscode.webui.plugin.host.ingest.SnapshotDiff;
 import com.soliscode.webui.plugin.host.ingest.SourceIngestBridge;
 import com.soliscode.webui.plugin.host.ingest.SourceThrottle;
 import com.soliscode.webui.plugin.host.ingest.ThrottlingListener;
@@ -76,6 +84,15 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * map could hold only one of them, so the second viewer would silently get the first one's data.
      */
     private final Map<TableScope, OpenStream> open = new LinkedHashMap<>();
+    /**
+     * Scopes whose rows are in the shared cache — what eviction must follow.
+     *
+     * <p>Deliberately NOT {@link #open}. A deactivate clears the open map without any demand having
+     * changed, so a demand drop arriving while the source is down would find nothing to release and
+     * the rows would stay in the cache through the whole restart — served to anyone who snapshots the
+     * table meanwhile. Rows are held because something DEMANDED them, so the release follows demand.
+     */
+    private final Set<TableScope> materialised = new HashSet<>();
     private Plugin active;
     private boolean started;
     private boolean closed;
@@ -323,15 +340,26 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             // release signal anything outside this class can see — fires after the rows are already
             // gone. With close first, an observer could be told the scope was released and still read
             // its rows, which is a race a test will find occasionally and a user will find once.
+            // FENCE, then EVICT, then CLOSE — the order is the observable contract, and closing
+            // before evicting is a race a test finds occasionally and a user finds once: the plugin's
+            // close callback is the only release signal anything outside this class can see, so it
+            // must fire after the rows are already gone.
             entry.getValue().fence();
-            // A released scope's rows must leave the shared cache, or they outlive the demand that
-            // created them: every scope of a table shares one LastValueCache, so releasing /etc and
-            // opening /home would serve /home's first subscriber a snapshot containing /etc. A release
-            // is NOT the source saying those rows ceased to exist, so this evicts locally rather than
-            // publishing deletes — nobody is told the rows are gone, because for anyone still holding
-            // that scope they are not.
             evictScope(entry.getKey());
+            materialised.remove(entry.getKey());
             entry.getValue().close();
+            return true;
+        });
+        // ...and the scopes with no open entry AT ALL. A deactivate clears `open` on its own, so a
+        // demand drop arriving while the source is down would otherwise release nothing and the rows
+        // would sit in the shared cache for the whole restart — served to anyone who snapshots the
+        // table meanwhile. Rows are held because something DEMANDED them, so the release follows
+        // demand rather than the stream that happened to fill them.
+        materialised.removeIf(scope -> {
+            if (demanded.contains(scope) || open.containsKey(scope)) {
+                return false;
+            }
+            evictScope(scope);
             return true;
         });
         // A configured instance need not be a data source at all since ADR-0029 §8 (an action-only
@@ -339,7 +367,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         // subscribing rather than assuming. `subscribeCapable` is the descriptor's claim; this is the
         // type's — and a plugin that claimed SUBSCRIBE without implementing the interface would
         // otherwise reach `subscribe` and fail per-table, at open time.
-        if (!(active instanceof final DataSourcePlugin dataSource) || !subscribeCapable) {
+        if (!(active instanceof final DataSourcePlugin dataSource)) {
             return;
         }
         // Open subscriptions for demanded-but-not-yet-open served tables on the active instance.
@@ -348,6 +376,16 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 continue;
             }
             final String tableId = scope.tableId();
+            final Table served = tables.get(tableId);
+            // A PULL table is driven rather than subscribed (ADR-0035 §4): the framework materialises
+            // it and diffs, so the plugin holds no timer, no prior state and no diff of its own.
+            if (served != null && served.spec.feed().isPull()) {
+                openMaterialisation(scope, served, dataSource);
+                continue;
+            }
+            if (!subscribeCapable) {
+                continue;   // the descriptor does not claim SUBSCRIBE; a push table cannot be opened
+            }
             final Table table = tables.get(tableId);
             final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
             // When throttling, the plugin feeds a throttle stage that forwards to the bridge; otherwise it
@@ -376,6 +414,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                     continue;
                 }
                 open.put(scope, new OpenStream(bridge, throttleListener, subscription));
+                materialised.add(scope);
             } catch (final Throwable t) {
                 // Contain the plugin SPI call (Error included, per the SPI containment pattern). Fence the
                 // bridge first: subscribe may have captured it as the listener before throwing, and it was
@@ -385,6 +424,116 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 fenceOpen(bridge, throttleListener);
                 LOG.log(Level.WARNING,
                         () -> "source " + sourceId + " failed to subscribe table " + tableId, t);
+            }
+        }
+    }
+
+    /**
+     * Drive a PULL table's scope: materialise it now, then on its declared cadence (ADR-0035 §4).
+     *
+     * <p>The plugin holds nothing — no subscription, no listener, no timer, no prior state. The
+     * framework asks for a whole scope, diffs it against what it already holds, and emits ordinary
+     * record/delete traffic through the same bridge a pushing source uses, so a client cannot tell
+     * the two apart. That placement IS the decision: a source polling internally would re-implement
+     * polling, backoff and diffing, and get them subtly different.
+     *
+     * <p>Registered in {@code open} like a subscription, because a released scope must fence, evict
+     * and close on exactly the same path — the pull driver is a different way of filling a scope, not
+     * a different lifecycle.
+     */
+    private void openMaterialisation(final TableScope scope, final Table table,
+            final DataSourcePlugin dataSource) {
+        final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
+        final Materialisation driver = new Materialisation(scope, table, dataSource, bridge);
+        final Duration cadence = table.spec.feed().refresh();
+        try {
+            // On the SCHEDULER, never inline: `snapshot` is plugin code that reads a filesystem or a
+            // socket, and this runs under the runtime monitor — holding it across a slow source would
+            // stall every demand change for every table this source serves.
+            final ScheduledHandle handle = cadence.isZero()
+                    ? scheduler.schedule(driver::materialise, Duration.ZERO)
+                    : scheduler.scheduleAtFixedRate(driver::materialise, Duration.ZERO, cadence);
+            open.put(scope, new OpenStream(bridge, null, handle::cancel, true));
+            materialised.add(scope);
+        } catch (final Throwable t) {
+            fenceOpen(bridge, null);
+            LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start materialisation for "
+                    + scope, t);
+        }
+    }
+
+    /**
+     * One pull table scope, re-materialised on demand.
+     *
+     * <p>Its own object rather than a lambda because it carries the GENERATION: two refreshes can
+     * overlap when a source is slow — a cadence tick landing on top of a navigation — and the later
+     * answer must not lose to the earlier one arriving second. The generation is checked when the
+     * result is APPLIED, not when it is requested, which is the only point at which the race is
+     * decidable.
+     */
+    private final class Materialisation {
+
+        private final TableScope scope;
+        private final Table table;
+        private final DataSourcePlugin plugin;
+        private final SourceIngestBridge bridge;
+        private final FieldMap byColumnScope;
+        private final AtomicLong generation = new AtomicLong();
+
+        private Materialisation(final TableScope forScope, final Table served,
+                final DataSourcePlugin dataSource, final SourceIngestBridge ingestBridge) {
+            this.scope = forScope;
+            this.table = served;
+            this.plugin = dataSource;
+            this.bridge = ingestBridge;
+            this.byColumnScope = byColumn(served.spec, forScope.params());
+        }
+
+        private void materialise() {
+            final long mine = generation.incrementAndGet();
+            final Map<RecordKey, FieldMap> fresh = new LinkedHashMap<>();
+            final boolean truncated;
+            try (SnapshotResult result = plugin.snapshot(table.spec,
+                    new SnapshotRequest(scope.params(), Optional.empty(), SubscriptionRequest.UNBOUNDED))) {
+                if (result == null) {
+                    LOG.log(Level.WARNING,
+                            () -> "source " + sourceId + " returned no snapshot for " + scope);
+                    return;
+                }
+                final Iterator<Map.Entry<RecordKey, FieldMap>> rows = result.rows();
+                while (rows.hasNext()) {
+                    final Map.Entry<RecordKey, FieldMap> row = rows.next();
+                    fresh.put(row.getKey(), row.getValue());
+                }
+                truncated = result.truncated();
+            } catch (final Throwable t) {
+                // Contained, like every plugin-SPI call here: a failed refresh leaves the previous
+                // rows in place, which is what §4 means by a refresh that FAILED being the case
+                // `STALE` was always for. Emitting deletes because a source threw would turn a
+                // transient error into data loss.
+                LOG.log(Level.WARNING, () -> "source " + sourceId + " snapshot failed for " + scope, t);
+                return;
+            }
+            apply(mine, fresh, truncated);
+        }
+
+        private void apply(final long mine, final Map<RecordKey, FieldMap> fresh,
+                final boolean truncated) {
+            // A result from an OLDER generation is discarded. Two refreshes overlap whenever a source
+            // is slower than its cadence, and applying the earlier answer last would leave the table
+            // showing a state the source has already moved past — with nothing to correct it until
+            // the next tick.
+            if (mine != generation.get()) {
+                LOG.log(Level.DEBUG, () -> "discarding a superseded snapshot for " + scope);
+                return;
+            }
+            final SnapshotDiff.Delta delta =
+                    SnapshotDiff.between(table.cache.scopedRows(byColumnScope), fresh, truncated);
+            for (final Map.Entry<RecordKey, FieldMap> upsert : delta.upserts().entrySet()) {
+                bridge.onRecord(upsert.getKey(), upsert.getValue());
+            }
+            for (final RecordKey key : delta.deletes()) {
+                bridge.onDelete(key);
             }
         }
     }
@@ -459,10 +608,20 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         return out.build();
     }
 
-    /** Fence and forget every open stream without closing it (the bound instance's stop() does that). */
+    /**
+     * Fence and forget every open stream; close the ones the HOST owns.
+     *
+     * <p>A subscription is the plugin instance's, and its `stop()` closes it — fencing is all this
+     * needs. A pull table's scheduled refresh is not: the plugin holds nothing and cannot cancel a
+     * timer it never knew about, so dropping the entry without cancelling leaves it calling
+     * `snapshot` on a stopped instance, and every restart adds another.
+     */
     private void fenceAndDrop() {
         for (final OpenStream stream : open.values()) {
             stream.fence();
+            if (stream.hostOwned) {
+                stream.close();
+            }
         }
         open.clear();
     }
@@ -481,12 +640,28 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         private final SourceIngestBridge bridge;
         private final ThrottlingListener throttleListener;   // null when the source is unthrottled
         private final Subscription subscription;
+        /**
+         * Whether the handle is the HOST's rather than the plugin instance's.
+         *
+         * <p>A subscription belongs to the plugin instance, so a stopping instance closes it and this
+         * class only has to fence. A pull table's scheduled refresh is ours: the plugin holds nothing
+         * and its `stop()` cannot cancel a timer it never knew about — so dropping the entry without
+         * cancelling would leave it calling `snapshot` on a stopped instance, forever, once per
+         * restart.
+         */
+        private final boolean hostOwned;
 
         private OpenStream(final SourceIngestBridge ingestBridge, final ThrottlingListener throttleStage,
                 final Subscription sub) {
+            this(ingestBridge, throttleStage, sub, false);
+        }
+
+        private OpenStream(final SourceIngestBridge ingestBridge, final ThrottlingListener throttleStage,
+                final Subscription sub, final boolean ownedByHost) {
             this.bridge = ingestBridge;
             this.throttleListener = throttleStage;
             this.subscription = sub;
+            this.hostOwned = ownedByHost;
         }
 
         /** Fence the bridge and stop the throttle drain, without closing the subscription (instance owns that). */
@@ -526,10 +701,6 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             this.cache = lastValueCache;
             this.publisher = recordPublisher;
             this.transport = bus;
-        }
-
-        SourceIngestBridge newBridge(final long leaseEpoch) {
-            return newBridge(leaseEpoch, FieldMap.empty());
         }
 
         SourceIngestBridge newBridge(final long leaseEpoch, final FieldMap openedFor) {

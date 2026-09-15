@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -115,9 +116,24 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
                 }
             });
             bySource.computeIfAbsent(source, s -> new ArrayList<>())
-                    .add(new TableSpec(id, key, TableSpec.of(id, key).schema(), Map.of(), params));
+                    .add(new TableSpec(id, key, TableSpec.of(id, key).schema(), Map.of(), params,
+                            feedOf(table)));
         }
         return bySource;
+    }
+
+    /**
+     * A table's declared feed (ADR-0035 §4): how its rows arrive, and how often to ask again.
+     *
+     * <p>Defaults to pushed, which is every table that predates this — and the default matters more
+     * than the parse: a document that says nothing must keep behaving exactly as it did, or a slice
+     * that adds a mode quietly changes every table that never asked for one.
+     */
+    private static TableSpec.Feed feedOf(final JsonNode table) {
+        if (!"snapshot".equals(table.path("mode").asText("subscribe"))) {
+            return TableSpec.Feed.pushed();
+        }
+        return TableSpec.Feed.polled(Duration.ofMillis(table.path("refreshMs").asLong(0)));
     }
 
     /**
