@@ -1229,13 +1229,66 @@ final class ResumableSession {
      */
     private Optional<FieldMap> resolveScope(final int subId, final Subscribe sub,
             final MarketDataBackend.TableHandle handle) {
-        final List<ScopeParam> declared = handle.params();
+        final ScopeResult result = resolveScope(sub.getParamsMap(), handle.params(), subject,
+                scopes.containsKey(subId) ? openScopes() - 1 : openScopes());
+        if (result.rejection() != null) {
+            rejectParams(subId, result.rejection().message());
+            return Optional.empty();
+        }
+        return Optional.of(result.scope());
+    }
+
+    /** Either the resolved scope or the reason it was refused; exactly one is non-null. */
+    record ScopeResult(FieldMap scope, Rejection rejection) {
+
+        static ScopeResult of(final FieldMap resolved) {
+            return new ScopeResult(resolved, null);
+        }
+
+        static ScopeResult refused(final String message) {
+            return new ScopeResult(null, new Rejection("INVALID_PARAMS", message));
+        }
+    }
+
+    /**
+     * The SCOPE a subscription is for, resolved from its wire params (ADR-0035 §6, §7).
+     *
+     * <p>Pure and package-private for the reason {@link #classifyActionParams} is: this is where a
+     * user-supplied value first reaches this system, and rules that can only be reached over a real
+     * socket tend to be tested once, at the happy path, and then trusted. Publish constrained the
+     * DECLARATION; nothing before this looked at a VALUE.
+     *
+     * <p>Five refusals and two injections, in the order that makes each one cheap:
+     *
+     * <ol>
+     *   <li>a param the table never declared — a client scoping by something that does not exist;</li>
+     *   <li>a client-supplied value for a {@code principal} param, which is a caller choosing its own
+     *       entitlement. <b>Rejected, never overridden</b>: silently replacing it would let a client
+     *       believe it had asked for one tenant's data and be shown another's;</li>
+     *   <li>a value that is not of its declared type, or is outside the declared
+     *       {@code values}/{@code pattern};</li>
+     *   <li>more scopes open than the cap allows — unbounded scopes are unbounded source
+     *       subscriptions, which is a denial of service with a friendly name;</li>
+     *   <li>a REQUIRED param with no value. This is NOT the ordinary "nothing selected yet", which is
+     *       UNSET and never reaches the wire because a client with no value does not subscribe. This
+     *       is a SUBSCRIBE that ARRIVED without one — an old client, or a broken one — where the only
+     *       alternative to rejecting is serving the table unscoped.</li>
+     * </ol>
+     *
+     * <p>Then {@code principal} params are injected from the session, so a source receives a complete
+     * scope however little the client sent.
+     *
+     * @param wire       the params the client sent
+     * @param declared   the table's declared params; empty for an unparameterised table
+     * @param principal  the session's subject — the only source of a {@code principal} param's value
+     * @param otherScopes how many distinct scopes this session already holds, excluding this one
+     */
+    static ScopeResult resolveScope(final Map<String, FieldValue> wire,
+            final List<ScopeParam> declared, final String principal, final int otherScopes) {
         if (declared.isEmpty()) {
-            if (!sub.getParamsMap().isEmpty()) {
-                rejectParams(subId, "this table declares no params");
-                return Optional.empty();
-            }
-            return Optional.of(FieldMap.empty());
+            return wire.isEmpty()
+                    ? ScopeResult.of(FieldMap.empty())
+                    : ScopeResult.refused("this table declares no params");
         }
         final Map<String, ScopeParam> byId = new LinkedHashMap<>();
         for (final ScopeParam param : declared) {
@@ -1243,52 +1296,43 @@ final class ResumableSession {
         }
         final FieldMap.Builder scope = FieldMap.builder();
         final Set<String> supplied = new LinkedHashSet<>();
-        for (final Map.Entry<String, FieldValue> entry : sub.getParamsMap().entrySet()) {
+        for (final Map.Entry<String, FieldValue> entry : wire.entrySet()) {
             final ScopeParam param = byId.get(entry.getKey());
             if (param == null) {
-                rejectParams(subId, "unknown param '" + entry.getKey() + "'");
-                return Optional.empty();
+                return ScopeResult.refused("unknown param '" + entry.getKey() + "'");
             }
             if (!param.clientSuppliable()) {
-                rejectParams(subId, "param '" + param.id() + "' takes its value from the session;"
-                        + " a client may not supply one");
-                return Optional.empty();
+                return ScopeResult.refused("param '" + param.id() + "' takes its value from the"
+                        + " session; a client may not supply one");
             }
             final Object typed = param.coerce(FieldValues.fromFieldValue(entry.getValue()));
             if (typed == null) {
-                rejectParams(subId, "param '" + param.id() + "' is not a valid " + param.type());
-                return Optional.empty();
+                return ScopeResult.refused("param '" + param.id() + "' is not a valid " + param.type());
             }
             if (!param.permits(String.valueOf(typed))) {
-                rejectParams(subId, "param '" + param.id() + "' does not permit the value given");
-                return Optional.empty();
+                return ScopeResult.refused("param '" + param.id() + "' does not permit the value given");
             }
             scope.put(param.id(), typed);
             supplied.add(param.id());
         }
-        // Injections: the client neither sends these nor can influence them.
+        // Injection: the client neither sends this nor can influence it.
         for (final ScopeParam param : declared) {
-            if (supplied.contains(param.id())) {
-                continue;
-            }
-            if (ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
-                scope.put(param.id(), subject);
+            if (!supplied.contains(param.id())
+                    && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
+                scope.put(param.id(), principal);
                 supplied.add(param.id());
             }
         }
         for (final ScopeParam param : declared) {
             if (param.required() && !supplied.contains(param.id())) {
-                rejectParams(subId, "param '" + param.id() + "' is required");
-                return Optional.empty();
+                return ScopeResult.refused("param '" + param.id() + "' is required");
             }
         }
         final FieldMap resolved = scope.build();
-        if (resolved.size() > 0 && openScopes() >= MAX_SCOPES_PER_SESSION
-                && !scopes.containsKey(subId)) {
-            rejectParams(subId, "too many open scopes (max " + MAX_SCOPES_PER_SESSION + ")");
-            return Optional.empty();
+        if (resolved.size() > 0 && otherScopes >= MAX_SCOPES_PER_SESSION) {
+            return ScopeResult.refused("too many open scopes (max " + MAX_SCOPES_PER_SESSION + ")");
         }
-        return Optional.of(resolved);
+        return ScopeResult.of(resolved);
     }
 
     /** Distinct scopes this session currently holds — the thing the cap bounds. */
