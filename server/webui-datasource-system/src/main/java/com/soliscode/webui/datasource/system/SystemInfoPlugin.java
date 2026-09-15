@@ -564,8 +564,18 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             throw new IllegalArgumentException("table '" + THREADS_TABLE + "' requires the '"
                     + PARAM_PID + "' param: there is no 'all threads' to fall back to");
         }
-        final long pid = raw instanceof final Number number ? number.longValue()
-                : Long.parseLong(raw.toString().trim());
+        // NOT `Number.longValue()`, which TRUNCATES: 42.9 would become pid 42 — a real process, and
+        // not the one anyone named — and NaN would become 0. Range-checking AFTER a truncation checks
+        // a value nobody sent. The server already coerces against the declared type, and this checks
+        // it again on purpose: a plugin cannot assume its caller validated anything, and the same
+        // defect was found in the server's own coercion one slice ago.
+        final long pid;
+        try {
+            pid = raw instanceof final Long value ? value
+                    : new java.math.BigDecimal(String.valueOf(raw).trim()).longValueExact();
+        } catch (final NumberFormatException | ArithmeticException e) {
+            throw new IllegalArgumentException("'" + PARAM_PID + "' is not a whole number: " + raw, e);
+        }
         if (pid < 0 || pid > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("'" + PARAM_PID + "' is out of range: " + pid);
         }

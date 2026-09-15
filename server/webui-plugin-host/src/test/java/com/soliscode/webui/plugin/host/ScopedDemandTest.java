@@ -79,6 +79,8 @@ final class ScopedDemandTest {
         RecordingScopedPlugin.CLOSED.clear();
         RecordingScopedPlugin.omitParamColumn = false;
         RecordingScopedPlugin.answerWith = null;
+        PullTestPlugin.SNAPSHOTTED.clear();
+        PullTestPlugin.failing = false;
     }
 
     /** A host serving one scoped table and one unscoped one, with a UI server ready to declare demand. */
@@ -417,6 +419,22 @@ final class ScopedDemandTest {
         }
     }
 
+    /** A host serving one pull table, refreshed on {@code cadence}. */
+    private SourceHandle startPullHost(final Duration cadence) {
+        final PluginDescriptor descriptor = new PluginDescriptor(PullTestPlugin.PLUGIN_ID,
+                Version.of(1, 0, 0), Version.of(0, 1, 0),
+                Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of("dir"), Set.of());
+        host = new DefaultPluginHost(
+                PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, PullTestPlugin.class))),
+                transport, Clock.systemUTC(), RestartPolicy::defaults, SupervisionConfig.defaults(),
+                Duration.ofMillis(20));
+        final TableSpec pulled = new TableSpec("files", List.of("dir"),
+                TableSpec.of("files", List.of("dir")).schema(), Map.of(),
+                List.of(TableSpec.Param.of("dir")), TableSpec.Feed.polled(cadence));
+        return host.startSource(
+                new SourceDefinition("fs", PullTestPlugin.PLUGIN_ID, Map.of(), List.of(pulled)));
+    }
+
     /**
      * A PULL table is driven by the framework (ADR-0035 §4): the plugin answers `snapshot` and holds
      * nothing.
@@ -498,11 +516,58 @@ final class ScopedDemandTest {
         assertRowCountHolds("files", 2);
     }
 
+    /**
+     * A failed refresh leaves the previous rows in place.
+     *
+     * <p>§4 keeps `STALE` for a refresh that FAILED precisely because the data on screen is then of
+     * unknown age — which only means anything if the data is still THERE. Emitting deletes because a
+     * source threw would turn a transient error into data loss, and the panel would empty on the one
+     * tick a filesystem was busy.
+     */
+    @Test
+    void aFailedRefreshKeepsTheRowsItAlreadyHas() throws Exception {
+        final SourceHandle handle = startPullHost(Duration.ofMillis(50));
+        handle.demandScopes(Set.of(new TableScope("files",
+                FieldMap.builder().put("dir", "/home").build())));
+        assertEquals(1, awaitRowCount("files", 1), "the first materialisation landed");
+
+        // Every subsequent snapshot throws. The rows must simply stay.
+        PullTestPlugin.failing = true;
+        assertRowCountHolds("files", 1);
+    }
+
+    /**
+     * Closing the host CANCELS a pull table's scheduled refresh.
+     *
+     * <p>A subscription belongs to the plugin instance and its `stop()` closes it. A scheduled refresh
+     * is the HOST's: the plugin holds nothing and cannot cancel a timer it never knew about, so a
+     * teardown that only fenced would leave it calling `snapshot` forever — and every restart would
+     * add another. Fencing stops the rows; only cancelling stops the work.
+     */
+    @Test
+    void closingTheHostCancelsAPullTablesRefresh() throws Exception {
+        final SourceHandle handle = startPullHost(Duration.ofMillis(50));
+        handle.demandScopes(Set.of(new TableScope("files",
+                FieldMap.builder().put("dir", "/home").build())));
+        assertNotNull(PullTestPlugin.SNAPSHOTTED.poll(AWAIT_SECONDS, TimeUnit.SECONDS),
+                "the refresh should have started");
+
+        host.close();
+        host = null;   // tearDown must not close it twice
+        PullTestPlugin.SNAPSHOTTED.clear();
+
+        // Several cadence periods with no further call: the timer is gone, not merely muted.
+        assertNull(PullTestPlugin.SNAPSHOTTED.poll(500, TimeUnit.MILLISECONDS),
+                "a cancelled refresh must stop calling the plugin");
+    }
+
     /** A pull plugin: it answers one whole scope and keeps nothing, which is the entire contract. */
     public static final class PullTestPlugin implements com.soliscode.webui.datasource.spi.DataSourcePlugin {
 
         public static final String PLUGIN_ID = "test.pull";
         static final LinkedBlockingQueue<String> SNAPSHOTTED = new LinkedBlockingQueue<>();
+        /** When set, every snapshot throws — a source having a bad moment. */
+        static volatile boolean failing;
 
         public PullTestPlugin() {
         }
@@ -518,6 +583,9 @@ final class ScopedDemandTest {
                 final com.soliscode.webui.datasource.spi.SnapshotRequest request) {
             final String dir = request.params().has("dir") ? request.params().getString("dir") : "";
             SNAPSHOTTED.add(dir);
+            if (failing) {
+                throw new IllegalStateException("the source is having a bad moment");
+            }
             final List<Map.Entry<RecordKey, FieldMap>> rows = List.of(Map.entry(RecordKey.of(dir),
                     FieldMap.builder().put("dir", dir).build()));
             final java.util.Iterator<Map.Entry<RecordKey, FieldMap>> it = rows.iterator();

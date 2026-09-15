@@ -84,6 +84,15 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * map could hold only one of them, so the second viewer would silently get the first one's data.
      */
     private final Map<TableScope, OpenStream> open = new LinkedHashMap<>();
+    /**
+     * Scopes whose rows are in the shared cache — what eviction must follow.
+     *
+     * <p>Deliberately NOT {@link #open}. A deactivate clears the open map without any demand having
+     * changed, so a demand drop arriving while the source is down would find nothing to release and
+     * the rows would stay in the cache through the whole restart — served to anyone who snapshots the
+     * table meanwhile. Rows are held because something DEMANDED them, so the release follows demand.
+     */
+    private final Set<TableScope> materialised = new HashSet<>();
     private Plugin active;
     private boolean started;
     private boolean closed;
@@ -331,15 +340,26 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             // release signal anything outside this class can see — fires after the rows are already
             // gone. With close first, an observer could be told the scope was released and still read
             // its rows, which is a race a test will find occasionally and a user will find once.
+            // FENCE, then EVICT, then CLOSE — the order is the observable contract, and closing
+            // before evicting is a race a test finds occasionally and a user finds once: the plugin's
+            // close callback is the only release signal anything outside this class can see, so it
+            // must fire after the rows are already gone.
             entry.getValue().fence();
-            // A released scope's rows must leave the shared cache, or they outlive the demand that
-            // created them: every scope of a table shares one LastValueCache, so releasing /etc and
-            // opening /home would serve /home's first subscriber a snapshot containing /etc. A release
-            // is NOT the source saying those rows ceased to exist, so this evicts locally rather than
-            // publishing deletes — nobody is told the rows are gone, because for anyone still holding
-            // that scope they are not.
             evictScope(entry.getKey());
+            materialised.remove(entry.getKey());
             entry.getValue().close();
+            return true;
+        });
+        // ...and the scopes with no open entry AT ALL. A deactivate clears `open` on its own, so a
+        // demand drop arriving while the source is down would otherwise release nothing and the rows
+        // would sit in the shared cache for the whole restart — served to anyone who snapshots the
+        // table meanwhile. Rows are held because something DEMANDED them, so the release follows
+        // demand rather than the stream that happened to fill them.
+        materialised.removeIf(scope -> {
+            if (demanded.contains(scope) || open.containsKey(scope)) {
+                return false;
+            }
+            evictScope(scope);
             return true;
         });
         // A configured instance need not be a data source at all since ADR-0029 §8 (an action-only
@@ -394,6 +414,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                     continue;
                 }
                 open.put(scope, new OpenStream(bridge, throttleListener, subscription));
+                materialised.add(scope);
             } catch (final Throwable t) {
                 // Contain the plugin SPI call (Error included, per the SPI containment pattern). Fence the
                 // bridge first: subscribe may have captured it as the listener before throwing, and it was
@@ -432,7 +453,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             final ScheduledHandle handle = cadence.isZero()
                     ? scheduler.schedule(driver::materialise, Duration.ZERO)
                     : scheduler.scheduleAtFixedRate(driver::materialise, Duration.ZERO, cadence);
-            open.put(scope, new OpenStream(bridge, null, handle::cancel));
+            open.put(scope, new OpenStream(bridge, null, handle::cancel, true));
+            materialised.add(scope);
         } catch (final Throwable t) {
             fenceOpen(bridge, null);
             LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start materialisation for "
@@ -586,10 +608,20 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         return out.build();
     }
 
-    /** Fence and forget every open stream without closing it (the bound instance's stop() does that). */
+    /**
+     * Fence and forget every open stream; close the ones the HOST owns.
+     *
+     * <p>A subscription is the plugin instance's, and its `stop()` closes it — fencing is all this
+     * needs. A pull table's scheduled refresh is not: the plugin holds nothing and cannot cancel a
+     * timer it never knew about, so dropping the entry without cancelling leaves it calling
+     * `snapshot` on a stopped instance, and every restart adds another.
+     */
     private void fenceAndDrop() {
         for (final OpenStream stream : open.values()) {
             stream.fence();
+            if (stream.hostOwned) {
+                stream.close();
+            }
         }
         open.clear();
     }
@@ -608,12 +640,28 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         private final SourceIngestBridge bridge;
         private final ThrottlingListener throttleListener;   // null when the source is unthrottled
         private final Subscription subscription;
+        /**
+         * Whether the handle is the HOST's rather than the plugin instance's.
+         *
+         * <p>A subscription belongs to the plugin instance, so a stopping instance closes it and this
+         * class only has to fence. A pull table's scheduled refresh is ours: the plugin holds nothing
+         * and its `stop()` cannot cancel a timer it never knew about — so dropping the entry without
+         * cancelling would leave it calling `snapshot` on a stopped instance, forever, once per
+         * restart.
+         */
+        private final boolean hostOwned;
 
         private OpenStream(final SourceIngestBridge ingestBridge, final ThrottlingListener throttleStage,
                 final Subscription sub) {
+            this(ingestBridge, throttleStage, sub, false);
+        }
+
+        private OpenStream(final SourceIngestBridge ingestBridge, final ThrottlingListener throttleStage,
+                final Subscription sub, final boolean ownedByHost) {
             this.bridge = ingestBridge;
             this.throttleListener = throttleStage;
             this.subscription = sub;
+            this.hostOwned = ownedByHost;
         }
 
         /** Fence the bridge and stop the throttle drain, without closing the subscription (instance owns that). */
@@ -653,10 +701,6 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             this.cache = lastValueCache;
             this.publisher = recordPublisher;
             this.transport = bus;
-        }
-
-        SourceIngestBridge newBridge(final long leaseEpoch) {
-            return newBridge(leaseEpoch, FieldMap.empty());
         }
 
         SourceIngestBridge newBridge(final long leaseEpoch, final FieldMap openedFor) {

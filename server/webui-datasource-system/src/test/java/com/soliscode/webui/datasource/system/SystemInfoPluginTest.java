@@ -1015,4 +1015,24 @@ class SystemInfoPluginTest {
             }
         }
     }
+
+    /**
+     * A pid that is not a whole number is refused, not truncated.
+     *
+     * <p>`Number.longValue()` truncates: 42.9 becomes pid 42 — a real process, and not the one anyone
+     * named — and a range check after that truncation checks a value nobody sent. The server coerces
+     * against the declared type before this is ever reached; the plugin checks again because a plugin
+     * cannot assume its caller validated anything, and the identical defect was found in the server's
+     * own coercion one slice earlier.
+     */
+    @Test
+    void aNonIntegralPidIsRefusedRatherThanTruncated() {
+        final SystemInfoPlugin plugin = plugin(new ScriptedSampler(), Map.of());
+        for (final Object bad : List.of(42.9d, -0.5d, Double.NaN)) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> plugin.snapshot(threadsSpec(), SnapshotRequest.of(
+                            FieldMap.builder().put(SystemInfoPlugin.PARAM_PID, bad).build(), 1000)),
+                    "a pid of " + bad + " names no process");
+        }
+    }
 }
