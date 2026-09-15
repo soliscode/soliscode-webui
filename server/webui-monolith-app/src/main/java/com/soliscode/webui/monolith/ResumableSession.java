@@ -96,6 +96,17 @@ final class ResumableSession {
     // servicer is bound: the string is a statement about this deployment, not about this build, and a
     // client that hears it stops falling back to the values its document declares.
     private static final String CAPABILITY_ACTION_PARAMS = "action-params";
+    // Welcome capability advertising Subscribe.params — a subscription may carry a SCOPE (ADR-0035,
+    // #184). Unconditional, unlike "action-params": this one is a statement about the BUILD, because
+    // whether any table is parameterised is a property of the document and can change on a republish
+    // without a new session. A client that hears it and subscribes to an unparameterised table simply
+    // sends no params.
+    //
+    // The gate matters in the other direction. proto3 DISCARDS an unknown field, so a client that
+    // sent params to a server without this capability would be served the table UNSCOPED — another
+    // directory's files, with nothing anywhere reporting it. Every comparable SWP addition is gated
+    // the same way, and for weaker reasons than this one.
+    private static final String CAPABILITY_TABLE_PARAMS = "table-params";
     // A selection larger than this cannot usefully drive one set of defaults, and bounding it here
     // keeps one reply well inside the frame budget — the same reasoning as MAX_RANGE_KEYS beside it.
     private static final int MAX_ACTION_PARAM_KEYS = 1_000;
@@ -512,6 +523,9 @@ final class ResumableSession {
                 // Advertise the recent-history backfill query so a 1.15 client heals gaps (#51).
                 .addCapabilities(CAPABILITY_NOTIFICATION_RECOVERY)
                 .addAllCapabilities(actionParams == null ? List.of() : List.of(CAPABILITY_ACTION_PARAMS))
+                // Advertise scoped subscriptions so a 1.18 client sends params rather than folding
+                // them into `filter` — where a source would never see them (ADR-0035 §1).
+                .addCapabilities(CAPABILITY_TABLE_PARAMS)
                 .build());
     }
 
