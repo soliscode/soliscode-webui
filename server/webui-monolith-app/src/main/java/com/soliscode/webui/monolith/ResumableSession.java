@@ -712,6 +712,20 @@ final class ResumableSession {
             rejectFilter(subId, "filter is not supported with a hierarchy view");
             return;
         }
+        // A TREE view cannot carry a scope, so a scoped table may not be subscribed as one.
+        //
+        // `createTreeView` takes no filter and `TreeViewInstance.applyUpdate` ignores the one it is
+        // handed — a tree's membership is its parent/child closure, not a predicate. A scoped table
+        // served that way would show every scope resident in the shared store, which is the exact
+        // failure the membership predicate exists to prevent, arriving through the one view type that
+        // cannot apply it. This sits beside the existing "filter is not supported with a hierarchy
+        // view" rule because it is the same limitation seen from the other side.
+        if (parentKey != null && !handle.params().isEmpty()) {
+            rejectParams(subId, "a table that declares params cannot be subscribed as a hierarchy"
+                    + " view: a tree's membership is its parent/child closure, so the scope could not"
+                    + " be applied");
+            return;
+        }
         // The SCOPE (ADR-0035), resolved before the filter because a rejected scope should not pay for
         // a filter compile — and because the scope decides what the filter is ANDed onto.
         final Optional<FieldMap> resolved = resolveScope(subId, sub, handle);
@@ -1181,8 +1195,18 @@ final class ResumableSession {
             //
             // The ADR says a param says WHICH DATA EXISTS; a filter update cannot be allowed to
             // withdraw that, any more than a sort can.
-            filter = scopedFilter(update.getFilter(), fieldTypes, scopeFilterFor(subId),
-                    scopeHandleFor(subId));
+            final FieldMap held = scopeFilterFor(subId);
+            final MarketDataBackend.TableHandle handle = scopeHandleFor(subId);
+            if (held.size() > 0 && handle == null) {
+                // The table is gone (a republish removed it) while this subscription still holds a
+                // scope. There is no way to rebuild the predicate, and serving the update without one
+                // would silently un-scope a LIVE subscription — so the update is refused and the
+                // existing view, which is still correctly scoped, is left untouched.
+                rejectParams(subId, "this table is no longer available, so its scope cannot be"
+                        + " re-applied; re-subscribe");
+                return;
+            }
+            filter = scopedFilter(update.getFilter(), fieldTypes, held, handle);
         } catch (final FilterCompileException e) {
             rejectFilter(subId, e.getMessage());
             return;
@@ -1242,7 +1266,7 @@ final class ResumableSession {
     private Optional<FieldMap> resolveScope(final int subId, final Subscribe sub,
             final MarketDataBackend.TableHandle handle) {
         final ScopeResult result = resolveScope(sub.getParamsMap(), handle.params(), subject,
-                scopes.containsKey(subId) ? openScopes() - 1 : openScopes());
+                scopesHeldByOthers(subId));
         if (result.rejection() != null) {
             rejectParams(subId, result.rejection().message());
             return Optional.empty();
@@ -1287,8 +1311,11 @@ final class ResumableSession {
      *       alternative to rejecting is serving the table unscoped.</li>
      * </ol>
      *
-     * <p>Then {@code principal} params are injected from the session, so a source receives a complete
-     * scope however little the client sent.
+     * <p>Then {@code principal} params are injected from the session. {@code literal} params are NOT
+     * injected here and the comment used to say they were: a `literal` declares that the value is
+     * fixed by the document, and the declaration carries no value to inject — so a required literal
+     * param is reported as missing rather than silently filled with nothing. Wiring a literal's value
+     * through is view-side work and belongs with the link/default rules §7 assigns to a later slice.
      *
      * @param wire       the params the client sent
      * @param declared   the table's declared params; empty for an unparameterised table
@@ -1347,9 +1374,22 @@ final class ResumableSession {
         return ScopeResult.of(resolved);
     }
 
-    /** Distinct scopes this session currently holds — the thing the cap bounds. */
-    private int openScopes() {
-        return new HashSet<>(scopes.values()).size();
+    /**
+     * Distinct scopes held by subscriptions OTHER than {@code subId} — what the cap must count.
+     *
+     * <p>Subtracting one from the total was wrong whenever the scope being replaced is SHARED: with
+     * two panels on one directory, re-scoping the first releases nothing, so `total - 1` claims a slot
+     * that was never freed and the cap admits one scope too many. The distinct set of everyone else is
+     * the thing this subscription's new scope is about to be added to, so that is what is counted.
+     */
+    private int scopesHeldByOthers(final int subId) {
+        final Set<TableScope> others = new HashSet<>();
+        for (final Map.Entry<Integer, TableScope> entry : scopes.entrySet()) {
+            if (entry.getKey() != subId) {
+                others.add(entry.getValue());
+            }
+        }
+        return others.size();
     }
 
     /**
@@ -1382,8 +1422,13 @@ final class ResumableSession {
 
     private static RowFilter andScope(final RowFilter userFilter, final FieldMap scope,
             final MarketDataBackend.TableHandle handle, final Map<String, FieldType> fieldTypes) {
-        if (scope == null || scope.size() == 0 || handle == null) {
+        if (scope == null || scope.size() == 0) {
             return userFilter;
+        }
+        if (handle == null) {
+            // A held scope with nothing to resolve it against must never degrade to "no predicate":
+            // that is the fail-OPEN direction, and it un-scopes a live subscription silently.
+            throw new IllegalStateException("cannot apply a scope without its table handle");
         }
         final Map<String, String> columnById = new LinkedHashMap<>();
         for (final ScopeParam param : handle.params()) {

@@ -159,7 +159,19 @@ final class DemandCoordinator implements AutoCloseable {
         }
     }
 
-    private void publish() {
+    /**
+     * Compute AND publish under one lock, so a full-set replace can never be overtaken by a stale one.
+     *
+     * <p>Two publishers exist — the inline metadata path and the lingered scheduled one — and without
+     * this they interleave: the scheduled task computes the old set, the inline metadata publish lands
+     * the new one, and the scheduled task then writes its stale set LAST. Demand is a full-set replace
+     * per UI server, so the loser is not a delayed update, it is a retraction of demand that is still
+     * held — and the symptom is a source that stops being fed for no visible reason.
+     *
+     * <p>Computing inside the lock is what makes the last writer also the freshest: whichever thread
+     * acquires last reads current state and publishes it, whatever order they arrived in.
+     */
+    private synchronized void publish() {
         dirty.set(false);
         if (closed) {
             return;

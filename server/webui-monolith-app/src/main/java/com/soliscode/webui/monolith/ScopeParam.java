@@ -67,17 +67,54 @@ public record ScopeParam(String id, String column, String type, boolean required
         final String text = String.valueOf(raw);
         try {
             return switch (type) {
-                case "int64", "timestamp" -> raw instanceof final Number number
-                        ? number.longValue() : Long.valueOf(text.trim());
+                // NOT `Number.longValue()`, which TRUNCATES: a float64 1.9 sent for an int64 param
+                // would become 1 and scope the subscription to a process nobody named, and 1e100 would
+                // become some arbitrary long. A value that is not an integer is not a narrower scope,
+                // it is a different value — so it is refused rather than rounded into one.
+                case "int64", "timestamp" -> exactLong(raw, text);
                 case "float64" -> raw instanceof final Number number
                         ? number.doubleValue() : Double.valueOf(text.trim());
                 case "decimal" -> new java.math.BigDecimal(text.trim());
-                case "bool" -> raw instanceof final Boolean bool ? bool : Boolean.valueOf(text.trim());
+                // NOT `Boolean.valueOf`, which maps EVERY non-"true" string to false: "lol-nope" would
+                // resolve to a real scope of `false`, and a `values`/`pattern` constraint would then
+                // check that fabricated value rather than what arrived.
+                case "bool" -> exactBool(raw, text);
                 default -> text;
             };
-        } catch (final NumberFormatException e) {
+        } catch (final NumberFormatException | ArithmeticException e) {
             return null;   // a value that is not of its declared type is not a narrower scope
         }
+    }
+
+    /** A long, or null — never a truncation and never an overflow. */
+    private static Object exactLong(final Object raw, final String text) {
+        if (raw instanceof final Long value) {
+            return value;
+        }
+        if (raw instanceof final Integer value) {
+            return value.longValue();
+        }
+        if (raw instanceof final Number number) {
+            // Round-trip through BigDecimal so a non-integral or out-of-range value throws rather
+            // than silently narrowing: `longValueExact` is the whole point of this branch.
+            return new java.math.BigDecimal(number.toString()).longValueExact();
+        }
+        return Long.valueOf(text.trim());
+    }
+
+    /** A boolean, or null for anything that is not exactly `true` or `false`. */
+    private static Object exactBool(final Object raw, final String text) {
+        if (raw instanceof final Boolean value) {
+            return value;
+        }
+        final String trimmed = text.trim();
+        if ("true".equalsIgnoreCase(trimmed)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(trimmed)) {
+            return Boolean.FALSE;
+        }
+        return null;
     }
 
     /**

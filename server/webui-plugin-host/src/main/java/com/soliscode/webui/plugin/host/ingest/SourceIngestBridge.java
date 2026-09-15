@@ -172,9 +172,13 @@ public final class SourceIngestBridge implements SubscriptionListener {
         return switch (delta) {
             case RecordDelta.Upsert upsert -> missingParam(upsert.key(), upsert.fields())
                     || outOfScope(upsert.key(), upsert.fields());
-            case RecordDelta.Patch patch -> !cache.contains(patch.key())
-                    && (missingParam(patch.key(), patch.changed())
-                            || outOfScope(patch.key(), patch.changed()));
+            // A patch onto an existing row is exempt from the ATTRIBUTION check (the row was
+            // attributed when it arrived, and a patch legitimately carries only what changed) but NOT
+            // from the scope check: a patch that carries a param column with a different value MOVES
+            // the row to another scope, and this stream has no business moving it there.
+            case RecordDelta.Patch patch -> (!cache.contains(patch.key())
+                    && missingParam(patch.key(), patch.changed()))
+                    || outOfScope(patch.key(), patch.changed());
             case RecordDelta.Delete ignored -> false;
             case RecordDelta.Clear ignored -> false;
         };
@@ -194,11 +198,16 @@ public final class SourceIngestBridge implements SubscriptionListener {
     private boolean outOfScope(final RecordKey key, final FieldMap fields) {
         for (final String column : scope.columns()) {
             final Object got = fields.get(column);
-            if (got != null && !got.equals(scope.get(column))) {
+            // ABSENT counts as out of scope, not as "no opinion". A row that does not carry the
+            // column this stream is scoped by cannot be shown to belong to it, and admitting it is
+            // the fail-OPEN direction — it is also exactly what a mis-keyed scope (ids where columns
+            // were meant) looks like, so treating absence as a pass would let that mistake through
+            // silently rather than emptying the panel and being noticed.
+            if (!java.util.Objects.equals(got, scope.get(column))) {
                 if (!warnedOutOfScope) {
                     warnedOutOfScope = true;
                     LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
-                            + " returned a row for " + column + "=" + got
+                            + " returned a row whose " + column + " is " + got
                             + " on a stream opened for " + scope.get(column)
                             + " — a source must answer with the scope it was asked for; dropped."
                             + " Key: " + key);

@@ -205,10 +205,91 @@ final class ScopeResolutionTest {
                 refused.rejection().message());
     }
 
+    /**
+     * The cap counts what OTHERS hold, which is not "the total minus one".
+     *
+     * <p>Subtracting one assumed the scope being replaced was unique to this subscription. With two
+     * panels on one directory it is not: re-scoping the first releases nothing, so `total - 1` claims
+     * a slot that was never freed and the cap admits one scope too many. Expressed here as the
+     * arithmetic the caller must do — `scopesHeldByOthers`, not `openScopes() - 1`.
+     */
+    @Test
+    void theCapCountsScopesHeldByOthersNotTheTotalMinusOne() {
+        final List<ScopeParam> declared = List.of(param("pid", "int64", true));
+        // 64 other subscriptions hold distinct scopes: this one's new scope would be the 65th.
+        assertNotNull(ResumableSession.resolveScope(wireInt("pid", 999), declared, PRINCIPAL, 64)
+                .rejection(), "the cap counts the set this scope is about to join");
+        assertNull(ResumableSession.resolveScope(wireInt("pid", 999), declared, PRINCIPAL, 63)
+                .rejection());
+    }
+
     /** An UNSCOPED subscription never counts against the cap — there is no scope to bound. */
     @Test
     void theCapDoesNotApplyToAnUnscopedSubscription() {
         assertNull(ResumableSession.resolveScope(Map.of(), List.of(param("dir", "string", false)),
                 PRINCIPAL, 10_000).rejection());
+    }
+
+    /**
+     * An int64 param does not accept a value that is not an integer.
+     *
+     * <p>`Number.longValue()` TRUNCATES: 1.9 sent for a pid becomes 1, which is a real process and
+     * not the one anyone named — a wrong answer that looks like a right one, and the worst shape a
+     * scope can take. 1e100 is worse still, becoming an arbitrary long.
+     */
+    @Test
+    void anInt64ParamRefusesANonIntegralValue() {
+        final List<ScopeParam> declared = List.of(param("pid", "int64", true));
+        final Map<String, FieldValue> wire = new LinkedHashMap<>();
+        wire.put("pid", FieldValue.newBuilder().setFloat64Value(1.9).build());
+        assertNotNull(ResumableSession.resolveScope(wire, declared, PRINCIPAL, 0).rejection(),
+                "1.9 is not a pid; truncating it to 1 would scope onto a different process");
+
+        wire.put("pid", FieldValue.newBuilder().setFloat64Value(1e100).build());
+        assertNotNull(ResumableSession.resolveScope(wire, declared, PRINCIPAL, 0).rejection(),
+                "a value beyond long range is not a narrower scope");
+
+        // ...while an integral float64 IS the value it names, and is accepted.
+        wire.put("pid", FieldValue.newBuilder().setFloat64Value(4821).build());
+        assertEquals(4821L,
+                ResumableSession.resolveScope(wire, declared, PRINCIPAL, 0).scope().getLong("pid"));
+    }
+
+    /**
+     * A bool param refuses anything that is not exactly true or false.
+     *
+     * <p>`Boolean.valueOf` maps EVERY other string to false, so "lol-nope" would resolve to a real
+     * scope of `false` — and a `values` or `pattern` constraint would then be checked against that
+     * fabricated value rather than against what arrived, which is the constraint checking the wrong
+     * thing while appearing to work.
+     */
+    @Test
+    void aBoolParamRefusesAnythingThatIsNotTrueOrFalse() {
+        final List<ScopeParam> declared = List.of(param("admin", "bool", true));
+        assertNotNull(ResumableSession.resolveScope(wire("admin", "lol-nope"), declared, PRINCIPAL, 0)
+                .rejection(), "an unparseable boolean is not `false`");
+        assertNull(ResumableSession.resolveScope(wire("admin", "true"), declared, PRINCIPAL, 0)
+                .rejection());
+        assertNull(ResumableSession.resolveScope(wire("admin", "false"), declared, PRINCIPAL, 0)
+                .rejection());
+    }
+
+    /**
+     * A required `literal` param is reported missing rather than silently filled.
+     *
+     * <p>A `literal` declares that the value is fixed by the document — and the declaration carries no
+     * value to inject, so there is nothing to fill it with. An earlier comment claimed literals were
+     * injected alongside principals; they are not, and a claim like that is how a gap becomes
+     * invisible.
+     */
+    @Test
+    void aRequiredLiteralParamIsReportedMissingNotInjected() {
+        final ScopeParam literal = new ScopeParam("env", "env", "string", true, "literal",
+                List.of(), null);
+        final ResumableSession.ScopeResult result =
+                ResumableSession.resolveScope(Map.of(), List.of(literal), PRINCIPAL, 0);
+
+        assertNotNull(result.rejection());
+        assertTrue(result.rejection().message().contains("is required"), result.rejection().message());
     }
 }
