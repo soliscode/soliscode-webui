@@ -1,11 +1,13 @@
 package com.soliscode.webui.monolith;
 
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.TableScope;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -24,14 +26,38 @@ class VirtualTableDemandTest {
         }
 
         @Override
+        public void demandScopes(final Set<TableScope> scopes) {
+            this.lastDemand = scopes.stream().map(TableScope::tableId).collect(Collectors.toSet());
+            this.calls++;
+        }
+
+        @Override
         public void close() {
         }
+    }
+
+    /**
+     * A coordinator that publishes INLINE, so a test asserts on the union rather than on a timer.
+     *
+     * <p>Since ADR-0035 `VirtualTableDemand` contributes to a coordinator rather than publishing:
+     * demand is a full-set replace per UI server, so metadata and the live subscriptions writing
+     * independently would clobber each other last-writer-wins.
+     */
+    private static DemandCoordinator inlineCoordinator(final DemandPublisher publisher) {
+        return new DemandCoordinator(publisher, new java.util.concurrent.ScheduledThreadPoolExecutor(1) {
+            @Override
+            public java.util.concurrent.ScheduledFuture<?> schedule(final Runnable command,
+                    final long delay, final java.util.concurrent.TimeUnit unit) {
+                command.run();
+                return super.schedule(() -> { }, 0, unit);
+            }
+        });
     }
 
     @Test
     void demandsBaseSourcesPlusEachVirtualTablesPhysicalClosure() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        new VirtualTableDemand(publisher, Set.of("prices")).onActivated(def("""
+        new VirtualTableDemand(inlineCoordinator(publisher), Set.of("prices"), Set.of()).onActivated(def("""
                 { "tables": [
                   {"id":"prices","type":"source","source":"s","key":["symbol"],
                    "columns":[{"id":"symbol","type":"string"},{"id":"qty","type":"int64"}]},
@@ -51,7 +77,7 @@ class VirtualTableDemandTest {
     @Test
     void reachesPhysicalSourcesThroughAVirtualTableOverAVirtualTable() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        new VirtualTableDemand(publisher, Set.of()).onActivated(def("""
+        new VirtualTableDemand(inlineCoordinator(publisher), Set.of(), Set.of()).onActivated(def("""
                 { "tables": [
                   {"id":"src","type":"source","source":"s","key":["k"],
                    "columns":[{"id":"k","type":"string"},{"id":"v","type":"int64"}]},
@@ -68,7 +94,7 @@ class VirtualTableDemandTest {
     @Test
     void withNoVirtualTablesDemandsJustTheBase() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        new VirtualTableDemand(publisher, Set.of("prices", "blotter")).onActivated(def("""
+        new VirtualTableDemand(inlineCoordinator(publisher), Set.of("prices", "blotter"), Set.of()).onActivated(def("""
                 { "tables": [
                   {"id":"prices","type":"source","source":"s","key":["k"],"columns":[{"id":"k","type":"string"}]}
                 ] }"""));
@@ -79,7 +105,8 @@ class VirtualTableDemandTest {
     @Test
     void recomputesTheFullSetOnEachActivationDroppingAStaleSource() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        final VirtualTableDemand demand = new VirtualTableDemand(publisher, Set.of("prices"));
+        final VirtualTableDemand demand =
+                new VirtualTableDemand(inlineCoordinator(publisher), Set.of("prices"), Set.of());
         // A virtual table over 'quotes' pulls it into the demand.
         demand.onActivated(def("""
                 { "tables": [
@@ -104,7 +131,8 @@ class VirtualTableDemandTest {
     @Test
     void fallsBackToBaseDemandOnAParseFailure() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        new VirtualTableDemand(publisher, Set.of("prices", "blotter")).onActivated(def("{ not valid json"));
+        new VirtualTableDemand(inlineCoordinator(publisher), Set.of("prices", "blotter"), Set.of())
+                .onActivated(def("{ not valid json"));
 
         assertEquals(Set.of("prices", "blotter"), publisher.lastDemand,
                 "an unexpected parse failure still declares the base demand, not an empty set");

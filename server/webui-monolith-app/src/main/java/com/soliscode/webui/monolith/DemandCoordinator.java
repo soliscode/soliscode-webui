@@ -1,0 +1,187 @@
+package com.soliscode.webui.monolith;
+
+import java.time.Duration;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.TableScope;
+
+/**
+ * The single writer of this UI server's demand (ADR-0035 slice 3).
+ *
+ * <p><strong>Why a coordinator rather than two publishers.</strong> {@code DemandPublisher.demand} is
+ * a FULL-SET replace per UI server. Two independent writers — the metadata-derived set and the live
+ * subscription set — would therefore clobber each other last-writer-wins, and the symptom would be a
+ * source that stops being fed whenever the other writer happened to publish most recently. So both
+ * become CONTRIBUTORS and exactly one thing publishes.
+ *
+ * <p><strong>The union is deliberately asymmetric, and that is the whole design.</strong>
+ *
+ * <ul>
+ *   <li><b>Unparameterised tables keep metadata-derived demand.</b> Today's set is the served sources
+ *       UNION every virtual table's physical-source closure, and that closure exists precisely because
+ *       a virtual table reads physical tables through TAPS, with no client subscription on them.
+ *       Deriving demand from open subscriptions alone would stop every virtual table's input being
+ *       produced — the history tables would stop accruing whenever no panel was open.</li>
+ *   <li><b>Parameterised tables are demanded only by open subscriptions</b>, because only a
+ *       subscription knows which directory anyone is looking at. Metadata cannot supply a scope, and
+ *       an unscoped demand for a parameterised table is a fabrication the adapter refuses anyway.</li>
+ * </ul>
+ *
+ * <p>Until a table declares params the union is byte-identical to what was published before, which is
+ * what makes this safe to land ahead of the first parameterised table rather than with it.
+ *
+ * <p><strong>Publishing is coalesced on one thread.</strong> Demand listeners run inline and the
+ * adapter's fan-out is per source, so publishing on every subscribe and unsubscribe would run a full
+ * reconcile on the SWP session thread — and a scoped view re-subscribes on every param change. A short
+ * linger collapses a burst into one publish. Single-threaded because a full-set replace must never be
+ * reordered: an older set arriving last would retract demand that is still held.
+ */
+final class DemandCoordinator implements AutoCloseable {
+
+    private static final Logger log = LoggerFactory.getLogger(DemandCoordinator.class);
+
+    /**
+     * How long a change waits for company before being published.
+     *
+     * <p>Long enough that a navigation's unsubscribe+subscribe is one publish rather than two, short
+     * enough to stay imperceptible: the adapter still has to be told, and a source cannot start
+     * loading until it is.
+     */
+    private static final Duration LINGER = Duration.ofMillis(150);
+
+    private final DemandPublisher publisher;
+    private final ScheduledExecutorService scheduler;
+    /** Per-session scope contributions, by session id — removed when a session ends. */
+    private final Map<String, Set<TableScope>> bySession = new ConcurrentHashMap<>();
+    /** Table ids the ACTIVE METADATA says to demand; replaced wholesale on each activation. */
+    private volatile Set<String> fromMetadata = Set.of();
+    /** Which of those tables declare params, and so must NOT be demanded unscoped. */
+    private volatile Set<String> parameterised = Set.of();
+    private final AtomicBoolean dirty = new AtomicBoolean();
+    private volatile ScheduledFuture<?> pending;
+    private volatile boolean closed;
+
+    DemandCoordinator(final DemandPublisher demandPublisher) {
+        this(demandPublisher, Executors.newSingleThreadScheduledExecutor(runnable -> {
+            final Thread thread = new Thread(runnable, "demand-coordinator");
+            thread.setDaemon(true);
+            return thread;
+        }));
+    }
+
+    /** Test seam: an injectable scheduler, so a test can publish deterministically. */
+    DemandCoordinator(final DemandPublisher demandPublisher, final ScheduledExecutorService executor) {
+        this.publisher = demandPublisher;
+        this.scheduler = executor;
+    }
+
+    /**
+     * The metadata contribution: the tables to demand, and which of them are parameterised.
+     *
+     * <p><strong>Published INLINE, not lingered.</strong> A metadata activation is rare and is never a
+     * burst, so it has nothing to coalesce with — and the startup ordering depends on it: the demand
+     * router is created AFTER the first contribution precisely so it seeds from demand already on the
+     * bus and opens its subscriptions at once, rather than waiting out a poll interval. Deferring this
+     * by even a linger breaks that, and the symptom is not an error: it is a table that is simply
+     * empty for the first second, which reads as a slow source rather than a missed write.
+     *
+     * <p>The linger exists for SUBSCRIPTION churn — a scoped view re-subscribes on every param
+     * change — which is the only contributor that actually arrives in bursts.
+     */
+    void metadataDemand(final Set<String> tableIds, final Set<String> withParams) {
+        this.fromMetadata = Set.copyOf(tableIds);
+        this.parameterised = Set.copyOf(withParams);
+        publish();
+    }
+
+    /**
+     * A session's current scopes.
+     *
+     * <p>An empty set REMOVES the contribution rather than storing one, which makes a session's end
+     * and a session releasing its last scope the same event — and they should be, because they demand
+     * the same thing of a source: nothing. It also means the map cannot grow one empty entry per
+     * session that ever existed. A session's teardown clears its scopes and fires this, so no separate
+     * end-of-session wiring is needed and there is no path that forgets it.
+     */
+    void sessionScopes(final String sessionId, final Set<TableScope> held) {
+        final boolean changed = held.isEmpty()
+                ? bySession.remove(sessionId) != null
+                : !Set.copyOf(held).equals(bySession.put(sessionId, Set.copyOf(held)));
+        if (changed) {
+            schedule();
+        }
+    }
+
+    /**
+     * The set that would be published right now.
+     *
+     * <p>Exposed for tests because the publish is asynchronous, and asserting on what a fake publisher
+     * eventually received tests the scheduler as much as the union.
+     */
+    Set<TableScope> currentDemand() {
+        final Set<TableScope> demand = new LinkedHashSet<>();
+        for (final String tableId : fromMetadata) {
+            // A parameterised table is never demanded unscoped: "all files" is a scope nobody asked
+            // for, and the adapter refuses it. Its demand comes from subscriptions or not at all.
+            if (!parameterised.contains(tableId)) {
+                demand.add(TableScope.unscoped(tableId));
+            }
+        }
+        for (final Set<TableScope> held : bySession.values()) {
+            demand.addAll(held);
+        }
+        return demand;
+    }
+
+    private void schedule() {
+        if (closed || !dirty.compareAndSet(false, true)) {
+            return;   // a publish is already pending; it will read the freshest state when it runs
+        }
+        try {
+            pending = scheduler.schedule(this::publish, LINGER.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (final RuntimeException e) {
+            dirty.set(false);
+            if (!closed) {
+                throw e;
+            }
+        }
+    }
+
+    private void publish() {
+        dirty.set(false);
+        if (closed) {
+            return;
+        }
+        final Set<TableScope> demand = currentDemand();
+        try {
+            publisher.demandScopes(demand);
+            log.debug("declared demand for {} scope(s)", demand.size());
+        } catch (final RuntimeException e) {
+            // Contained: a failed publish must not kill the only thread that can ever publish again.
+            // The next change re-publishes the whole set, so a transient failure self-heals.
+            log.warn("failed to publish demand ({} scopes): {}", demand.size(), e.getMessage());
+        }
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        final ScheduledFuture<?> inFlight = pending;
+        if (inFlight != null) {
+            inFlight.cancel(false);
+        }
+        scheduler.shutdownNow();
+    }
+}

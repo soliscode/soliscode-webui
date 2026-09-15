@@ -179,6 +179,8 @@ import {
   withEventLog,
 } from './event-log-view.js';
 import { mountRecordView } from './record-view.js';
+import { mountScopedTableView } from './scoped-table-view.js';
+import type { ViewScope } from './view-scope.js';
 import {
   coalesceReconcile,
   createPanelLinks,
@@ -1041,25 +1043,36 @@ function mountViewContent(
   };
   if (view.type === 'table') {
     const host = makeHost(viewKey);
-    const mounted = mountTableView(
-      contentHost,
-      view,
-      connection,
-      frames,
-      host,
-      editing,
-      theme,
-      visibility,
-      selectionRegistry?.storeFor(viewKey),
-      openRowMenu
-        ? (rowKey, row, clientX, clientY) => {
-            openRowMenu(viewKey, view, rowKey, row, clientX, clientY);
-          }
-        : undefined,
-      // Inline row affordances (ADR-0029 §2 amendment): supplied as a factory for the same reason
-      // `openRowMenu` is — this function has no registry, and `@soliscode/components` must not gain one.
-      rowInline?.(viewKey, view)
-    );
+    const mountTable = (into: HTMLElement, scope?: ViewScope): MountedView =>
+      mountTableView(
+        into,
+        view,
+        connection,
+        frames,
+        host,
+        editing,
+        theme,
+        visibility,
+        selectionRegistry?.storeFor(viewKey),
+        openRowMenu
+          ? (rowKey, row, clientX, clientY) => {
+              openRowMenu(viewKey, view, rowKey, row, clientX, clientY);
+            }
+          : undefined,
+        // Inline row affordances (ADR-0029 §2 amendment): supplied as a factory for the same reason
+        // `openRowMenu` is — this function has no registry, and `@soliscode/components` must not gain one.
+        rowInline?.(viewKey, view),
+        scope
+      );
+    // A table view that declares params is SCOPED (ADR-0035, 1.15): the wrapper owns the values, hands
+    // out the sink a `parameter` reaction writes, and REMOUNTS on a re-scope — because §4 says a param
+    // change clears rather than diffs, and a grid that merely re-filtered would keep a selection and a
+    // scroll position pointing at rows that no longer mean what they meant.
+    const scoped =
+      view.params !== undefined && Object.keys(view.params).length > 0
+        ? mountScopedTableView(contentHost, view, (into, scope) => mountTable(into, scope))
+        : undefined;
+    const mounted: MountedView = scoped ?? mountTable(contentHost);
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its
     // metadata `linking` — and, since ADR-0032, emit a framework PANEL EVENT on user selection
     // regardless of whether this view declares any linking at all. That is the whole point: the
@@ -1083,7 +1096,11 @@ function mountViewContent(
               tableRef: view.table ?? '',
               ...(view.keyColumns === undefined ? {} : { keyColumns: view.keyColumns }),
             }
-          : undefined
+          : undefined,
+        // The scoped view's OWN param sink, so a `parameter` reaction writes exactly the state the
+        // view reads — the one-state property ADR-0033 established for the record view, now reaching
+        // a listing too. Absent for an unscoped table, which is every table before 1.15.
+        scoped?.params
       )
     );
   }

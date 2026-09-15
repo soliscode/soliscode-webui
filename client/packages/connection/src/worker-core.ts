@@ -2044,7 +2044,33 @@ function subscribePayload(spec: SubscribeSpec): ReturnType<typeof create> {
     hierarchy: spec.hierarchyParentKey ? { parentKey: spec.hierarchyParentKey } : undefined,
     // Membership filter (tables.md T8); rides every (re)subscribe so the window restores filtered.
     filter: spec.filter ?? '',
+    // The SCOPE (SWP 1.18, ADR-0035). Rides every (re)subscribe for the same reason the filter does:
+    // a GAP or fresh-session re-subscribe must come back to the SAME data, and for a scoped table
+    // "the same data" is the scope, not the window.
+    params: scopeParams(spec.params),
   });
+}
+
+/**
+ * A scope's values as wire `FieldValue`s.
+ *
+ * A number becomes `int64Value` and anything else `stringValue`. That is deliberately narrow: a scope
+ * value is a key-column value, and every param type a table may declare is a scalar the server
+ * coerces against the DECLARED type on arrival. Guessing more precisely here would put the client in
+ * the business of deciding types it cannot see, which is how the two ends of one rule start to
+ * disagree — the server has the declaration and does the coercion.
+ */
+function scopeParams(
+  params: Readonly<Record<string, string | number>> | undefined
+): Record<string, FieldValue> {
+  const out: Record<string, FieldValue> = {};
+  for (const [name, value] of Object.entries(params ?? {})) {
+    out[name] =
+      typeof value === 'number'
+        ? create(FieldValueSchema, { value: { case: 'int64Value', value: BigInt(value) } })
+        : create(FieldValueSchema, { value: { case: 'stringValue', value } });
+  }
+  return out;
 }
 
 function decodeDelta(delta: Delta): DecodedDelta {

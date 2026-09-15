@@ -84,6 +84,28 @@ export interface TableModel {
   requiredRoles: string[];
   /** Present only for a virtual table that is a pure single-stage `last` aggregate (#136). */
   historySource?: HistorySource;
+  /**
+   * The table's declared SOURCE params (1.14+, ADR-0035) — empty for an unparameterised table.
+   *
+   * <p>The client needs these to tell a view param that feeds a SOURCE from one that is an ordinary
+   * predicate: the first must travel as `Subscribe.params`, the second stays a filter clause. Without
+   * it every view param would be folded into the filter, which is where a source never sees it.
+   */
+  params: TableParamModel[];
+}
+
+/**
+ * One declared source param, as the client needs it.
+ *
+ * `column` is the join key, never `id`. A view param declares which COLUMN it scopes, and a table
+ * param's column defaults to its id but need not equal it — so matching on the name would silently
+ * mis-map a view param called `process` that scopes `pid`, leaving it a filter and never scoping the
+ * source at all. The value then travels back under `id`, which is the name the source knows.
+ */
+export interface TableParamModel {
+  id: string;
+  column: string;
+  required: boolean;
 }
 
 /**
@@ -433,6 +455,15 @@ export interface ViewModel {
    * read one back.
    */
   keyColumns?: readonly string[];
+  /**
+   * The bound table's declared SOURCE params (ADR-0035), carried onto the view so the mount can tell
+   * a view param that feeds a SOURCE from one that is an ordinary predicate.
+   *
+   * Copied here for the same reason {@link keyColumns} is: the mount has a view, not the table map,
+   * and a view param that quietly stayed a filter would leave the source never told what to load —
+   * a scope that looks applied and is not.
+   */
+  sourceParams?: readonly TableParamModel[];
   /** The bound command id (form views). */
   command?: string;
   columns: ViewColumn[];
@@ -1907,6 +1938,7 @@ export function parseAppModel(json: string): AppModel {
         .map((c) => ({ id: str(c['id']), type: str(c['type']) })),
       key: roles(t['key']),
       requiredRoles: roles(t['requiredRoles']),
+      params: interpretTableParams(t['params']),
       ...(history === undefined ? {} : { historySource: history }),
     });
   }
@@ -3313,6 +3345,11 @@ function interpretView(
     ...(type === 'table' && table !== undefined && tables.get(table) !== undefined
       ? { keyColumns: tables.get(table)?.key }
       : {}),
+    // Only when the table HAS params: an empty array on every view would be noise the model-diff
+    // compares on every metadata update, which is the same reason `keyColumns` is conditional.
+    ...(table !== undefined && (tables.get(table)?.params.length ?? 0) > 0
+      ? { sourceParams: tables.get(table)?.params }
+      : {}),
     command: str(config['command']) || str(v['command']) || undefined,
     columns,
     defaultSort,
@@ -3529,6 +3566,26 @@ function interpretChartConfig(
 }
 
 /** Parse a table panel's `config` block into the normalized {@link TableViewConfig} (grid v2). */
+/**
+ * A source table's declared `params` (ADR-0035 §1).
+ *
+ * A param with no `id` is dropped rather than defaulted: publish rejects it, so a document carrying
+ * one is already broken, and inventing a name here would scope a subscription by something nobody
+ * declared.
+ */
+function interpretTableParams(raw: unknown): TableParamModel[] {
+  const out: TableParamModel[] = [];
+  for (const entry of arr(raw)) {
+    const param = obj(entry);
+    const id = str(param['id']);
+    if (id === '') {
+      continue;
+    }
+    out.push({ id, column: str(param['column']) || id, required: param['required'] === true });
+  }
+  return out;
+}
+
 function interpretTableConfig(
   config: Json,
   gates: SchemaGates,

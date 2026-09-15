@@ -59,6 +59,18 @@ export interface SubscribeSpec {
   hierarchyParentKey?: string;
   /** Initially-expanded row keys for a tree view; the worker keeps this current for re-subscribe. */
   hierarchyExpand?: string[];
+  /**
+   * The SCOPE this subscription is for (SWP 1.18, ADR-0035): the params that say WHICH DATA EXISTS,
+   * keyed by the table's declared param `id`.
+   *
+   * Different in kind from {@link filter}, which narrows data that already does — a source MUST
+   * honour params and may ignore a filter. Sent only when the server advertised `table-params`:
+   * proto3 discards an unknown field, so sending them to a server that predates 1.18 would be served
+   * the table UNSCOPED rather than rejected.
+   *
+   * Set once at SUBSCRIBE. A re-scope is a fresh SUBSCRIBE, never a SUBSCRIBE_UPDATE.
+   */
+  params?: Readonly<Record<string, string | number>>;
 }
 
 /** A decoded scalar field value (the worker maps an SWP FieldValue → a plain JS value). */

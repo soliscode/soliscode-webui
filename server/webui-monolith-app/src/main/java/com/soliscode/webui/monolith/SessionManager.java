@@ -104,6 +104,12 @@ public final class SessionManager {
         final String token = "r-" + UUID.randomUUID();
         final ResumableSession session = new ResumableSession(sessionId, token, principal, authorizer,
                 limits, backend, bufferFrames, bufferBytes, frameMetrics);
+        // A session's scopes are half of this UI server's demand (ADR-0035). Wired here because this
+        // is where a session gets an identity, and the contribution is keyed by it.
+        final DemandCoordinator coordinator = backend.demandCoordinator();
+        if (coordinator != null) {
+            session.onScopesChanged(() -> coordinator.sessionScopes(sessionId, session.heldScopes()));
+        }
         byToken.put(token, session);
         session.bind(socket, negotiatedMinor);
         log.info("SWP session created: session={}", sessionId);

@@ -45,6 +45,7 @@ import {
 import type { CommandTracker } from '@soliscode/data';
 import type { ThemeEngine } from '@soliscode/theme';
 
+import type { ViewScope } from './view-scope.js';
 import type { ViewModel } from './interpreter.js';
 import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 import type { SelectionStore } from './selection-store.js';
@@ -144,7 +145,16 @@ export function mountTableView(
    * built by app-shell from the action registry and passed straight through. This view stays free of
    * the registry, exactly as it does for the row context menu — the layering ADR-0019 established.
    */
-  rowActions?: RowActionColumn
+  rowActions?: RowActionColumn,
+  /**
+   * The SCOPE this mount is for (ADR-0035), when the view declares params.
+   *
+   * Set once per mount and never changed: a re-scope is a different dataset, so the caller remounts
+   * rather than mutating a live grid — which is the same "a re-point CLEARS" rule ADR-0035 §4 states
+   * for the record view, arrived at by the cheapest honest route. Absent ⇒ an unscoped table, which
+   * is every table that existed before this.
+   */
+  scope?: ViewScope
 ): MountedView {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
@@ -178,6 +188,11 @@ export function mountTableView(
     first: 0,
     last: INITIAL_VIEWPORT_ROWS - 1,
     cadenceMs: STREAM_CADENCE_MS,
+    // The two channels (ADR-0035 §1): source params travel as `params` and must reach the source;
+    // anything else the view scopes by stays a filter clause, as it always was.
+    ...(scope !== undefined && Object.keys(scope.params).length > 0
+      ? { params: scope.params }
+      : {}),
   };
   // Tree view: send the hierarchy descriptor + the persisted expand set on SUBSCRIBE (doc 08 §Tree
   // views). The expand toggle UI (slice H4) mutates expandedKeys; here we just restore it.
@@ -276,7 +291,11 @@ export function mountTableView(
             values: [search],
           }))
         : [];
-    return { clauses: [...user.clauses, ...link], anyOf };
+    // The scope's non-source clauses AND onto everything (ADR-0033 §5: a param scope is the view's
+    // BASE scope; a user filter and the search box AND onto it and may never widen past it). They are
+    // first so the base reads first, and they are never written into viewState — leaving a link or
+    // rolling back a reject must not be able to drop them.
+    return { clauses: [...(scope?.clauses ?? []), ...user.clauses, ...link], anyOf };
   };
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
