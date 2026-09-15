@@ -1,5 +1,6 @@
 package com.soliscode.webui.datasource.spi;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -14,7 +15,56 @@ import com.soliscode.webui.common.field.TableSchema;
  * rather than re-declaring a schema); every key column must appear in it.
  */
 public record TableSpec(String tableId, List<String> keyColumns, TableSchema schema,
-        Map<String, String> sourceOptions, List<Param> params) {
+        Map<String, String> sourceOptions, List<Param> params, Feed feed) {
+
+    /** How a table's rows reach the framework (ADR-0035 §4). */
+    public enum Mode {
+        /** The plugin pushes keyed records to a listener — every table before ADR-0035. */
+        SUBSCRIBE,
+        /** The plugin answers {@code snapshot}; the framework re-materialises and diffs. */
+        SNAPSHOT
+    }
+
+    /**
+     * A table's feed: how its rows arrive, and how often the framework asks for them again.
+     *
+     * <p><strong>Per TABLE, not per plugin.</strong> One plugin can serve both — demo-system pushes
+     * its process and history tables and polls its thread table — so a plugin-level flag could not
+     * express the case that motivated this. The plugin declares what it is WILLING to do
+     * ({@link Capability#SNAPSHOT}); the table declares what it IS.
+     *
+     * @param mode    how rows arrive; {@link Mode#SUBSCRIBE} for every table that predates this
+     * @param refresh how often to re-materialise a SNAPSHOT table, or {@link Duration#ZERO} for
+     *                never — a cadence nobody chose is a poll nobody budgeted (§4)
+     */
+    public record Feed(Mode mode, Duration refresh) {
+        public Feed {
+            Objects.requireNonNull(mode, "mode");
+            Objects.requireNonNull(refresh, "refresh");
+            if (refresh.isNegative()) {
+                throw new IllegalArgumentException("refresh must not be negative: " + refresh);
+            }
+            if (mode == Mode.SUBSCRIBE && !refresh.isZero()) {
+                // A cadence on a pushing table is a declaration nothing would honour, and a value
+                // nothing reads is indistinguishable from one that works.
+                throw new IllegalArgumentException("a subscribe-mode table has no refresh cadence");
+            }
+        }
+
+        /** The default: the plugin pushes, and nothing re-materialises. */
+        public static Feed pushed() {
+            return new Feed(Mode.SUBSCRIBE, Duration.ZERO);
+        }
+
+        /** A pull table refreshed on a cadence; {@link Duration#ZERO} means only on a param change. */
+        public static Feed polled(final Duration every) {
+            return new Feed(Mode.SNAPSHOT, every);
+        }
+
+        public boolean isPull() {
+            return mode == Mode.SNAPSHOT;
+        }
+    }
 
     /**
      * Where a param's value is allowed to come from (ADR-0035 §6).
@@ -88,6 +138,12 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
         this(id, keys, columns, options, List.<Param>of());
     }
 
+    /** The pre-slice-4 shape: a table whose plugin pushes it. */
+    public TableSpec(final String id, final List<String> keys, final TableSchema columns,
+            final Map<String, String> options, final List<Param> declared) {
+        this(id, keys, columns, options, declared, Feed.pushed());
+    }
+
     public TableSpec {
         Objects.requireNonNull(tableId, "tableId");
         Objects.requireNonNull(keyColumns, "keyColumns");
@@ -100,6 +156,7 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
             throw new IllegalArgumentException("a table must have at least one key column");
         }
         Objects.requireNonNull(params, "params");
+        Objects.requireNonNull(feed, "feed");
         keyColumns = List.copyOf(keyColumns);
         sourceOptions = Map.copyOf(sourceOptions);
         params = List.copyOf(params);

@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.15",
+  "metadataVersion": "1.16",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -96,7 +96,7 @@
       "id": "threads",
       "type": "source",
       "source": "system-info",
-      "_comment": "ADR-0035's first parameterised table. `pid` is a PARAM, not a filter: a host runs tens of thousands of threads and 'all threads' is a listing nobody wants, while one process's threads is a single cheap read. The key is (pid, tid) because two processes can hold the same tid and every scope of this table shares one keyed store — §3 requires every param to be a KEY column for exactly that reason.",
+      "_comment": "ADR-0035's first parameterised table. `pid` is a PARAM, not a filter: a host runs tens of thousands of threads and 'all threads' is a listing nobody wants, while one process's threads is a single cheap read. The key is (pid, tid) because two processes can hold the same tid and every scope of this table shares one keyed store — §3 requires every param to be a KEY column for exactly that reason. Since ADR-0035 §4 it is also the first PULL table: the plugin answers `snapshot` and holds nothing, and the framework re-materialises on this cadence and diffs. `refreshMs` matches the source's configured sampleIntervalMs, so it refreshes exactly as often as it did when the plugin owned the timer.",
       "key": ["pid", "tid"],
       "params": [
         {
@@ -142,7 +142,9 @@
           "id": "startTime",
           "type": "int64"
         }
-      ]
+      ],
+      "mode": "snapshot",
+      "refreshMs": 1000
     },
     {
       "id": "cpu-history",

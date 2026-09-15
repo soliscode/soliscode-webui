@@ -18,9 +18,10 @@ import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
+import com.soliscode.webui.datasource.spi.SnapshotRequest;
+import com.soliscode.webui.datasource.spi.SnapshotResult;
 import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
-import com.soliscode.webui.datasource.spi.SubscriptionRequest;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 
@@ -54,48 +55,64 @@ class SystemInfoPluginTest {
     /** The injected wall clock, read once at {@code start()} — 0 so a sampleTime IS elapsed micros. */
     private final AtomicLong wallMicros = new AtomicLong();
 
-    // ---- threads (ADR-0035: the first parameterised table) ----
+    // ---- threads (ADR-0035: the first PARAMETERISED and first PULL table) ----
 
     /**
      * The scope reaches the sampler — the assertion the whole of #184 exists to make true.
      *
-     * <p>Not "the subscription succeeded" and not "rows arrived": that the plugin READ THE PARAM and
-     * asked the OS about that process and no other. Slice 1 shipped an SPI where this was expressible
-     * and nothing called it, so the specific thing worth pinning is the value's arrival at the far
-     * end.
+     * <p>Not "the snapshot succeeded" and not "rows came back": that the plugin READ THE PARAM and
+     * asked the OS about that process and no other.
      */
     @Test
-    void aThreadsSubscriptionTellsTheSamplerWhichProcess() {
+    void aThreadsSnapshotTellsTheSamplerWhichProcess() {
         final ScriptedSampler sampler = new ScriptedSampler()
                 .threads(List.of(List.of(thread(42, 1, "RUNNING", 500), thread(42, 2, "SLEEPING", 500))));
         final SystemInfoPlugin plugin = plugin(sampler, Map.of());
-        subscribeThreads(plugin, 42);
 
-        scheduler.runOnce();
+        final List<Map.Entry<RecordKey, FieldMap>> rows = snapshotThreads(plugin, 42);
 
         assertEquals(42L, sampler.lastThreadPid, "the param must reach the sampler");
-        assertEquals(List.of("record:42:1", "record:42:2"), listener.events);
+        assertEquals(List.of("42:1", "42:2"), rows.stream().map(r -> r.getKey().value()).toList());
     }
 
     /**
-     * The row key carries the PID, not just the tid.
+     * Rows carry `pid`, and the key is the PAIR.
      *
      * <p>Two processes can hold the same tid and every scope of this table shares one keyed store, so
      * a tid-only key would have one process's threads silently overwrite another's — the collision
-     * ADR-0035 §3 requires every param to be a key column in order to prevent.
+     * ADR-0035 §3 requires every param to be a key column in order to prevent. The row carries `pid`
+     * for the same reason: its scope has to be derivable from it.
      */
     @Test
-    void threadRowsAreKeyedByPidAndTidSoTwoProcessesCannotCollide() {
+    void threadRowsCarryTheirPidAndAreKeyedByThePair() {
         final ScriptedSampler sampler = new ScriptedSampler()
                 .threads(List.of(List.of(thread(7, 1, "RUNNING", 500))));
         final SystemInfoPlugin plugin = plugin(sampler, Map.of());
-        subscribeThreads(plugin, 7);
 
-        scheduler.runOnce();
+        final List<Map.Entry<RecordKey, FieldMap>> rows = snapshotThreads(plugin, 7);
 
-        assertEquals(List.of("record:7:1"), listener.events);
-        assertEquals(7L, listener.rows.get("7:1").getLong(SystemInfoPlugin.COL_PID),
-                "the row carries its param column, so its scope is derivable from it");
+        assertEquals("7:1", rows.get(0).getKey().value());
+        assertEquals(7L, rows.get(0).getValue().getLong(SystemInfoPlugin.COL_PID));
+    }
+
+    /**
+     * A snapshot of this table is NEVER truncated, and says so.
+     *
+     * <p>`truncated` is what tells the framework whether an absent row means "deleted" or "beyond the
+     * cut" — so a source that got this wrong would either delete a live scope every refresh or never
+     * delete anything. A process's threads are tens of rows, which is the whole reason `pid` is a
+     * param rather than a filter.
+     */
+    @Test
+    void aThreadsSnapshotIsNeverTruncated() {
+        final ScriptedSampler sampler = new ScriptedSampler()
+                .threads(List.of(List.of(thread(42, 1, "RUNNING", 500))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+
+        try (SnapshotResult result = plugin.snapshot(threadsSpec(),
+                SnapshotRequest.of(FieldMap.builder().int64(SystemInfoPlugin.PARAM_PID, 42).build(), 1000))) {
+            assertFalse(result.truncated(), "a whole scope was returned, so absence means deleted");
+        }
     }
 
     /**
@@ -105,52 +122,31 @@ class SystemInfoPluginTest {
      * this plugin can make — the outcome parameterisation exists to prevent.
      */
     @Test
-    void aThreadsSubscriptionWithoutAPidIsRefused() {
+    void aThreadsSnapshotWithoutAPidIsRefused() {
         final SystemInfoPlugin plugin = plugin(new ScriptedSampler(), Map.of());
         final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
-                () -> plugin.subscribe(
-                        TableSpec.of(SystemInfoPlugin.THREADS_TABLE,
-                                List.of(SystemInfoPlugin.COL_PID, SystemInfoPlugin.COL_TID)),
-                        SubscriptionRequest.unscoped(), listener));
+                () -> plugin.snapshot(threadsSpec(), SnapshotRequest.of(10)));
         assertTrue(thrown.getMessage().contains("no 'all threads' to fall back to"),
                 thrown.getMessage());
     }
 
-    /** Second sweep patches what moved and deletes what exited — the seed-then-patch posture. */
-    @Test
-    void threadsPatchWhatChangedAndDeleteWhatExited() {
-        final ScriptedSampler sampler = new ScriptedSampler().threads(List.of(
-                List.of(thread(42, 1, "RUNNING", 500), thread(42, 2, "SLEEPING", 500)),
-                List.of(thread(42, 1, "SLEEPING", 500))));
-        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
-        subscribeThreads(plugin, 42);
-
-        scheduler.runOnce();
-        listener.events.clear();
-        scheduler.runOnce();
-
-        assertEquals(List.of("patch:42:1", "delete:42:2"), listener.events);
-    }
-
     /**
-     * A recycled tid is a DELETE plus an INSERT, never a patch.
+     * The plugin holds NOTHING between snapshots — the claim the pull conversion is for.
      *
-     * <p>Identity is `(tid, startTimeMs)`; a changed start time is a different thread wearing the
-     * same number, and patching it would produce a row that is half one thread and half another.
+     * <p>It owned a timer, a map of what it had emitted and its own patch/delete diff; all of it is
+     * the framework's now. Two identical snapshots returning identical rows is what "stateless" looks
+     * like from outside: no suppression, no "unchanged" shortcut, no memory of the first.
      */
     @Test
-    void aRecycledTidReplacesTheRowRatherThanPatchingIt() {
+    void aThreadsSnapshotKeepsNoStateBetweenReads() {
         final ScriptedSampler sampler = new ScriptedSampler().threads(List.of(
                 List.of(thread(42, 1, "RUNNING", 500)),
-                List.of(thread(42, 1, "RUNNING", 900))));
+                List.of(thread(42, 1, "RUNNING", 500))));
         final SystemInfoPlugin plugin = plugin(sampler, Map.of());
-        subscribeThreads(plugin, 42);
 
-        scheduler.runOnce();
-        listener.events.clear();
-        scheduler.runOnce();
-
-        assertEquals(List.of("record:42:1"), listener.events, "a recycled tid is replaced, not patched");
+        assertEquals(1, snapshotThreads(plugin, 42).size());
+        assertEquals(1, snapshotThreads(plugin, 42).size(),
+                "a second read returns the scope whole, because nothing was remembered from the first");
     }
 
     // ---- processes (slice 1) ----
@@ -764,7 +760,7 @@ class SystemInfoPluginTest {
         assertEquals("soliscode.system", plugin.descriptor().pluginId());
         subscribeProcesses(plugin);
         assertEquals(Duration.ofMillis(100), scheduler.lastPeriod, "interval clamps to the 100ms floor");
-        assertEquals(Set.of(Capability.SUBSCRIBE, Capability.COMMAND),
+        assertEquals(Set.of(Capability.SUBSCRIBE, Capability.SNAPSHOT, Capability.COMMAND),
                 plugin.descriptor().capabilities());
     }
 
@@ -784,15 +780,24 @@ class SystemInfoPluginTest {
         scheduler.runOnce();
     }
 
-    private Subscription subscribeThreads(final SystemInfoPlugin plugin, final long pid) {
-        return plugin.subscribe(
-                new TableSpec(SystemInfoPlugin.THREADS_TABLE,
-                        List.of(SystemInfoPlugin.COL_PID, SystemInfoPlugin.COL_TID),
-                        TableSpec.of(SystemInfoPlugin.THREADS_TABLE,
-                                List.of(SystemInfoPlugin.COL_PID, SystemInfoPlugin.COL_TID)).schema(),
-                        Map.of(), List.of(TableSpec.Param.of(SystemInfoPlugin.PARAM_PID))),
-                SubscriptionRequest.of(FieldMap.builder().int64(SystemInfoPlugin.PARAM_PID, pid).build()),
-                listener);
+    private static TableSpec threadsSpec() {
+        return new TableSpec(SystemInfoPlugin.THREADS_TABLE,
+                List.of(SystemInfoPlugin.COL_PID, SystemInfoPlugin.COL_TID),
+                TableSpec.of(SystemInfoPlugin.THREADS_TABLE,
+                        List.of(SystemInfoPlugin.COL_PID, SystemInfoPlugin.COL_TID)).schema(),
+                Map.of(), List.of(TableSpec.Param.of(SystemInfoPlugin.PARAM_PID)),
+                TableSpec.Feed.polled(java.time.Duration.ofSeconds(1)));
+    }
+
+    /** One whole scope, read out. The plugin holds nothing, so there is nothing else to inspect. */
+    private static List<Map.Entry<RecordKey, FieldMap>> snapshotThreads(final SystemInfoPlugin plugin,
+            final long pid) {
+        final List<Map.Entry<RecordKey, FieldMap>> rows = new ArrayList<>();
+        try (SnapshotResult result = plugin.snapshot(threadsSpec(), SnapshotRequest.of(
+                FieldMap.builder().int64(SystemInfoPlugin.PARAM_PID, pid).build(), 1000))) {
+            result.rows().forEachRemaining(rows::add);
+        }
+        return rows;
     }
 
     private static ThreadSample thread(final long pid, final long tid, final String state,

@@ -31,6 +31,8 @@ import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
+import com.soliscode.webui.datasource.spi.SnapshotRequest;
+import com.soliscode.webui.datasource.spi.SnapshotResult;
 import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.datasource.spi.SubscriptionRequest;
@@ -281,7 +283,10 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         // the scoped `subscribe` (ADR-0035 §2). `pid` is not entitlement-bearing — it selects which
         // process, not whose data — so `entitlementParams` stays empty.
         return new PluginDescriptor(PLUGIN_ID, Version.of(0, 3, 0), Version.of(0, 3, 0),
-                Set.of(Capability.SUBSCRIBE, Capability.COMMAND), Set.of(), null,
+                // Both, and the pair is the point: this plugin PUSHES its process and history tables
+                // and is DRIVEN for its thread table. Snapshot mode is a property of a table, not of a
+                // plugin, and one plugin serving both is the case that settled it (ADR-0035 §4).
+                Set.of(Capability.SUBSCRIBE, Capability.SNAPSHOT, Capability.COMMAND), Set.of(), null,
                 Set.of(PARAM_PID), Set.of());
     }
 
@@ -531,10 +536,9 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             case PROCESSES_TABLE -> new ProcessesSubscription(listener);
             case CPU_HISTORY_TABLE -> new CpuHistorySubscription(listener);
             case MEMORY_HISTORY_TABLE -> new MemoryHistorySubscription(listener);
-            case THREADS_TABLE -> new ThreadsSubscription(listener, requiredPid(request));
             default -> throw new IllegalArgumentException("plugin " + PLUGIN_ID + " serves only '"
                     + PROCESSES_TABLE + "'/'" + CPU_HISTORY_TABLE + "'/'" + MEMORY_HISTORY_TABLE
-                    + "'/'" + THREADS_TABLE + "', not '" + table.tableId() + "'");
+                    + "', not '" + table.tableId() + "'");
         };
         // Before the first sweep can run: a history subscription resets the long-lived materialized
         // table, because its retention ledger only covers what THIS subscription wrote.
@@ -554,8 +558,8 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
      * exists to prevent. The value is UNTRUSTED (§6): it arrives from a client, so it is range-checked
      * here rather than passed to the OS as given.
      */
-    private static long requiredPid(final SubscriptionRequest request) {
-        final Object raw = request.params().get(PARAM_PID);
+    private static long requiredPid(final FieldMap params) {
+        final Object raw = params.get(PARAM_PID);
         if (raw == null) {
             throw new IllegalArgumentException("table '" + THREADS_TABLE + "' requires the '"
                     + PARAM_PID + "' param: there is no 'all threads' to fall back to");
@@ -566,6 +570,73 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             throw new IllegalArgumentException("'" + PARAM_PID + "' is out of range: " + pid);
         }
         return pid;
+    }
+
+    /**
+     * The PULL path (ADR-0035 §4): one whole scope, and nothing kept.
+     *
+     * <p>This replaced a subscription that owned a timer, a map of what it had emitted, and its own
+     * patch/delete diff including recycled-tid handling. All of it is now the framework's, which is
+     * the point §4 argues: a source that polls internally re-implements polling and diffing and gets
+     * them subtly different, while the framework already holds the previous rows and is the only
+     * party that can diff without being told how.
+     *
+     * <p>What is left is one read. No state means no staleness of its own, no timer to leak on close,
+     * and nothing to get wrong when two refreshes overlap — the generation that settles that lives
+     * with the driver, where it can see both.
+     *
+     * <p>Never truncated: a process's threads are tens of rows, which is the whole reason `pid` is a
+     * param rather than a filter. Saying so explicitly matters, because `truncated` is what tells the
+     * framework whether an absent row means "deleted" or "beyond the cut".
+     */
+    @Override
+    public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
+        if (!THREADS_TABLE.equals(table.tableId())) {
+            throw new IllegalArgumentException("plugin " + PLUGIN_ID + " snapshots only '"
+                    + THREADS_TABLE + "', not '" + table.tableId() + "'");
+        }
+        final long pid = requiredPid(request.params());
+        final List<Map.Entry<RecordKey, FieldMap>> rows = new ArrayList<>();
+        for (final ThreadSample sample : sampler.threads(pid)) {
+            rows.add(Map.entry(RecordKey.of(sample.pid() + ":" + sample.tid()), threadRow(sample)));
+        }
+        final Iterator<Map.Entry<RecordKey, FieldMap>> iterator = rows.iterator();
+        return new SnapshotResult() {
+            @Override
+            public Iterator<Map.Entry<RecordKey, FieldMap>> rows() {
+                return iterator;
+            }
+
+            @Override
+            public boolean truncated() {
+                return false;
+            }
+
+            @Override
+            public void close() {
+                // Nothing held: the rows were read before this was returned.
+            }
+        };
+    }
+
+    /**
+     * One thread as a row.
+     *
+     * <p>Carries `pid` as well as `tid` because the ROW's scope must be derivable from it (§3), and
+     * because two processes can hold the same tid — which is also why the key is the pair.
+     */
+    private static FieldMap threadRow(final ThreadSample sample) {
+        return FieldMap.builder()
+                .int64(COL_PID, sample.pid())
+                .int64(COL_TID, sample.tid())
+                .string(COL_NAME, sample.name())
+                .string(COL_STATE, sample.state())
+                .int64(COL_PRIORITY, sample.priority())
+                .int64(COL_KERNEL_TIME_MS, sample.kernelTimeMs())
+                .int64(COL_USER_TIME_MS, sample.userTimeMs())
+                .int64(COL_UP_TIME_MS, sample.upTimeMs())
+                .int64(COL_START_TIME, sample.startTimeMs())
+                .build();
     }
 
     private static SystemSampler createOshiSampler() {
@@ -795,125 +866,6 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 }
                 active.remove(this);
             }
-        }
-    }
-
-    /**
-     * The threads of ONE process: seed full rows, then patch what changed, and delete what exited.
-     *
-     * <p>Simpler than {@link ProcessesSubscription} in one way that matters — there is no top-N cap,
-     * because the scope already bounds the read. A process has tens of threads, not tens of
-     * thousands, which is the whole argument for making `pid` a param instead of a filter: the cap
-     * exists on `processes` precisely because that table has no scope to bound it.
-     *
-     * <p>A tid, like a pid, can be recycled, so identity is {@code (tid, startTimeMs)} and a changed
-     * start time is a different thread wearing the same number — a delete plus an insert, never a
-     * patch.
-     */
-    private final class ThreadsSubscription extends SweepSubscription {
-
-        private final long pid;
-        private final Map<Long, ThreadSample> emitted = new LinkedHashMap<>();
-
-        ThreadsSubscription(final SubscriptionListener subscriptionListener, final long scopedPid) {
-            super(subscriptionListener);
-            this.pid = scopedPid;
-        }
-
-        @Override
-        void onSubscribed() {
-            // The table is keyed by (pid, tid) and shared across every scope of it, so this stream
-            // must clear only what IT wrote — which, on a fresh subscription, is nothing. Emitting a
-            // blanket onClear() here would wipe another pid's threads out of the shared cache.
-            emitted.clear();
-        }
-
-        @Override
-        void doSweep(final long startNanos) {
-            final List<ThreadSample> sampled = guarded(() -> sampler.threads(pid), "thread");
-            if (sampled == null) {
-                return;
-            }
-            apply(sampled);
-            sweepFinished(startNanos, sampled.size(), "thread");
-        }
-
-        private void apply(final List<ThreadSample> samples) {
-            final Map<Long, ThreadSample> current = new LinkedHashMap<>();
-            for (final ThreadSample sample : samples) {
-                current.put(sample.tid(), sample);
-            }
-            for (final Map.Entry<Long, ThreadSample> entry : current.entrySet()) {
-                final ThreadSample sample = entry.getValue();
-                final ThreadSample prior = emitted.get(entry.getKey());
-                if (prior == null || prior.startTimeMs() != sample.startTimeMs()) {
-                    // New, or a recycled tid — a different thread with the same number, so the old
-                    // row is replaced outright rather than patched into a chimera of both.
-                    listener.onRecord(RecordKey.of(keyOf(sample)), fullRow(sample));
-                } else {
-                    final FieldMap changed = changedFields(prior, sample);
-                    if (changed.size() > 0) {
-                        listener.onPatch(RecordKey.of(keyOf(sample)), changed);
-                    }
-                }
-                emitted.put(entry.getKey(), sample);
-            }
-            emitted.entrySet().removeIf(entry -> {
-                if (current.containsKey(entry.getKey())) {
-                    return false;
-                }
-                listener.onDelete(RecordKey.of(keyOf(entry.getValue())));
-                return true;
-            });
-        }
-
-        /**
-         * The row key carries the PID as well as the tid.
-         *
-         * <p>Two processes can hold the same tid, and every scope of this table shares one keyed
-         * store, so a tid-only key would have one process's threads silently overwrite another's —
-         * the collision §3 requires every param to be a key column in order to prevent.
-         */
-        private String keyOf(final ThreadSample sample) {
-            return sample.pid() + ":" + sample.tid();
-        }
-
-        private FieldMap fullRow(final ThreadSample sample) {
-            return FieldMap.builder()
-                    .int64(COL_PID, sample.pid())
-                    .int64(COL_TID, sample.tid())
-                    .string(COL_NAME, sample.name())
-                    .string(COL_STATE, sample.state())
-                    .int64(COL_PRIORITY, sample.priority())
-                    .int64(COL_KERNEL_TIME_MS, sample.kernelTimeMs())
-                    .int64(COL_USER_TIME_MS, sample.userTimeMs())
-                    .int64(COL_UP_TIME_MS, sample.upTimeMs())
-                    .int64(COL_START_TIME, sample.startTimeMs())
-                    .build();
-        }
-
-        /** Only what moved — the same seed-then-patch posture `processes` takes. */
-        private FieldMap changedFields(final ThreadSample prior, final ThreadSample sample) {
-            final FieldMap.Builder changed = FieldMap.builder();
-            if (!prior.state().equals(sample.state())) {
-                changed.string(COL_STATE, sample.state());
-            }
-            if (!prior.name().equals(sample.name())) {
-                changed.string(COL_NAME, sample.name());
-            }
-            if (prior.priority() != sample.priority()) {
-                changed.int64(COL_PRIORITY, sample.priority());
-            }
-            if (prior.kernelTimeMs() != sample.kernelTimeMs()) {
-                changed.int64(COL_KERNEL_TIME_MS, sample.kernelTimeMs());
-            }
-            if (prior.userTimeMs() != sample.userTimeMs()) {
-                changed.int64(COL_USER_TIME_MS, sample.userTimeMs());
-            }
-            if (prior.upTimeMs() != sample.upTimeMs()) {
-                changed.int64(COL_UP_TIME_MS, sample.upTimeMs());
-            }
-            return changed.build();
         }
     }
 

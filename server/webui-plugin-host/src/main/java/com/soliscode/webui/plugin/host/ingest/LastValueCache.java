@@ -108,6 +108,24 @@ public final class LastValueCache {
         return true;
     }
 
+    /**
+     * The rows held for one scope, keyed — what a pull refresh diffs against (ADR-0035 §4).
+     *
+     * <p>Keyed rather than {@link #rows(String, FieldMap)}'s list, because a diff looks rows up by
+     * key and would otherwise rebuild the same map on every refresh. Scoped rather than whole-table
+     * for the reason that matters: diffing a refresh of ONE directory against every directory's rows
+     * would delete all the others.
+     */
+    public Map<RecordKey, FieldMap> scopedRows(final FieldMap params) {
+        final Map<RecordKey, FieldMap> out = new java.util.LinkedHashMap<>();
+        for (final Map.Entry<RecordKey, FieldMap> entry : rows.entrySet()) {
+            if (inScope(entry.getValue(), params)) {
+                out.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return out;
+    }
+
     /** Whether a key is currently held — used to tell an insert-shaped patch from a real one. */
     public boolean contains(final RecordKey key) {
         return rows.containsKey(key);

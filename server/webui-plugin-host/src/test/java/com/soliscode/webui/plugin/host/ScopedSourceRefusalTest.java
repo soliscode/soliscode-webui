@@ -205,4 +205,26 @@ final class ScopedSourceRefusalTest {
         final DefaultPluginHost h = hostFor(descriptor(Set.of()));
         assertDoesNotThrow(() -> h.startSource(source(List.of())));
     }
+
+    /**
+     * A PULL table whose plugin never declared SNAPSHOT refuses to start.
+     *
+     * <p>Declaring the capability is not the same as implementing `snapshot` — every subscribe source
+     * may implement that, since it has always been the adjunct serving the snapshot service — so the
+     * capability is the only honest signal that a plugin agreed to be DRIVEN. Without this the table
+     * would simply never be fed, and an empty panel would be the only evidence.
+     */
+    @Test
+    void aPullTableWhosePluginCannotBeDrivenIsRefused() {
+        final DefaultPluginHost h = hostFor(descriptor(Set.of()));
+        final TableSpec pulled = new TableSpec("plainpull", List.of("dir"),
+                TableSpec.of("plainpull", List.of("dir")).schema(), Map.of(), List.of(),
+                TableSpec.Feed.polled(java.time.Duration.ZERO));
+        final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+                () -> h.startSource(new SourceDefinition("fs", HealthyTestPlugin.PLUGIN_ID, Map.of(),
+                        List.of(pulled))));
+
+        assertTrue(thrown.getMessage().contains("does not declare the SNAPSHOT capability"),
+                thrown.getMessage());
+    }
 }

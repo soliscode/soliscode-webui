@@ -2,8 +2,10 @@ package com.soliscode.webui.plugin.host;
 
 import java.lang.System.Logger.Level;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,17 +13,23 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Config;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
+import com.soliscode.webui.datasource.spi.SnapshotRequest;
+import com.soliscode.webui.datasource.spi.SnapshotResult;
 import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.datasource.spi.SubscriptionRequest;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.ingest.LastValueCache;
+import com.soliscode.webui.plugin.host.ingest.SnapshotDiff;
 import com.soliscode.webui.plugin.host.ingest.SourceIngestBridge;
 import com.soliscode.webui.plugin.host.ingest.SourceThrottle;
 import com.soliscode.webui.plugin.host.ingest.ThrottlingListener;
@@ -339,7 +347,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         // subscribing rather than assuming. `subscribeCapable` is the descriptor's claim; this is the
         // type's — and a plugin that claimed SUBSCRIBE without implementing the interface would
         // otherwise reach `subscribe` and fail per-table, at open time.
-        if (!(active instanceof final DataSourcePlugin dataSource) || !subscribeCapable) {
+        if (!(active instanceof final DataSourcePlugin dataSource)) {
             return;
         }
         // Open subscriptions for demanded-but-not-yet-open served tables on the active instance.
@@ -348,6 +356,16 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 continue;
             }
             final String tableId = scope.tableId();
+            final Table served = tables.get(tableId);
+            // A PULL table is driven rather than subscribed (ADR-0035 §4): the framework materialises
+            // it and diffs, so the plugin holds no timer, no prior state and no diff of its own.
+            if (served != null && served.spec.feed().isPull()) {
+                openMaterialisation(scope, served, dataSource);
+                continue;
+            }
+            if (!subscribeCapable) {
+                continue;   // the descriptor does not claim SUBSCRIBE; a push table cannot be opened
+            }
             final Table table = tables.get(tableId);
             final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
             // When throttling, the plugin feeds a throttle stage that forwards to the bridge; otherwise it
@@ -385,6 +403,115 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 fenceOpen(bridge, throttleListener);
                 LOG.log(Level.WARNING,
                         () -> "source " + sourceId + " failed to subscribe table " + tableId, t);
+            }
+        }
+    }
+
+    /**
+     * Drive a PULL table's scope: materialise it now, then on its declared cadence (ADR-0035 §4).
+     *
+     * <p>The plugin holds nothing — no subscription, no listener, no timer, no prior state. The
+     * framework asks for a whole scope, diffs it against what it already holds, and emits ordinary
+     * record/delete traffic through the same bridge a pushing source uses, so a client cannot tell
+     * the two apart. That placement IS the decision: a source polling internally would re-implement
+     * polling, backoff and diffing, and get them subtly different.
+     *
+     * <p>Registered in {@code open} like a subscription, because a released scope must fence, evict
+     * and close on exactly the same path — the pull driver is a different way of filling a scope, not
+     * a different lifecycle.
+     */
+    private void openMaterialisation(final TableScope scope, final Table table,
+            final DataSourcePlugin dataSource) {
+        final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
+        final Materialisation driver = new Materialisation(scope, table, dataSource, bridge);
+        final Duration cadence = table.spec.feed().refresh();
+        try {
+            // On the SCHEDULER, never inline: `snapshot` is plugin code that reads a filesystem or a
+            // socket, and this runs under the runtime monitor — holding it across a slow source would
+            // stall every demand change for every table this source serves.
+            final ScheduledHandle handle = cadence.isZero()
+                    ? scheduler.schedule(driver::materialise, Duration.ZERO)
+                    : scheduler.scheduleAtFixedRate(driver::materialise, Duration.ZERO, cadence);
+            open.put(scope, new OpenStream(bridge, null, handle::cancel));
+        } catch (final Throwable t) {
+            fenceOpen(bridge, null);
+            LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start materialisation for "
+                    + scope, t);
+        }
+    }
+
+    /**
+     * One pull table scope, re-materialised on demand.
+     *
+     * <p>Its own object rather than a lambda because it carries the GENERATION: two refreshes can
+     * overlap when a source is slow — a cadence tick landing on top of a navigation — and the later
+     * answer must not lose to the earlier one arriving second. The generation is checked when the
+     * result is APPLIED, not when it is requested, which is the only point at which the race is
+     * decidable.
+     */
+    private final class Materialisation {
+
+        private final TableScope scope;
+        private final Table table;
+        private final DataSourcePlugin plugin;
+        private final SourceIngestBridge bridge;
+        private final FieldMap byColumnScope;
+        private final AtomicLong generation = new AtomicLong();
+
+        private Materialisation(final TableScope forScope, final Table served,
+                final DataSourcePlugin dataSource, final SourceIngestBridge ingestBridge) {
+            this.scope = forScope;
+            this.table = served;
+            this.plugin = dataSource;
+            this.bridge = ingestBridge;
+            this.byColumnScope = byColumn(served.spec, forScope.params());
+        }
+
+        private void materialise() {
+            final long mine = generation.incrementAndGet();
+            final Map<RecordKey, FieldMap> fresh = new LinkedHashMap<>();
+            final boolean truncated;
+            try (SnapshotResult result = plugin.snapshot(table.spec,
+                    new SnapshotRequest(scope.params(), Optional.empty(), SubscriptionRequest.UNBOUNDED))) {
+                if (result == null) {
+                    LOG.log(Level.WARNING,
+                            () -> "source " + sourceId + " returned no snapshot for " + scope);
+                    return;
+                }
+                final Iterator<Map.Entry<RecordKey, FieldMap>> rows = result.rows();
+                while (rows.hasNext()) {
+                    final Map.Entry<RecordKey, FieldMap> row = rows.next();
+                    fresh.put(row.getKey(), row.getValue());
+                }
+                truncated = result.truncated();
+            } catch (final Throwable t) {
+                // Contained, like every plugin-SPI call here: a failed refresh leaves the previous
+                // rows in place, which is what §4 means by a refresh that FAILED being the case
+                // `STALE` was always for. Emitting deletes because a source threw would turn a
+                // transient error into data loss.
+                LOG.log(Level.WARNING, () -> "source " + sourceId + " snapshot failed for " + scope, t);
+                return;
+            }
+            apply(mine, fresh, truncated);
+        }
+
+        private void apply(final long mine, final Map<RecordKey, FieldMap> fresh,
+                final boolean truncated) {
+            // A result from an OLDER generation is discarded. Two refreshes overlap whenever a source
+            // is slower than its cadence, and applying the earlier answer last would leave the table
+            // showing a state the source has already moved past — with nothing to correct it until
+            // the next tick.
+            if (mine != generation.get()) {
+                LOG.log(Level.DEBUG, () -> "discarding a superseded snapshot for " + scope);
+                return;
+            }
+            final SnapshotDiff.Delta delta =
+                    SnapshotDiff.between(table.cache.scopedRows(byColumnScope), fresh, truncated);
+            for (final Map.Entry<RecordKey, FieldMap> upsert : delta.upserts().entrySet()) {
+                bridge.onRecord(upsert.getKey(), upsert.getValue());
+            }
+            for (final RecordKey key : delta.deletes()) {
+                bridge.onDelete(key);
             }
         }
     }

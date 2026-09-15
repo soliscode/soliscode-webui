@@ -510,6 +510,18 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             if (!table.params().isEmpty()) {
                 refuseUnwidenedPlugin(definition, table, discovered);
             }
+            // A SNAPSHOT-mode table is DRIVEN by the framework (ADR-0035 §4), which can only work if
+            // the plugin agreed to be driven that way. Declaring the capability is not the same as
+            // implementing `snapshot` — every subscribe source may implement that, since it has always
+            // been the adjunct serving the snapshot service — so the capability is the only honest
+            // signal, and a table asking for a mode its plugin never offered fails here rather than
+            // producing a table that is simply never fed.
+            if (table.feed().isPull() && !descriptor.supports(Capability.SNAPSHOT)) {
+                throw new IllegalArgumentException("table '" + table.tableId() + "' of source "
+                        + definition.sourceId() + " declares snapshot mode, but plugin '"
+                        + descriptor.pluginId() + "' does not declare the SNAPSHOT capability"
+                        + " (it declares " + new java.util.TreeSet<>(descriptor.capabilities()) + ")");
+            }
         }
     }
 

@@ -116,6 +116,34 @@ final class ScopedDemandTest {
         assertNull(RecordingScopedPlugin.SUBSCRIBED.poll(SETTLE_MILLIS, TimeUnit.MILLISECONDS), why);
     }
 
+    /** Poll until the table holds {@code expected} rows, or give up — a presence assertion. */
+    private int awaitRowCount(final String tableId, final int expected) throws Exception {
+        final long deadline = System.nanoTime() + AWAIT_SECONDS * 1_000_000_000L;
+        int seen = 0;
+        while (System.nanoTime() < deadline) {
+            seen = rowsOf(tableId).size();
+            if (seen == expected) {
+                return seen;
+            }
+            Thread.onSpinWait();
+        }
+        return seen;
+    }
+
+    /**
+     * Assert the row count stays at {@code expected} for several cadence periods.
+     *
+     * <p>Every sample must match, not merely one of them — the difference between "these rows exist"
+     * and "these rows keep existing", which is what a flicker hides.
+     */
+    private void assertRowCountHolds(final String tableId, final int expected) throws Exception {
+        final long deadline = System.nanoTime() + 600_000_000L;   // ~12 cadence periods at 50ms
+        while (System.nanoTime() < deadline) {
+            final List<TableRecord> rows = rowsOf(tableId);
+            assertEquals(expected, rows.size(), "the row set must HOLD, not merely occur: " + rows);
+        }
+    }
+
     private List<TableRecord> rowsOf(final String tableId) throws Exception {
         return transport.requestSnapshot("default", tableId, new SnapshotRequest())
                 .toCompletableFuture().get().rows();
@@ -386,6 +414,145 @@ final class ScopedDemandTest {
         @Override
         public HealthStatus health() {
             return HealthStatus.up();
+        }
+    }
+
+    /**
+     * A PULL table is driven by the framework (ADR-0035 §4): the plugin answers `snapshot` and holds
+     * nothing.
+     *
+     * <p>The claim being tested is that a client cannot tell a pull source from a push one — so this
+     * asserts through the SAME snapshot path a pushed table is read through, not through the driver's
+     * internals. If the plugin's rows reach the shared store, the diff, the bridge and the scoping all
+     * did their job.
+     */
+    @Test
+    void aPullTableIsMaterialisedByTheFramework() throws Exception {
+        final PluginDescriptor descriptor = new PluginDescriptor(PullTestPlugin.PLUGIN_ID,
+                Version.of(1, 0, 0), Version.of(0, 1, 0),
+                Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of("dir"), Set.of());
+        host = new DefaultPluginHost(
+                PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, PullTestPlugin.class))),
+                transport, Clock.systemUTC(), RestartPolicy::defaults, SupervisionConfig.defaults(),
+                Duration.ofMillis(20));
+        final TableSpec pulled = new TableSpec("files", List.of("dir"),
+                TableSpec.of("files", List.of("dir")).schema(), Map.of(),
+                List.of(TableSpec.Param.of("dir")), TableSpec.Feed.polled(Duration.ofMillis(50)));
+        final SourceHandle handle = host.startSource(
+                new SourceDefinition("fs", PullTestPlugin.PLUGIN_ID, Map.of(), List.of(pulled)));
+
+        handle.demandScopes(Set.of(new TableScope("files",
+                FieldMap.builder().put("dir", "/home").build())));
+
+        // The plugin was ASKED — the param reached the pull path, not just the subscribe one.
+        assertEquals("/home", PullTestPlugin.SNAPSHOTTED.poll(AWAIT_SECONDS, TimeUnit.SECONDS),
+                "the framework must materialise a pull table with the demanded scope");
+        // ...and its rows arrived through the ordinary path, indistinguishable from a pushed table's.
+        //
+        // POLLED, because this is a PRESENCE assertion: the plugin being called and its rows reaching
+        // the store are two events, and asserting immediately after the first checks the store before
+        // the diff has run. (The inverse of the absence rule — there, first-sight polling is what
+        // hides a failure; here it is what makes a real success observable.)
+        assertEquals(1, awaitRowCount("files", 1), "the diff should have emitted the materialised row");
+    }
+
+    /**
+     * A refresh of ONE scope must not delete another scope's rows.
+     *
+     * <p>The trap at the centre of the pull driver: every scope of a table shares one store, so
+     * diffing a freshly materialised scope against the WHOLE table sees every other scope's rows as
+     * "held but not returned" — and deletes them. On the next tick the other scope's own refresh
+     * re-inserts them, so the table flickers rather than breaking, which is the hardest kind of wrong
+     * to notice.
+     *
+     * <p>Two scopes, always. With one, diffing against the scope and against the whole table are the
+     * same operation and the bug is invisible — this test was written after a mutation to exactly
+     * that line passed unnoticed.
+     */
+    @Test
+    void refreshingOneScopeDoesNotDeleteAnother() throws Exception {
+        final PluginDescriptor descriptor = new PluginDescriptor(PullTestPlugin.PLUGIN_ID,
+                Version.of(1, 0, 0), Version.of(0, 1, 0),
+                Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of("dir"), Set.of());
+        host = new DefaultPluginHost(
+                PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, PullTestPlugin.class))),
+                transport, Clock.systemUTC(), RestartPolicy::defaults, SupervisionConfig.defaults(),
+                Duration.ofMillis(20));
+        final TableSpec pulled = new TableSpec("files", List.of("dir"),
+                TableSpec.of("files", List.of("dir")).schema(), Map.of(),
+                List.of(TableSpec.Param.of("dir")), TableSpec.Feed.polled(Duration.ofMillis(50)));
+        final SourceHandle handle = host.startSource(
+                new SourceDefinition("fs", PullTestPlugin.PLUGIN_ID, Map.of(), List.of(pulled)));
+
+        handle.demandScopes(Set.of(
+                new TableScope("files", FieldMap.builder().put("dir", "/home").build()),
+                new TableScope("files", FieldMap.builder().put("dir", "/etc").build())));
+
+        assertEquals(2, awaitRowCount("files", 2), "both scopes' rows should appear");
+        // Then HOLD, across several cadence periods. Polling until the count is 2 is not enough: a
+        // whole-table diff makes the rows FLICKER rather than vanish — /home's refresh deletes /etc's
+        // row and /etc's next refresh re-inserts it — so a poll finds a moment when both exist and
+        // reports a pass. The property is that both rows are ALWAYS there, and a property that must
+        // hold needs a window rather than a sample. (Verified: with the diff widened to the whole
+        // table, the poll-only version passed and this does not.)
+        assertRowCountHolds("files", 2);
+    }
+
+    /** A pull plugin: it answers one whole scope and keeps nothing, which is the entire contract. */
+    public static final class PullTestPlugin implements com.soliscode.webui.datasource.spi.DataSourcePlugin {
+
+        public static final String PLUGIN_ID = "test.pull";
+        static final LinkedBlockingQueue<String> SNAPSHOTTED = new LinkedBlockingQueue<>();
+
+        public PullTestPlugin() {
+        }
+
+        @Override
+        public PluginDescriptor descriptor() {
+            return new PluginDescriptor(PLUGIN_ID, Version.of(1, 0, 0), Version.of(0, 1, 0),
+                    Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of("dir"), Set.of());
+        }
+
+        @Override
+        public com.soliscode.webui.datasource.spi.SnapshotResult snapshot(final TableSpec table,
+                final com.soliscode.webui.datasource.spi.SnapshotRequest request) {
+            final String dir = request.params().has("dir") ? request.params().getString("dir") : "";
+            SNAPSHOTTED.add(dir);
+            final List<Map.Entry<RecordKey, FieldMap>> rows = List.of(Map.entry(RecordKey.of(dir),
+                    FieldMap.builder().put("dir", dir).build()));
+            final java.util.Iterator<Map.Entry<RecordKey, FieldMap>> it = rows.iterator();
+            return new com.soliscode.webui.datasource.spi.SnapshotResult() {
+                @Override
+                public java.util.Iterator<Map.Entry<RecordKey, FieldMap>> rows() {
+                    return it;
+                }
+
+                @Override
+                public boolean truncated() {
+                    return false;
+                }
+
+                @Override
+                public void close() {
+                }
+            };
+        }
+
+        @Override
+        public void init(final com.soliscode.webui.datasource.spi.PluginContext ctx) {
+        }
+
+        @Override
+        public void start() {
+        }
+
+        @Override
+        public void stop() {
+        }
+
+        @Override
+        public com.soliscode.webui.datasource.spi.HealthStatus health() {
+            return com.soliscode.webui.datasource.spi.HealthStatus.up();
         }
     }
 }
