@@ -16,7 +16,10 @@ package com.soliscode.webui.datasource.system;
  *
  * @param pid          the owning process id — the param's column, and half the key
  * @param tid          the OS thread id — the other half of the key
- * @param name         the thread name, where the platform reports one
+ * @param name         the thread name, where the platform reports one — which macOS does NOT. A probe
+ *                     over six processes found OSHI returning an empty name for every thread there,
+ *                     so demo-system does not display this column. Linux and Windows do populate it,
+ *                     which is why it survives in the schema
  * @param state        the scheduler state name (e.g. {@code RUNNING}, {@code SLEEPING})
  * @param priority     the platform's thread priority
  * @param kernelTimeMs cumulative kernel-mode CPU time, milliseconds

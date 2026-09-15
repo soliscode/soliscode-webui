@@ -726,7 +726,7 @@ final class ResumableSession {
             // one MaterializedTable, so without it a subscription to /home would see the rows another
             // subscription pulled in for /etc. This is not the push-down §1 rejects: the param still
             // travels to the source. It is the consumer-side separation §3 requires.
-            filter = andScope(compileFilter(sub.getFilter(), fieldTypes), scope, handle, fieldTypes);
+            filter = scopedFilter(sub.getFilter(), fieldTypes, scope, handle);
         } catch (final FilterCompileException e) {
             rejectFilter(subId, e.getMessage());
             return;
@@ -1168,9 +1168,21 @@ final class ResumableSession {
         }
         // A bad filter rejects the UPDATE (INVALID_FILTER) and leaves the live view/filter untouched;
         // the client treats a post-SUBSCRIBED reject as non-terminal and reverts (handled client-side).
+        final Map<String, FieldType> fieldTypes = subFieldTypes.getOrDefault(subId, Map.of());
         final RowFilter filter;
         try {
-            filter = compileFilter(update.getFilter(), subFieldTypes.getOrDefault(subId, Map.of()));
+            // The scope is RE-APPLIED here, and forgetting it was a real bug found by running this.
+            //
+            // SUBSCRIBE_UPDATE is FULL-STATE: whatever filter it carries REPLACES the live one. The
+            // scope predicate was applied only at SUBSCRIBE, so the first update a table view sends —
+            // a sort, a search, a link overlay — silently dropped it, and the panel then showed every
+            // scope resident in the shared MaterializedTable. It looked like duplicate rows rather
+            // than like a missing predicate, because a tid repeats across processes.
+            //
+            // The ADR says a param says WHICH DATA EXISTS; a filter update cannot be allowed to
+            // withdraw that, any more than a sort can.
+            filter = scopedFilter(update.getFilter(), fieldTypes, scopeFilterFor(subId),
+                    scopeHandleFor(subId));
         } catch (final FilterCompileException e) {
             rejectFilter(subId, e.getMessage());
             return;
@@ -1348,9 +1360,29 @@ final class ResumableSession {
      * silently produces a predicate over a column that does not exist, which matches nothing — an
      * empty panel that looks exactly like an empty directory.
      */
+    /**
+     * Compile a wire filter AND the subscription's scope — the ONLY way a subscription's filter is
+     * built, so the scope cannot be left off one path.
+     *
+     * <p>It was left off one path. The scope predicate was applied at SUBSCRIBE and not at
+     * SUBSCRIBE_UPDATE, which is FULL-STATE: the first update a table view sent — a sort, a search, a
+     * link overlay — replaced the live filter with one that had no scope in it, and the panel then
+     * showed every scope resident in the shared MaterializedTable. It did not look like a missing
+     * predicate; it looked like duplicate rows, because a tid repeats across processes.
+     *
+     * <p>So the two steps are one method rather than two calls a site can make in isolation. The
+     * lesson is the one this issue keeps teaching: a rule enforced at each caller is a rule that will
+     * be missed at the caller nobody was thinking about.
+     */
+    private static RowFilter scopedFilter(final String wireFilter,
+            final Map<String, FieldType> fieldTypes, final FieldMap scope,
+            final MarketDataBackend.TableHandle handle) throws FilterCompileException {
+        return andScope(compileFilter(wireFilter, fieldTypes), scope, handle, fieldTypes);
+    }
+
     private static RowFilter andScope(final RowFilter userFilter, final FieldMap scope,
             final MarketDataBackend.TableHandle handle, final Map<String, FieldType> fieldTypes) {
-        if (scope.size() == 0) {
+        if (scope == null || scope.size() == 0 || handle == null) {
             return userFilter;
         }
         final Map<String, String> columnById = new LinkedHashMap<>();
@@ -1378,6 +1410,18 @@ final class ResumableSession {
         return userFilter == null
                 ? membership
                 : (key, row) -> userFilter.test(key, row) && membership.test(key, row);
+    }
+
+    /** The live scope of a subscription, or empty — the half a full-state update must not withdraw. */
+    private FieldMap scopeFilterFor(final int subId) {
+        final TableScope held = scopes.get(subId);
+        return held == null ? FieldMap.empty() : held.params();
+    }
+
+    /** The handle a scope's columns are resolved against, or null when the table is gone. */
+    private MarketDataBackend.TableHandle scopeHandleFor(final int subId) {
+        final String tableRef = subTableRefs.get(subId);
+        return tableRef == null ? null : backend.tableHandle(tableRef).orElse(null);
     }
 
     private void rejectParams(final int subId, final String message) {
