@@ -7,11 +7,14 @@ import {
   type SubscribeRejection,
   type SubscribedInfo,
   type SubscriptionChannel,
+  type SubscriptionState,
+  INITIAL_SUBSCRIPTION_STATE,
 } from '@soliscode/connection';
 import type { TableViewConfig } from '@soliscode/components';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mountTableView } from './table-view.js';
+import { createViewStateStore } from './view-state-store.js';
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
 import { createPanelLinkOverlay } from './panel-link-overlay.js';
@@ -26,6 +29,8 @@ interface Harness {
   emitResnapshot: () => void;
   /** Push a decoded delta into the view's PanelStore (drives the grid's render + flash path). */
   emitDelta: (delta: DecodedDelta) => void;
+  /** Push what this subscription is SHOWING (ADR-0035 §4) at the view. */
+  emitState: (state: SubscriptionState) => void;
   updateFilterCalls: string[];
 }
 
@@ -34,6 +39,7 @@ function makeHarness(): Harness {
   let rejectCb: ((rejection: SubscribeRejection) => void) | undefined;
   let resnapshotCb: (() => void) | undefined;
   let deltaCb: ((delta: DecodedDelta) => void) | undefined;
+  let stateCb: ((state: SubscriptionState) => void) | undefined;
   const updateFilterCalls: string[] = [];
   const channel: SubscriptionChannel = {
     subId: 1,
@@ -49,7 +55,10 @@ function makeHarness(): Harness {
       rejectCb = cb;
       return () => undefined;
     },
-    onStatus: () => () => undefined,
+    onState: (cb) => {
+      stateCb = cb;
+      return () => undefined;
+    },
     onResnapshot: (cb) => {
       resnapshotCb = cb;
       return () => undefined;
@@ -73,6 +82,7 @@ function makeHarness(): Harness {
     emitReject: (rejection) => rejectCb?.(rejection),
     emitResnapshot: () => resnapshotCb?.(),
     emitDelta: (delta) => deltaCb?.(delta),
+    emitState: (state) => stateCb?.(state),
     updateFilterCalls,
   };
 }
@@ -1045,5 +1055,46 @@ describe('mountTableView — a rowActions change cannot be adopted in place (ADR
     h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 1 });
     expect(mounted.readopt?.(view(withRowActions('[{"name":"cancel"}]')))).toBe('adopted');
     mounted.dispose();
+  });
+});
+
+describe('mountTableView subscription state (ADR-0035 §4)', () => {
+  let container: HTMLElement;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+  });
+
+  afterEach(() => {
+    container.remove();
+  });
+
+  it('publishes what the subscription is showing to the view-state store', () => {
+    const h = makeHarness();
+    const store = createViewStateStore();
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      store
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 0 });
+
+    h.emitState({ health: 'stale', refreshing: true, incomplete: false });
+
+    // The view owns the subscription and the toolbar renders the chrome; this store is the seam. It
+    // exists because the previous seam was a callback the worker decoded and nothing consumed.
+    expect(store.state()).toEqual({ health: 'stale', refreshing: true, incomplete: false });
+
+    dispose();
+    // A disposed view must not leave a spinner standing in chrome that outlives it.
+    expect(store.state()).toEqual(INITIAL_SUBSCRIPTION_STATE);
   });
 });

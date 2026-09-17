@@ -74,7 +74,7 @@ function harness(): Harness {
       rejectCb = cb;
       return () => undefined;
     },
-    onStatus: () => () => undefined,
+    onState: () => () => undefined,
     updateFilter,
     updateSort: vi.fn(),
     updateExpanded: vi.fn(),

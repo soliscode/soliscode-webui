@@ -110,6 +110,45 @@ export interface SubStatus {
   detail?: string;
 }
 
+/**
+ * Everything a view needs to say what one subscription is showing right now (ADR-0035 §4).
+ *
+ * Two wire frames, one object. `TABLE_STATUS` is the SOURCE's health, shared by every subscription on
+ * that table; `SUB_STATE` is this subscription's own data state. They are produced by different
+ * parties on the server, which is why they are separate frames — and they are rendered together,
+ * which is why they are one object here. Two callbacks would be two things for a view to forget, and
+ * this signal has already been forgotten once at each end.
+ *
+ * Always current, never an event: a view that mounts after the frames arrived is handed the values
+ * that hold, which is exactly what a per-frame callback cannot do.
+ */
+export interface SubscriptionState {
+  /** Source health for the table behind this subscription. */
+  health: 'live' | 'stale' | 'error';
+  /**
+   * A re-materialisation of this subscription's scope is in flight.
+   *
+   * TRANSIENT, and cleared locally when the connection drops or the stream re-snapshots: a claim that
+   * work is in progress means nothing once the connection that would report its end is gone, and a
+   * spinner that outlives its work is worse than no spinner.
+   */
+  refreshing: boolean;
+  /**
+   * These rows are a PREFIX of the scope: the last materialisation was truncated.
+   *
+   * PERSISTENT — a property of what is on screen, not a moment — and not staleness: the source is
+   * working exactly as it was asked to.
+   */
+  incomplete: boolean;
+}
+
+/** What a subscription shows before anything has been said about it. */
+export const INITIAL_SUBSCRIPTION_STATE: SubscriptionState = {
+  health: 'live',
+  refreshing: false,
+  incomplete: false,
+};
+
 /** One captured user action (doc 10 §User-action audit). `tsMicros` is epoch microseconds. */
 export interface ActionLogEntry {
   tsMicros: number;
@@ -551,4 +590,5 @@ export type SubMessage =
       terminal: boolean;
       stale: boolean;
     }
-  | { kind: 'tableStatus'; subId: number; status: SubStatus };
+  | { kind: 'tableStatus'; subId: number; status: SubStatus }
+  | { kind: 'subState'; subId: number; refreshing: boolean; incomplete: boolean };

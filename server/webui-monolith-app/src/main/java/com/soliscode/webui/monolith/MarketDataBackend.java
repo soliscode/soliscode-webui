@@ -26,11 +26,13 @@ import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.system.SystemInfoPlugin;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
+import com.soliscode.webui.plugin.host.ScopeState;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.view.MaterializedTable;
 
@@ -171,6 +173,16 @@ public final class MarketDataBackend {
                 new DiscoveredPlugin(new SystemInfoPlugin().descriptor(), SystemInfoPlugin.class))));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
         host.setNotificationSink(notifications::raiseFromSource);
+        // A scope's data state (ADR-0035 §4) reaches the sessions reading that scope. The sink
+        // carries the ADDRESS of a change; each session reads the current state when it sends, for
+        // the reason slice 4b arrived at: a value carried through a fan-out can be delivered out of
+        // order, and the client left holding the older one has nothing to correct it.
+        host.setScopeStateSink(scope -> {
+            final SessionManager sessions = SessionManager.instance();
+            if (sessions != null) {
+                sessions.publishSubState(scope);
+            }
+        });
         // Drive the source(s) from metadata (O7, ADR-0021): the reconciler reads the active definition's
         // dataSources for this group and starts `prices-sim` (its config + the prices/blotter tables), and
         // adopts an add / hot-patch / remove on republish. subscribe() reconciles the active version
@@ -353,6 +365,18 @@ public final class MarketDataBackend {
      */
     long statusFanOutsForTest() {
         return statusFanOuts.get();
+    }
+
+    /**
+     * What {@code scope} is currently showing (ADR-0035 §4), or empty when nothing materialises it.
+     *
+     * <p>Empty is the answer for every PUSH table, which is why a `SUB_STATE` frame is never sent for
+     * one: a stream that is always live has no refresh to be in the middle of and no truncation to
+     * report, and sending it {@code {false,false}} would invite a reader to render "not refreshing"
+     * as a fact about a table that will never refresh.
+     */
+    public Optional<ScopeState> scopeState(final TableScope scope) {
+        return host == null ? Optional.empty() : host.scopeState(scope);
     }
 
     public Optional<TableStatus> tableStatus(final String tableRef) {

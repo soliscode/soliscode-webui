@@ -107,6 +107,15 @@ strategy), protocol: [../system/08-protocol.md](../system/08-protocol.md).
 - T22. The panel status strip shows live / stale (with age) / gap-recovering / error, driven by
   `TABLE_STATUS`, connection state, and `RESUMED {GAP}`; stale state also dims data with an
   overlay per L9 semantics.
+
+  **Where this actually stands (#184 slice 4c).** Gap-recovering has always been driven from the
+  client's own store status. `TABLE_STATUS` was not: the server had never sent one (slice 4b) and no
+  view had ever consumed one — both halves missing, for the whole life of the protocol, under a
+  sentence that read as though it were built. What exists now is a badge in the VIEW's toolbar
+  (a panel can hold two views on two tables, so a panel-level badge is a claim about whichever one
+  the shell happened to ask; a one-view panel folds its toolbar into the header) showing source
+  health, plus this subscription's own data state from `SUB_STATE` — `refreshing` and `incomplete`.
+  Still NOT built: the stale AGE, and the dimming overlay.
 - T23. Keyboard navigation: arrow keys move cell focus, PageUp/Down move a viewport, Home/End go
   to first/last row, Ctrl+C copies selection, Enter opens an editor or activates the row's
   default action. Focus is always visible (Q5).

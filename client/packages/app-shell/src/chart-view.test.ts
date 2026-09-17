@@ -63,7 +63,7 @@ function makeHarness(): Harness {
       rejectCb = cb;
       return () => undefined;
     },
-    onStatus: () => () => undefined,
+    onState: () => () => undefined,
     onResnapshot: (cb) => {
       resnapshotCb = cb;
       return () => undefined;
@@ -94,7 +94,7 @@ function makeHarness(): Harness {
           onDelta: () => () => undefined,
           onReject: () => () => undefined,
           onResnapshot: () => () => undefined,
-          onStatus: () => () => undefined,
+          onState: () => () => undefined,
         };
       }
       return channel;

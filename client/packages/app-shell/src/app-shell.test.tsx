@@ -7,6 +7,7 @@ import type {
   SubscribeRejection,
   SubscribeSpec,
   SubscribedInfo,
+  SubscriptionState,
   SubscriptionChannel,
 } from '@soliscode/connection';
 import { loadIconSet, type ToastNotifier, type ToastView } from '@soliscode/components';
@@ -205,6 +206,8 @@ function makeConnection(
   /** `[panelId, channel]` — the channel is `undefined` for a leave-ALL (ADR-0031). */
   linkLeaves: [string, string | undefined][];
   emitSubscribed: (info: SubscribedInfo) => void;
+  /** Fires the subscription-state callbacks (ADR-0035 §4: what a view is SHOWING). */
+  emitSubState: (state: SubscriptionState) => void;
   /** Fires a TERMINAL subscribe reject (the chart swaps itself for an error card). */
   emitTerminalReject: (message?: string) => void;
   saves: SavedWorkspace[];
@@ -230,6 +233,7 @@ function makeConnection(
   const linkJoins: [string, string][] = [];
   const linkLeaves: [string, string | undefined][] = [];
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
+  const stateCbs = new Set<(state: SubscriptionState) => void>();
   const rejectCbs = new Set<(rejection: SubscribeRejection) => void>();
   const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationCbs = new Set<(notification: NotificationMessage) => void>();
@@ -350,7 +354,10 @@ function makeConnection(
           rejectCbs.add(cb);
           return () => rejectCbs.delete(cb);
         },
-        onStatus: () => () => {},
+        onState: (cb) => {
+          stateCbs.add(cb);
+          return () => stateCbs.delete(cb);
+        },
         onResnapshot: () => () => {},
         setViewport: vi.fn(),
         updateSort: vi.fn(),
@@ -401,6 +408,11 @@ function makeConnection(
     emitSubscribed: (info) => {
       for (const cb of subscribedCbs) {
         cb(info);
+      }
+    },
+    emitSubState: (state) => {
+      for (const cb of stateCbs) {
+        cb(state);
       }
     },
     saves,
@@ -766,6 +778,43 @@ describe('AppShell', () => {
     });
     // The existing view is still present.
     expect(screen.getAllByText('Prices')).toHaveLength(1);
+  });
+
+  it('shows what an open view is SHOWING in its toolbar (ADR-0035 §4)', async () => {
+    const conn = makeConnection();
+    conn.setDefinition(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]));
+    render(
+      <AppShell
+        model={parseAppModel(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
+        connection={conn.client}
+      />
+    );
+    await openViaCatalog('Prices');
+    await waitFor(() => {
+      expect(conn.subscribeSpecs.length).toBe(1);
+    });
+    conn.emitSubscribed(PRICES_SCHEMA_ECHO);
+    // Nothing wrong, nothing shown: chrome that is always there is chrome nobody reads.
+    expect(screen.queryByTestId('view-state')).toBeNull();
+
+    act(() => {
+      conn.emitSubState({ health: 'stale', refreshing: false, incomplete: true });
+    });
+
+    // The whole point of the slice, and the half this signal has never had: the state does not just
+    // arrive, a view RENDERS it. Asserted through the shell rather than the indicator alone, because
+    // what has failed before is the WIRING — the mount and the toolbar have to reach the same store.
+    await waitFor(() => {
+      expect(screen.getByText('Stale')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Partial')).toBeInTheDocument();
+
+    act(() => {
+      conn.emitSubState({ health: 'live', refreshing: false, incomplete: false });
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('view-state')).toBeNull();
+    });
   });
 
   it('re-adopts an additive change into an OPEN panel in place: an added column appears, no re-subscribe (O8)', async () => {

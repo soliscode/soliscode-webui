@@ -147,6 +147,8 @@ import {
 } from './window-drag.js';
 import { acquireSaverRole, claimWindowIdentity } from './window-locks.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
+import { createViewStateRegistry, type ViewStateRegistry } from './view-state-store.js';
+import { ViewStateIndicator } from './view-state-indicator.js';
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
 import { toolbarSlot } from './action-placement.js';
 import { PanelHeaderBar } from './panel-header-bar.js';
@@ -810,6 +812,8 @@ function mountPanel(
   liveAdopt?: LiveAdopt,
   visibility?: PanelVisibility,
   selectionRegistry?: ViewSelectionRegistry,
+  /** Per-view subscription state (ADR-0035 §4): the view writes, the view toolbar renders. */
+  viewStateRegistry?: ViewStateRegistry,
   mountPanelHeader?: (
     panel: PanelModel,
     host: HTMLElement,
@@ -891,6 +895,7 @@ function mountPanel(
         liveAdopt?.registerView,
         visibility,
         selectionRegistry,
+        viewStateRegistry,
         mountViewToolbar,
         openRowMenu,
         regionLabel,
@@ -972,6 +977,8 @@ function mountViewContent(
   registerView?: LiveAdopt['registerView'],
   visibility?: PanelVisibility,
   selectionRegistry?: ViewSelectionRegistry,
+  /** Per-view subscription state (ADR-0035 §4): the view writes, the view toolbar renders. */
+  viewStateRegistry?: ViewStateRegistry,
   mountViewToolbar?: (
     viewKey: string,
     view: ViewModel,
@@ -1054,6 +1061,8 @@ function mountViewContent(
         theme,
         visibility,
         selectionRegistry?.storeFor(viewKey),
+        // Where this view publishes what it is showing (ADR-0035 §4); the view toolbar renders it.
+        viewStateRegistry?.storeFor(viewKey),
         openRowMenu
           ? (rowKey, row, clientX, clientY) => {
               openRowMenu(viewKey, view, rowKey, row, clientX, clientY);
@@ -1300,6 +1309,9 @@ function MainShell({
   // Per-view selection stores (ADR-0019 Phase B, B0): a table view's grid feeds its selection set here;
   // the action surfaces (B3) subscribe to a view's store to re-evaluate view/row action enablement.
   const selectionRegistryRef = useRef<ViewSelectionRegistry>(createViewSelectionRegistry());
+  // Per-view subscription state (ADR-0035 §4). A ref, like the selection registry beside it: the
+  // stores outlive individual renders and are looked up by the mount AND by the toolbar.
+  const viewStateRegistryRef = useRef<ViewStateRegistry>(createViewStateRegistry());
   // Each mounted toolbar's re-render fn so metadata updates repaint them (B3b).
   const toolbarRerendersRef = useRef<Set<() => void>>(new Set());
   // The action invoker (openPanel/builtin/command, ADR-0019 B5a) behind a ref so the (early-defined)
@@ -2983,29 +2995,36 @@ function MainShell({
       const viewId = view.id;
       const panelId = viewKey.slice(0, viewKey.length - viewId.length - 1);
       const store = selectionRegistryRef.current.storeFor(viewKey);
+      const viewState = viewStateRegistryRef.current.storeFor(viewKey);
       const portal = mountPortal(`${viewKey}:toolbar`, host);
       const render = (): void => {
         const current = modelRef.current;
         portal.render(
-          <ActionToolbar
-            actions={current.actions.resolveWithScope({ kind: 'view', panelId, viewId })}
-            appId={current.app.id}
-            panelId={panelId}
-            viewId={viewId}
-            selectionStore={store}
-            settingsService={settingsService}
-            {...(folded === true ? { folded: true } : {})}
-            // A BOUND toggle on a view toolbar is the reach `state.when` gives up (ADR-0029 §2), so
-            // this is the surface the bound form exists for. Its pending entries are keyed by
-            // (surface, action, SUBJECT) and share the shell's one store with the inline row toggles.
-            bound={boundRuntimeFor(`${panelId}/${viewId}`)}
-            // A dropdown that asks the server for its values (ADR-0029 §7, #152). The selection is
-            // read at ASK time, not captured here: the toolbar re-renders on a selection change, but
-            // the request's subject has to be what is selected when the list opens.
-            invoke={(action, ctx, choice) => {
-              invokeActionRef.current(action, ctx, choice);
-            }}
-          />
+          <>
+            {/* What this view is SHOWING (ADR-0035 §4) — first, so it reads before the controls, and
+              in the view's own bar rather than the panel header because a panel can hold two views
+              on two tables. It renders nothing while everything is fine. */}
+            <ViewStateIndicator store={viewState} />
+            <ActionToolbar
+              actions={current.actions.resolveWithScope({ kind: 'view', panelId, viewId })}
+              appId={current.app.id}
+              panelId={panelId}
+              viewId={viewId}
+              selectionStore={store}
+              settingsService={settingsService}
+              {...(folded === true ? { folded: true } : {})}
+              // A BOUND toggle on a view toolbar is the reach `state.when` gives up (ADR-0029 §2), so
+              // this is the surface the bound form exists for. Its pending entries are keyed by
+              // (surface, action, SUBJECT) and share the shell's one store with the inline row toggles.
+              bound={boundRuntimeFor(`${panelId}/${viewId}`)}
+              // A dropdown that asks the server for its values (ADR-0029 §7, #152). The selection is
+              // read at ASK time, not captured here: the toolbar re-renders on a selection change, but
+              // the request's subject has to be what is selected when the list opens.
+              invoke={(action, ctx, choice) => {
+                invokeActionRef.current(action, ctx, choice);
+              }}
+            />
+          </>
         );
       };
       render();
@@ -3243,6 +3262,7 @@ function MainShell({
             liveAdopt,
             visibility,
             selectionRegistryRef.current,
+            viewStateRegistryRef.current,
             mountPanelHeader,
             mountViewToolbar,
             openRowMenu,
@@ -3318,6 +3338,7 @@ function MainShell({
               liveAdopt,
               visibility,
               selectionRegistryRef.current,
+              viewStateRegistryRef.current,
               mountPanelHeader,
               mountViewToolbar,
               openRowMenu,
