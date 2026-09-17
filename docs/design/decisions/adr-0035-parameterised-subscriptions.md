@@ -32,7 +32,7 @@ because someone asked.
 |---|---|
 | `Subscribe.filter`, `SubscribeUpdate.filter` | the client can already express a scope and **re-point a live subscription with no teardown** — wired end to end by ADR-0033's view params (#180) |
 | `snapshot(TableSpec, SnapshotRequest{filter, maxRows})` | push-down filtering **already exists**, on the one-shot path |
-| `TABLE_STATUS: LIVE \| STALE \| ERROR` | a staleness signal already driving panel UX (doc 08) |
+| `TABLE_STATUS: LIVE \| STALE \| ERROR` | a staleness signal **specified** in doc 08 as driving panel UX. This row said "already driving" until slice 4b went looking for the sender and found there wasn't one; the client half is still missing in the same way (nothing consumes it) and is 4c's. Kept in this table because the FRAME, its codec entry and its decoder are real and are not being reinvented — but it was a signal nobody sent to nobody, and reading this row as "working" is how it stayed that way |
 | `SubscriptionListener.onClear()` | a source can already invalidate wholesale |
 | `Capability.SUBSCRIBE \| QUERY \| COMMAND` | declared per plugin, routed by the host, validated at publish |
 
@@ -908,11 +908,43 @@ to re-read.
    whichever party sends must also assert the other's value. Widening `TableStatus` costs no bytes and
    one round of confusion per reader forever.
 
-   The five rules 4b established carry over unchanged, because they follow from the signal being a
-   fact about now rather than an event: read inside the same critical section as the write, greet a
-   new subscription, re-assert after a resume, do not re-send a state the client already holds, and
-   never retain one for replay. The state lives on the scope's materialisation (slice 4a), which is
-   what a refresh actually acts on, and reaches the subscriptions whose `TableScope` matches.
+   **Scope-derived, subscription-addressed.** The state lives on the scope's materialisation (slice
+   4a) — which is what a refresh acts on, and what truncation is a property of — and is DELIVERED per
+   subscription because that is the address a client can route. Two subscriptions on one scope
+   therefore always carry the same values; a per-subscription flag would be a second source of truth
+   for a fact that has one.
+
+   **Four of 4b's five rules carry over. The fifth does not, because `refreshing` is transient.**
+   Read inside the same critical section as the write, greet a new subscription, re-assert after a
+   resume, do not re-send a state the client already holds — all four follow from the signal being a
+   fact about now. But "the client holds what it last heard until told otherwise" is right for
+   `incomplete`, which is a property of the rows on screen, and wrong for `refreshing`: a session that
+   detaches between `true` and `false` would hold a spinner until it reconnects. So **the client
+   clears `refreshing` when the connection to that subscription is lost or it is re-subscribed** — a
+   claim that work is in progress is only meaningful while the connection that would report its end
+   is alive. `incomplete` survives; the re-assert makes both authoritative again.
+
+   **A refresh shorter than a fan-out tick is deliberately invisible.** Read-at-send-time cannot see
+   a refresh that begins and ends between two sends, and that is the right outcome rather than a
+   defect to engineer around: the signal exists to explain a wait, and there was none. What it does
+   require is that a transition WAKES the fan-out (the materialisation tells the UI server when a
+   refresh begins and ends) while the payload is still read as current state at send time — a woken
+   task that finds the refresh already finished sends the state it finds, and the client is never told
+   something that has stopped being true. The client holds a shown spinner for a minimum interval, so
+   a slow-but-not-very-slow refresh is a spinner rather than a strobe.
+
+   **One state object reaches a view, not two callbacks.** This is the finding that decides whether
+   4c repeats 4b: `Subscription.onStatus` exists, is decoded, and is consumed by nothing — and adding
+   `onDataState` beside it is the same mistake with a second name. The connection layer merges health
+   and data state into ONE current-value object per subscription (`{health, refreshing, incomplete}`),
+   replayed to whoever subscribes to it — a view that mounts after the frames arrived still gets the
+   current values, which is exactly the property a per-frame callback lacks. The two wire frames stay
+   separate because they are produced by different parties; the client is where they become one fact,
+   because the client is where they are rendered together. The unused `onStatus` callback goes.
+
+   **Acceptance is a rendered view, not a decoded frame.** The slice is not done when the state
+   arrives; it is done when a real view's toolbar shows it, asserted by a test that fails if the
+   rendering is removed. Everything else in this slice has been built before, twice, without that.
 
    **Monolith-only, like 4a.** The materialisation runs in the adapter tier, so in a distributed
    deployment this state has to cross the bus — and §4 rejected scoped status records over Kafka.
@@ -924,12 +956,19 @@ to re-read.
    to the view's own toolbar — which, for a one-view panel, folds into the header anyway (#158), so
    the common case looks panel-level without lying about the uncommon one.
 
-   **4d — the user's refresh.** `chrome.refresh` as a framework panel-header action, routed by live
-   subscription id: the panel's mounted views expose a `refresh()` (the shell never learns a `sub_id`
-   — a view already holds its own subscription, and handing ids up to the shell invents a second place
-   that can get them wrong), and the server resolves `(table, scope)` from its own accepted-
-   subscription map — never from client-supplied params, which would let a caller refresh a scope it
-   never opened.
+   **4d — the user's refresh.** `chrome.refresh` as a framework action on the VIEW, not the panel —
+   the same targeting 4c's indicator uses, and for the same reason: a panel can hold two views on two
+   tables, and a panel-level refresh is a claim about whichever one the shell happened to ask. A
+   one-view panel folds its view toolbar into its header (#158), so the common case still reads as a
+   panel-header button without lying about the uncommon one. (A panel-scoped "refresh everything
+   here" remains possible later as a separate control that invokes each view's; it is not this, and
+   defining it as this is what makes the multi-view case undefined.)
+
+   It routes by live subscription id: the view exposes a `refresh()` (the shell never learns a
+   `sub_id` — a view already holds its own subscription, and handing ids up to the shell invents a
+   second place that can get them wrong), and the server resolves `(table, scope)` from its own
+   accepted-subscription map — never from client-supplied params, which would let a caller refresh a
+   scope it never opened.
 
    **A refresh is a source hit, so it is rate limited** like SUBSCRIBE, and the action is offered only
    where it does something: a push table has nothing to re-materialise, so the client needs the
