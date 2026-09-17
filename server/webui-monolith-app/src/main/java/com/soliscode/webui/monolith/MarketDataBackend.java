@@ -198,7 +198,16 @@ public final class MarketDataBackend {
 
     /** Start a gap-recovering drain of one source table's bus stream into {@code target}. */
     private void startFeed(final String tableRef, final MaterializedTable target) {
-        final SourceTableFeed feed = new SourceTableFeed(transport, ADAPTER_GROUP, tableRef, target);
+        // Source health reaches the CLIENT from here (doc 08 `TABLE_STATUS`). The frame, its codec
+        // entry, the client's decoder and the staleness UX all existed; the sender did not, so a
+        // failing source looked exactly like a healthy one from a panel.
+        final SourceTableFeed feed = new SourceTableFeed(transport, ADAPTER_GROUP, tableRef, target,
+                (table, status) -> {
+                    final SessionManager sessions = SessionManager.instance();
+                    if (sessions != null) {
+                        sessions.publishTableStatus(table, status);
+                    }
+                });
         feed.start();
         feeds.add(feed);
     }

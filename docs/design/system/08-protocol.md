@@ -74,7 +74,7 @@ that uses an unsigned number agree on every value.
 | `VIEWPORT` | C→S | Scroll: new window `{first,last}` |
 | `SNAPSHOT` | S→C | Chunked viewport rows: `{chunk_seq, rows[], done}` — priority above deltas |
 | `DELTA` | S→C | Conflated batch: `{upserts[{index,key,fields}], patches[{index,key,changed_fields}], deletes[{index,key}], moves[], total_rows, freshness_ts}` |
-| `TABLE_STATUS` | S→C | Source health: `LIVE | STALE | ERROR` with detail — drives panel staleness UX |
+| `TABLE_STATUS` | S→C | Source health: `LIVE | STALE | ERROR` with detail — drives panel staleness UX. Sent **per SUBSCRIPTION** (it rides `sub_id`), only to subscriptions reading that table, so one panel can show staleness while another shows none. A detached session is skipped: health is a CURRENT fact, and one missed while detached may no longer be true by the time it could be delivered |
 | `UNSUBSCRIBE` | C→S | Teardown |
 
 Row indices in `DELTA` are positions in the server-sorted view, so the client performs no

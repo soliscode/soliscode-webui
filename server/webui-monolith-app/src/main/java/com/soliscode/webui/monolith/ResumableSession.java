@@ -55,6 +55,7 @@ import com.soliscode.webui.protocol.v1.SubscribeReject;
 import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
 import com.soliscode.webui.protocol.v1.SubscribeUpdate;
 import com.soliscode.webui.protocol.v1.Subscribed;
+import com.soliscode.webui.protocol.v1.TableHealth;
 import com.soliscode.webui.protocol.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.v1.Welcome;
 import com.soliscode.webui.transport.spi.TableScope;
@@ -557,6 +558,39 @@ final class ResumableSession {
                 // them into `filter` — where a source would never see them (ADR-0035 §1).
                 .addCapabilities(CAPABILITY_TABLE_PARAMS)
                 .build());
+    }
+
+    /**
+     * Push source health to every live subscription on {@code tableId} (doc 08 `TABLE_STATUS`).
+     *
+     * <p>Per SUBSCRIPTION, not per session: the frame rides a `sub_id`, and a client routes it to the
+     * panel that owns that subscription. A session with three subscriptions on a table gets three
+     * frames, which is what lets each panel show its own staleness rather than a banner over the app.
+     *
+     * <p>Best-effort, like every other control push: a detached session is skipped, because control
+     * frames are not replayed on resume and a reconnecting client re-establishes its subscriptions
+     * anyway. Health is a CURRENT fact — a status missed while detached is not one worth delivering
+     * late, because by then it may no longer be true.
+     */
+    void sendTableStatus(final String tableId, final com.soliscode.webui.transport.spi.TableStatus status) {
+        if (!attached()) {
+            return;
+        }
+        final TableHealth health = switch (status.state()) {
+            case LIVE -> TableHealth.TABLE_HEALTH_LIVE;
+            case STALE -> TableHealth.TABLE_HEALTH_STALE;
+            case ERROR -> TableHealth.TABLE_HEALTH_ERROR;
+        };
+        final com.soliscode.webui.protocol.v1.TableStatus payload =
+                com.soliscode.webui.protocol.v1.TableStatus.newBuilder()
+                        .setHealth(health)
+                        .setDetail(status.detail())
+                        .build();
+        for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
+            if (tableId.equals(entry.getValue())) {
+                send(entry.getKey(), MsgType.MSG_TYPE_TABLE_STATUS, payload);
+            }
+        }
     }
 
     /** Register the listener told when this session's scope set changes (ADR-0035). */

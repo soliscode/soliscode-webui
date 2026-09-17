@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 import com.google.protobuf.Message;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.transport.spi.TableStatus;
 
 /**
  * Owns {@link ResumableSession}s across reconnects (doc 06 session-manager; doc 08 §resume). A fresh
@@ -208,6 +209,32 @@ public final class SessionManager {
     /** Register a listener invoked with a session id when that session is unregistered. */
     void addSessionClosedListener(final Consumer<String> listener) {
         sessionClosedListeners.add(listener);
+    }
+
+    /**
+     * Push a table's source health to every live subscription on it, across sessions (doc 08).
+     *
+     * <p>Not {@link #broadcast}, which sends ONE frame on sub 0 to every session: source health is
+     * addressed to the subscriptions that are actually reading that table, so a panel showing an
+     * unrelated table is told nothing. A session with no subscription on it does no work at all.
+     *
+     * <p>Off the caller's thread for the reason broadcast is: this runs on the bus delivery path, and
+     * a session's write is synchronous and can block under a slow client's backpressure — which must
+     * not stall the feed or the other sessions.
+     */
+    void publishTableStatus(final String tableId, final TableStatus status) {
+        byToken.values().forEach(session -> {
+            if (!session.attached()) {
+                return;
+            }
+            broadcastPool.execute(() -> {
+                try {
+                    session.sendTableStatus(tableId, status);
+                } catch (final RuntimeException e) {
+                    log.warn("table status to session {} failed", session.sessionId(), e);
+                }
+            });
+        });
     }
 
     /**
