@@ -863,17 +863,29 @@ to re-read.
      the current status when it sends, which makes delivery order irrelevant.
    - **A new subscription is greeted.** A source already `ERROR` before anyone subscribed emits no
      further transition, so a transitions-only path leaves that client believing `LIVE` forever.
-   - **A resume re-asserts it.** A detached session is skipped (buffering a claim that expires is
-     worse than silence), which leaves the returning client holding whatever it last heard — the
-     source may have recovered while it was gone. After the replay, the session re-sends the current
-     health for every table it still subscribes.
+   - **It is never RETAINED, and a resume re-asserts it.** The frame is sent only while a socket is
+     bound at the moment of the write, and leaves no resume-buffer entry: replaying one would deliver
+     a claim that was true when it was made and has since expired. Checking attachment before sending
+     only narrows that — the socket can go away between the check and the write — so the check lives
+     under the send lock and the frame consumes no seq when it does not go out. Nothing is lost,
+     because after the replay the session re-sends the current health for every table it still
+     subscribes, which is a better answer than a buffered frame could be.
    - **The `detail` does not travel.** It is operator-facing text written by plugin code — JDBC URLs,
      exception messages, hosts, paths — and this frame goes to every entitled client. The state is
      what a panel renders; the reason stays in the log.
 
    And one about volume: a source reports health on its own cadence, not on transitions, so a repeat
    of the state a client already holds is stored and not sent. One fan-out is
-   `sessions x subscriptions` frames, which is the whole cost of a flapping source.
+   `sessions x subscriptions` frames, which is the whole cost of a flapping source. Storing and
+   deciding are ONE atomic step, because as two they let concurrent reports interleave so that each
+   sees the other's value as the previous one and neither publishes — a transition lost rather than
+   coalesced, with nothing left to correct it.
+
+   A session has one ordering rule between its locks — the binding lock before the send lock — and it
+   is checked rather than documented. Getting it backwards is a deadlock, which is the one failure
+   that leaves nothing to read: no exception, no log line, a session that stops. The fix for the
+   routing race introduced exactly that inversion, and a check that throws where the order is broken
+   is the only reason it did not survive the round.
 
    **4c — the subscription's own data state, and the user's refresh.** `refreshing` and `incomplete`
    as a SUBSCRIPTION state rather than a health value (§4 explains why the two have different shapes),

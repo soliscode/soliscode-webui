@@ -37,7 +37,6 @@ import com.soliscode.webui.protocol.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -190,13 +189,28 @@ class SwpTableStatusIntegrationTest {
             // Drain the greeting — the current status of the table this subscription IS on.
             await(client, MsgType.MSG_TYPE_TABLE_STATUS, OTHER_SUB, 5_000);
 
-            MarketDataBackend.instance().publishStatusForTest("some.other.table",
+            // A real, served table — not a name nothing feeds. Publishing to a table with no feed
+            // would assert nothing: the frame this test forbids could not have been produced anyway.
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.BLOTTER_TABLE_REF,
                     com.soliscode.webui.transport.spi.TableStatus.error("unrelated"));
+            // ...followed by a status this subscription MUST be told, on its own table. Waiting out a
+            // window and calling the silence proof would pass just as well against a fan-out that is
+            // merely slow; the terminator makes it an ordering claim instead — if the unrelated ERROR
+            // were broadcast, it would be the frame that arrives first.
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.stale("its own table"));
 
-            assertNull(awaitHealth(client, OTHER_SUB, TableHealth.TABLE_HEALTH_ERROR, 1_000),
+            final SwpFrame next = await(client, MsgType.MSG_TYPE_TABLE_STATUS, OTHER_SUB, 10_000);
+            assertNotNull(next, "the subscription's own table's status must still arrive");
+            assertEquals(TableHealth.TABLE_HEALTH_STALE,
+                    ((com.soliscode.webui.protocol.v1.TableStatus) next.payload()).getHealth(),
                     "a subscription on another table must not be told about this one");
         } finally {
             session.close();
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.BLOTTER_TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
         }
     }
 
@@ -288,6 +302,68 @@ class SwpTableStatusIntegrationTest {
         }
     }
 
+    /**
+     * A status is never REPLAYED: the resume buffer does not retain one.
+     *
+     * <p>Skipping detached sessions narrows the window; it does not close it, because a socket can go
+     * away between the check and the write and an ordinary send would leave the frame buffered. What
+     * comes back on reconnect would then be a claim that was true when it was made — here, STALE for
+     * a source that has since recovered — arriving before the re-assert corrects it. So the frame is
+     * sent unretained: it consumes no seq and leaves no entry unless a socket is actually bound.
+     *
+     * <p>The client resumes from a seq captured BEFORE the STALE arrived, so a retained frame would
+     * be inside the replay window. The assertion is on the FIRST status after RESUMED, which is what
+     * a panel would render: with the fix it is the current LIVE, and nothing stale is shown at all.
+     */
+    @Test
+    void aStatusIsNotRetainedForReplay() throws Exception {
+        final int sub = 37;
+        final ResumeTestClient first = ResumeTestClient.connect(port);
+        try {
+            first.hello(null);
+            final SwpFrame welcome = first.await(MsgType.MSG_TYPE_WELCOME, 10_000);
+            assertNotNull(welcome, "no WELCOME");
+            final String token = ((Welcome) welcome.payload()).getResumeToken();
+            first.subscribe(sub);
+            assertNotNull(first.await(MsgType.MSG_TYPE_SUBSCRIBED, 10_000), "no SUBSCRIBED");
+            // Drain the GREETING first, then ack. Acking straight after SUBSCRIBED leaves the
+            // greeting itself inside the replay window, and a replayed greeting would be the first
+            // status a resumed client sees — which is the assertion below, satisfied by the wrong
+            // frame. (That is not hypothetical: this test passed against the retaining mutant until
+            // the greeting was drained out of the window.)
+            assertNotNull(first.await(MsgType.MSG_TYPE_TABLE_STATUS, 10_000), "no greeting");
+            final long lastSeq = first.maxSeq(sub);
+
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.stale("lagging"));
+            assertNotNull(awaitHealth(first, TableHealth.TABLE_HEALTH_STALE, 10_000),
+                    "the live session was never told it went stale");
+
+            first.close();
+            assertTrue(first.closed.await(5, TimeUnit.SECONDS), "socket did not close");
+            awaitDetached(token);
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+
+            final ResumeTestClient second = ResumeTestClient.connect(port);
+            try {
+                second.hello(Resume.newBuilder().setSessionToken(token)
+                        .putAllLastSeq(Map.of(sub, lastSeq)).build());
+                assertNotNull(second.await(MsgType.MSG_TYPE_RESUMED, 10_000), "no RESUMED");
+                final SwpFrame status = second.await(MsgType.MSG_TYPE_TABLE_STATUS, 10_000);
+                assertNotNull(status, "the resumed session was told no health at all");
+                assertEquals(TableHealth.TABLE_HEALTH_LIVE,
+                        ((com.soliscode.webui.protocol.v1.TableStatus) status.payload()).getHealth(),
+                        "a stale status was replayed from the resume buffer");
+            } finally {
+                second.close();
+            }
+        } finally {
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+        }
+    }
+
     /** Polls for a TABLE_STATUS carrying {@code health} (others — e.g. the greeting — are skipped). */
     private static SwpFrame awaitHealth(final ResumeTestClient client, final TableHealth health,
             final long timeoutMs) throws Exception {
@@ -331,12 +407,64 @@ class SwpTableStatusIntegrationTest {
             // The same state again, with a different reason — the detail never travelled anyway.
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
                     com.soliscode.webui.transport.spi.TableStatus.error("poll failed again"));
+            // ...then a state that MUST be sent. Waiting out a window and declaring silence proves
+            // only that nothing arrived YET — a slow pool task makes a suppression that never
+            // happened look like one that did. A terminator turns the absence into a positive
+            // assertion: the next frame to arrive is the STALE, so the repeat was never sent.
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.stale("recovering"));
 
-            assertNull(awaitHealth(client, 35, TableHealth.TABLE_HEALTH_ERROR, 1_500),
+            final SwpFrame next = await(client, MsgType.MSG_TYPE_TABLE_STATUS, 35, 10_000);
+            assertNotNull(next, "the state change after the repeat must still be sent");
+            assertEquals(TableHealth.TABLE_HEALTH_STALE,
+                    ((com.soliscode.webui.protocol.v1.TableStatus) next.payload()).getHealth(),
                     "a repeat of the state the client already holds must not be sent");
         } finally {
             session.close();
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+        }
+    }
+
+    /**
+     * A sub id RE-SUBSCRIBED to another table is greeted with THAT table's health.
+     *
+     * <p>A sub id is not a constant: a client can point a live one at a different table without an
+     * UNSUBSCRIBE, and from that moment every frame on it is about the new table. The binding is
+     * therefore rebound under the same lock the status fan-out reads it through, so a task that
+     * resolved the old table cannot deliver on the sub id after it has moved. The interleaving itself
+     * is not reproducible from out here; what this pins is the contract either side of it — the
+     * greeting a re-subscribe gets is the NEW table's, which is also what makes a mis-routed frame
+     * self-correcting rather than permanent.
+     */
+    @Test
+    void aReSubscribedSubIdIsGreetedWithItsNewTablesHealth() throws Exception {
+        MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                com.soliscode.webui.transport.spi.TableStatus.stale("prices lagging"));
+        MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.BLOTTER_TABLE_REF,
+                com.soliscode.webui.transport.spi.TableStatus.error("blotter down"));
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder().setToken("dev")
+                    .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(18)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            subscribe(session, 36, MarketDataBackend.TABLE_REF);
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, 36, 10_000), "no SUBSCRIBED");
+            assertNotNull(awaitHealth(client, 36, TableHealth.TABLE_HEALTH_STALE, 10_000),
+                    "the first subscription was not greeted with its table's health");
+
+            // The SAME sub id, now reading a different table — no UNSUBSCRIBE in between.
+            subscribe(session, 36, MarketDataBackend.BLOTTER_TABLE_REF);
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, 36, 10_000), "no second SUBSCRIBED");
+
+            assertNotNull(awaitHealth(client, 36, TableHealth.TABLE_HEALTH_ERROR, 10_000),
+                    "a re-subscribed sub id must be greeted with the health of the table it now reads");
+        } finally {
+            session.close();
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.BLOTTER_TABLE_REF,
                     com.soliscode.webui.transport.spi.TableStatus.live());
         }
     }

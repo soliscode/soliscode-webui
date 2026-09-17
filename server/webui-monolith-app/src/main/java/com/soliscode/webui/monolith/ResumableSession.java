@@ -569,6 +569,25 @@ final class ResumableSession {
                 .build());
     }
 
+
+    /**
+     * The one ordering rule between this session's locks: {@code subsLock} is taken BEFORE
+     * {@code sendLock}, never after.
+     *
+     * <p>Checked rather than documented because the violation is a deadlock, and a deadlock is the
+     * one failure that leaves nothing to read: a status task holding {@code subsLock} and waiting for
+     * {@code sendLock}, against a resume holding {@code sendLock} and waiting for {@code subsLock} —
+     * two threads, no exception, no log line, a session that simply stops. It happened once already,
+     * inside the fix for the routing race that introduced {@code subsLock}. This turns the inversion
+     * into a thrown exception at the moment it is made, naming the rule it broke.
+     */
+    private void requireSubsBeforeSend() {
+        if (Thread.holdsLock(sendLock)) {
+            throw new IllegalStateException(
+                    "lock order: subsLock must be taken before sendLock (session " + sessionId + ")");
+        }
+    }
+
     /**
      * Push the CURRENT source health to every live subscription on {@code tableId} (doc 08).
      *
@@ -594,10 +613,11 @@ final class ResumableSession {
         if (current.isEmpty()) {
             return;
         }
+        requireSubsBeforeSend();
         synchronized (subsLock) {
             for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
                 if (tableId.equals(entry.getValue())) {
-                    send(entry.getKey(), MsgType.MSG_TYPE_TABLE_STATUS, statusFrame(current.get()));
+                    sendUnretained(entry.getKey(), statusFrame(current.get()));
                 }
             }
         }
@@ -605,8 +625,32 @@ final class ResumableSession {
 
     /** Tell ONE subscription the current health of its table, if anything is known about it. */
     private void sendCurrentTableStatus(final int subId, final String tableId) {
-        backend.tableStatus(tableId).ifPresent(status ->
-                send(subId, MsgType.MSG_TYPE_TABLE_STATUS, statusFrame(status)));
+        backend.tableStatus(tableId).ifPresent(status -> sendUnretained(subId, statusFrame(status)));
+    }
+
+    /**
+     * Send a `TABLE_STATUS` that is NOT retained: nothing is buffered, and nothing is sent at all
+     * unless a socket is bound at the moment of the write.
+     *
+     * <p>The attachment check on its own only narrows the race — a socket can go away between the
+     * check and the write, and an ordinary {@code send} would then leave the frame in the resume
+     * buffer to be REPLAYED on reconnect. A claim about health expires; replaying one delivers a fact
+     * that was true when it was made and may not be when it lands, which is the whole failure this
+     * signal has to avoid. So the check lives under {@code sendLock} (where it cannot interleave with
+     * a flush) and the frame consumes no seq and leaves no entry when it does not go out.
+     *
+     * <p>Nothing is lost by not retaining it: {@link #resume} re-asserts the current health for every
+     * table the session still holds, which is a better answer than any buffered frame could be.
+     */
+    private void sendUnretained(final int subId, final Message payload) {
+        synchronized (sendLock) {
+            if (!attached()) {
+                return;
+            }
+            writeBytes(codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
+                    MsgType.MSG_TYPE_TABLE_STATUS, subId, 0L, payload)));
+        }
+        frameMetrics.recordOut(MsgType.MSG_TYPE_TABLE_STATUS);
     }
 
     /**
@@ -705,6 +749,7 @@ final class ResumableSession {
      * RESUMED is sent, because appending RESUMED can itself evict the oldest buffered frame.
      */
     void resume(final Map<Integer, Long> lastSeqBySub, final long controlSeq) {
+        final List<Integer> dropped;
         synchronized (sendLock) {
             final List<SubResume> verdicts = new ArrayList<>();
             // Control scope (sub 0) is never gapped — RESUMED itself re-establishes it.
@@ -730,10 +775,17 @@ final class ResumableSession {
             for (final SentFrame frame : toReplay) {
                 writeBytes(frame.bytes());
             }
-            for (final int subId : gapped) {
-                dropSub(subId);
-            }
+            dropped = gapped;
             log.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
+        }
+        // Gapped subs are dropped OUTSIDE sendLock. `dropSub` takes subsLock, and the status path
+        // takes subsLock and then sendLock — dropping in there is a lock-order inversion, and the
+        // deadlock it deserves: a status task holding subsLock waiting for sendLock, against a resume
+        // holding sendLock waiting for subsLock. Every path now takes them in one order, subsLock
+        // first. (No frame can be sent for a gapped sub in this window: RESUMED has already told the
+        // client it is gone, and the client re-subscribes rather than resuming it.)
+        for (final int subId : dropped) {
+            dropSub(subId);
         }
         // Re-assert source health AFTER the replay, and OUTSIDE sendLock (the status path takes
         // subsLock then sendLock; taking them the other way round here would invert the order).
@@ -748,6 +800,7 @@ final class ResumableSession {
     /** Push the current health of every table this session still has a live subscription on. */
     private void resendTableStatuses() {
         final Set<String> tables;
+        requireSubsBeforeSend();
         synchronized (subsLock) {
             tables = new LinkedHashSet<>(subTableRefs.values());
         }
@@ -858,22 +911,37 @@ final class ResumableSession {
         final ViewDeltaSink conflationSink = conflation.register(subId);
         subSink.activate(conflationSink);
         views.put(subId, view);
-        // Tell this subscription the CURRENT health of its table, right after the echo. Forwarding
-        // only transitions left a client that subscribed to an already-failing source believing it
-        // was live forever — there was no further change to report, and nothing had ever told it the
-        // state. A status is a fact about now, so a new subscription is entitled to it immediately.
-        sendCurrentTableStatus(subId, tableRef);
-        // Register the scope so the demand coordinator can union it. A scoped table is only fed
-        // BECAUSE something demanded this scope, so the entry and the subscription must have the same
-        // lifetime exactly — see dropSub and closeResources, which are both teardown paths.
-        if (scope.size() > 0) {
-            scopes.put(subId, new TableScope(tableRef, scope));
-        } else {
-            scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
+        // What this sub id NOW points at, rebound atomically against the status fan-out.
+        //
+        // `subsLock` is the lock that says what a sub id is for. A re-SUBSCRIBE moves a live sub id to
+        // another table, and a status task that read the binding either side of an unsynchronised
+        // rebind would send one table's health on a subscription that is now reading another's —
+        // which is the routing this frame exists to get right. Reading under the lock (there) and
+        // writing outside it (here) is not a guard, it is half of one.
+        requireSubsBeforeSend();
+        synchronized (subsLock) {
+            // Register the scope so the demand coordinator can union it. A scoped table is only fed
+            // BECAUSE something demanded this scope, so the entry and the subscription must have the
+            // same lifetime exactly — see dropSub and closeResources, which are both teardown paths.
+            if (scope.size() > 0) {
+                scopes.put(subId, new TableScope(tableRef, scope));
+            } else {
+                scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
+            }
+            // Remembered so a later SUBSCRIBE_UPDATE recompiles its filter / a role downgrade can
+            // re-authorize this sub (#100).
+            subFieldTypes.put(subId, fieldTypes);
+            subTableRefs.put(subId, tableRef);
+            // Tell this subscription the CURRENT health of its table, right after the echo — inside
+            // the lock, so it is the health of the table this sub id points at as of now. Forwarding
+            // only transitions left a client that subscribed to an already-failing source believing
+            // it was live forever: there was no further change to report, and nothing had ever told
+            // it the state. A status is a fact about now, so a new subscription is entitled to it.
+            sendCurrentTableStatus(subId, tableRef);
         }
+        // Outside the lock: the coordinator is the single writer of this server's demand and takes
+        // its own monitor, and holding a session lock across it would couple two unrelated orders.
         onScopesChanged.run();
-        subFieldTypes.put(subId, fieldTypes); // remembered so a later SUBSCRIBE_UPDATE recompiles its filter
-        subTableRefs.put(subId, tableRef); // remembered so a role downgrade can re-authorize this sub (#100)
         conflation.flush(subId);
     }
 
@@ -1314,6 +1382,7 @@ final class ResumableSession {
     }
 
     private void dropSub(final int subId) {
+        requireSubsBeforeSend();
         synchronized (subsLock) {
             dropSubLocked(subId);
         }

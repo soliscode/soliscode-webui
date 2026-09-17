@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import jakarta.annotation.PostConstruct;
@@ -291,13 +292,17 @@ public final class MarketDataBackend {
 
     /** The subscribable table + schema for {@code tableRef}, or empty if no such table exists. */
     /**
-     * Test seam: record a source-health transition exactly as the feed's listener does.
+     * Test seam: report source health the way an ADAPTER does — onto the bus.
      *
-     * <p>Drives the REAL path — store the latest, then fan out — rather than reaching into the
-     * session manager, so a test cannot pass while the feed's listener is unwired.
+     * <p>Deliberately the transport and not {@link #onSourceStatus}: this is the seam the whole
+     * feature hangs on, and a seam that starts one step downstream of the wiring cannot see the
+     * wiring break. Calling the listener directly would leave `startFeed` free to forget to pass one
+     * — the exact defect this slice exists to fix — with every socket test still green. From here the
+     * path under test is the real one: publisher → transport → the feed's record handler → its
+     * generation fence → the listener → the sessions.
      */
     void publishStatusForTest(final String tableRef, final TableStatus status) {
-        onSourceStatus(tableRef, status);
+        transport.recordPublisher(tableRef).status(status);
     }
 
     /**
@@ -310,8 +315,16 @@ public final class MarketDataBackend {
      * report that does not change it changes nothing observable — it is stored, not sent.
      */
     private void onSourceStatus(final String tableRef, final TableStatus status) {
-        final TableStatus previous = latestStatus.put(tableRef, status);
-        if (previous != null && previous.state() == status.state()) {
+        // Store and decide in ONE atomic step. `put` followed by a comparison is two, and two reports
+        // racing on one table can then interleave so that BOTH see the other's value as the previous
+        // one and neither publishes — a transition lost rather than coalesced, with nothing to
+        // correct it because the source has no further change to report.
+        final AtomicBoolean changed = new AtomicBoolean();
+        latestStatus.compute(tableRef, (table, previous) -> {
+            changed.set(previous == null || previous.state() != status.state());
+            return status;
+        });
+        if (!changed.get()) {
             return;
         }
         final SessionManager sessions = SessionManager.instance();
