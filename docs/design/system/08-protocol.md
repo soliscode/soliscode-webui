@@ -308,8 +308,16 @@ Command lifecycle:
 
 - Server `seq` is **session-scoped** monotonic: it continues across reconnects within a session,
   so resume-buffer frames replay with their original `seq` (no re-encoding, session-manager.md).
-  The client tracks the highest contiguous `seq` processed **per `sub_id`** (data) and overall
-  (control), acked piggyback on `PING`. Client `seq` is likewise session-scoped per direction.
+  The client tracks the highest `seq` seen **per `sub_id`** (data) and overall (control) — a
+  high-water mark, not a contiguous one — acked piggyback on `PING`. Client `seq` is likewise
+  session-scoped per direction.
+
+  **The stream is not required to be contiguous, and the resume verdict does not read it as if it
+  were.** An unretained frame (`TABLE_STATUS`) takes a `seq` and is never buffered, so it cannot be
+  replayed if the socket dies as it is written; a hole is therefore an ordinary outcome rather than
+  evidence of loss. What decides CONTINUOUS vs GAP is whether the client's ack is at or above the
+  resume buffer's **eviction watermark** for that stream — the question "is everything the client
+  missed still held?", which is the one the buffer can actually answer.
 - On reconnect: `HELLO{resume}` → server checks the session's resume buffer →
   `RESUMED{CONTINUOUS}` + replay of buffered frames, or `RESUMED{GAP}` per subscription → the
   client keeps stale data rendered (marked stale), re-subscribes, and swaps in the fresh snapshot.

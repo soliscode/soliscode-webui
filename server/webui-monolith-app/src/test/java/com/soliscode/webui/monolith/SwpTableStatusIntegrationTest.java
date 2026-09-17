@@ -405,20 +405,25 @@ class SwpTableStatusIntegrationTest {
                     "the first report must reach the client");
 
             // The same state again, with a different reason — the detail never travelled anyway.
+            final long before = MarketDataBackend.instance().statusFanOutsForTest();
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
                     com.soliscode.webui.transport.spi.TableStatus.error("poll failed again"));
-            // ...then a state that MUST be sent. Waiting out a window and declaring silence proves
-            // only that nothing arrived YET — a slow pool task makes a suppression that never
-            // happened look like one that did. A terminator turns the absence into a positive
-            // assertion: the next frame to arrive is the STALE, so the repeat was never sent.
+            // Asserted at the DECISION, not on the wire. Neither shape works from out here: waiting
+            // out a window and declaring silence passes against a fan-out that is merely slow, and a
+            // terminator does not help either, because an unsuppressed task reads the current status
+            // when IT sends — so it can carry the very value the terminator is waiting for and be
+            // indistinguishable from it. The count is settled synchronously by the publish above.
+            assertEquals(before, MarketDataBackend.instance().statusFanOutsForTest(),
+                    "a repeat of the state the client already holds must not be fanned out");
+
+            // ...and the next real transition still is, on the wire, where it matters.
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
                     com.soliscode.webui.transport.spi.TableStatus.stale("recovering"));
-
             final SwpFrame next = await(client, MsgType.MSG_TYPE_TABLE_STATUS, 35, 10_000);
             assertNotNull(next, "the state change after the repeat must still be sent");
             assertEquals(TableHealth.TABLE_HEALTH_STALE,
                     ((com.soliscode.webui.protocol.v1.TableStatus) next.payload()).getHealth(),
-                    "a repeat of the state the client already holds must not be sent");
+                    "the transition after a suppressed repeat must reach the client");
         } finally {
             session.close();
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,

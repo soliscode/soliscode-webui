@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 import jakarta.annotation.PostConstruct;
@@ -90,6 +91,16 @@ public final class MarketDataBackend {
      * run in — and gives a new subscription something to be told.
      */
     private final Map<String, TableStatus> latestStatus = new ConcurrentHashMap<>();
+    /**
+     * Fan-outs actually made (a report that does not move the state makes none).
+     *
+     * <p>Counted because the suppression cannot be proved from the socket: with it removed, the extra
+     * task reads the current status when IT sends, so it can carry the same value as the next real
+     * transition and be indistinguishable from it on the wire. Here the decision is observable
+     * directly, and in-proc delivery is synchronous, so the count is settled before the publish
+     * returns.
+     */
+    private final AtomicLong statusFanOuts = new AtomicLong();
     private final NotificationGateway notifications;
 
     private InProcTransport transport;
@@ -327,6 +338,7 @@ public final class MarketDataBackend {
         if (!changed.get()) {
             return;
         }
+        statusFanOuts.incrementAndGet();
         final SessionManager sessions = SessionManager.instance();
         if (sessions != null) {
             sessions.publishTableStatus(tableRef);
@@ -339,6 +351,10 @@ public final class MarketDataBackend {
      * <p>Read at SEND time rather than captured when a transition happened, so an out-of-order
      * delivery cannot leave a client holding a status the source has moved past.
      */
+    long statusFanOutsForTest() {
+        return statusFanOuts.get();
+    }
+
     public Optional<TableStatus> tableStatus(final String tableRef) {
         return Optional.ofNullable(latestStatus.get(tableRef));
     }
