@@ -29,6 +29,7 @@ import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.view.MaterializedTable;
 
 /**
@@ -77,6 +78,17 @@ public final class MarketDataBackend {
 
     // Subscribable tables by ref → the table + the schema announced in SUBSCRIBED.
     private final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+    /**
+     * The CURRENT source health per table — the thing clients are told, rather than the transitions.
+     *
+     * <p>Two problems collapse into one answer here. Status publishes fan out per session and per
+     * subscription on a pool, so two transitions can be delivered out of order and leave a client
+     * believing the older one; and a client that subscribes AFTER a transition would never learn the
+     * state at all, because only changes were forwarded. Holding the latest and reading it AT SEND
+     * TIME makes reordering harmless — every send carries the current fact, whichever order the tasks
+     * run in — and gives a new subscription something to be told.
+     */
+    private final Map<String, TableStatus> latestStatus = new ConcurrentHashMap<>();
     private final NotificationGateway notifications;
 
     private InProcTransport transport;
@@ -202,12 +214,7 @@ public final class MarketDataBackend {
         // entry, the client's decoder and the staleness UX all existed; the sender did not, so a
         // failing source looked exactly like a healthy one from a panel.
         final SourceTableFeed feed = new SourceTableFeed(transport, ADAPTER_GROUP, tableRef, target,
-                (table, status) -> {
-                    final SessionManager sessions = SessionManager.instance();
-                    if (sessions != null) {
-                        sessions.publishTableStatus(table, status);
-                    }
-                });
+                this::onSourceStatus);
         feed.start();
         feeds.add(feed);
     }
@@ -283,6 +290,46 @@ public final class MarketDataBackend {
     }
 
     /** The subscribable table + schema for {@code tableRef}, or empty if no such table exists. */
+    /**
+     * Test seam: record a source-health transition exactly as the feed's listener does.
+     *
+     * <p>Drives the REAL path — store the latest, then fan out — rather than reaching into the
+     * session manager, so a test cannot pass while the feed's listener is unwired.
+     */
+    void publishStatusForTest(final String tableRef, final TableStatus status) {
+        onSourceStatus(tableRef, status);
+    }
+
+    /**
+     * Record a source-health report and fan it out to clients — but only when the STATE moved.
+     *
+     * <p>A source reports its health on its own cadence, not on transitions: a poller that keeps
+     * failing republishes {@code ERROR} every tick. One fan-out costs {@code sessions x subscriptions}
+     * frames, so a flapping or merely chatty source would bill every client for a fact it already
+     * holds. The state is the whole payload a client sees ({@code detail} does not travel), so a
+     * report that does not change it changes nothing observable — it is stored, not sent.
+     */
+    private void onSourceStatus(final String tableRef, final TableStatus status) {
+        final TableStatus previous = latestStatus.put(tableRef, status);
+        if (previous != null && previous.state() == status.state()) {
+            return;
+        }
+        final SessionManager sessions = SessionManager.instance();
+        if (sessions != null) {
+            sessions.publishTableStatus(tableRef);
+        }
+    }
+
+    /**
+     * The current source health for {@code tableRef}, or empty when nothing has been reported.
+     *
+     * <p>Read at SEND time rather than captured when a transition happened, so an out-of-order
+     * delivery cannot leave a client holding a status the source has moved past.
+     */
+    public Optional<TableStatus> tableStatus(final String tableRef) {
+        return Optional.ofNullable(latestStatus.get(tableRef));
+    }
+
     /** The single writer of this UI server's demand (ADR-0035); null before {@code start()}. */
     DemandCoordinator demandCoordinator() {
         return demandCoordinator;

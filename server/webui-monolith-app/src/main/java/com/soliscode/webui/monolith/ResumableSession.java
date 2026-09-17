@@ -194,6 +194,15 @@ final class ResumableSession {
      * existing construction — and every test — keeps working unchanged.
      */
     private volatile Runnable onScopesChanged = () -> { };
+    /**
+     * Guards the subscription MAPS against a status send racing a drop.
+     *
+     * <p>Distinct from {@link #sendLock} (the per-frame write path): this one is held across reading
+     * which subscriptions are on a table and sending to them, so a sub id cannot be dropped and
+     * reused for another table in between — which would route a status frame to a panel it is not
+     * about.
+     */
+    private final Object subsLock = new Object();
     private final Object sendLock = new Object();
     private final ResumeBuffer resumeBuffer;
     private final ConflationScheduler conflation;
@@ -561,36 +570,61 @@ final class ResumableSession {
     }
 
     /**
-     * Push source health to every live subscription on {@code tableId} (doc 08 `TABLE_STATUS`).
+     * Push the CURRENT source health to every live subscription on {@code tableId} (doc 08).
      *
      * <p>Per SUBSCRIPTION, not per session: the frame rides a `sub_id`, and a client routes it to the
-     * panel that owns that subscription. A session with three subscriptions on a table gets three
-     * frames, which is what lets each panel show its own staleness rather than a banner over the app.
+     * panel that owns that subscription — which is what lets one panel show staleness while another
+     * shows none.
      *
-     * <p>Best-effort, like every other control push: a detached session is skipped, because control
-     * frames are not replayed on resume and a reconnecting client re-establishes its subscriptions
-     * anyway. Health is a CURRENT fact — a status missed while detached is not one worth delivering
-     * late, because by then it may no longer be true.
+     * <p><strong>The status is read HERE, not passed in.</strong> Fan-out runs on a pool, so two
+     * transitions can be delivered out of order; carrying the value would let an older one arrive last
+     * and leave a client believing it. Reading the current fact at send time makes the order
+     * irrelevant.
+     *
+     * <p>Guarded by {@link #subsLock}, which {@link #dropSub} also takes. Without it a status task can
+     * read sub 7's table, the client can drop 7 and re-subscribe it to a DIFFERENT table, and the
+     * frame then lands on a panel it is not about.
      */
-    void sendTableStatus(final String tableId, final com.soliscode.webui.transport.spi.TableStatus status) {
+    void sendCurrentTableStatus(final String tableId) {
         if (!attached()) {
             return;
         }
+        final Optional<com.soliscode.webui.transport.spi.TableStatus> current =
+                backend.tableStatus(tableId);
+        if (current.isEmpty()) {
+            return;
+        }
+        synchronized (subsLock) {
+            for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
+                if (tableId.equals(entry.getValue())) {
+                    send(entry.getKey(), MsgType.MSG_TYPE_TABLE_STATUS, statusFrame(current.get()));
+                }
+            }
+        }
+    }
+
+    /** Tell ONE subscription the current health of its table, if anything is known about it. */
+    private void sendCurrentTableStatus(final int subId, final String tableId) {
+        backend.tableStatus(tableId).ifPresent(status ->
+                send(subId, MsgType.MSG_TYPE_TABLE_STATUS, statusFrame(status)));
+    }
+
+    /**
+     * The wire form of a source's health.
+     *
+     * <p><strong>The detail does not travel.</strong> A source's health detail is operator-facing and
+     * is written by plugin code: it routinely carries a JDBC URL, an exception message, a host or a
+     * path, and this frame goes to every entitled client. The state is what a panel renders; the
+     * reason belongs in the server log, where it already is.
+     */
+    private static com.soliscode.webui.protocol.v1.TableStatus statusFrame(
+            final com.soliscode.webui.transport.spi.TableStatus status) {
         final TableHealth health = switch (status.state()) {
             case LIVE -> TableHealth.TABLE_HEALTH_LIVE;
             case STALE -> TableHealth.TABLE_HEALTH_STALE;
             case ERROR -> TableHealth.TABLE_HEALTH_ERROR;
         };
-        final com.soliscode.webui.protocol.v1.TableStatus payload =
-                com.soliscode.webui.protocol.v1.TableStatus.newBuilder()
-                        .setHealth(health)
-                        .setDetail(status.detail())
-                        .build();
-        for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
-            if (tableId.equals(entry.getValue())) {
-                send(entry.getKey(), MsgType.MSG_TYPE_TABLE_STATUS, payload);
-            }
-        }
+        return com.soliscode.webui.protocol.v1.TableStatus.newBuilder().setHealth(health).build();
     }
 
     /** Register the listener told when this session's scope set changes (ADR-0035). */
@@ -701,6 +735,25 @@ final class ResumableSession {
             }
             log.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
         }
+        // Re-assert source health AFTER the replay, and OUTSIDE sendLock (the status path takes
+        // subsLock then sendLock; taking them the other way round here would invert the order).
+        //
+        // A TABLE_STATUS buffered while the socket was going away is replayed above like any other
+        // frame — correct for the seq contract, wrong as a fact: the source may have recovered while
+        // the client was gone. Health is the one frame whose value is only ever "now", so the last
+        // one a resuming client sees is made the current one.
+        resendTableStatuses();
+    }
+
+    /** Push the current health of every table this session still has a live subscription on. */
+    private void resendTableStatuses() {
+        final Set<String> tables;
+        synchronized (subsLock) {
+            tables = new LinkedHashSet<>(subTableRefs.values());
+        }
+        for (final String tableId : tables) {
+            sendCurrentTableStatus(tableId);
+        }
     }
 
     void onSubscribe(final int subId, final Subscribe sub) {
@@ -805,6 +858,11 @@ final class ResumableSession {
         final ViewDeltaSink conflationSink = conflation.register(subId);
         subSink.activate(conflationSink);
         views.put(subId, view);
+        // Tell this subscription the CURRENT health of its table, right after the echo. Forwarding
+        // only transitions left a client that subscribed to an already-failing source believing it
+        // was live forever — there was no further change to report, and nothing had ever told it the
+        // state. A status is a fact about now, so a new subscription is entitled to it immediately.
+        sendCurrentTableStatus(subId, tableRef);
         // Register the scope so the demand coordinator can union it. A scoped table is only fed
         // BECAUSE something demanded this scope, so the entry and the subscription must have the same
         // lifetime exactly — see dropSub and closeResources, which are both teardown paths.
@@ -1256,6 +1314,12 @@ final class ResumableSession {
     }
 
     private void dropSub(final int subId) {
+        synchronized (subsLock) {
+            dropSubLocked(subId);
+        }
+    }
+
+    private void dropSubLocked(final int subId) {
         final SubscriptionView view = views.remove(subId);
         if (view != null) {
             view.close();

@@ -240,6 +240,11 @@ final class SourceTableFeed implements AutoCloseable {
 
             @Override
             public void onStatus(final TableStatus status) {
+                if (generation != epoch.get()) {
+                    // A superseded generation's health. Status carries no ordering of its own, so a late
+                    // one from a replaced subscription is the health a client would end up believing.
+                    return;
+                }
                 log.info("source status for {}: {}", tableId, status.state());
                 // ...and FORWARD it. Until now this method logged and stopped: the adapter published
                 // source health, the client decoded `TABLE_STATUS` and drove staleness UX from it, doc

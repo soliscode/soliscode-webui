@@ -24,7 +24,6 @@ import org.springframework.stereotype.Component;
 import com.google.protobuf.Message;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.transport.spi.TableStatus;
 
 /**
  * Owns {@link ResumableSession}s across reconnects (doc 06 session-manager; doc 08 §resume). A fresh
@@ -222,14 +221,19 @@ public final class SessionManager {
      * a session's write is synchronous and can block under a slow client's backpressure — which must
      * not stall the feed or the other sessions.
      */
-    void publishTableStatus(final String tableId, final TableStatus status) {
+    void publishTableStatus(final String tableId) {
         byToken.values().forEach(session -> {
             if (!session.attached()) {
                 return;
             }
             broadcastPool.execute(() -> {
                 try {
-                    session.sendTableStatus(tableId, status);
+                    // No status is CARRIED here: the session reads the current one when it sends.
+                    // These tasks run on a pool, so two transitions can be delivered out of order —
+                    // and a client left believing the older one has no way to find out. Reading at
+                    // send time makes the order irrelevant, because every send carries the fact that
+                    // is true when it happens.
+                    session.sendCurrentTableStatus(tableId);
                 } catch (final RuntimeException e) {
                     log.warn("table status to session {} failed", session.sessionId(), e);
                 }

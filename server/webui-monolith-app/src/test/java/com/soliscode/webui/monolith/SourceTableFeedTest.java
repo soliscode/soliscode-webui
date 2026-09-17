@@ -21,6 +21,7 @@ import com.soliscode.webui.transport.spi.SnapshotProvider;
 import com.soliscode.webui.transport.spi.SnapshotRequest;
 import com.soliscode.webui.transport.spi.SnapshotResponse;
 import com.soliscode.webui.transport.spi.SnapshotServer;
+import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.transport.spi.Transport;
 import com.soliscode.webui.view.MaterializedTable;
 import com.soliscode.webui.view.RowFilter;
@@ -239,6 +240,62 @@ class SourceTableFeedTest {
         transport.handler.onTakeover(2L);
         transport.handler.onTakeover(1L);
         assertEquals(2, transport.subscribes, "a takeover epoch that doesn't advance is ignored");
+        feed.close();
+    }
+
+    /**
+     * The feed FORWARDS source health rather than only logging it.
+     *
+     * <p>This is the seam that was missing: the adapter published health, this class received it, and
+     * the method logged and returned. Everything downstream existed — codec entry, client decoder,
+     * staleness UX, doc-08 row — so the gap was invisible from either end.
+     *
+     * <p>Asserted HERE and not only through the socket. The integration test drives the backend's
+     * listener directly, so it would pass just as well with this forwarding removed — it covers the
+     * fan-out, not the wiring. Two tests for two halves of one path, because a single one at either
+     * end cannot see the join.
+     */
+    @Test
+    void theFeedForwardsSourceHealthToItsListener() {
+        final FakeTransport transport = new FakeTransport();
+        final List<String> seen = new ArrayList<>();
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "prices",
+                new MaterializedTable("prices"), Runnable::run,
+                (table, status) -> seen.add(table + "=" + status.state()));
+        feed.start();
+
+        transport.handler.onStatus(TableStatus.stale("lagging"));
+
+        assertEquals(List.of("prices=STALE"), seen, "the listener must be told, not just the log");
+        feed.close();
+    }
+
+    /**
+     * ...and a status from a SUPERSEDED generation is not forwarded.
+     *
+     * <p>Every other callback in the handler is fenced by generation; `onStatus` was not. A delayed
+     * status from a subscription that recovery has already replaced would otherwise be forwarded after
+     * the new feed is live — and since status carries no ordering of its own, that stale health is the
+     * one a client ends up believing.
+     */
+    @Test
+    void aStatusFromASupersededGenerationIsDropped() {
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(), Map.of(0, 7L), false);
+        final List<String> seen = new ArrayList<>();
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "prices",
+                new MaterializedTable("prices"), Runnable::run,
+                (table, status) -> seen.add(table + "=" + status.state()));
+        feed.start();
+        final RecordHandler superseded = transport.handler;
+
+        // A gap retires this generation; recovery installs a replacement (synchronous executor).
+        superseded.onGap(0, 2, 5);
+        assertEquals(2, transport.subscribes, "the generation really was replaced");
+
+        superseded.onStatus(TableStatus.error("from the old subscription"));
+
+        assertEquals(List.of(), seen, "a superseded generation's health must not reach anyone");
         feed.close();
     }
 }

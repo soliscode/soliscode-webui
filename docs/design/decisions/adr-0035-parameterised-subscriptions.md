@@ -855,6 +855,26 @@ to re-read.
    subscriptions on that table → a per-subscription `TABLE_STATUS` frame → the staleness UX doc 08
    already promises.
 
+   Four rules fell out of building it, all of them because health is a fact about *now* rather than an
+   event in a stream:
+
+   - **Read at send time, never carried.** Fan-out runs on a pool, so two transitions can be delivered
+     out of order — and a client left holding the older one has no way to find out. The session reads
+     the current status when it sends, which makes delivery order irrelevant.
+   - **A new subscription is greeted.** A source already `ERROR` before anyone subscribed emits no
+     further transition, so a transitions-only path leaves that client believing `LIVE` forever.
+   - **A resume re-asserts it.** A detached session is skipped (buffering a claim that expires is
+     worse than silence), which leaves the returning client holding whatever it last heard — the
+     source may have recovered while it was gone. After the replay, the session re-sends the current
+     health for every table it still subscribes.
+   - **The `detail` does not travel.** It is operator-facing text written by plugin code — JDBC URLs,
+     exception messages, hosts, paths — and this frame goes to every entitled client. The state is
+     what a panel renders; the reason stays in the log.
+
+   And one about volume: a source reports health on its own cadence, not on transitions, so a repeat
+   of the state a client already holds is stored and not sent. One fan-out is
+   `sessions x subscriptions` frames, which is the whole cost of a flapping source.
+
    **4c — the subscription's own data state, and the user's refresh.** `refreshing` and `incomplete`
    as a SUBSCRIPTION state rather than a health value (§4 explains why the two have different shapes),
    and `chrome.refresh` as a framework panel-header action. The action routes by live subscription

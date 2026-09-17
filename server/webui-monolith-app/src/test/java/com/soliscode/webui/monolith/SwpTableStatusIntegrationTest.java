@@ -2,9 +2,11 @@ package com.soliscode.webui.monolith;
 
 import java.net.URI;
 import java.nio.ByteBuffer;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import jakarta.websocket.ClientEndpointConfig;
 import jakarta.websocket.ContainerProvider;
@@ -25,15 +27,19 @@ import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.v1.Resume;
 import com.soliscode.webui.protocol.v1.SortDir;
 import com.soliscode.webui.protocol.v1.SortKey;
 import com.soliscode.webui.protocol.v1.Subscribe;
 import com.soliscode.webui.protocol.v1.TableHealth;
 import com.soliscode.webui.protocol.v1.Viewport;
+import com.soliscode.webui.protocol.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Source health reaches a CLIENT (doc 08 `TABLE_STATUS`).
@@ -96,6 +102,33 @@ class SwpTableStatusIntegrationTest {
         return null;
     }
 
+    /**
+     * Await a TABLE_STATUS carrying {@code health}, skipping any others.
+     *
+     * <p>A subscription is told the CURRENT status as soon as it is confirmed, so the first frame is
+     * usually the source's real health (LIVE in a working test app) rather than whatever this test is
+     * about. Waiting for the health under test is the difference between asserting the transition and
+     * asserting the greeting.
+     */
+    private com.soliscode.webui.protocol.v1.TableStatus awaitHealth(final Client client,
+            final int subId, final TableHealth health, final long ms) throws InterruptedException {
+        final long deadline = System.nanoTime() + ms * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            final long remaining = (deadline - System.nanoTime()) / 1_000_000L;
+            final SwpFrame frame = await(client, MsgType.MSG_TYPE_TABLE_STATUS, subId,
+                    Math.max(1, remaining));
+            if (frame == null) {
+                return null;
+            }
+            final com.soliscode.webui.protocol.v1.TableStatus payload =
+                    (com.soliscode.webui.protocol.v1.TableStatus) frame.payload();
+            if (payload.getHealth() == health) {
+                return payload;
+            }
+        }
+        return null;
+    }
+
     private void subscribe(final Session session, final int subId, final String tableRef)
             throws Exception {
         send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
@@ -123,15 +156,16 @@ class SwpTableStatusIntegrationTest {
             subscribe(session, SUB_ID, MarketDataBackend.TABLE_REF);
             assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, SUB_ID, 10_000), "no SUBSCRIBED");
 
-            SessionManager.instance().publishTableStatus(MarketDataBackend.TABLE_REF,
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
                     com.soliscode.webui.transport.spi.TableStatus.stale("the source is lagging"));
 
-            final SwpFrame status = await(client, MsgType.MSG_TYPE_TABLE_STATUS, SUB_ID, 10_000);
-            assertNotNull(status, "no TABLE_STATUS — the sender is missing again");
             final com.soliscode.webui.protocol.v1.TableStatus payload =
-                    (com.soliscode.webui.protocol.v1.TableStatus) status.payload();
-            assertEquals(TableHealth.TABLE_HEALTH_STALE, payload.getHealth());
-            assertEquals("the source is lagging", payload.getDetail(), "the reason travels with it");
+                    awaitHealth(client, SUB_ID, TableHealth.TABLE_HEALTH_STALE, 10_000);
+            assertNotNull(payload, "no STALE TABLE_STATUS — the sender is missing again");
+            // The DETAIL does not travel. It is operator-facing, written by plugin code, and routinely
+            // carries a JDBC URL, an exception message, a host or a path — and this frame goes to
+            // every entitled client. The state is what a panel renders; the reason stays in the log.
+            assertEquals("", payload.getDetail(), "a source's health detail must not reach a client");
         } finally {
             session.close();
         }
@@ -153,14 +187,171 @@ class SwpTableStatusIntegrationTest {
             assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
             subscribe(session, OTHER_SUB, MarketDataBackend.TABLE_REF);
             assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, OTHER_SUB, 10_000));
+            // Drain the greeting — the current status of the table this subscription IS on.
+            await(client, MsgType.MSG_TYPE_TABLE_STATUS, OTHER_SUB, 5_000);
 
-            SessionManager.instance().publishTableStatus("some.other.table",
+            MarketDataBackend.instance().publishStatusForTest("some.other.table",
                     com.soliscode.webui.transport.spi.TableStatus.error("unrelated"));
 
-            assertNull(await(client, MsgType.MSG_TYPE_TABLE_STATUS, OTHER_SUB, 1_000),
+            assertNull(awaitHealth(client, OTHER_SUB, TableHealth.TABLE_HEALTH_ERROR, 1_000),
                     "a subscription on another table must not be told about this one");
         } finally {
             session.close();
         }
+    }
+
+    /**
+     * A subscription opened AFTER a status change is told the current state.
+     *
+     * <p>Only transitions were forwarded, so a client that subscribed to an already-failing source
+     * believed it was live forever: there was no further change to report, and nothing had ever told
+     * it the state. A status is a fact about now, not an event stream.
+     */
+    @Test
+    void aNewSubscriptionLearnsTheCurrentStatus() throws Exception {
+        MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                com.soliscode.webui.transport.spi.TableStatus.error("down before anyone looked"));
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder().setToken("dev")
+                    .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(18)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            subscribe(session, 33, MarketDataBackend.TABLE_REF);
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, 33, 10_000));
+
+            final SwpFrame status = await(client, MsgType.MSG_TYPE_TABLE_STATUS, 33, 10_000);
+            assertNotNull(status, "a new subscription must be told the state, not just future changes");
+            assertEquals(TableHealth.TABLE_HEALTH_ERROR,
+                    ((com.soliscode.webui.protocol.v1.TableStatus) status.payload()).getHealth());
+        } finally {
+            session.close();
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+        }
+    }
+
+    /**
+     * A session that RESUMES is told the health as it is NOW, not as it was when it went away.
+     *
+     * <p>A detached session is skipped, because a status is a fact about the present and buffering one
+     * would deliver a claim that has since expired. That alone leaves the other half open: a source
+     * that recovers (or fails) during the disconnect has no transition left to report by the time the
+     * client is back, so the client keeps rendering the last thing it heard — indefinitely, since
+     * nothing further will change. Here the source goes STALE, the client acknowledges that, drops
+     * its socket, the source recovers while it is gone, and the resumed session must hear LIVE.
+     */
+    @Test
+    void aResumedSessionIsToldTheHealthAsItIsNow() throws Exception {
+        final int sub = 34;
+        final ResumeTestClient first = ResumeTestClient.connect(port);
+        try {
+            first.hello(null);
+            final SwpFrame welcome = first.await(MsgType.MSG_TYPE_WELCOME, 10_000);
+            assertNotNull(welcome, "no WELCOME");
+            final String token = ((Welcome) welcome.payload()).getResumeToken();
+            first.subscribe(sub);
+            assertNotNull(first.await(MsgType.MSG_TYPE_SUBSCRIBED, 10_000), "no SUBSCRIBED");
+
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.stale("lagging"));
+            assertNotNull(awaitHealth(first, TableHealth.TABLE_HEALTH_STALE, 10_000),
+                    "the live session was never told it went stale");
+            final long lastSeq = first.maxSeq(sub);
+
+            first.close();
+            assertTrue(first.closed.await(5, TimeUnit.SECONDS), "socket did not close");
+            // ...and wait for the SERVER to see it. The client's own close latch says only that the
+            // close frame arrived here; publishing before the server has detached would buffer the
+            // recovery like any other frame, and the replay would then deliver it — which is exactly
+            // how the first version of this test passed with the fix removed.
+            awaitDetached(token);
+
+            // The source recovers while nobody is listening. Nothing is sent (and nothing buffered):
+            // this is the transition the resuming client can never be told about by fan-out alone.
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+
+            final ResumeTestClient second = ResumeTestClient.connect(port);
+            try {
+                second.hello(Resume.newBuilder().setSessionToken(token)
+                        .putAllLastSeq(Map.of(sub, lastSeq)).build());
+                assertNotNull(second.await(MsgType.MSG_TYPE_RESUMED, 10_000), "no RESUMED");
+                assertNotNull(awaitHealth(second, TableHealth.TABLE_HEALTH_LIVE, 10_000),
+                        "a resumed session was left believing the status it had when it disconnected");
+            } finally {
+                second.close();
+            }
+        } finally {
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+        }
+    }
+
+    /** Polls for a TABLE_STATUS carrying {@code health} (others — e.g. the greeting — are skipped). */
+    private static SwpFrame awaitHealth(final ResumeTestClient client, final TableHealth health,
+            final long timeoutMs) throws Exception {
+        final long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            final long left = Math.max(1, (deadline - System.nanoTime()) / 1_000_000L);
+            final SwpFrame frame = client.await(MsgType.MSG_TYPE_TABLE_STATUS, left);
+            if (frame == null) {
+                return null;
+            }
+            if (((com.soliscode.webui.protocol.v1.TableStatus) frame.payload()).getHealth() == health) {
+                return frame;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A source repeating the state it is already in costs no frames.
+     *
+     * <p>Health is reported on the source's cadence, not on transitions — a failing poller republishes
+     * ERROR every tick — and one fan-out is {@code sessions x subscriptions} frames. The state is the
+     * whole payload a client sees, so a repeat carries nothing it does not already hold.
+     */
+    @Test
+    void aRepeatedStateIsNotFannedOutAgain() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder().setToken("dev")
+                    .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(18)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            subscribe(session, 35, MarketDataBackend.TABLE_REF);
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, 35, 10_000), "no SUBSCRIBED");
+
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.error("poll failed"));
+            assertNotNull(awaitHealth(client, 35, TableHealth.TABLE_HEALTH_ERROR, 10_000),
+                    "the first report must reach the client");
+
+            // The same state again, with a different reason — the detail never travelled anyway.
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.error("poll failed again"));
+
+            assertNull(awaitHealth(client, 35, TableHealth.TABLE_HEALTH_ERROR, 1_500),
+                    "a repeat of the state the client already holds must not be sent");
+        } finally {
+            session.close();
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+        }
+    }
+
+    /** Polls until the server has observed the socket go away (the client's close latch does not say so). */
+    private static void awaitDetached(final String token) {
+        final long deadline = System.nanoTime() + 10_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            final boolean attached = SessionManager.instance().liveSessions().stream()
+                    .anyMatch(session -> token.equals(session.resumeToken()) && session.attached());
+            if (!attached) {
+                return;
+            }
+            LockSupport.parkNanos(10_000_000L);
+        }
+        fail("the server never saw the socket detach");
     }
 }
