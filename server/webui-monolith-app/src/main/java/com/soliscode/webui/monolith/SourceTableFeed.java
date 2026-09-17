@@ -6,6 +6,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,14 +72,38 @@ final class SourceTableFeed implements AutoCloseable {
     private volatile boolean closed;
     private RecordSubscription subscription; // guarded by this
 
+    /** Told when the source's health for this table changes, so it can reach live subscriptions. */
+    private final BiConsumer<String, TableStatus> statusListener;
+
     SourceTableFeed(final Transport busTransport, final String group, final String table,
             final MaterializedTable materializedTarget) {
         this(busTransport, group, table, materializedTarget, DEFAULT_RECOVERY_EXECUTOR);
     }
 
+    /**
+     * As above, but told when the source's health changes.
+     *
+     * <p>The listener exists because until now this class RECEIVED source health and logged it: the
+     * adapter published it, the client decoded `TABLE_STATUS` and drove staleness UX from it, doc 08
+     * documented the frame — and no server code ever sent one. A signal with a receiver, a codec
+     * entry, a document and no sender looks exactly like a working feature from either end.
+     */
+    SourceTableFeed(final Transport busTransport, final String group, final String table,
+            final MaterializedTable materializedTarget,
+            final BiConsumer<String, TableStatus> onStatus) {
+        this(busTransport, group, table, materializedTarget, DEFAULT_RECOVERY_EXECUTOR, onStatus);
+    }
+
     /** Test/policy seam: run recovery on {@code executor} (production uses a shared off-delivery daemon). */
     SourceTableFeed(final Transport busTransport, final String group, final String table,
             final MaterializedTable materializedTarget, final Executor executor) {
+        this(busTransport, group, table, materializedTarget, executor, (id, status) -> { });
+    }
+
+    SourceTableFeed(final Transport busTransport, final String group, final String table,
+            final MaterializedTable materializedTarget, final Executor executor,
+            final BiConsumer<String, TableStatus> onStatus) {
+        this.statusListener = onStatus;
         this.transport = busTransport;
         this.adapterGroup = group;
         this.tableId = table;
@@ -215,7 +240,18 @@ final class SourceTableFeed implements AutoCloseable {
 
             @Override
             public void onStatus(final TableStatus status) {
+                if (generation != epoch.get()) {
+                    // A superseded generation's health. Status carries no ordering of its own, so a late
+                    // one from a replaced subscription is the health a client would end up believing.
+                    return;
+                }
                 log.info("source status for {}: {}", tableId, status.state());
+                // ...and FORWARD it. Until now this method logged and stopped: the adapter published
+                // source health, the client decoded `TABLE_STATUS` and drove staleness UX from it, doc
+                // 08 documented the frame — and no server code ever sent one. A signal with a
+                // receiver, a codec entry, a document and no sender looks exactly like a working
+                // feature from either end.
+                statusListener.accept(tableId, status);
             }
         };
     }

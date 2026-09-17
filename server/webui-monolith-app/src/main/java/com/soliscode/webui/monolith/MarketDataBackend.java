@@ -6,6 +6,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 import jakarta.annotation.PostConstruct;
@@ -29,6 +31,7 @@ import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.view.MaterializedTable;
 
 /**
@@ -77,6 +80,27 @@ public final class MarketDataBackend {
 
     // Subscribable tables by ref → the table + the schema announced in SUBSCRIBED.
     private final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+    /**
+     * The CURRENT source health per table — the thing clients are told, rather than the transitions.
+     *
+     * <p>Two problems collapse into one answer here. Status publishes fan out per session and per
+     * subscription on a pool, so two transitions can be delivered out of order and leave a client
+     * believing the older one; and a client that subscribes AFTER a transition would never learn the
+     * state at all, because only changes were forwarded. Holding the latest and reading it AT SEND
+     * TIME makes reordering harmless — every send carries the current fact, whichever order the tasks
+     * run in — and gives a new subscription something to be told.
+     */
+    private final Map<String, TableStatus> latestStatus = new ConcurrentHashMap<>();
+    /**
+     * Fan-outs actually made (a report that does not move the state makes none).
+     *
+     * <p>Counted because the suppression cannot be proved from the socket: with it removed, the extra
+     * task reads the current status when IT sends, so it can carry the same value as the next real
+     * transition and be indistinguishable from it on the wire. Here the decision is observable
+     * directly, and in-proc delivery is synchronous, so the count is settled before the publish
+     * returns.
+     */
+    private final AtomicLong statusFanOuts = new AtomicLong();
     private final NotificationGateway notifications;
 
     private InProcTransport transport;
@@ -198,7 +222,11 @@ public final class MarketDataBackend {
 
     /** Start a gap-recovering drain of one source table's bus stream into {@code target}. */
     private void startFeed(final String tableRef, final MaterializedTable target) {
-        final SourceTableFeed feed = new SourceTableFeed(transport, ADAPTER_GROUP, tableRef, target);
+        // Source health reaches the CLIENT from here (doc 08 `TABLE_STATUS`). The frame, its codec
+        // entry, the client's decoder and the staleness UX all existed; the sender did not, so a
+        // failing source looked exactly like a healthy one from a panel.
+        final SourceTableFeed feed = new SourceTableFeed(transport, ADAPTER_GROUP, tableRef, target,
+                this::onSourceStatus);
         feed.start();
         feeds.add(feed);
     }
@@ -274,6 +302,63 @@ public final class MarketDataBackend {
     }
 
     /** The subscribable table + schema for {@code tableRef}, or empty if no such table exists. */
+    /**
+     * Test seam: report source health the way an ADAPTER does — onto the bus.
+     *
+     * <p>Deliberately the transport and not {@link #onSourceStatus}: this is the seam the whole
+     * feature hangs on, and a seam that starts one step downstream of the wiring cannot see the
+     * wiring break. Calling the listener directly would leave `startFeed` free to forget to pass one
+     * — the exact defect this slice exists to fix — with every socket test still green. From here the
+     * path under test is the real one: publisher → transport → the feed's record handler → its
+     * generation fence → the listener → the sessions.
+     */
+    void publishStatusForTest(final String tableRef, final TableStatus status) {
+        transport.recordPublisher(tableRef).status(status);
+    }
+
+    /**
+     * Record a source-health report and fan it out to clients — but only when the STATE moved.
+     *
+     * <p>A source reports its health on its own cadence, not on transitions: a poller that keeps
+     * failing republishes {@code ERROR} every tick. One fan-out costs {@code sessions x subscriptions}
+     * frames, so a flapping or merely chatty source would bill every client for a fact it already
+     * holds. The state is the whole payload a client sees ({@code detail} does not travel), so a
+     * report that does not change it changes nothing observable — it is stored, not sent.
+     */
+    private void onSourceStatus(final String tableRef, final TableStatus status) {
+        // Store and decide in ONE atomic step. `put` followed by a comparison is two, and two reports
+        // racing on one table can then interleave so that BOTH see the other's value as the previous
+        // one and neither publishes — a transition lost rather than coalesced, with nothing to
+        // correct it because the source has no further change to report.
+        final AtomicBoolean changed = new AtomicBoolean();
+        latestStatus.compute(tableRef, (table, previous) -> {
+            changed.set(previous == null || previous.state() != status.state());
+            return status;
+        });
+        if (!changed.get()) {
+            return;
+        }
+        statusFanOuts.incrementAndGet();
+        final SessionManager sessions = SessionManager.instance();
+        if (sessions != null) {
+            sessions.publishTableStatus(tableRef);
+        }
+    }
+
+    /**
+     * The current source health for {@code tableRef}, or empty when nothing has been reported.
+     *
+     * <p>Read at SEND time rather than captured when a transition happened, so an out-of-order
+     * delivery cannot leave a client holding a status the source has moved past.
+     */
+    long statusFanOutsForTest() {
+        return statusFanOuts.get();
+    }
+
+    public Optional<TableStatus> tableStatus(final String tableRef) {
+        return Optional.ofNullable(latestStatus.get(tableRef));
+    }
+
     /** The single writer of this UI server's demand (ADR-0035); null before {@code start()}. */
     DemandCoordinator demandCoordinator() {
         return demandCoordinator;

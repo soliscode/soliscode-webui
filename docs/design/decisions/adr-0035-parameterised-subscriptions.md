@@ -320,8 +320,8 @@ version is wrong:
 
   **"Flagged" has no client-visible path yet**, and saying so is the point: `TableStatus` is
   `LIVE | STALE | ERROR` and none of them means "complete but cut". The adapter-side behaviour — no
-  deletes — is the half that matters for correctness and lands with the driver; the signal a user can
-  see lands with `REFRESHING`, which needs the same wire work.
+  deletes — is the half that matters for correctness and lands with the driver; the visible half is a
+  subscription DATA STATE rather than a health value, and lands with the slice that introduces one.
 - **A key change is a delete plus an insert**, never a patch. Identity is the key; a row whose key
   changed is a different row.
 
@@ -371,9 +371,28 @@ triggers.
 **A refresh in flight is not `STALE`.** `TABLE_STATUS: LIVE | STALE | ERROR` already means something —
 degraded freshness from source health, lag or failure — and an ordinary reload is not a degradation.
 Overloading it would make a panel that is working perfectly indistinguishable from one whose source is
-failing, which is the one distinction that status exists to draw. A refresh in flight is its own
-signal (`REFRESHING`), and a refresh that *fails* is where `STALE` is correct: the data on screen is
-now of unknown age, which is exactly what it has always meant.
+failing, which is the one distinction that status exists to draw. A refresh that *fails* is where
+`STALE` is correct: the data on screen is now of unknown age, which is exactly what it has always
+meant.
+
+**But `REFRESHING` is NOT a `TableHealth` value, and an earlier draft of this section said it was.**
+The draft asserted it as one and then, two paragraphs later, admitted that status is TABLE-shaped
+while a refresh is per SCOPE — which is the argument against its own proposal. Source health belongs
+to a table: the source is up, lagging or failing, and every subscription to it shares that fact. A
+refresh belongs to a SUBSCRIPTION: two panels on two directories refresh independently, and telling
+both that "the table" is refreshing is telling one of them something false.
+
+So they are two signals with two shapes. `TableHealth` stays `LIVE | STALE | ERROR` and keeps meaning
+source health. A subscription carries its own **data state** — refreshing, and incomplete — which is
+about the rows this subscription holds rather than about the source behind them. Making the adapter's
+status scoped instead was considered and rejected: over Kafka it means status records keyed by
+`(table, params)` and two events per refresh per open scope, which is real churn for a signal the UI
+server can address correctly on its own.
+
+**`incomplete` is persistent where `refreshing` is transient.** A truncated materialisation is not a
+moment, it is a property of what the subscription now holds: it stays true until a later untruncated
+one clears it. Encoding it as `STALE` would say the source is degraded when it is working exactly as
+asked.
 
 **`REFRESHING` cannot be half-landed.** The client maps an unrecognised `TableHealth` to `LIVE`, so
 adding the enum value without the client that reads it is worse than sending nothing: a refreshing
@@ -827,11 +846,58 @@ to re-read.
    provider, so a parameterised pull table is a monolith capability until slice 6 carries scopes
    across the transport. Stated here because the alternative is someone deploying it and finding out.
 
-   **4b — the signals and the user's refresh.** `REFRESHING` in `TableStatus` and `TableHealth` WITH
-   the client that reads it, the truncated-snapshot "incomplete" state made visible, and the explicit
-   refresh as a framework action routed to re-materialise the scopes a panel holds. Together, because
-   §4 explains why an enum value without its reader is worse than silence — and because a scope-shaped
-   signal over a table-shaped status is a design question, not a field.
+   **4b — wire the status path that already exists.** Before any new signal: **nothing on the server
+   ever sends `TABLE_STATUS` to a client.** It is registered in the codec, the client decodes and
+   routes it, doc 08 documents it, a client test exercises it against synthetic frames — and the
+   adapter's `TableStatus` reaches `SourceTableFeed`, which logs it and stops. `LIVE | STALE | ERROR`
+   is a half-built path that predates this ADR, so adding a value to it would be adding a value to a
+   signal nobody emits. 4b wires the sender: adapter status → the feed → the sessions holding
+   subscriptions on that table → a per-subscription `TABLE_STATUS` frame → the staleness UX doc 08
+   already promises.
+
+   Four rules fell out of building it, all of them because health is a fact about *now* rather than an
+   event in a stream:
+
+   - **Read at send time, never carried.** Fan-out runs on a pool, so two transitions can be delivered
+     out of order — and a client left holding the older one has no way to find out. The session reads
+     the current status when it sends, which makes delivery order irrelevant. "At send time" means
+     inside the same critical section as the write, not merely in the same method: a value read a few
+     lines above the lock is a value two tasks can capture in one order and write in the other.
+   - **A new subscription is greeted.** A source already `ERROR` before anyone subscribed emits no
+     further transition, so a transitions-only path leaves that client believing `LIVE` forever.
+   - **It is never RETAINED, and a resume re-asserts it.** The frame is sent only while a socket is
+     bound at the moment of the write, and leaves no resume-buffer entry: replaying one would deliver
+     a claim that was true when it was made and has since expired. Checking attachment before sending
+     only narrows that — the socket can go away between the check and the write — so the check lives
+     under the send lock, and a frame that is not sent consumes nothing at all. (One that IS sent
+     consumes a seq and can still be lost to a socket dying mid-write; that costs a hole in the
+     sequence, which the client tolerates because it tracks a high-water mark rather than contiguity,
+     and nothing stale is left behind to replay.) Nothing is lost,
+     because after the replay the session re-sends the current health for every table it still
+     subscribes, which is a better answer than a buffered frame could be.
+   - **The `detail` does not travel.** It is operator-facing text written by plugin code — JDBC URLs,
+     exception messages, hosts, paths — and this frame goes to every entitled client. The state is
+     what a panel renders; the reason stays in the log.
+
+   And one about volume: a source reports health on its own cadence, not on transitions, so a repeat
+   of the state a client already holds is stored and not sent. One fan-out is
+   `sessions x subscriptions` frames, which is the whole cost of a flapping source. Storing and
+   deciding are ONE atomic step, because as two they let concurrent reports interleave so that each
+   sees the other's value as the previous one and neither publishes — a transition lost rather than
+   coalesced, with nothing left to correct it.
+
+   A session has one ordering rule between its locks — the binding lock before the send lock — and it
+   is checked rather than documented. Getting it backwards is a deadlock, which is the one failure
+   that leaves nothing to read: no exception, no log line, a session that stops. The fix for the
+   routing race introduced exactly that inversion, and a check that throws where the order is broken
+   is the only reason it did not survive the round.
+
+   **4c — the subscription's own data state, and the user's refresh.** `refreshing` and `incomplete`
+   as a SUBSCRIPTION state rather than a health value (§4 explains why the two have different shapes),
+   and `chrome.refresh` as a framework panel-header action. The action routes by live subscription
+   id: the panel asks its mounted views for their `subId`s and the server resolves `(table, scope)`
+   from its own accepted-subscription map — never from client-supplied params, which would let a
+   caller refresh a scope it never opened.
 5. **Virtual tables: a scope travels through.** §5's `paramMap`, its reconcile checks, and the rule
    that a scoped aggregate's `groupBy` includes its input's param columns. Its own slice because §5
    described it and no slice owned it — the gap that let slice 3 defer virtual tables without anywhere

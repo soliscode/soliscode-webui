@@ -74,7 +74,7 @@ that uses an unsigned number agree on every value.
 | `VIEWPORT` | C→S | Scroll: new window `{first,last}` |
 | `SNAPSHOT` | S→C | Chunked viewport rows: `{chunk_seq, rows[], done}` — priority above deltas |
 | `DELTA` | S→C | Conflated batch: `{upserts[{index,key,fields}], patches[{index,key,changed_fields}], deletes[{index,key}], moves[], total_rows, freshness_ts}` |
-| `TABLE_STATUS` | S→C | Source health: `LIVE | STALE | ERROR` with detail — drives panel staleness UX |
+| `TABLE_STATUS` | S→C | Source health: `LIVE | STALE | ERROR` — drives panel staleness UX. Sent **per SUBSCRIPTION** (it rides `sub_id`), only to subscriptions reading that table, so one panel can show staleness while another shows none, and once on SUBSCRIBED so a client joining an already-unhealthy table is not left believing it is live. The `detail` field is **not populated toward clients**: it is operator-facing text written by plugin code (JDBC URLs, exception messages, paths) and this frame goes to every entitled client — the reason stays in the server log. Health is a CURRENT fact, so the server reads it at SEND time rather than carrying it through fan-out (two transitions can otherwise be delivered out of order), sends it **unretained** (nothing is buffered, and nothing is sent at all unless a socket is bound at the moment of the write — a replayed status would deliver a claim that has since expired), and **re-asserts it after a resume replay**, which is a better answer than any buffered frame could be. A report that does not move the state is not re-sent |
 | `UNSUBSCRIBE` | C→S | Teardown |
 
 Row indices in `DELTA` are positions in the server-sorted view, so the client performs no
@@ -308,8 +308,16 @@ Command lifecycle:
 
 - Server `seq` is **session-scoped** monotonic: it continues across reconnects within a session,
   so resume-buffer frames replay with their original `seq` (no re-encoding, session-manager.md).
-  The client tracks the highest contiguous `seq` processed **per `sub_id`** (data) and overall
-  (control), acked piggyback on `PING`. Client `seq` is likewise session-scoped per direction.
+  The client tracks the highest `seq` seen **per `sub_id`** (data) and overall (control) — a
+  high-water mark, not a contiguous one — acked piggyback on `PING`. Client `seq` is likewise
+  session-scoped per direction.
+
+  **The stream is not required to be contiguous, and the resume verdict does not read it as if it
+  were.** An unretained frame (`TABLE_STATUS`) takes a `seq` and is never buffered, so it cannot be
+  replayed if the socket dies as it is written; a hole is therefore an ordinary outcome rather than
+  evidence of loss. What decides CONTINUOUS vs GAP is whether the client's ack is at or above the
+  resume buffer's **eviction watermark** for that stream — the question "is everything the client
+  missed still held?", which is the one the buffer can actually answer.
 - On reconnect: `HELLO{resume}` → server checks the session's resume buffer →
   `RESUMED{CONTINUOUS}` + replay of buffered frames, or `RESUMED{GAP}` per subscription → the
   client keeps stale data rendered (marked stale), re-subscribes, and swaps in the fresh snapshot.

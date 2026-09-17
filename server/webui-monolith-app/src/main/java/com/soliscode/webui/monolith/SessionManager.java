@@ -211,6 +211,37 @@ public final class SessionManager {
     }
 
     /**
+     * Push a table's source health to every live subscription on it, across sessions (doc 08).
+     *
+     * <p>Not {@link #broadcast}, which sends ONE frame on sub 0 to every session: source health is
+     * addressed to the subscriptions that are actually reading that table, so a panel showing an
+     * unrelated table is told nothing. A session with no subscription on it does no work at all.
+     *
+     * <p>Off the caller's thread for the reason broadcast is: this runs on the bus delivery path, and
+     * a session's write is synchronous and can block under a slow client's backpressure — which must
+     * not stall the feed or the other sessions.
+     */
+    void publishTableStatus(final String tableId) {
+        byToken.values().forEach(session -> {
+            if (!session.attached()) {
+                return;
+            }
+            broadcastPool.execute(() -> {
+                try {
+                    // No status is CARRIED here: the session reads the current one when it sends.
+                    // These tasks run on a pool, so two transitions can be delivered out of order —
+                    // and a client left believing the older one has no way to find out. Reading at
+                    // send time makes the order irrelevant, because every send carries the fact that
+                    // is true when it happens.
+                    session.sendCurrentTableStatus(tableId);
+                } catch (final RuntimeException e) {
+                    log.warn("table status to session {} failed", session.sessionId(), e);
+                }
+            });
+        });
+    }
+
+    /**
      * Best-effort live push of a session-scoped control frame to every attached session (METADATA_UPDATE
      * fan-out, doc 08). It is an optimization, not a guarantee: detached sessions are skipped (control
      * pushes are not replayed on resume — doc 08 §resume), and a frame lost to a reconnect race is fine
