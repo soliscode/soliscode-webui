@@ -902,11 +902,20 @@ to re-read.
    a first signal that nothing renders, would be building the same gap twice.
 
    **A new frame, not a wider `TableStatus`.** `SUB_STATE` (S→C, rides `sub_id`) carries
-   `{refreshing, incomplete}`. Health is a fact about a TABLE that every subscription to it shares;
-   data state is a fact about the rows THIS subscription holds. They are produced by different parties
-   — the bus feed versus the pull driver's materialisation — and merging them into one message means
-   whichever party sends must also assert the other's value. Widening `TableStatus` costs no bytes and
-   one round of confusion per reader forever.
+   `{incomplete}`. Health is a fact about a TABLE that every subscription to it shares; data state is
+   a fact about the rows THIS subscription holds. They are produced by different parties — the bus
+   feed versus the pull driver's materialisation — and merging them into one message means whichever
+   party sends must also assert the other's value. Widening `TableStatus` costs no bytes and one
+   round of confusion per reader forever.
+
+   **`refreshing` was built and then taken out.** It was specified here as the other half of the
+   signal, implemented end to end, and removed after one look at it running: on a table with a
+   cadence the badge appears and disappears every tick, and chrome that comes and goes in a toolbar
+   reflows the grid under the pointer. What is left is the state that HOLDS between refreshes, which
+   is the only kind a panel can usefully render. Once nothing rendered it, nothing carries it — the
+   field, the transient/persistent split, the clear-on-disconnect rule, the counted in-flight
+   refreshes and the "shorter than a fan-out tick is invisible" reasoning all went with it. An
+   unconsumed signal is the defect this slice exists to clear up, not one to add.
 
    **Scope-derived, subscription-addressed.** The state lives on the scope's materialisation (slice
    4a) — which is what a refresh acts on, and what truncation is a property of — and is DELIVERED per
@@ -914,29 +923,24 @@ to re-read.
    therefore always carry the same values; a per-subscription flag would be a second source of truth
    for a fact that has one.
 
-   **Four of 4b's five rules carry over. The fifth does not, because `refreshing` is transient.**
-   Read inside the same critical section as the write, greet a new subscription, re-assert after a
-   resume, do not re-send a state the client already holds — all four follow from the signal being a
-   fact about now. But "the client holds what it last heard until told otherwise" is right for
-   `incomplete`, which is a property of the rows on screen, and wrong for `refreshing`: a session that
-   detaches between `true` and `false` would hold a spinner until it reconnects. So **the client
-   clears `refreshing` when the connection to that subscription is lost or it is re-subscribed** — a
-   claim that work is in progress is only meaningful while the connection that would report its end
-   is alive. `incomplete` survives; the re-assert makes both authoritative again.
+   **All five of 4b's rules carry over**, because `incomplete` is the same shape of thing: a fact
+   about now that a client holds until told otherwise. Read inside the same critical section as the
+   write, greet a new subscription, re-assert after a resume, do not re-send a state the client
+   already holds, and never retain one for replay.
 
-   **A refresh shorter than a fan-out tick is deliberately invisible.** Read-at-send-time cannot see
-   a refresh that begins and ends between two sends, and that is the right outcome rather than a
-   defect to engineer around: the signal exists to explain a wait, and there was none. What it does
-   require is that a transition WAKES the fan-out (the materialisation tells the UI server when a
-   refresh begins and ends) while the payload is still read as current state at send time — a woken
-   task that finds the refresh already finished sends the state it finds, and the client is never told
-   something that has stopped being true. The client holds a shown spinner for a minimum interval, so
-   a slow-but-not-very-slow refresh is a spinner rather than a strobe.
+   With one addition that follows from there being a default: **"never told" IS the default**, so a
+   scope that is whole sends nothing at all rather than a frame saying nothing is wrong. A truncation
+   that clears still sends — the client is holding `incomplete` and only a frame can take it back.
+
+   The materialisation WAKES the fan-out when the value moves; the payload is read at send time. The
+   wake carries the scope and never the value, for the reason 4b arrived at the hard way: a value
+   carried through a pool can be delivered out of order, and the client left holding the older of two
+   states has nothing to correct it.
 
    **One state object reaches a view, not two callbacks.** This is the finding that decides whether
    4c repeats 4b: `Subscription.onStatus` exists, is decoded, and is consumed by nothing — and adding
    `onDataState` beside it is the same mistake with a second name. The connection layer merges health
-   and data state into ONE current-value object per subscription (`{health, refreshing, incomplete}`),
+   and data state into ONE current-value object per subscription (`{health, incomplete}`),
    replayed to whoever subscribes to it — a view that mounts after the frames arrived still gets the
    current values, which is exactly the property a per-frame callback lacks. The two wire frames stay
    separate because they are produced by different parties; the client is where they become one fact,
@@ -952,7 +956,7 @@ to re-read.
    Stated because the alternative is someone deploying it and finding out.
 
    **Where it renders is per VIEW, not per panel.** A panel can hold two views on two tables, so a
-   panel-level spinner is a claim about whichever one the shell happened to ask. The indicator belongs
+   panel-level badge is a claim about whichever one the shell happened to ask. The indicator belongs
    to the view's own toolbar — which, for a one-view panel, folds into the header anyway (#158), so
    the common case looks panel-level without lying about the uncommon one.
 

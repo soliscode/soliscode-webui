@@ -14,10 +14,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
-import java.util.function.UnaryOperator;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
@@ -100,7 +98,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * What each materialised scope is showing (ADR-0035 §4) — read by the UI tier AT SEND TIME.
      *
      * <p>Concurrent and outside the runtime monitor on purpose: a reader asking "is this scope
-     * refreshing" is on a session's send path and must not queue behind a reconcile holding the
+     * whole" is on a session's send path and must not queue behind a reconcile holding the
      * monitor across a plugin call. The map is the state's only home; the sink below carries the
      * address of a change and never the value.
      */
@@ -491,9 +489,9 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                     : scheduler.scheduleAtFixedRate(driver::materialise, Duration.ZERO, cadence);
             open.put(scope, new OpenStream(bridge, null, handle::cancel, true));
             materialised.add(scope);
-            // Present-but-idle from the moment the scope is opened. Empty and IDLE are different
-            // answers to a reader: empty means "not mine", idle means "mine, nothing in flight".
-            scopeStates.putIfAbsent(scope, ScopeState.IDLE);
+            // Present from the moment the scope is opened. Empty and COMPLETE are different answers
+            // to a reader: empty means "not mine", COMPLETE means "mine, and you have all of it".
+            scopeStates.putIfAbsent(scope, ScopeState.COMPLETE);
         } catch (final Throwable t) {
             fenceOpen(bridge, null);
             LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start materialisation for "
@@ -518,8 +516,6 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         private final SourceIngestBridge bridge;
         private final FieldMap byColumnScope;
         private final AtomicLong generation = new AtomicLong();
-        /** Refreshes currently reading. A count, not a flag — they overlap (see materialise). */
-        private final AtomicInteger refreshes = new AtomicInteger();
 
         private Materialisation(final TableScope forScope, final Table served,
                 final DataSourcePlugin dataSource, final SourceIngestBridge ingestBridge) {
@@ -531,34 +527,22 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         }
 
         private void materialise() {
-            final long mine = generation.incrementAndGet();
-            // In flight from HERE, and cleared in a finally: a refresh that throws is still over, and
-            // a spinner that outlives the work it describes is worse than no spinner at all.
-            //
-            // COUNTED rather than flagged, because two refreshes overlap whenever a source is slower
-            // than its cadence — or a user asks for one on top of a tick. With a flag, the first to
-            // finish would report the scope idle while the second is still reading.
-            update(state -> state.refreshing(refreshes.incrementAndGet() > 0));
-            try {
-                readAndApply(mine);
-            } finally {
-                update(state -> state.refreshing(refreshes.decrementAndGet() > 0));
-            }
+            readAndApply(generation.incrementAndGet());
         }
 
         /**
-         * Apply {@code change} to this scope's state and WAKE the reader if it moved — never tell it
-         * the value (see {@link ScopeStateSink}).
+         * Record what this scope now holds and WAKE the reader if it moved — never tell it the value
+         * (see {@link ScopeStateSink}).
          *
          * <p>One atomic step, for the reason slice 4b learned twice: read-then-write lets two
          * concurrent updates each see the other's value as the previous one, so a transition is lost
          * rather than coalesced and nothing is left to correct it.
          */
-        private void update(final UnaryOperator<ScopeState> change) {
+        private void record(final boolean truncated) {
             final ScopeState[] before = new ScopeState[1];
             final ScopeState after = scopeStates.compute(scope, (key, previous) -> {
                 before[0] = previous;
-                return change.apply(previous == null ? ScopeState.IDLE : previous);
+                return ScopeState.of(truncated);
             });
             if (!after.equals(before[0])) {
                 scopeStateSink.changed(scope);
@@ -605,7 +589,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             // Only the winning generation's truncation counts. A superseded answer returned above,
             // so `incomplete` describes the rows that are actually held rather than the last reply
             // that happened to arrive.
-            update(state -> state.incomplete(truncated));
+            record(truncated);
             final SnapshotDiff.Delta delta =
                     SnapshotDiff.between(table.cache.scopedRows(byColumnScope), fresh, truncated);
             for (final Map.Entry<RecordKey, FieldMap> upsert : delta.upserts().entrySet()) {

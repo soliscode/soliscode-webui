@@ -1026,7 +1026,6 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         routeInbound(frame.subId, {
           kind: 'subState',
           subId: frame.subId,
-          refreshing: subState.refreshing,
           incomplete: subState.incomplete,
         });
         break;

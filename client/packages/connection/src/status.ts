@@ -121,23 +121,18 @@ export interface SubStatus {
  *
  * Always current, never an event: a view that mounts after the frames arrived is handed the values
  * that hold, which is exactly what a per-frame callback cannot do.
+ *
+ * Both fields are states that HOLD. A `refreshing` flag was built here and removed: on a cadence it
+ * flips twice a tick, and chrome that appears and disappears reflows the grid under the pointer.
  */
 export interface SubscriptionState {
   /** Source health for the table behind this subscription. */
   health: 'live' | 'stale' | 'error';
   /**
-   * A re-materialisation of this subscription's scope is in flight.
-   *
-   * TRANSIENT, and cleared locally when the connection drops or the stream re-snapshots: a claim that
-   * work is in progress means nothing once the connection that would report its end is gone, and a
-   * spinner that outlives its work is worse than no spinner.
-   */
-  refreshing: boolean;
-  /**
    * These rows are a PREFIX of the scope: the last materialisation was truncated.
    *
-   * PERSISTENT — a property of what is on screen, not a moment — and not staleness: the source is
-   * working exactly as it was asked to.
+   * A property of what is on screen rather than a moment, and not staleness: the source is working
+   * exactly as it was asked to.
    */
   incomplete: boolean;
 }
@@ -145,7 +140,6 @@ export interface SubscriptionState {
 /** What a subscription shows before anything has been said about it. */
 export const INITIAL_SUBSCRIPTION_STATE: SubscriptionState = {
   health: 'live',
-  refreshing: false,
   incomplete: false,
 };
 
@@ -591,4 +585,4 @@ export type SubMessage =
       stale: boolean;
     }
   | { kind: 'tableStatus'; subId: number; status: SubStatus }
-  | { kind: 'subState'; subId: number; refreshing: boolean; incomplete: boolean };
+  | { kind: 'subState'; subId: number; incomplete: boolean };

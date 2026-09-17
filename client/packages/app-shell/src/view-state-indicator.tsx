@@ -9,6 +9,11 @@
  *
  * Renders nothing at all when everything is fine — chrome that is always present is chrome nobody
  * reads.
+ *
+ * Both badges are states that HOLD, and that is why they can live here. A `refreshing` indicator was
+ * built and removed: on a table with a cadence it appears and disappears every tick, and a badge
+ * coming and going in the toolbar reflows the grid under the pointer. Chrome that flickers is worse
+ * than chrome that is missing.
  */
 import { useSyncExternalStore } from 'react';
 
@@ -33,7 +38,7 @@ export function ViewStateIndicator({
   if (state.health !== 'live') {
     // The SOURCE is degraded. Deliberately not merged with `incomplete` below: one says the data
     // may be out of date, the other says there is more of it than you are being shown, and a user
-    // who reads "incomplete" as "stale" scrolls looking for rows that are not missing.
+    // who reads "partial" as "stale" scrolls looking for rows that are not missing.
     badges.push(
       <span
         key="health"
@@ -57,20 +62,6 @@ export function ViewStateIndicator({
         title="Showing part of this data: the source returned more rows than the limit allows."
       >
         Partial
-      </span>
-    );
-  }
-  if (state.refreshing) {
-    badges.push(
-      <span
-        key="refreshing"
-        className="sc-view-state sc-view-state-refreshing"
-        title="Reloading this data…"
-        // An activity indicator, not an alert: a live region would announce every poll tick of a
-        // table that refreshes on a cadence, which is a screen reader talking over the user forever.
-        aria-hidden="true"
-      >
-        Refreshing…
       </span>
     );
   }

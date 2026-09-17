@@ -1,5 +1,5 @@
 {
-  "description": "M1 subscription codec vectors (doc 08 §Subscriptions; modules/protocol.md §Shared test-vector suite). Row fields use the proto3 JSON FieldValue mapping (doc 08's flat field example is illustrative). bytesB64 is pinned by the TS runner (PIN_VECTORS=1); the JUnit runner proves byte equality. SUB_STATE (1.19) is this subscription's own data state, distinct from TABLE_STATUS's source health: both false is the idle state and encodes to an EMPTY payload, which is what makes the two flags proto3-default-safe. Append-only within a minor version.",
+  "description": "M1 subscription codec vectors (doc 08 §Subscriptions; modules/protocol.md §Shared test-vector suite). Row fields use the proto3 JSON FieldValue mapping (doc 08's flat field example is illustrative). bytesB64 is pinned by the TS runner (PIN_VECTORS=1); the JUnit runner proves byte equality. SUB_STATE (1.19) is this subscription's own data state, distinct from TABLE_STATUS's source health: not-truncated is the proto3 default and encodes to an EMPTY payload. Append-only within a minor version.",
   "vectors": [
     {
       "name": "subscribe.proto",
@@ -379,55 +379,28 @@
       "json": "{\"seq\":13,\"type\":\"SUBSCRIBE_REJECT\",\"subId\":7,\"payload\":{\"code\":\"SUBSCRIBE_REJECT_CODE_STALE\",\"message\":\"table schema changed; re-subscribe to v\"}}"
     },
     {
-      "name": "sub-state-refreshing.proto",
+      "name": "sub-state-incomplete.proto",
       "encoding": "proto",
       "frame": {
         "seq": 20,
         "type": "SUB_STATE",
         "subId": 7,
         "payload": {
-          "refreshing": true
+          "incomplete": true
         }
       },
       "bytesB64": "CBQQHRgHKgIIAQ=="
     },
     {
-      "name": "sub-state-incomplete.proto",
-      "encoding": "proto",
+      "name": "sub-state-complete.json",
+      "encoding": "json",
       "frame": {
         "seq": 21,
         "type": "SUB_STATE",
         "subId": 7,
-        "payload": {
-          "incomplete": true
-        }
-      },
-      "bytesB64": "CBUQHRgHKgIQAQ=="
-    },
-    {
-      "name": "sub-state-both.proto",
-      "encoding": "proto",
-      "frame": {
-        "seq": 22,
-        "type": "SUB_STATE",
-        "subId": 7,
-        "payload": {
-          "refreshing": true,
-          "incomplete": true
-        }
-      },
-      "bytesB64": "CBYQHRgHKgQIARAB"
-    },
-    {
-      "name": "sub-state-idle.json",
-      "encoding": "json",
-      "frame": {
-        "seq": 23,
-        "type": "SUB_STATE",
-        "subId": 7,
         "payload": {}
       },
-      "json": "{\"seq\":23,\"type\":\"SUB_STATE\",\"subId\":7,\"payload\":{}}"
+      "json": "{\"seq\":21,\"type\":\"SUB_STATE\",\"subId\":7,\"payload\":{}}"
     }
   ]
 }

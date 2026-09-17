@@ -1303,7 +1303,7 @@ describe('subscription state (ADR-0035 §4)', () => {
     // is indistinguishable from the feature working, and is how the frame this replaces went
     // unconsumed for the life of the protocol.
     const seen: string[] = [];
-    channel.onState((state) => seen.push(`${state.health}/${String(state.refreshing)}`));
+    channel.onState((state) => seen.push(`${state.health}/${String(state.incomplete)}`));
 
     expect(seen).toEqual(['stale/false']);
   });
@@ -1311,63 +1311,36 @@ describe('subscription state (ADR-0035 §4)', () => {
   it('merges the two frames into one state', () => {
     const { emit, channel } = subscribed();
     const seen: string[] = [];
-    channel.onState((state) =>
-      seen.push(`${state.health}/${String(state.refreshing)}/${String(state.incomplete)}`)
-    );
+    channel.onState((state) => seen.push(`${state.health}/${String(state.incomplete)}`));
 
-    emit({ kind: 'subState', subId: channel.subId, refreshing: true, incomplete: false });
+    emit({ kind: 'subState', subId: channel.subId, incomplete: true });
     emit({ kind: 'tableStatus', subId: channel.subId, status: { state: 'error' } });
-    emit({ kind: 'subState', subId: channel.subId, refreshing: false, incomplete: true });
+    emit({ kind: 'subState', subId: channel.subId, incomplete: false });
 
     // Health comes from one frame and the data state from the other, produced by different parties
     // on the server; neither overwrites the other's half.
-    expect(seen).toEqual([
-      'live/false/false',
-      'live/true/false',
-      'error/true/false',
-      'error/false/true',
-    ]);
+    expect(seen).toEqual(['live/false', 'live/true', 'error/true', 'error/false']);
   });
 
   it('does not re-emit a state that did not change', () => {
     const { emit, channel } = subscribed();
     const seen: string[] = [];
     channel.onState(() => seen.push('x'));
-    emit({ kind: 'subState', subId: channel.subId, refreshing: true, incomplete: false });
-    emit({ kind: 'subState', subId: channel.subId, refreshing: true, incomplete: false });
+    emit({ kind: 'subState', subId: channel.subId, incomplete: true });
+    emit({ kind: 'subState', subId: channel.subId, incomplete: true });
     expect(seen).toEqual(['x', 'x']); // the replay on subscribe, then ONE change
   });
 
-  it('clears a refresh when the connection drops, and keeps incomplete', () => {
+  it('keeps `incomplete` across a disconnect — the rows are still a prefix', () => {
     const { emit, channel } = subscribed();
-    emit({ kind: 'subState', subId: channel.subId, refreshing: true, incomplete: true });
-    const seen: { refreshing: boolean; incomplete: boolean }[] = [];
-    channel.onState((state) =>
-      seen.push({ refreshing: state.refreshing, incomplete: state.incomplete })
-    );
+    emit({ kind: 'subState', subId: channel.subId, incomplete: true });
+    const seen: boolean[] = [];
+    channel.onState((state) => seen.push(state.incomplete));
 
     emit({ state: 'disconnected' } satisfies ConnStatus);
 
-    // `refreshing` is a claim that work is in progress, and only the connection that made it can
-    // unmake it: the server's `false` goes nowhere while we are gone, and on reconnect a scope that
-    // has finished has no transition left to report. `incomplete` is a property of the rows on
-    // screen and survives — they are still a prefix.
-    expect(seen).toEqual([
-      { refreshing: true, incomplete: true },
-      { refreshing: false, incomplete: true },
-    ]);
-  });
-
-  it('clears a refresh when the stream re-snapshots', () => {
-    const { emit, channel } = subscribed();
-    emit({ kind: 'subState', subId: channel.subId, refreshing: true, incomplete: false });
-    const seen: boolean[] = [];
-    channel.onState((state) => seen.push(state.refreshing));
-
-    emit({ kind: 'resnapshot', subId: channel.subId });
-
-    // A re-snapshot is a different read of the scope: the refresh that was in flight belonged to the
-    // stream that just ended, and the server will say so again if one is running now.
-    expect(seen).toEqual([true, false]);
+    // Nothing about losing the socket makes the truncated rows on screen whole. (A transient flag
+    // WOULD have had to be cleared here, which is one of the things that went with `refreshing`.)
+    expect(seen).toEqual([true]);
   });
 });

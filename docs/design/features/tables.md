@@ -114,8 +114,10 @@ strategy), protocol: [../system/08-protocol.md](../system/08-protocol.md).
   sentence that read as though it were built. What exists now is a badge in the VIEW's toolbar
   (a panel can hold two views on two tables, so a panel-level badge is a claim about whichever one
   the shell happened to ask; a one-view panel folds its toolbar into the header) showing source
-  health, plus this subscription's own data state from `SUB_STATE` — `refreshing` and `incomplete`.
-  Still NOT built: the stale AGE, and the dimming overlay.
+  health, plus this subscription's own data state from `SUB_STATE` — `incomplete`, meaning the rows
+  are a truncated prefix. Still NOT built: the stale AGE, and the dimming overlay. A `refreshing`
+  indicator was built and removed: on a table with a cadence it appears and disappears every tick,
+  and a badge coming and going in the toolbar reflows the grid under the pointer.
 - T23. Keyboard navigation: arrow keys move cell focus, PageUp/Down move a viewport, Home/End go
   to first/last row, Ctrl+C copies selection, Enter opens an editor or activates the row's
   default action. Focus is always visible (Q5).

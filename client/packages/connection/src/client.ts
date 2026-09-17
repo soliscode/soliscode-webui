@@ -140,7 +140,8 @@ export interface SubscriptionChannel {
   onDelta(cb: (delta: DecodedDelta) => void): () => void;
   onReject(cb: (rejection: SubscribeRejection) => void): () => void;
   /**
-   * What this subscription is SHOWING — source health, refreshing, incomplete (ADR-0035 §4) — as one
+   * What this subscription is SHOWING — source health and whether its rows are a truncated prefix
+   * (ADR-0035 §4) — as one
    * current-value object, emitted immediately on subscribe and again whenever it changes.
    *
    * Replaces a per-frame `onStatus` that existed, was decoded, and was consumed by nothing for the
@@ -403,8 +404,6 @@ export interface ConnectionOptions {
 
 interface ChannelInternals {
   dispatch: (message: SubMessage) => void;
-  /** The socket went away: end any refresh this subscription is claiming (see the status handler). */
-  connectionLost: () => void;
 }
 
 /** sessionStorage key holding the single-use PKCE verifier + CSRF state across the IdP redirect. */
@@ -756,15 +755,6 @@ export function createConnectionClient(
       return;
     }
     current = data;
-    if (data.state !== 'connected') {
-      // A refresh in flight is a claim that can only be UNMADE by the connection that made it, so
-      // losing the connection ends it here. Nothing else would: the server's `false` — if it was ever
-      // sent — went nowhere, and on reconnect a scope that is no longer refreshing has no transition
-      // left to report. A spinner that outlives its work is worse than no spinner.
-      for (const channel of channels.values()) {
-        channel.connectionLost();
-      }
-    }
     for (const cb of statusListeners) {
       cb(current);
     }
@@ -968,11 +958,7 @@ export function createConnectionClient(
     let state: SubscriptionState = INITIAL_SUBSCRIPTION_STATE;
     const setState = (next: Partial<SubscriptionState>): void => {
       const merged = { ...state, ...next };
-      if (
-        merged.health === state.health &&
-        merged.refreshing === state.refreshing &&
-        merged.incomplete === state.incomplete
-      ) {
+      if (merged.health === state.health && merged.incomplete === state.incomplete) {
         return;
       }
       state = merged;
@@ -1096,9 +1082,6 @@ export function createConnectionClient(
           }
           break;
         case 'resnapshot':
-          // A re-snapshot is a different read of the scope: whatever refresh was in flight belongs to
-          // the stream that just ended, and the server will say so again if one is running now.
-          setState({ refreshing: false });
           for (const cb of resnapshotCbs) {
             cb();
           }
@@ -1130,19 +1113,14 @@ export function createConnectionClient(
           setState({ health: message.status.state });
           break;
         case 'subState':
-          setState({ refreshing: message.refreshing, incomplete: message.incomplete });
+          setState({ incomplete: message.incomplete });
           break;
         default:
           break;
       }
     };
 
-    channels.set(subId, {
-      dispatch,
-      connectionLost: () => {
-        setState({ refreshing: false });
-      },
-    });
+    channels.set(subId, { dispatch });
     retainedSubs.set(subId, { ...spec }); // effective spec; updates merge in for takeover replay
     send({ type: 'subscribe', subId, spec });
     return channel;

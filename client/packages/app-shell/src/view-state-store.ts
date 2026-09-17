@@ -27,11 +27,7 @@ export function createViewStateStore(): ViewStateStore {
   return {
     state: () => current,
     set(next) {
-      if (
-        next.health === current.health &&
-        next.refreshing === current.refreshing &&
-        next.incomplete === current.incomplete
-      ) {
+      if (next.health === current.health && next.incomplete === current.incomplete) {
         return; // no spurious repaint: the chrome re-renders on this
       }
       current = next;

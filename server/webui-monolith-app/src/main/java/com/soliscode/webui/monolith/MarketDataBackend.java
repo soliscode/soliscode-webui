@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
@@ -74,6 +75,18 @@ public final class MarketDataBackend {
     private static final String UI_SERVER_ID = "monolith-ui";
     /** The adapter group whose plugin host runs the demo sources (their data-source `adapterGroup`). */
     private static final String ADAPTER_GROUP = "monolith";
+
+    /**
+     * Extra plugins a test asked this backend to preload, registered BEFORE the context starts.
+     *
+     * <p>A seam, because there is nowhere else to hang one: the monolith preloads a fixed registry
+     * rather than discovering jars, so a test cannot introduce a source the way a deployment would.
+     * What it buys is a test that drives the REAL path — a real plugin, a real materialisation, a
+     * real truncation, the real session — rather than one that starts downstream of the wiring and
+     * cannot see it break. The bundled definition decides what actually runs; a plugin nobody
+     * declares a source for is inert.
+     */
+    private static final List<DiscoveredPlugin> TEST_PLUGINS = new CopyOnWriteArrayList<>();
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
 
@@ -168,9 +181,11 @@ public final class MarketDataBackend {
         // snapshot serving) over a preloaded registry rather than discovered jars: the market simulator and
         // the demo-system OSHI source (inert unless the active metadata declares a soliscode.system
         // dataSource — the ADR-0024 lazy-native invariant keeps this preload native-free).
-        host = DefaultPluginHost.create(transport, PluginRegistry.of(List.of(
+        final List<DiscoveredPlugin> preloaded = new ArrayList<>(List.of(
                 new DiscoveredPlugin(new MarketSimulatorPlugin().descriptor(), MarketSimulatorPlugin.class),
-                new DiscoveredPlugin(new SystemInfoPlugin().descriptor(), SystemInfoPlugin.class))));
+                new DiscoveredPlugin(new SystemInfoPlugin().descriptor(), SystemInfoPlugin.class)));
+        preloaded.addAll(TEST_PLUGINS);
+        host = DefaultPluginHost.create(transport, PluginRegistry.of(preloaded));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
         host.setNotificationSink(notifications::raiseFromSource);
         // A scope's data state (ADR-0035 §4) reaches the sessions reading that scope. The sink
@@ -326,6 +341,11 @@ public final class MarketDataBackend {
      */
     void publishStatusForTest(final String tableRef, final TableStatus status) {
         transport.recordPublisher(tableRef).status(status);
+    }
+
+    /** Preload {@code plugin} for the next backend start (see {@link #TEST_PLUGINS}). */
+    static void registerPluginForTest(final DiscoveredPlugin plugin) {
+        TEST_PLUGINS.add(plugin);
     }
 
     /**

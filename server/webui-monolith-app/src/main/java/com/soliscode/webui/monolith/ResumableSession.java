@@ -702,14 +702,15 @@ final class ResumableSession {
                 return;
             }
             final SubState frame = SubState.newBuilder()
-                    .setRefreshing(current.get().refreshing())
                     .setIncomplete(current.get().incomplete())
                     .build();
-            // Do not re-send a state the client already holds. The wake only fires on a change, but
-            // the greeting and the resume re-assert do not go through it, and two subscriptions on
-            // one scope share every wake — so the suppression belongs per SUB, where the claim about
-            // what a client holds actually lives.
-            if (frame.equals(lastSubState.get(subId))) {
+            // Do not re-send a state the client already holds — and treat "never told" as the
+            // default, so a subscription that opens on a whole scope is sent NOTHING rather than a
+            // frame that says nothing is wrong. The wake only fires on a change, but the greeting and
+            // the resume re-assert do not go through it, and two subscriptions on one scope share
+            // every wake — so the suppression belongs per SUB, where the claim about what a client
+            // holds actually lives.
+            if (frame.equals(lastSubState.getOrDefault(subId, SubState.getDefaultInstance()))) {
                 return;
             }
             lastSubState.put(subId, frame);

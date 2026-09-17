@@ -137,8 +137,8 @@ export function mountTableView(
   visibility?: GridVisibility,
   selectionStore?: SelectionStore,
   /**
-   * Where this view publishes what it is SHOWING (ADR-0035 §4): source health, refreshing,
-   * incomplete. The view owns the subscription; the toolbar renders the chrome; this is the seam
+   * Where this view publishes what it is SHOWING (ADR-0035 §4): source health and whether its rows
+   * are a truncated prefix. The view owns the subscription; the toolbar renders the chrome; this is the seam
    * between them, and it exists because the previous seam (a per-frame callback on the channel) was
    * decoded by the worker and consumed by nothing for the whole life of the protocol.
    */

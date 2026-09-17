@@ -10,7 +10,7 @@ describe('createViewStateStore (ADR-0035 §4)', () => {
 
     const seen: string[] = [];
     store.subscribe(() => seen.push(store.state().health));
-    store.set({ health: 'error', refreshing: false, incomplete: false });
+    store.set({ health: 'error', incomplete: false });
 
     expect(seen).toEqual(['error']);
   });
@@ -19,8 +19,8 @@ describe('createViewStateStore (ADR-0035 §4)', () => {
     const store = createViewStateStore();
     const seen: number[] = [];
     store.subscribe(() => seen.push(1));
-    store.set({ health: 'live', refreshing: true, incomplete: false });
-    store.set({ health: 'live', refreshing: true, incomplete: false });
+    store.set({ health: 'live', incomplete: true });
+    store.set({ health: 'live', incomplete: true });
 
     // The toolbar re-renders on this. A source that reports its health on a cadence, or two
     // subscriptions on one scope, would otherwise repaint chrome for a fact that did not change.

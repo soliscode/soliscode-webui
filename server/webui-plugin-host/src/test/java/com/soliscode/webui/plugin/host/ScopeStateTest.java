@@ -36,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What a materialised scope is SHOWING (ADR-0035 §4): refreshing while a re-read is in flight,
- * incomplete when the source truncated.
+ * What a materialised scope is SHOWING (ADR-0035 §4): incomplete when the source truncated its
+ * answer, so the rows held are a prefix of the scope.
  *
  * <p>The state is read at send time by the tier that renders it, and the sink only says WHICH scope
  * moved — so what has to hold here is that the map is right whenever anyone looks, and that a look is
@@ -73,56 +73,42 @@ final class ScopeStateTest {
     }
 
     @Test
-    void aScopeIsRefreshingWhileItsSnapshotIsBeingREAD() throws Exception {
-        final PullPlugin plugin = new PullPlugin();
-        // One refresh, held open inside the plugin, so "in flight" is a state the test can stand in.
-        plugin.blockFirst.set(true);
-        startWith(plugin, Duration.ZERO);
-        runtime.demandScopes(Set.of(HOME));
-
-        assertTrue(plugin.entered.await(5, TimeUnit.SECONDS), "the snapshot was never asked for");
-        assertEquals(new ScopeState(true, false), runtime.scopeState(HOME).orElseThrow(),
-                "a scope being re-read is refreshing");
-
-        plugin.release.countDown();
-        assertTrue(waitForState(new ScopeState(false, false)),
-                "a finished refresh must not leave the scope refreshing");
-    }
-
-    @Test
     void aTruncatedSnapshotLeavesTheScopeIncompleteUntilAWholeOneArrives() {
         final PullPlugin plugin = new PullPlugin();
         plugin.truncate.set(true);
         startWith(plugin, Duration.ofMillis(40));
         runtime.demandScopes(Set.of(HOME));
 
-        assertTrue(waitForState(new ScopeState(false, true)),
+        assertTrue(waitForState(ScopeState.TRUNCATED),
                 "a truncated materialisation leaves the scope incomplete");
 
         // PERSISTENT, not a moment: it stays true across refreshes that keep truncating, and is
         // cleared only by one that does not.
         plugin.truncate.set(false);
-        assertTrue(waitForState(new ScopeState(false, false)),
+        assertTrue(waitForState(ScopeState.COMPLETE),
                 "an untruncated materialisation clears it");
     }
 
     @Test
-    void theSinkIsWokenOnChangeAndNotOnEveryREFRESH() throws Exception {
+    void theSinkIsWokenWhenTheStateMOVESAndNotOnEveryRefresh() throws Exception {
         final PullPlugin plugin = new PullPlugin();
+        plugin.truncate.set(true);
         final LinkedBlockingQueue<TableScope> wakes = new LinkedBlockingQueue<>();
         startWith(plugin, Duration.ofMillis(20));
         runtime.scopeStateSink(wakes::add);
         runtime.demandScopes(Set.of(HOME));
 
-        // Each refresh is two transitions (in flight, then not), and nothing else moves: an
-        // untruncated read after an untruncated read changes no value and wakes nobody for it.
-        assertNotNull(wakes.poll(5, TimeUnit.SECONDS), "no wake at all");
+        // ONE wake for the transition into truncated, and none for the refreshes that keep finding
+        // the same thing — a cadence would otherwise bill every client a frame per tick for a fact
+        // they already hold.
+        assertNotNull(wakes.poll(5, TimeUnit.SECONDS), "no wake for the transition");
+        wakes.clear();
+        assertTrue(waitForState(ScopeState.TRUNCATED), "the scope should be truncated");
+        LockSupport.parkNanos(200_000_000L);   // several refresh ticks at 20ms
+        assertTrue(wakes.isEmpty(), "a refresh that finds the same state must wake nobody");
         // The value the reader would read, which is the whole contract: the wake is only a prompt,
-        // and what it prompts is a READ. Waited for rather than sampled — sampling the instant after
-        // a wake catches whichever half of a refresh happens to be running, which is the same
-        // mistake as believing the wake carried the value.
-        assertTrue(waitForState(ScopeState.IDLE),
-                "between refreshes an untruncated scope reads as idle");
+        // and what it prompts is a READ.
+        assertEquals(ScopeState.TRUNCATED, runtime.scopeState(HOME).orElseThrow());
     }
 
     @Test
@@ -131,7 +117,7 @@ final class ScopeStateTest {
         plugin.truncate.set(true);
         startWith(plugin, Duration.ofMillis(30));
         runtime.demandScopes(Set.of(HOME));
-        assertTrue(waitForState(new ScopeState(false, true)), "never became incomplete");
+        assertTrue(waitForState(ScopeState.TRUNCATED), "never became incomplete");
 
         runtime.demandScopes(Set.of());
 
@@ -184,9 +170,8 @@ final class ScopeStateTest {
             entered.countDown();
             if (blockFirst.get() && held.compareAndSet(false, true)) {
                 try {
-                    // Only the FIRST read blocks, and only until the test lets it go: a refresh that
-                    // is over before anyone looks is exactly what §4 says is invisible, so a test of
-                    // "refreshing" needs one that is not over.
+                    // Only the FIRST read blocks, and only until the test lets it go — a seam kept
+                    // for a test that needs a materialisation to still be running.
                     release.await(5, TimeUnit.SECONDS);
                 } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();

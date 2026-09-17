@@ -16,17 +16,15 @@ describe('ViewStateIndicator (ADR-0035 §4)', () => {
     expect(screen.queryByTestId('view-state')).toBeNull();
   });
 
-  it('shows the source health, the truncation and the refresh as SEPARATE facts', () => {
+  it('shows the source health and the truncation as SEPARATE facts', () => {
     const store = createViewStateStore();
-    store.set({ health: 'stale', refreshing: true, incomplete: true });
+    store.set({ health: 'stale', incomplete: true });
     render(<ViewStateIndicator store={store} />);
 
-    // Three different things: the data may be out of date, there is more of it than you are being
-    // shown, and it is being re-read right now. A reader who takes "partial" for "stale" scrolls
-    // looking for rows that are not missing.
+    // Two different things: the data may be out of date, and there is more of it than you are being
+    // shown. A reader who takes "partial" for "stale" scrolls looking for rows that are not missing.
     expect(screen.getByText('Stale')).toBeTruthy();
     expect(screen.getByText('Partial')).toBeTruthy();
-    expect(screen.getByText('Refreshing…')).toBeTruthy();
   });
 
   it('repaints when the store changes under it', () => {
@@ -35,18 +33,9 @@ describe('ViewStateIndicator (ADR-0035 §4)', () => {
     expect(screen.queryByTestId('view-state')).toBeNull();
 
     act(() => {
-      store.set({ health: 'error', refreshing: false, incomplete: false });
+      store.set({ health: 'error', incomplete: false });
     });
 
     expect(screen.getByText('Source error')).toBeTruthy();
-  });
-
-  it('does not announce a refresh to a screen reader', () => {
-    const store = createViewStateStore();
-    store.set({ health: 'live', refreshing: true, incomplete: false });
-    render(<ViewStateIndicator store={store} />);
-
-    // A cadence-refreshed table would otherwise announce itself every tick, forever.
-    expect(screen.getByText('Refreshing…').getAttribute('aria-hidden')).toBe('true');
   });
 });
