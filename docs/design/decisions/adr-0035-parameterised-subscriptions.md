@@ -860,14 +860,19 @@ to re-read.
 
    - **Read at send time, never carried.** Fan-out runs on a pool, so two transitions can be delivered
      out of order — and a client left holding the older one has no way to find out. The session reads
-     the current status when it sends, which makes delivery order irrelevant.
+     the current status when it sends, which makes delivery order irrelevant. "At send time" means
+     inside the same critical section as the write, not merely in the same method: a value read a few
+     lines above the lock is a value two tasks can capture in one order and write in the other.
    - **A new subscription is greeted.** A source already `ERROR` before anyone subscribed emits no
      further transition, so a transitions-only path leaves that client believing `LIVE` forever.
    - **It is never RETAINED, and a resume re-asserts it.** The frame is sent only while a socket is
      bound at the moment of the write, and leaves no resume-buffer entry: replaying one would deliver
      a claim that was true when it was made and has since expired. Checking attachment before sending
      only narrows that — the socket can go away between the check and the write — so the check lives
-     under the send lock and the frame consumes no seq when it does not go out. Nothing is lost,
+     under the send lock, and a frame that is not sent consumes nothing at all. (One that IS sent
+     consumes a seq and can still be lost to a socket dying mid-write; that costs a hole in the
+     sequence, which the client tolerates because it tracks a high-water mark rather than contiguity,
+     and nothing stale is left behind to replay.) Nothing is lost,
      because after the replay the session re-sends the current health for every table it still
      subscribes, which is a better answer than a buffered frame could be.
    - **The `detail` does not travel.** It is operator-facing text written by plugin code — JDBC URLs,

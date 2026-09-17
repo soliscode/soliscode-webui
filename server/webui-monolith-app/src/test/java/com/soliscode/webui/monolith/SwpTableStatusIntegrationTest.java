@@ -460,6 +460,27 @@ class SwpTableStatusIntegrationTest {
 
             assertNotNull(awaitHealth(client, 36, TableHealth.TABLE_HEALTH_ERROR, 10_000),
                     "a re-subscribed sub id must be greeted with the health of the table it now reads");
+
+            // ...and the OLD table's health no longer reaches this sub id. The greeting on its own
+            // would pass with the binding never rebound — it is handed the table just subscribed, not
+            // the map — so this is the half that reads the binding: a later `prices` transition is
+            // not delivered here, and the `blotter` transition after it still is, which makes the
+            // absence an ordering claim rather than a wait.
+            //
+            // What this does NOT cover is the WINDOW between the teardown and the rebind, where the
+            // old binding used to survive: closing that needs the fan-out to land between two
+            // statements of one method, which no socket test can arrange. The binding is cleared
+            // under the same lock the fan-out reads it through; this pins the contract either side.
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.live());
+            MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.BLOTTER_TABLE_REF,
+                    com.soliscode.webui.transport.spi.TableStatus.stale("blotter lagging"));
+
+            final SwpFrame next = await(client, MsgType.MSG_TYPE_TABLE_STATUS, 36, 10_000);
+            assertNotNull(next, "the new table's later transition must still arrive");
+            assertEquals(TableHealth.TABLE_HEALTH_STALE,
+                    ((com.soliscode.webui.protocol.v1.TableStatus) next.payload()).getHealth(),
+                    "the OLD table's health reached a sub id that has moved to another table");
         } finally {
             session.close();
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
