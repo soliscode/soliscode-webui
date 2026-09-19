@@ -57,6 +57,8 @@ import {
 } from './gen/soliscode/swp/v1/session_pb.js';
 import {
   DeltaSchema,
+  RefreshSchema,
+  RefreshedSchema,
   SnapshotSchema,
   SubStateSchema,
   SubscribeRejectSchema,
@@ -104,6 +106,8 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.DELTA, DeltaSchema],
   [MsgType.TABLE_STATUS, TableStatusSchema],
   [MsgType.SUB_STATE, SubStateSchema],
+  [MsgType.REFRESH, RefreshSchema],
+  [MsgType.REFRESHED, RefreshedSchema],
   [MsgType.UNSUBSCRIBE, UnsubscribeSchema],
   [MsgType.LOCATE, LocateSchema],
   [MsgType.LOCATED, LocatedSchema],
@@ -150,6 +154,8 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.DELTA, 'DELTA'],
   [MsgType.TABLE_STATUS, 'TABLE_STATUS'],
   [MsgType.SUB_STATE, 'SUB_STATE'],
+  [MsgType.REFRESH, 'REFRESH'],
+  [MsgType.REFRESHED, 'REFRESHED'],
   [MsgType.UNSUBSCRIBE, 'UNSUBSCRIBE'],
   [MsgType.LOCATE, 'LOCATE'],
   [MsgType.LOCATED, 'LOCATED'],

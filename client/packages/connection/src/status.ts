@@ -137,6 +137,20 @@ export interface SubscriptionState {
   incomplete: boolean;
 }
 
+/**
+ * What became of one manual refresh (ADR-0035 slice 4d). Every value is terminal — a control that
+ * asked always gets an answer, which is what lets it stop on an EVENT rather than a timer.
+ */
+export type RefreshResult =
+  | 'applied'
+  | 'rateLimited'
+  | 'notRefreshable'
+  /** The table IS re-readable; this subscription's first read has not landed yet. */
+  | 'notReady'
+  | 'unknownSubscription'
+  | 'sourceFailed'
+  | 'cancelled';
+
 /** What a subscription shows before anything has been said about it. */
 export const INITIAL_SUBSCRIPTION_STATE: SubscriptionState = {
   health: 'live',
@@ -202,6 +216,10 @@ export type PortRequest =
       fromIndex: number;
       forward: boolean;
     }
+  // Re-read this subscription's scope from its source, now (ADR-0035 slice 4d). Carries nothing but
+  // the subscription: the scope comes from the server's own accepted-subscription map, never from
+  // here, so a caller cannot refresh a scope it never opened.
+  | { type: 'refresh'; subId: number; correlation: number }
   // An ACTION_PARAMS_GET request (ADR-0029 §7, SWP 1.16): what should this action's parameters default
   // to, and what may they be set to? Rides control sub 0 — it names a table and a selection rather than
   // addressing a live subscription. Answerable only when the server advertised `'action-params'`; the
@@ -586,3 +604,10 @@ export type SubMessage =
     }
   | { kind: 'tableStatus'; subId: number; status: SubStatus }
   | { kind: 'subState'; subId: number; incomplete: boolean };
+
+/** The worker's answer to one `refresh` port request. */
+export interface RefreshedMessage {
+  kind: 'refreshed';
+  correlation: number;
+  outcome: RefreshResult;
+}

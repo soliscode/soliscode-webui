@@ -1,10 +1,12 @@
 package com.soliscode.webui.monolith;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -16,6 +18,7 @@ import jakarta.annotation.PreDestroy;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import com.soliscode.webui.command.CommandAudit;
@@ -27,6 +30,7 @@ import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.system.SystemInfoPlugin;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
+import com.soliscode.webui.plugin.host.RefreshOutcome;
 import com.soliscode.webui.plugin.host.ScopeState;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
@@ -127,15 +131,17 @@ public final class MarketDataBackend {
     // One gap-recovering drain per bus-fed source table (re-snapshots on a detected gap).
     private final List<SourceTableFeed> feeds = new ArrayList<>();
     private final CommandAudit commandAudit;
+    private final Environment environment;
     // Injected so Spring initializes it (publishes the bundled metadata) BEFORE this bean starts — the
     // source reconciler subscribed in start() then reconciles the active definition immediately.
     private final MetadataService metadataService;
 
     public MarketDataBackend(final NotificationGateway notificationGateway, final CommandAudit audit,
-            final MetadataService metadata) {
+            final MetadataService metadata, final Environment env) {
         this.notifications = notificationGateway;
         this.commandAudit = audit;
         this.metadataService = metadata;
+        this.environment = env;
     }
 
     @PostConstruct
@@ -188,6 +194,13 @@ public final class MarketDataBackend {
         host = DefaultPluginHost.create(transport, PluginRegistry.of(preloaded));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
         host.setNotificationSink(notifications::raiseFromSource);
+        // The floor between MANUAL reads of one scope (ADR-0035 slice 4d). Configured rather than
+        // derived from the table's cadence, which was wrong in both directions: a manual-only table
+        // would get a floor of zero — exactly the table with nothing but a button pointed at its
+        // source — and a minute-cadence table would refuse a manual read for a minute, which is when
+        // a user most wants one.
+        host.setManualRefreshFloor(Duration.ofMillis(
+                Math.max(0L, environment.getProperty("webui.limits.refresh-floor-ms", Long.class, 1000L))));
         // A scope's data state (ADR-0035 §4) reaches the sessions reading that scope. The sink
         // carries the ADDRESS of a change; each session reads the current state when it sends, for
         // the reason slice 4b arrived at: a value carried through a fan-out can be delivered out of
@@ -345,7 +358,12 @@ public final class MarketDataBackend {
 
     /** Preload {@code plugin} for the next backend start (see {@link #TEST_PLUGINS}). */
     static void registerPluginForTest(final DiscoveredPlugin plugin) {
-        TEST_PLUGINS.add(plugin);
+        // Idempotent by plugin id: two test classes may want the same fixture source, and a registry
+        // built with the same id twice is a startup failure rather than a duplicate.
+        final String id = plugin.descriptor().pluginId();
+        if (TEST_PLUGINS.stream().noneMatch(p -> p.descriptor().pluginId().equals(id))) {
+            TEST_PLUGINS.add(plugin);
+        }
     }
 
     /**
@@ -395,6 +413,21 @@ public final class MarketDataBackend {
      * report, and sending it {@code {false,false}} would invite a reader to render "not refreshing"
      * as a fact about a table that will never refresh.
      */
+    /** Re-read {@code scope} from its source now (ADR-0035 slice 4d); empty when nothing holds it. */
+    public Optional<CompletionStage<RefreshOutcome>> refresh(final TableScope scope) {
+        return host == null ? Optional.empty() : host.refresh(scope);
+    }
+
+    /** True when {@code tableRef} is a table the framework re-materialises (slice 4d). */
+    public boolean isPullTable(final String tableRef) {
+        return host != null && host.isPullTable(tableRef);
+    }
+
+    /** False when {@code scope} was read manually too recently — the per-SOURCE floor (slice 4d). */
+    public boolean allowManualRefresh(final TableScope scope) {
+        return host != null && host.allowManualRefresh(scope);
+    }
+
     public Optional<ScopeState> scopeState(final TableScope scope) {
         return host == null ? Optional.empty() : host.scopeState(scope);
     }

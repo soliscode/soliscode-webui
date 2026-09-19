@@ -18,6 +18,7 @@ public final class SessionLimits {
     private final int maxViewportRows;
     private final int maxFrameBytes;
     private final double subscribesPerSecond;
+    private final double refreshesPerSecond;
 
     public SessionLimits(final Environment env) {
         // Clamp to sane minimums so a misconfiguration (e.g. a zero/fractional rate) can't silently
@@ -30,12 +31,22 @@ public final class SessionLimits {
                 Math.max(64, env.getProperty("webui.limits.max-frame-bytes", Integer.class, 1 << 20));
         this.subscribesPerSecond =
                 Math.max(1.0, env.getProperty("webui.limits.subscribes-per-second", Double.class, 50.0));
+        // Manual refreshes (ADR-0035 slice 4d). Lower than subscribes because each one is a SOURCE
+        // read rather than a view over rows already held — and this is only the per-session half:
+        // the floor that protects a shared scope from fifty sessions lives beside the source.
+        this.refreshesPerSecond =
+                Math.max(1.0, env.getProperty("webui.limits.refreshes-per-second", Double.class, 5.0));
         instance = this;
     }
 
     /** The running limits, or null before startup (container-instantiated endpoints use this). */
     public static SessionLimits instance() {
         return instance;
+    }
+
+    /** Manual refreshes a session may ask for per second (slice 4d). */
+    public double refreshesPerSecond() {
+        return refreshesPerSecond;
     }
 
     /** Max concurrent subscriptions a session may hold (C3 cap). */

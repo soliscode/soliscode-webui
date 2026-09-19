@@ -31,7 +31,9 @@ describe('buildScopeContext', () => {
     expect(ctx).toEqual({
       app: { id: 'market' },
       panel: { id: 'panel.x' },
-      view: { id: 'grid' },
+      // `refreshable`/`refreshing` default false: a guard over an absent capability must read as
+      // "no" rather than as undefined (ADR-0035 slice 4d).
+      view: { id: 'grid', refreshable: false, refreshing: false },
       selection,
       row: { qty: 5, symbol: 'AAPL', key: 'AAPL' },
     });

@@ -522,7 +522,8 @@
           "view-toolbar": [
             "action:view:panel.x/grid#v",
             "action:panel:panel.x#p",
-            "action:global:#g"
+            "action:global:#g",
+            "action:global:#chrome.refresh"
           ]
         }
       }

@@ -8,6 +8,7 @@
  */
 import type { SettingsAccessor } from '@soliscode/settings';
 
+import type { RefreshResult } from '@soliscode/connection';
 import type { ViewModel } from './interpreter.js';
 import { createPanelLinkOverlay, type PanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection, type PanelSelection } from './panel-selection.js';
@@ -24,6 +25,15 @@ export type ViewAdoptResult = 'adopted' | 'needs-reload';
 export interface MountedView {
   dispose: () => void;
   readopt?: (view: ViewModel) => ViewAdoptResult;
+  /**
+   * Re-read this view's data from its source, now (ADR-0035 slice 4d) — resolving when the answer
+   * arrives, so the control that asked can stop on an event rather than a guess.
+   *
+   * The VIEW exposes it, not the shell, because the view already holds its subscription: handing sub
+   * ids up to the shell would invent a second place that can get them wrong. Absent on a view with
+   * nothing to re-read, which is how the framework action knows not to offer itself.
+   */
+  refresh?: () => Promise<RefreshResult>;
 }
 
 /** A view-mounter's handle to its panel's persisted state + selection + link overlay. */

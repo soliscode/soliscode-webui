@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -45,6 +46,8 @@ import com.soliscode.webui.protocol.v1.Located;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Range;
 import com.soliscode.webui.protocol.v1.Ranged;
+import com.soliscode.webui.protocol.v1.RefreshOutcome;
+import com.soliscode.webui.protocol.v1.Refreshed;
 import com.soliscode.webui.protocol.v1.ResumeVerdict;
 import com.soliscode.webui.protocol.v1.Resumed;
 import com.soliscode.webui.protocol.v1.Row;
@@ -114,14 +117,14 @@ final class ResumableSession {
     // the same way, and for weaker reasons than this one.
     private static final String CAPABILITY_TABLE_PARAMS = "table-params";
     /**
-     * Distinct scopes one session may hold open (ADR-0035 §3).
+     * Manual re-reads of a subscription's scope (ADR-0035 slice 4d).
      *
-     * <p>A scope is a source subscription: unbounded scopes are unbounded reads on whatever the plugin
-     * talks to, which is a denial of service with a friendly name. Well above any navigation a person
-     * performs, and it only bites a client in a loop or a hostile one — the same reasoning as the
-     * LOCATE prefix and ACTION_PARAMS key caps beside it.
+     * <p>Gated because the CONTROL must not be offered where the frame would go unanswered: a client
+     * against an older server would render a button, send a REFRESH nothing decodes, and wait for an
+     * answer that cannot come — which is the pending-with-no-answer failure this slice is shaped
+     * around, arriving by way of the version skew rather than the design.
      */
-    private static final int MAX_SCOPES_PER_SESSION = 64;
+    private static final String CAPABILITY_REFRESH = "refresh";
     // A selection larger than this cannot usefully drive one set of defaults, and bounding it here
     // keeps one reply well inside the frame budget — the same reasoning as MAX_RANGE_KEYS beside it.
     private static final int MAX_ACTION_PARAM_KEYS = 1_000;
@@ -158,6 +161,8 @@ final class ResumableSession {
     private final Map<Integer, TableScope> scopes = new ConcurrentHashMap<>();
     // SUBSCRIBE rate token-bucket (touched only on the single-threaded message path).
     private double subscribeTokens;
+    private double refreshTokens;
+    private long lastRefreshRefillNanos = System.nanoTime();
     private long lastRefillNanos;
     private final MarketDataBackend backend;
     private final SwpCodec codec = new SwpCodec();
@@ -186,6 +191,16 @@ final class ResumableSession {
     private final Map<Integer, String> subTableRefs = new ConcurrentHashMap<>();
     /** The last `SUB_STATE` each subscription was sent — the suppression's memory (guarded by sendLock). */
     private final Map<Integer, SubState> lastSubState = new ConcurrentHashMap<>();
+    /**
+     * Which OCCUPANT of each sub id is current (ADR-0035 slice 4d).
+     *
+     * <p>A sub id is not a durable address: a client can drop it and re-SUBSCRIBE it to another table
+     * while a source read is running for the old one, and no lock spans a source read. Every
+     * subscribe stamps a new tenure, so an answer that comes back to a moved id can be recognised and
+     * dropped instead of delivered to whoever holds that id now.
+     */
+    private final Map<Integer, Long> subTenure = new ConcurrentHashMap<>();
+    private final AtomicLong tenureSeq = new AtomicLong();
     // Terminal STALE rejects for subscriptions dropped by a schema change while DETACHED (#45): a detached
     // send would buffer-and-lose them, so they are queued and flushed on the next rebind. Guarded by
     // lifecycleLock (populated + drained under it, atomic with the bound-socket transition).
@@ -235,6 +250,7 @@ final class ResumableSession {
         this.authorizer = resourceAuthorizer;
         this.limits = sessionLimits;
         this.subscribeTokens = sessionLimits.subscribesPerSecond();
+        this.refreshTokens = sessionLimits.refreshesPerSecond();
         this.lastRefillNanos = System.nanoTime();
         this.backend = dataBackend;
         this.resumeBuffer = new ResumeBuffer(bufferFrames, bufferBytes);
@@ -570,6 +586,9 @@ final class ResumableSession {
                 // Advertise scoped subscriptions so a 1.18 client sends params rather than folding
                 // them into `filter` — where a source would never see them (ADR-0035 §1).
                 .addCapabilities(CAPABILITY_TABLE_PARAMS)
+                // Advertise manual refresh so a 1.20 client offers the control only where the frame
+                // will be answered (slice 4d).
+                .addCapabilities(CAPABILITY_REFRESH)
                 .build());
     }
 
@@ -1037,6 +1056,9 @@ final class ResumableSession {
             // re-authorize this sub (#100).
             subFieldTypes.put(subId, fieldTypes);
             subTableRefs.put(subId, tableRef);
+            // A NEW occupant of this sub id, even when the table is the same: anything still in
+            // flight for the previous one is no longer addressed to anybody (slice 4d).
+            subTenure.put(subId, tenureSeq.incrementAndGet());
             // Tell this subscription the CURRENT health of its table, right after the echo — inside
             // the lock, so it is the health of the table this sub id points at as of now. Forwarding
             // only transitions left a client that subscribed to an already-failing source believing
@@ -1428,6 +1450,134 @@ final class ResumableSession {
                 .build());
     }
 
+    /**
+     * Re-read this subscription's scope from its source, now (ADR-0035 slice 4d) — and always answer.
+     *
+     * <p>The checks run in one order, and the order is the design: is this subscription still yours
+     * and refreshable, then the session's budget, then the scope's floor, then join/queue/start. The
+     * floor is checked BEFORE anything is queued, because a control left pending while it waits out
+     * a rate limit is the pending-with-no-answer failure this is all shaped around.
+     *
+     * <p>The scope comes from the server's own accepted-subscription map — never from the client,
+     * which would let a caller refresh a scope it never opened.
+     */
+    void onRefresh(final int subId, final long correlation) {
+        final TableScope scope;
+        final long tenure;
+        requireSubsBeforeSend();
+        synchronized (subsLock) {
+            final String tableRef = subTableRefs.get(subId);
+            if (tableRef == null || !views.containsKey(subId)) {
+                replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_UNKNOWN_SUBSCRIPTION);
+                return;
+            }
+            scope = scopeOf(subId, tableRef);
+            tenure = subTenure.getOrDefault(subId, 0L);
+        }
+        if (!backend.isPullTable(scope.tableId())) {
+            // A push table, or a virtual table over one: there is nothing to re-materialise. Refused
+            // here as well as hidden client-side, because a `visibleWhen` guard is an affordance and
+            // not a permission.
+            replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_NOT_REFRESHABLE);
+            return;
+        }
+        if (backend.scopeState(scope).isEmpty()) {
+            // The table IS re-readable; this SCOPE just has not been read yet — the subscription is
+            // moments old and its materialisation is still opening. Telling a user "not re-readable"
+            // here would be a lie about the table, when the truth is about the timing: what they
+            // asked for is already on its way.
+            replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_NOT_READY);
+            return;
+        }
+        if (!allowRefresh() || !backend.allowManualRefresh(scope)) {
+            replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_RATE_LIMITED);
+            return;
+        }
+        final Optional<CompletionStage<com.soliscode.webui.plugin.host.RefreshOutcome>> started =
+                backend.refresh(scope);
+        if (started.isEmpty()) {
+            replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_NOT_REFRESHABLE);
+            return;
+        }
+        started.get().whenComplete((outcome, error) -> {
+            // The tenure check, the flush and the reply are ONE critical section. Checked and then
+            // released, the sub id can be dropped or re-subscribed in the gap — and the answer would
+            // be flushed and delivered to whoever holds that id now, which is the very thing the
+            // tenure exists to prevent. `subsLock` before `sendLock`, this session's one order.
+            requireSubsBeforeSend();
+            synchronized (subsLock) {
+                if (tenure != subTenure.getOrDefault(subId, -1L)) {
+                    // The sub id moved on while the source was reading. Whoever holds it now did not
+                    // ask for this, and the view that did has gone — so this is addressed to nobody.
+                    return;
+                }
+                if (error != null) {
+                    log.warn("refresh of {} failed for session {}", scope, sessionId, error);
+                    replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_SOURCE_FAILED);
+                    return;
+                }
+                // FLUSH, then answer. The diff reaches this client through the subscription's
+                // conflation, which runs on its own cadence: answering first would resolve the
+                // control while the grid still showed the old rows. What the reply then means is
+                // exactly "a read completed, its diff was applied, and this subscription's pending
+                // deltas went out before this frame" — not that anything on screen changed (a
+                // refresh may find nothing) and nothing about paint.
+                conflation.flush(subId);
+                replyRefreshed(subId, correlation, wireOutcome(outcome));
+            }
+        });
+    }
+
+    private static RefreshOutcome wireOutcome(
+            final com.soliscode.webui.plugin.host.RefreshOutcome outcome) {
+        return switch (outcome) {
+            case APPLIED -> RefreshOutcome.REFRESH_OUTCOME_APPLIED;
+            case SOURCE_FAILED -> RefreshOutcome.REFRESH_OUTCOME_SOURCE_FAILED;
+            case CANCELLED -> RefreshOutcome.REFRESH_OUTCOME_CANCELLED;
+        };
+    }
+
+    /**
+     * Answer one REFRESH.
+     *
+     * <p>Unretained, like the status and data-state frames: an answer to a question asked over a
+     * socket that no longer exists is not worth delivering, and a replayed one would resolve a
+     * control in a view that has since re-subscribed.
+     */
+    private void replyRefreshed(final int subId, final long correlation, final RefreshOutcome outcome) {
+        final Refreshed frame = Refreshed.newBuilder().setOutcome(outcome).build();
+        synchronized (sendLock) {
+            if (!attached()) {
+                return;
+            }
+            writeBytes(codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
+                    MsgType.MSG_TYPE_REFRESHED, subId, correlation, frame)));
+        }
+        frameMetrics.recordOut(MsgType.MSG_TYPE_REFRESHED);
+        // Audited on the OUTCOME, refusals included: a rate-limited or unknown-subscription refresh
+        // is what an operator goes looking for after a source falls over, and it is invisible in the
+        // data plane. (#109: auditing the dispatch records intentions, not events.)
+        final AuditGateway audit = AuditGateway.instance();
+        final MetadataService metadata = MetadataService.instance();
+        if (audit != null) {
+            audit.recordRefresh(sessionId, subject, metadata == null ? "" : metadata.activeAppId(),
+                    subId, outcome.name(), subTableRefs.getOrDefault(subId, ""));
+        }
+    }
+
+    /** Token bucket for manual refreshes; false when one must be throttled (slice 4d). */
+    private boolean allowRefresh() {
+        final double rate = limits.refreshesPerSecond();
+        final long now = System.nanoTime();
+        refreshTokens = Math.min(rate, refreshTokens + (now - lastRefreshRefillNanos) / 1e9 * rate);
+        lastRefreshRefillNanos = now;
+        if (refreshTokens >= 1.0) {
+            refreshTokens -= 1.0;
+            return true;
+        }
+        return false;
+    }
+
     /** Token bucket (capacity = configured subscribes/sec); false when a SUBSCRIBE must be throttled. */
     private boolean allowSubscribe() {
         final double rate = limits.subscribesPerSecond();
@@ -1508,6 +1658,7 @@ final class ResumableSession {
         lastTotal.remove(subId);
         subTableRefs.remove(subId);
         lastSubState.remove(subId);
+        subTenure.remove(subId);
         if (scopes.remove(subId) != null) {
             onScopesChanged.run();
         }
@@ -1543,113 +1694,13 @@ final class ResumableSession {
      */
     private Optional<FieldMap> resolveScope(final int subId, final Subscribe sub,
             final MarketDataBackend.TableHandle handle) {
-        final ScopeResult result = resolveScope(sub.getParamsMap(), handle.params(), subject,
-                scopesHeldByOthers(subId));
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+                sub.getParamsMap(), handle.params(), subject, scopesHeldByOthers(subId));
         if (result.rejection() != null) {
             rejectParams(subId, result.rejection().message());
             return Optional.empty();
         }
         return Optional.of(result.scope());
-    }
-
-    /** Either the resolved scope or the reason it was refused; exactly one is non-null. */
-    record ScopeResult(FieldMap scope, Rejection rejection) {
-
-        static ScopeResult of(final FieldMap resolved) {
-            return new ScopeResult(resolved, null);
-        }
-
-        static ScopeResult refused(final String message) {
-            return new ScopeResult(null, new Rejection("INVALID_PARAMS", message));
-        }
-    }
-
-    /**
-     * The SCOPE a subscription is for, resolved from its wire params (ADR-0035 §6, §7).
-     *
-     * <p>Pure and package-private for the reason {@link #classifyActionParams} is: this is where a
-     * user-supplied value first reaches this system, and rules that can only be reached over a real
-     * socket tend to be tested once, at the happy path, and then trusted. Publish constrained the
-     * DECLARATION; nothing before this looked at a VALUE.
-     *
-     * <p>Five refusals and two injections, in the order that makes each one cheap:
-     *
-     * <ol>
-     *   <li>a param the table never declared — a client scoping by something that does not exist;</li>
-     *   <li>a client-supplied value for a {@code principal} param, which is a caller choosing its own
-     *       entitlement. <b>Rejected, never overridden</b>: silently replacing it would let a client
-     *       believe it had asked for one tenant's data and be shown another's;</li>
-     *   <li>a value that is not of its declared type, or is outside the declared
-     *       {@code values}/{@code pattern};</li>
-     *   <li>more scopes open than the cap allows — unbounded scopes are unbounded source
-     *       subscriptions, which is a denial of service with a friendly name;</li>
-     *   <li>a REQUIRED param with no value. This is NOT the ordinary "nothing selected yet", which is
-     *       UNSET and never reaches the wire because a client with no value does not subscribe. This
-     *       is a SUBSCRIBE that ARRIVED without one — an old client, or a broken one — where the only
-     *       alternative to rejecting is serving the table unscoped.</li>
-     * </ol>
-     *
-     * <p>Then {@code principal} params are injected from the session. {@code literal} params are NOT
-     * injected here and the comment used to say they were: a `literal` declares that the value is
-     * fixed by the document, and the declaration carries no value to inject — so a required literal
-     * param is reported as missing rather than silently filled with nothing. Wiring a literal's value
-     * through is view-side work and belongs with the link/default rules §7 assigns to a later slice.
-     *
-     * @param wire       the params the client sent
-     * @param declared   the table's declared params; empty for an unparameterised table
-     * @param principal  the session's subject — the only source of a {@code principal} param's value
-     * @param otherScopes how many distinct scopes this session already holds, excluding this one
-     */
-    static ScopeResult resolveScope(final Map<String, FieldValue> wire,
-            final List<ScopeParam> declared, final String principal, final int otherScopes) {
-        if (declared.isEmpty()) {
-            return wire.isEmpty()
-                    ? ScopeResult.of(FieldMap.empty())
-                    : ScopeResult.refused("this table declares no params");
-        }
-        final Map<String, ScopeParam> byId = new LinkedHashMap<>();
-        for (final ScopeParam param : declared) {
-            byId.put(param.id(), param);
-        }
-        final FieldMap.Builder scope = FieldMap.builder();
-        final Set<String> supplied = new LinkedHashSet<>();
-        for (final Map.Entry<String, FieldValue> entry : wire.entrySet()) {
-            final ScopeParam param = byId.get(entry.getKey());
-            if (param == null) {
-                return ScopeResult.refused("unknown param '" + entry.getKey() + "'");
-            }
-            if (!param.clientSuppliable()) {
-                return ScopeResult.refused("param '" + param.id() + "' takes its value from the"
-                        + " session; a client may not supply one");
-            }
-            final Object typed = param.coerce(FieldValues.fromFieldValue(entry.getValue()));
-            if (typed == null) {
-                return ScopeResult.refused("param '" + param.id() + "' is not a valid " + param.type());
-            }
-            if (!param.permits(String.valueOf(typed))) {
-                return ScopeResult.refused("param '" + param.id() + "' does not permit the value given");
-            }
-            scope.put(param.id(), typed);
-            supplied.add(param.id());
-        }
-        // Injection: the client neither sends this nor can influence it.
-        for (final ScopeParam param : declared) {
-            if (!supplied.contains(param.id())
-                    && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
-                scope.put(param.id(), principal);
-                supplied.add(param.id());
-            }
-        }
-        for (final ScopeParam param : declared) {
-            if (param.required() && !supplied.contains(param.id())) {
-                return ScopeResult.refused("param '" + param.id() + "' is required");
-            }
-        }
-        final FieldMap resolved = scope.build();
-        if (resolved.size() > 0 && otherScopes >= MAX_SCOPES_PER_SESSION) {
-            return ScopeResult.refused("too many open scopes (max " + MAX_SCOPES_PER_SESSION + ")");
-        }
-        return ScopeResult.of(resolved);
     }
 
     /**

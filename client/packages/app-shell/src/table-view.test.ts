@@ -55,6 +55,7 @@ function makeHarness(): Harness {
       rejectCb = cb;
       return () => undefined;
     },
+    refresh: vi.fn(() => Promise.resolve('applied' as const)),
     onState: (cb) => {
       stateCb = cb;
       return () => undefined;

@@ -22,6 +22,17 @@ export interface ScopeContextInput {
   appId: string;
   panelId?: string;
   viewId?: string;
+  /**
+   * View scope only: can this view's data be re-read from its source right now (ADR-0035 slice 4d)?
+   *
+   * One derived boolean, computed from the LIVE model — the view is bound to a source table the
+   * framework PULLS — so a table that changes mode under an open panel changes what its toolbar
+   * offers. A guard over it is an affordance, not a permission: the server refuses a refresh it
+   * should not serve whatever a client rendered.
+   */
+  viewRefreshable?: boolean;
+  /** View scope only: a refresh this view asked for is still in flight (slice 4d). */
+  viewRefreshing?: boolean;
   selection?: SelectionSnapshot;
   /** Row-scope only: the row's column values + its primary key. */
   row?: { columns: Record<string, unknown>; key: string };
@@ -39,7 +50,11 @@ export function buildScopeContext(input: ScopeContextInput): ExprContext {
     ctx['panel'] = { id: input.panelId };
   }
   if (input.viewId !== undefined) {
-    ctx['view'] = { id: input.viewId };
+    ctx['view'] = {
+      id: input.viewId,
+      refreshable: input.viewRefreshable ?? false,
+      refreshing: input.viewRefreshing ?? false,
+    };
   }
   if (input.selection !== undefined) {
     ctx['selection'] = input.selection;

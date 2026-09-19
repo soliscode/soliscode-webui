@@ -40,6 +40,8 @@ import type {
   SortSpec,
   SubMessage,
   SubscribeSpec,
+  RefreshResult,
+  RefreshedMessage,
   SubscriptionState,
   WindowBoundMessage,
   WindowMessage,
@@ -151,6 +153,20 @@ export interface SubscriptionChannel {
    * a healthy panel for a failing source, which is indistinguishable from the feature working.
    */
   onState(cb: (state: SubscriptionState) => void): () => void;
+  /**
+   * Re-read this subscription's scope from its source, now (ADR-0035 slice 4d).
+   *
+   * Resolves with a TERMINAL outcome, always — that is the whole point of the round trip: a control
+   * that asked can stop on an answer rather than on a timer, and `applied` means a read completed
+   * and its diff was flushed to this subscription before the answer (NOT that anything on screen
+   * changed — a refresh that finds nothing new emits no delta).
+   *
+   * Resolves `cancelled` without a round trip when the server cannot answer: no `'refresh'`
+   * capability, or the connection is not up. Anything in flight when the connection drops, the
+   * stream re-snapshots, or the subscription is torn down also resolves `cancelled` — a request does
+   * not survive its connection.
+   */
+  refresh(): Promise<RefreshResult>;
   /**
    * The worker is re-snapshotting this stream after a gap / non-resumed reconnect (NOT a user resort).
    * Fires before the fresh `onSubscribed` echo — the consumer arms its store for an atomic epoch swap;
@@ -463,6 +479,8 @@ export function createConnectionClient(
   // A LOCATE settles on a `located` reply (matched by correlation) or the timeout; either resolves the
   // promise (never rejects) so a type-ahead miss silently falls back to the loaded-window scan (#53).
   const pendingLocate = new Map<number, (result: LocatedMessage) => void>();
+  /** In-flight refreshes (slice 4d). Every one is settled — by an answer, or by losing the connection. */
+  const pendingRefresh = new Map<number, (outcome: RefreshResult) => void>();
   const pendingActionParams = new Map<number, (result: ActionParamsMessage) => void>();
   // A RANGE settles on a `ranged` reply (matched by correlation) or the timeout; either resolves the
   // promise (never rejects) so an off-window range that can't be answered falls back to a single-select.
@@ -550,6 +568,7 @@ export function createConnectionClient(
       | MetadataMessage
       | ActionParamsMessage
       | LocatedMessage
+      | RefreshedMessage
       | RangedMessage
       | MetadataUpdateMessage
       | WsResultMessage
@@ -688,6 +707,11 @@ export function createConnectionClient(
         pendingLocate.delete(data.correlation);
         return;
       }
+      if (data.kind === 'refreshed') {
+        pendingRefresh.get(data.correlation)?.(data.outcome);
+        pendingRefresh.delete(data.correlation);
+        return;
+      }
       if (data.kind === 'actionParams') {
         pendingActionParams.get(data.correlation)?.(data);
         pendingActionParams.delete(data.correlation);
@@ -755,6 +779,15 @@ export function createConnectionClient(
       return;
     }
     current = data;
+    if (data.state !== 'connected') {
+      // A request does not survive its connection: the server's answer — if it was ever sent — went
+      // nowhere, and on reconnect there is nothing to correlate it with. Settling here is what keeps
+      // a control from waiting forever on an answer that cannot arrive.
+      for (const [correlation, settle] of [...pendingRefresh]) {
+        pendingRefresh.delete(correlation);
+        settle('cancelled');
+      }
+    }
     for (const cb of statusListeners) {
       cb(current);
     }
@@ -1019,6 +1052,17 @@ export function createConnectionClient(
           retained.filter = filter;
         }
         send({ type: 'subscribeUpdate', subId, filter });
+      },
+      refresh() {
+        return new Promise<RefreshResult>((resolve) => {
+          if (!current.capabilities?.includes('refresh') || current.state !== 'connected') {
+            resolve('cancelled');
+            return;
+          }
+          const correlation = idBase + ++idCounter;
+          pendingRefresh.set(correlation, resolve);
+          send({ type: 'refresh', subId, correlation });
+        });
       },
       locate(column, prefix, fromIndex, forward) {
         return new Promise<LocatedResult>((resolve) => {

@@ -1344,3 +1344,49 @@ describe('subscription state (ADR-0035 §4)', () => {
     expect(seen).toEqual([true]);
   });
 });
+
+describe('manual refresh (ADR-0035 slice 4d)', () => {
+  function connected(capabilities: string[] = ['refresh']): {
+    emit: (data: unknown) => void;
+    sent: unknown[];
+    channel: ReturnType<ReturnType<typeof createConnectionClient>['subscribe']>;
+  } {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://localhost:8080/swp');
+    emit({ state: 'connected', capabilities } satisfies ConnStatus);
+    const channel = client.subscribe({ tableRef: 't', sort: [], first: 0, last: 9 });
+    return { emit, sent, channel };
+  }
+
+  it('resolves on the ANSWER, carrying its outcome', async () => {
+    const { emit, sent, channel } = connected();
+    const asked = channel.refresh();
+    const request = sent.find(
+      (m): m is Extract<PortRequest, { type: 'refresh' }> => (m as PortRequest).type === 'refresh'
+    );
+    expect(request?.subId).toBe(channel.subId);
+
+    emit({ kind: 'refreshed', correlation: request?.correlation ?? 0, outcome: 'applied' });
+
+    await expect(asked).resolves.toBe('applied');
+  });
+
+  it('resolves without a round trip when the server cannot answer', async () => {
+    const { sent, channel } = connected([]); // no `refresh` capability
+    // A control that asked a server which cannot answer would otherwise wait forever — the
+    // pending-with-no-answer failure, arriving by way of version skew rather than by design.
+    await expect(channel.refresh()).resolves.toBe('cancelled');
+    expect(sent.some((m) => (m as PortRequest).type === 'refresh')).toBe(false);
+  });
+
+  it('settles what is in flight when the connection drops', async () => {
+    const { emit, channel } = connected();
+    const asked = channel.refresh();
+
+    emit({ state: 'disconnected' } satisfies ConnStatus);
+
+    // A request does not survive its connection: the answer went nowhere, and on reconnect there is
+    // nothing to correlate it with.
+    await expect(asked).resolves.toBe('cancelled');
+  });
+});

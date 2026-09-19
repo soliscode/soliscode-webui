@@ -97,6 +97,8 @@ public final class AuditGateway implements CommandAudit {
             "dialog.present");
     /** The bucket a non-allow-listed client action id is recorded under (its claimed id goes to detail). */
     private static final String ACTION_UNKNOWN = "action.unknown";
+    /** The server-observed manual refresh (slice 4d) — never accepted from a client batch. */
+    private static final String REFRESH_ACTION = "subscription.refresh";
 
     /**
      * The ALLOWED client metric names → meter kind (doc 10 §Client). A fixed catalog: any other name is
@@ -285,6 +287,29 @@ public final class AuditGateway implements CommandAudit {
             params.put(column, String.valueOf(submission.redactedParams().get(column)));
         }
         return node.toString();
+    }
+
+    /**
+     * A manual refresh and what became of it (ADR-0035 slice 4d), written SERVER-side.
+     *
+     * <p>Not through {@link #recordActions}: that path is for client-originated batches and buckets
+     * anything outside its allow-list under `action.unknown` (#85), which is the right treatment for
+     * an id a client claimed and the wrong one for an event the server observed. The refusals are the
+     * reason this exists at all — rate-limited and unknown-subscription refreshes are what an operator
+     * looks for after a source falls over, and they leave no trace in the data plane — so they are
+     * recorded at WARNING while a served one is INFO.
+     */
+    public void recordRefresh(final String sessionId, final String userId, final String appId,
+            final int subId, final String outcome, final String tableId) {
+        final long now = nowMicros();
+        final ObjectNode detail = mapper.createObjectNode();
+        detail.put("subId", subId);
+        detail.put("outcome", outcome);
+        detail.put("table", truncate(tableId, MAX_APP_ID));
+        auditSink.write(List.of(new AuditEvent(UUID.randomUUID(), now, now, userId, sessionId,
+                truncate(appId, MAX_APP_ID), REFRESH_ACTION,
+                "REFRESH_OUTCOME_APPLIED".equals(outcome) ? AuditSeverity.INFO : AuditSeverity.WARNING,
+                detail.toString())));
     }
 
     // ── ACTION_LOG ingest (async; client detail already redacted at capture, doc 09) ───────────────

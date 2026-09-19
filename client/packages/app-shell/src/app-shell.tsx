@@ -35,6 +35,7 @@ import {
   type ConnectionClient,
   type FrameScheduler,
   type PanelRow,
+  type RefreshResult,
 } from '@soliscode/connection';
 import { CommandTracker } from '@soliscode/data';
 import type { ExprContext } from '@soliscode/expr';
@@ -559,6 +560,14 @@ interface BadgeControl {
  */
 interface LiveAdopt {
   registerView: (viewKey: string, readopt: (view: ViewModel) => ViewAdoptResult) => () => void;
+  /**
+   * A mounted view's `refresh()`, keyed the same way (ADR-0035 slice 4d).
+   *
+   * The framework action dispatches through this rather than learning a `sub_id`: the view already
+   * holds its subscription, and lifting ids into the shell would invent a second place that can get
+   * them wrong. A view that registers none simply cannot be refreshed.
+   */
+  registerRefresh: (viewKey: string, refresh: () => Promise<RefreshResult>) => () => void;
   registerBadge: (panelId: string, badge: BadgeControl) => () => void;
   onReload: (panelId: string) => void;
 }
@@ -893,6 +902,7 @@ function mountPanel(
         coordinator,
         mountPortal,
         liveAdopt?.registerView,
+        liveAdopt?.registerRefresh,
         visibility,
         selectionRegistry,
         viewStateRegistry,
@@ -975,6 +985,7 @@ function mountViewContent(
   coordinator: LinkCoordinator,
   mountPortal: MountPortal,
   registerView?: LiveAdopt['registerView'],
+  registerRefresh?: LiveAdopt['registerRefresh'],
   visibility?: PanelVisibility,
   selectionRegistry?: ViewSelectionRegistry,
   /** Per-view subscription state (ADR-0035 §4): the view writes, the view toolbar renders. */
@@ -1041,8 +1052,11 @@ function mountViewContent(
   const wire = (mounted: MountedView, disposeLink: () => void): (() => void) => {
     const unregister =
       mounted.readopt && registerView ? registerView(viewKey, mounted.readopt) : undefined;
+    const unregisterRefresh =
+      mounted.refresh && registerRefresh ? registerRefresh(viewKey, mounted.refresh) : undefined;
     return () => {
       unregister?.();
+      unregisterRefresh?.();
       disposeLink();
       mounted.dispose();
       toolbar?.dispose();
@@ -1326,6 +1340,22 @@ function MainShell({
   // Stable indirection to the latest reloadPanel (kept current by an effect below), so a panel's reload
   // badge (registered at mount) reopens on the CURRENT definition without re-wiring the panel.
   const reloadPanelRef = useRef<(panelId: string) => void>(() => undefined);
+  /** Each mounted view's `refresh()`, keyed `${panelId}/${viewId}` (slice 4d). */
+  const viewRefreshesRef = useRef(new Map<string, () => Promise<RefreshResult>>());
+  /**
+   * View keys with a refresh in flight — what disables the control while it waits.
+   *
+   * A ref plus an explicit repaint rather than React state: the toolbars are mounted through portals
+   * and already repaint through {@link toolbarRerendersRef}, so routing this through a re-render of
+   * the shell would rebuild every surface to grey out one button.
+   */
+  const refreshingViewsRef = useRef(new Set<string>());
+  /** Repaint every mounted toolbar — the same set a model change drives (#131). */
+  const repaintToolbars = useCallback(() => {
+    for (const rerender of toolbarRerendersRef.current) {
+      rerender();
+    }
+  }, []);
   // Stable live-adoption wiring threaded into every mounted panel; references the refs above, so it never
   // churns the openWith/resolveMount mount closures.
   const liveAdopt = useMemo<LiveAdopt>(
@@ -1335,6 +1365,14 @@ function MainShell({
         return () => {
           if (viewReadoptsRef.current.get(viewKey) === readopt) {
             viewReadoptsRef.current.delete(viewKey);
+          }
+        };
+      },
+      registerRefresh: (viewKey, refresh) => {
+        viewRefreshesRef.current.set(viewKey, refresh);
+        return () => {
+          if (viewRefreshesRef.current.get(viewKey) === refresh) {
+            viewRefreshesRef.current.delete(viewKey);
           }
         };
       },
@@ -2985,6 +3023,38 @@ function MainShell({
   // subscription) and on a METADATA_UPDATE (the re-render fn registered here, fired by the effect below on
   // a model change) — reading modelRef so it never captures a stale registry. Stable (refs + stable deps).
 
+  /** Why a refresh did not happen, in the words a user can act on. */
+  function refreshMessage(outcome: RefreshResult): string {
+    switch (outcome) {
+      case 'rateLimited':
+        return 'This data was re-read a moment ago. Try again shortly.';
+      case 'sourceFailed':
+        return 'The source could not be read. The rows shown are the previous ones.';
+      case 'notRefreshable':
+        return 'This view’s data is not re-readable on demand.';
+      case 'notReady':
+        return 'This view is still loading its data. Try again in a moment.';
+      case 'unknownSubscription':
+        return 'This view is no longer subscribed; reopen the panel.';
+      default:
+        return 'The refresh did not complete.';
+    }
+  }
+
+  /**
+   * Can this view's data be re-read from its source (ADR-0035 slice 4d)?
+   *
+   * ONE definition, read from the live model: the view is bound to a SOURCE table the framework pulls.
+   * False for a push table and for every virtual table — and false means the control is ABSENT rather
+   * than present-and-refusing, which is what keeps a button from lying about what it can do.
+   */
+  function viewIsRefreshable(model: AppModel, panelId: string, viewId: string): boolean {
+    const panel = model.panels.get(panelId);
+    const view = panel ? panelViews(panel).find((leaf) => leaf.id === viewId) : undefined;
+    const table = view?.table === undefined ? undefined : model.tables.get(view.table);
+    return table?.pull ?? false;
+  }
+
   const mountViewToolbar = useCallback(
     (
       viewKey: string,
@@ -3010,6 +3080,10 @@ function MainShell({
               appId={current.app.id}
               panelId={panelId}
               viewId={viewId}
+              // From the LIVE model, so a table that changes mode under an open panel changes what
+              // this bar offers — the same repaint set the view caption uses (#131).
+              viewRefreshable={viewIsRefreshable(current, panelId, viewId)}
+              viewRefreshing={refreshingViewsRef.current.has(viewKey)}
               selectionStore={store}
               settingsService={settingsService}
               {...(folded === true ? { folded: true } : {})}
@@ -5395,6 +5469,43 @@ function MainShell({
         if (typeof panelId === 'string' && panelId !== '') {
           beginPickRef.current(panelId);
         }
+        return;
+      }
+      if (target.kind === 'builtin' && target.action === 'refresh') {
+        const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
+        const viewId = (ctx['view'] as { id?: unknown } | undefined)?.id;
+        if (typeof panelId !== 'string' || typeof viewId !== 'string') {
+          return;
+        }
+        const viewKey = `${panelId}/${viewId}`;
+        const refresh = viewRefreshesRef.current.get(viewKey);
+        // A view that registered none cannot be refreshed — and the guard already hid the control,
+        // so this is the belt to that braces rather than a path a user reaches.
+        if (refresh === undefined || refreshingViewsRef.current.has(viewKey)) {
+          return;
+        }
+        refreshingViewsRef.current.add(viewKey);
+        repaintToolbars();
+        void refresh()
+          .then((outcome) => {
+            // Every outcome is terminal, and the ones that are not `applied` are the reason the
+            // round trip exists: a control that silently did nothing is a control that looks
+            // broken. `cancelled` says the connection went away, which the shell already shows.
+            if (outcome !== 'applied' && outcome !== 'cancelled') {
+              toastNotifier.show({
+                key: `refresh:${viewKey}:${String(Date.now())}`,
+                severity: 'warning',
+                title: 'Could not refresh',
+                body: refreshMessage(outcome),
+                actions: [],
+                onClose: () => undefined,
+              });
+            }
+          })
+          .finally(() => {
+            refreshingViewsRef.current.delete(viewKey);
+            repaintToolbars();
+          });
         return;
       }
       if (target.kind === 'builtin' && target.action === 'unlink-panel') {

@@ -85,6 +85,14 @@ export interface TableModel {
   /** Present only for a virtual table that is a pure single-stage `last` aggregate (#136). */
   historySource?: HistorySource;
   /**
+   * The framework PULLS this table: it is a source table declaring `mode: "snapshot"` (1.16+).
+   *
+   * <p>One derived boolean with one definition, because it decides whether a control exists: false
+   * for a push table and for every virtual table (whose inputs are not reachable from a refresh —
+   * ADR-0035 slice 5), and false means the control is ABSENT rather than rendered-and-refused.
+   */
+  pull: boolean;
+  /**
    * The table's declared SOURCE params (1.14+, ADR-0035) — empty for an unparameterised table.
    *
    * <p>The client needs these to tell a view param that feeds a SOURCE from one that is an ordinary
@@ -1375,6 +1383,7 @@ export const LINK_PANEL_FROM_LIST_ACTION = 'chrome.link-panel-from-list';
  * framework's own actions from a document's read {@link FRAMEWORK_ACTION_IDS}, which lists it.
  */
 const UNLINK_PANEL_ACTION = 'chrome.unlink-panel';
+const REFRESH_ACTION = 'chrome.refresh';
 
 /**
  * Every action the FRAMEWORK registers of its own accord.
@@ -1388,6 +1397,7 @@ export const FRAMEWORK_ACTION_IDS: readonly string[] = [
   LINK_PANEL_ACTION,
   LINK_PANEL_FROM_LIST_ACTION,
   UNLINK_PANEL_ACTION,
+  REFRESH_ACTION,
 ];
 
 /**
@@ -1546,6 +1556,46 @@ function unlinkPanelAction(schema19: boolean): ActionModel {
     menuLocation: 'Unlink',
     toolbars: { 'panel-header': 'available' },
     visibleWhen: compile('panel.id'),
+    ...(schema19 ? { pinModel: true } : {}),
+  };
+}
+
+/**
+ * The framework-emitted **Refresh** control (ADR-0035 slice 4d): re-read this view's data now.
+ *
+ * Registered at **view** scope, not panel — the same targeting the data-state badge uses, and for
+ * the same reason: a panel can hold two views on two tables, so a panel-level refresh is a claim
+ * about whichever one the shell happened to ask. A one-view panel folds its view toolbar into its
+ * header (#158), so the common case still reads as a panel-header button.
+ *
+ * `visibleWhen: view.refreshable` is an AFFORDANCE, not a permission — the server refuses a refresh
+ * it should not serve whatever a client rendered. What the guard buys is that a control which cannot
+ * do anything is absent rather than present-and-refusing: false for a push table, for every virtual
+ * table, and for a server that does not advertise the capability.
+ *
+ * `menuLocation` for the same reason the unlink control has one: from 1.9 a header renders its
+ * overflow through `buildMenu`, which omits an action declaring no menu path — so an unpinned
+ * control without one is unreachable.
+ */
+function refreshAction(schema19: boolean): ActionModel {
+  return {
+    id: REFRESH_ACTION,
+    scopedId: formatActionId({ kind: 'global' }, REFRESH_ACTION),
+    label: 'Refresh',
+    icon: 'refresh' satisfies BuiltinIcon,
+    description: 'Re-read this view’s data from its source now',
+    target: { kind: 'builtin', action: 'refresh' },
+    control: 'button',
+    menuLocation: 'Refresh',
+    // PINNED, unlike the other framework controls: those are occasional (move a panel, unlink it)
+    // and live in the overflow, while this is the affordance a user reaches for when the data looks
+    // old. A refresh three clicks deep is a refresh nobody uses.
+    toolbars: { 'view-toolbar': 'pinned' },
+    visibleWhen: compile('view.refreshable'),
+    // Disabled while its own request is in flight — a second click cannot join the read it would be
+    // waiting on anyway (it may predate the click), so it would only spend the scope's floor and
+    // come back RATE_LIMITED. The control says so by being unavailable rather than by refusing.
+    enabledWhen: compile('!view.refreshing'),
     ...(schema19 ? { pinModel: true } : {}),
   };
 }
@@ -1785,6 +1835,8 @@ interface SchemaGates {
   v114: boolean;
   /** 1.15+: a `table` view may declare `params` too, not only a `record` view (ADR-0035, #184). */
   v115: boolean;
+  /** 1.16+: a source table's `mode` — whether the framework PULLS it (ADR-0035 §4). */
+  v116: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -1919,6 +1971,10 @@ export function parseAppModel(json: string): AppModel {
     // is older than the version, so an un-gated reader would scope a subscription from a document
     // written when publish rejected the very thing it is now acting on.
     v115: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 15,
+    // 1.16 (ADR-0035 §4): a source table's `mode`. Read for the first time here (slice 4d) — the
+    // definition has carried it since 1.16 and the client simply never looked, which is why this is
+    // a model field and not a metadata version bump.
+    v116: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 16,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -1946,6 +2002,9 @@ export function parseAppModel(json: string): AppModel {
       key: roles(t['key']),
       requiredRoles: roles(t['requiredRoles']),
       params: gates.v114 ? interpretTableParams(t['params']) : [],
+      // Whether the FRAMEWORK re-materialises this table (ADR-0035 §4). The client needs it for one
+      // thing: not offering a refresh where there is nothing to re-read.
+      pull: gates.v116 && t['type'] !== 'virtual' && str(t['mode']) === 'snapshot',
       ...(history === undefined ? {} : { historySource: history }),
     });
   }
@@ -2046,6 +2105,10 @@ export function parseAppModel(json: string): AppModel {
   actions.register({ kind: 'global' }, linkPanelAction(gates.v19));
   actions.register({ kind: 'global' }, linkPanelFromListAction(gates.v19));
   actions.register({ kind: 'global' }, unlinkPanelAction(gates.v19));
+  // Registered at GLOBAL scope like the rest, which is what makes one declaration serve every view:
+  // a container is addressable from a scope at or below it, so a global action opting into
+  // `view-toolbar` inherits into every view's bar. Its guard then decides where it appears.
+  actions.register({ kind: 'global' }, refreshAction(gates.v19));
 
   // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
   // blank id / the framework-only `action` type) are dropped, and `chrome.*` / `theme.*` / `dialog.*`

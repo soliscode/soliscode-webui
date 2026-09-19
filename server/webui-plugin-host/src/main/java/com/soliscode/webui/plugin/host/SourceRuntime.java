@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -190,6 +192,36 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * the fresh materialisation's answer with one about rows nobody holds any more.
      */
     private record Owned(Materialisation owner, ScopeState state) { }
+
+    /**
+     * Ask for a manual re-read of {@code scope}; empty when this source does not materialise it.
+     *
+     * <p>Empty is the NOT_REFRESHABLE answer one tier up: a push table has nothing to re-materialise,
+     * and neither has a scope nobody holds. The materialisation decides the rest — it owns the queue,
+     * because the queue is per SCOPE and so is the work.
+     */
+    Optional<CompletionStage<RefreshOutcome>> refresh(final TableScope scope) {
+        final Materialisation driver = driverFor(scope);
+        return driver == null ? Optional.empty() : Optional.of(driver.requestRead());
+    }
+
+    /** False when {@code scope} was read manually inside {@code floor} — or is not ours at all. */
+    boolean allowManualRefresh(final TableScope scope, final Duration floor) {
+        final Materialisation driver = driverFor(scope);
+        return driver != null && driver.allowManualRead(floor.toNanos());
+    }
+
+    /** The live materialisation for {@code scope}, or null — the owner recorded with its state. */
+    private Materialisation driverFor(final TableScope scope) {
+        final Owned owned = scopeStates.get(scope);
+        return owned == null ? null : owned.owner();
+    }
+
+    /** True when {@code tableId} is one this source MATERIALISES (a pull table, ADR-0035 §4). */
+    boolean isPull(final String tableId) {
+        final Table table = tables.get(tableId);
+        return table != null && table.spec.feed().isPull();
+    }
 
     /** True when this source serves {@code tableId} (the host routes a scope-state read by table). */
     boolean serves(final String tableId) {
@@ -520,7 +552,14 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             final ScheduledHandle handle = cadence.isZero()
                     ? scheduler.schedule(driver::materialise, Duration.ZERO)
                     : scheduler.scheduleAtFixedRate(driver::materialise, Duration.ZERO, cadence);
-            open.put(scope, new OpenStream(bridge, null, handle::cancel, true));
+            // The close callback cancels the handle AND answers anyone waiting on a read for this
+            // scope. Every path that ends a materialisation goes through it — a demand release, a
+            // deactivate before a restart, and the runtime's own close — so a waiter cannot be left
+            // holding a pending button for a scope that no longer exists.
+            open.put(scope, new OpenStream(bridge, null, () -> {
+                handle.cancel();
+                driver.cancelWaiters();
+            }, true));
             materialised.add(scope);
         } catch (final Throwable t) {
             // Undo only what this call created. A scope that was already materialised keeps its
@@ -553,6 +592,14 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         private final SourceIngestBridge bridge;
         private final FieldMap byColumnScope;
         private final AtomicLong generation = new AtomicLong();
+        /** Guards the per-scope read queue: at most one RUNNING, at most one QUEUED (slice 4d). */
+        private final Object readLock = new Object();
+        private boolean running;                                  // guarded by readLock
+        private boolean fenced;                                   // guarded by readLock
+        /** When a MANUAL read of this scope last started (nanoTime), or null. Guarded by readLock. */
+        private Long lastManualStart;
+        private CompletableFuture<RefreshOutcome> manual;         // the running read's waiter, if any
+        private CompletableFuture<RefreshOutcome> queued;         // the next read's waiters
 
         private Materialisation(final TableScope forScope, final Table served,
                 final DataSourcePlugin dataSource, final SourceIngestBridge ingestBridge) {
@@ -563,8 +610,172 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             this.byColumnScope = byColumn(served.spec, forScope.params());
         }
 
+        /**
+         * The cadence's read. SKIPS while another read is running for this scope.
+         *
+         * <p>At most one read runs per scope (slice 4d), and a tick is the one caller with nothing to
+         * lose by standing down: its purpose is freshness, a read is already fetching it, and the
+         * next tick comes anyway. A manual request cannot stand down the same way — someone is
+         * waiting on an answer — so that one queues.
+         */
         private void materialise() {
-            readAndApply(generation.incrementAndGet());
+            synchronized (readLock) {
+                if (running) {
+                    return;
+                }
+                running = true;
+            }
+            finishRead(runRead());
+        }
+
+        /**
+         * A user asked. Answers when a read that STARTED after this call has been applied.
+         *
+         * <p>Never joins a RUNNING read: that read may have reached the source before the click, and
+         * answering from it is a button that lies about what it did. It joins a QUEUED one, which has
+         * not touched the source yet and will therefore start after this call too.
+         */
+        private CompletionStage<RefreshOutcome> requestRead() {
+            final CompletableFuture<RefreshOutcome> waiter;
+            synchronized (readLock) {
+                if (fenced) {
+                    // This materialisation is over — the scope was released, or the instance was
+                    // stopped for a restart. Its plugin must not be called again, and the asker gets
+                    // the answer that says so rather than a read against a dead instance.
+                    return CompletableFuture.completedFuture(RefreshOutcome.CANCELLED);
+                }
+                if (queued != null) {
+                    return queued;          // queued-not-started: it will start after this call too
+                }
+                if (running) {
+                    queued = new CompletableFuture<>();
+                    return queued;
+                }
+                running = true;
+                waiter = new CompletableFuture<>();
+                manual = waiter;
+            }
+            // On the source's scheduler, never here: `snapshot` is plugin code that reads a
+            // filesystem or a socket, and the caller is a session thread answering a user.
+            dispatchRead();
+            return waiter;
+        }
+
+        /**
+         * Hand the pending read to the scheduler, and ANSWER if it will not take it.
+         *
+         * <p>A scheduler that rejects (a source closing underneath) would otherwise throw out of the
+         * caller with the queue already marked running: nobody is answered, and the scope never
+         * takes another read. The failure has to leave the queue as it found it.
+         */
+        private void dispatchRead() {
+            try {
+                scheduler.execute(() -> finishRead(runRead()));
+            } catch (final Throwable t) {
+                LOG.log(Level.WARNING,
+                        () -> "source " + sourceId + " could not schedule a read for " + scope, t);
+                // Answered, but NOT fenced: a scheduler that would not take this task has not ended
+                // the materialisation, and fencing here would kill a scope for one rejected dispatch.
+                answerWaiters(RefreshOutcome.CANCELLED, false);
+            }
+        }
+
+        /** One read, contained: the outcome is what to tell whoever is waiting. */
+        private RefreshOutcome runRead() {
+            synchronized (readLock) {
+                if (fenced) {
+                    // Fenced between the dispatch and the run. `finishRead` captures the next waiter
+                    // and then hands the task to the scheduler, so a release landing in that gap
+                    // would otherwise reach the plugin — a read against an instance the supervisor
+                    // has stopped, for a scope nobody holds. The last thing before the plugin call
+                    // is where this has to be checked, because it is the last thing that can be.
+                    return RefreshOutcome.CANCELLED;
+                }
+            }
+            try {
+                return readAndApply(generation.incrementAndGet());
+            } catch (final Throwable t) {
+                LOG.log(Level.WARNING, () -> "source " + sourceId + " refresh failed for " + scope, t);
+                return RefreshOutcome.SOURCE_FAILED;
+            }
+        }
+
+        /** Answer this read's waiter, then start the queued one if a user is waiting on it. */
+        private void finishRead(final RefreshOutcome outcome) {
+            final CompletableFuture<RefreshOutcome> answered;
+            final CompletableFuture<RefreshOutcome> next;
+            synchronized (readLock) {
+                answered = manual;
+                manual = queued;
+                queued = null;
+                next = manual;
+                running = next != null;
+            }
+            if (answered != null) {
+                answered.complete(outcome);
+            }
+            if (next != null) {
+                // The queued read starts HERE — after the click that queued it, which is the whole
+                // meaning of "refresh now". Dispatched rather than recursed: a held-down button
+                // would otherwise walk the stack one frame per press.
+                dispatchRead();
+            }
+        }
+
+        /**
+         * May a manual read of this scope start now? Stamps the attempt when it may.
+         *
+         * <p>Check and stamp in ONE critical section: two sessions asking at the same instant would
+         * otherwise both read the old stamp, both pass, and spend two reads inside a window that
+         * exists to allow one. And it lives HERE, with the scope's other state, so it is released
+         * when the scope is — a floor kept in a map beside the host would retain an entry per scope
+         * ever refreshed, which for a parameterised table is per value a user ever navigated to.
+         */
+        private boolean allowManualRead(final long floorNanos) {
+            final long now = System.nanoTime();
+            synchronized (readLock) {
+                if (fenced) {
+                    // A fenced scope has no read to protect, so the floor has nothing to say — and
+                    // stamping here would make the NEXT ask inside the window `RATE_LIMITED`, which
+                    // names the wrong reason for a scope that is restarting. Passed through to
+                    // `requestRead`, which answers CANCELLED: the truthful one.
+                    return true;
+                }
+                if (lastManualStart != null && now - lastManualStart < floorNanos) {
+                    return false;
+                }
+                lastManualStart = now;
+                return true;
+            }
+        }
+
+        /** Tell everyone waiting that their read will never happen (release, restart, close). */
+        private void cancelWaiters() {
+            // FENCED: this materialisation is finished, and a new ask must not start a read on an
+            // instance that is stopping. A deactivate before a restart leaves the scope's ENTRY in
+            // place (its rows survive — eviction follows demand), so the entry alone cannot say
+            // whether the plugin behind it is still alive.
+            answerWaiters(RefreshOutcome.CANCELLED, true);
+        }
+
+        /** Answer everyone waiting, clear the queue, and optionally end this materialisation. */
+        private void answerWaiters(final RefreshOutcome outcome, final boolean fence) {
+            final CompletableFuture<RefreshOutcome> pendingManual;
+            final CompletableFuture<RefreshOutcome> pendingQueued;
+            synchronized (readLock) {
+                fenced = fenced || fence;
+                pendingManual = manual;
+                pendingQueued = queued;
+                manual = null;
+                queued = null;
+                running = false;
+            }
+            if (pendingManual != null) {
+                pendingManual.complete(outcome);
+            }
+            if (pendingQueued != null) {
+                pendingQueued.complete(outcome);
+            }
         }
 
         /**
@@ -598,7 +809,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
         }
 
-        private void readAndApply(final long mine) {
+        private RefreshOutcome readAndApply(final long mine) {
             final Map<RecordKey, FieldMap> fresh = new LinkedHashMap<>();
             final boolean truncated;
             try (SnapshotResult result = plugin.snapshot(table.spec,
@@ -606,7 +817,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 if (result == null) {
                     LOG.log(Level.WARNING,
                             () -> "source " + sourceId + " returned no snapshot for " + scope);
-                    return;
+                    return RefreshOutcome.SOURCE_FAILED;
                 }
                 final Iterator<Map.Entry<RecordKey, FieldMap>> rows = result.rows();
                 while (rows.hasNext()) {
@@ -620,9 +831,10 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 // `STALE` was always for. Emitting deletes because a source threw would turn a
                 // transient error into data loss.
                 LOG.log(Level.WARNING, () -> "source " + sourceId + " snapshot failed for " + scope, t);
-                return;
+                return RefreshOutcome.SOURCE_FAILED;
             }
             apply(mine, fresh, truncated);
+            return RefreshOutcome.APPLIED;
         }
 
         private void apply(final long mine, final Map<RecordKey, FieldMap> fresh,

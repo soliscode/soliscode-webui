@@ -38,6 +38,9 @@ public final class TruncatingPullPlugin implements DataSourcePlugin {
     static final String SOURCE_ID = "cut-src";
     /** Flipped by a test between materialisations; read on the next snapshot. */
     static final AtomicBoolean TRUNCATE = new AtomicBoolean(true);
+    /** Reads asked for — how a test tells a refresh that hit the SOURCE from one that did not. */
+    static final java.util.concurrent.atomic.AtomicInteger SNAPSHOTS =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     public TruncatingPullPlugin() {
     }
@@ -45,14 +48,18 @@ public final class TruncatingPullPlugin implements DataSourcePlugin {
     @Override
     public PluginDescriptor descriptor() {
         return new PluginDescriptor(PLUGIN_ID, Version.of(1, 0, 0), Version.of(0, 1, 0),
-                Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of(), Set.of());
+                Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of("id"), Set.of());
     }
 
     @Override
     public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
+        SNAPSHOTS.incrementAndGet();
+        // Rows for the SCOPE that was asked for. A source that answers with rows outside it is not
+        // just unhelpful: every scope of a table shares one keyed store, so the subscription's own
+        // membership predicate drops them and the panel shows nothing (ADR-0035 §3).
+        final String id = request.params().has("id") ? request.params().getString("id") : "a";
         final Iterator<Map.Entry<RecordKey, FieldMap>> rows = List.of(
-                Map.entry(RecordKey.of("a"), FieldMap.builder().put("id", "a").build()),
-                Map.entry(RecordKey.of("b"), FieldMap.builder().put("id", "b").build())).iterator();
+                Map.entry(RecordKey.of(id), FieldMap.builder().put("id", id).build())).iterator();
         final boolean cut = TRUNCATE.get();
         return new SnapshotResult() {
             @Override

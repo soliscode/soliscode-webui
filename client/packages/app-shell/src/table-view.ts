@@ -808,6 +808,10 @@ export function mountTableView(
   });
 
   return {
+    // Re-read this view's scope from its source (slice 4d). Present only when the server can answer:
+    // the channel resolves `cancelled` without a round trip otherwise, and the action that offers
+    // this is itself gated on the table being a pull table.
+    refresh: () => channel.refresh(),
     dispose: () => {
       offDelta();
       offSubscribed();
