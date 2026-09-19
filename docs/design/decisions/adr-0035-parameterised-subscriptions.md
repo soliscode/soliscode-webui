@@ -349,9 +349,15 @@ version is wrong:
    must be told "this is now a different thing" so it can drop its selection, its scroll position and
    its pending edits. ADR-0033's record view already learned this: an empty delta clears nothing, and
    `repoint()` is the atomic re-scope.
-2. **An explicit refresh.** A framework action on the panel — the same mechanism as the framework
-   actions ADR-0019 already defines, not a new frame — routed to a re-materialise of the scopes that
-   panel holds.
+2. **An explicit refresh.** A framework action on the VIEW — the same mechanism as the framework
+   actions ADR-0019 already defines — routed to a re-materialise of the scope that view holds.
+
+   **This line said "not a new frame", and slice 4d reverses that.** The action is the affordance;
+   what it triggers is a SUBSCRIPTION verb, and a subscription verb is a frame — `VIEWPORT`,
+   `SUBSCRIBE_UPDATE` and `LOCATE` are the same shape, each reached from a different piece of UI. The
+   sentence was defending against inventing a second action-dispatch mechanism, which is still the
+   rule; it overreached into the wire. It also said "the scopes that PANEL holds", which 4c's
+   targeting settles differently: a panel can hold two views on two tables.
 3. **A declared cadence.** `refreshMs` on the table, for a source whose data drifts and whose cost is
    known. Absent means never: a table that only refreshes when asked is the default, because a cadence
    nobody chose is a poll nobody budgeted.
@@ -968,49 +974,89 @@ to re-read.
    here" remains possible later as a separate control that invokes each view's; it is not this, and
    defining it as this is what leaves the multi-view case undefined.)
 
+   **The action is the affordance; the refresh is a SUBSCRIPTION VERB.** `REFRESH` (C→S, on `sub_id`,
+   correlated) and `REFRESHED` (S→C, an outcome) — SWP 1.20. This is not a new action-dispatch
+   mechanism and not "the first server-backed framework action": it is the same shape as `VIEWPORT`,
+   `SUBSCRIBE_UPDATE` and `LOCATE`, each of which is a thing a client asks of one live subscription,
+   reached from a different piece of UI. §4's trigger 2 said "not a new frame" and is corrected above
+   — it was defending against a second dispatch mechanism, which still holds, and overreached into
+   the wire.
+
    It routes by live subscription id: the view exposes a `refresh()` (the shell never learns a
    `sub_id` — a view already holds its own subscription, and handing ids up to the shell invents a
    second place that can get them wrong), and the server resolves `(table, scope)` from its own
    accepted-subscription map — never from client-supplied params, which would let a caller refresh a
    scope it never opened.
 
-   **It is a round trip, because the button has to stop.** `REFRESH` (C→S, on `sub_id`, correlated)
-   and `REFRESHED` (S→C, the outcome) — SWP 1.20. The alternative is fire-and-forget with the control
-   guessing when to un-press, and a guess is either a lie about completion or a flicker; 4c already
-   established that the one thing this UI must not do is flicker. What ends the pending state is the
-   answer, which is also the point at which the rows on screen are the new ones.
+   **A sub id is not a durable address, so the request carries a TENURE.** The reply is asynchronous,
+   and a sub id can be dropped and re-SUBSCRIBEd to something else in between — 4b found the same
+   thing about status fan-out and fixed it with a lock; here the window is a whole source read, which
+   no lock can span. The session stamps the tenure of the subscription it accepted the request for,
+   and on completion a moved tenure means the answer is dropped: no flush, no reply, nothing sent to
+   whoever holds that id now. The client clears its own pending state on a re-subscribe, so nothing
+   is left waiting.
 
-   Which makes the ORDER load-bearing: the reply must not overtake the data it describes. The diff
-   reaches the client through the subscription's conflation flush, which runs on its own cadence, so
-   a reply sent the moment the materialisation returns can land while the grid still shows the old
-   rows — a button that says "done" over stale data. The refresh therefore flushes that subscription
-   before it answers, the same way `SUBSCRIBE` does before its first delta.
+   **The button stops on the ANSWER, and the answer means one thing.** `REFRESHED` says: a read
+   completed and its diff was applied, and this subscription's pending deltas were flushed before
+   this frame went out. It does NOT say the rows on screen changed — a refresh that finds nothing new
+   emits no delta at all — and it cannot say anything about paint. That is why the pending state ends
+   on the reply rather than on a visible change: the reply is the only event that exists in every
+   case.
 
-   **Refusals are answers too.** `REFRESHED` carries an outcome rather than silence: not a pull table
-   (nothing to re-materialise), no such subscription, or rate limited. A refresh is a source hit, so
-   it is limited per session like `SUBSCRIBE` — a held-down button is a denial-of-service against
-   whatever the source reads.
+   **"Refresh now" means a read that STARTED after the click.** A manual refresh does not join a
+   cadence tick already in flight: that tick may have read the source before the button was pressed,
+   and answering from it would be a button that lies about what it did. It waits for the in-flight
+   read to finish and then runs its own. Manual refreshes DO coalesce with each other — a held-down
+   button, or two views on one scope — to at most one queued read, and every caller waiting on it
+   gets that read's outcome. The reply names the generation whose result was applied, so a caller can
+   never be told "done" about an answer that was discarded as superseded (slice 4a's rule).
 
-   **Offered only where it does something.** A push table has nothing to re-materialise, so the
-   client needs the table's `mode` (1.16). The definition already carries it; the client interpreter
-   simply never read it, so this is a `TableModel` field and a context value the action's
-   `visibleWhen` reads — NOT a new metadata version. A control that renders and then refuses is worse
-   than one that is absent.
+   **A manual refresh does not reset the cadence.** The next tick comes when it was always going to;
+   a refresh that reschedules the timer lets a user with a mouse change a table's poll rate.
 
-   **A second refresh joins the one in flight.** Two views on one scope, or an impatient user, must
-   not multiply source hits: the host coalesces a refresh onto a materialisation already running for
-   that scope and both callers get that answer. The per-scope generation (slice 4a) already decides
-   which result applies; this decides how many are asked for. A manual refresh does NOT reset the
-   cadence timer — the next tick comes when it was always going to.
+   **The limit protects the SOURCE, not just the session.** Per-session limiting is necessary and not
+   sufficient: fifty sessions on one expensive scope each spend their own budget against one source.
+   So there are two, and both are floors on work rather than quotas on users — a per-session
+   `SUBSCRIBE`-style token bucket, and a per-SCOPE minimum interval between manual reads, defaulting
+   to the table's `refreshMs` (a scope that already re-reads every second gains nothing from a button
+   pressed faster than that) and configurable. A caller inside the floor is refused with
+   `RATE_LIMITED` rather than silently coalesced, because a refusal is information and a silent
+   no-op is a button that appears broken.
 
-   **Deferred, explicitly.** A virtual table over a pull source cannot be refreshed here: the request
-   would have to reach its physical inputs, which is slice 5's `paramMap` territory, so a refresh on
-   one is refused rather than silently doing nothing. And like 4a and 4c this is monolith-only — the
-   host is in-process, and the request would otherwise have to cross the bus (slice 6).
+   **Every outcome is terminal**, because a pending button with no answer is the failure this design
+   is shaped around: `APPLIED`, `RATE_LIMITED`, `NOT_REFRESHABLE` (a push table, or a virtual table —
+   see below), `UNKNOWN_SUBSCRIPTION`, `SOURCE_FAILED` (the snapshot threw; the previous rows stay,
+   which is 4a's rule, and the user is told rather than left watching a spinner), and `CANCELLED`
+   (the source closed or the session is going away).
+
+   **`REFRESHED` is not retained for replay.** Same reasoning as 4b's status and 4c's state: an
+   answer to a question asked over a socket that no longer exists is not worth delivering, and a
+   replayed one would resolve a pending button in a view that has since re-subscribed. The client
+   clears pending on disconnect, on a gap, and on a re-subscribe — the button is local state about a
+   request, and a request does not survive its connection.
+
+   **A refused refresh is audited.** Rate-limited, unauthorized and unknown-subscription refusals are
+   what an operator goes looking for after a source falls over, and they are invisible in the data
+   plane. Audited on the OUTCOME through the existing action-audit path (ADR-0023, and #109's lesson:
+   auditing the dispatch records intentions, not events).
+
+   **Offered only where it does something, and refused there anyway.** A push table has nothing to
+   re-materialise, so the client needs the table's `mode` (1.16). The definition already carries it;
+   the client interpreter simply never read it, so this is a `TableModel` field and a context value
+   the action's `visibleWhen` reads — NOT a new metadata version. It is derived from the LIVE model
+   and repainted through the same chrome re-render set the view caption uses (#131), so a table that
+   changes mode under an open panel updates its toolbar. And the server refuses a refresh on a
+   non-pull table regardless of what any client rendered: a `visibleWhen` guard is an affordance, not
+   a permission.
+
+   **Deferred, explicitly.** A virtual table over a pull source is refused (`NOT_REFRESHABLE`) rather
+   than silently doing nothing: the request would have to reach its physical inputs, which is slice
+   5's `paramMap` territory. And like 4a and 4c this is monolith-only — the host is in-process, and
+   the request would otherwise have to cross the bus (slice 6).
 
    Split from 4c because the signal is useful without the button — a cadence refresh is the trigger
    most subscriptions will ever see — and because the button is a protocol change, an action
-   declaration, a client seam and a rate limit, none of which the signal needs.
+   declaration, a client seam, two rate limits and an audit, none of which the signal needs.
 5. **Virtual tables: a scope travels through.** §5's `paramMap`, its reconcile checks, and the rule
    that a scoped aggregate's `groupBy` includes its input's param columns. Its own slice because §5
    described it and no slice owned it — the gap that let slice 3 defer virtual tables without anywhere
