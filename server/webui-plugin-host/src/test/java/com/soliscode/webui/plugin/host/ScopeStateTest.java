@@ -243,6 +243,31 @@ final class ScopeStateTest {
     }
 
     @Test
+    void aCLOSEDRuntimeHoldsNothingAndSaysNothing() throws Exception {
+        final PullPlugin plugin = new PullPlugin();
+        plugin.truncate.set(true);
+        plugin.blockFirst.set(true);
+        startWith(plugin, Duration.ZERO);
+        runtime.demandScopes(Set.of(HOME));
+        assertTrue(plugin.entered.await(5, TimeUnit.SECONDS), "the snapshot was never asked for");
+
+        runtime.close();
+
+        // Closed and released are the same fact from a reader's side: the rows are gone, so the
+        // claim about them must be too — and the answer still inside the plugin must not put one
+        // back afterwards.
+        assertTrue(runtime.scopeState(HOME).isEmpty(), "a closed runtime still answered for a scope");
+        plugin.release.countDown();
+        final long deadline = System.nanoTime() + 1_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            assertTrue(runtime.scopeState(HOME).isEmpty(),
+                    "an answer landing after close gave a closed runtime state back");
+            LockSupport.parkNanos(10_000_000L);
+        }
+        runtime = null;   // already closed; the fixture must not close it twice
+    }
+
+    @Test
     void aScopeWithNoMaterialisationHasNoState() {
         startWith(new PullPlugin(), Duration.ofMillis(30));
         assertTrue(runtime.scopeState(HOME).isEmpty(), "nothing is materialised yet");

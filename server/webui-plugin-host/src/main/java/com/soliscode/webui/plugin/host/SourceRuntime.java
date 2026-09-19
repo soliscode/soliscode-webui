@@ -362,6 +362,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             stream.close();
         }
         open.clear();
+        // A closed runtime holds nothing, so it must SAY nothing: leaving the scope states behind
+        // would answer a reader after the rows are gone, and would let an answer still inside a
+        // plugin write one afterwards — the entry's absence is what refuses it (see `record`).
+        // Closed and released are the same fact from a reader's side, so they leave the same trace.
+        scopeStates.clear();
+        materialised.clear();
         active = null;
         for (final Table table : tables.values()) {
             table.deregisterSnapshotProvider();
