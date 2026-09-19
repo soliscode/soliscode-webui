@@ -1022,12 +1022,29 @@ to re-read.
    - A click while nothing is running starts a read.
    - A click while a read is RUNNING — cadence tick or manual — cannot join it: that read may have
      reached the source before the click, and answering from it is a button that lies about what it
-     did. It queues.
+     did. It queues. (In practice a second click during a running MANUAL read is refused by the floor
+     first; this is the path for a cadence tick, or a source slower than the floor.)
    - A click while a read is queued-but-not-started JOINS it. That read has not touched the source
      yet, so it will start after this click too, which is the whole of what the caller asked for.
 
-   Every waiter on a read gets that read's outcome, and the reply names the generation whose result
-   was applied — so nobody is told "done" about an answer discarded as superseded (slice 4a's rule).
+   Every waiter on a read gets that read's outcome, and a read whose result is discarded as
+   superseded (slice 4a's fence) answers nobody — a waiter is only ever told `APPLIED` about a read
+   whose diff actually landed. That guarantee stays in the server: the frame does NOT carry a
+   generation, because no client can do anything with one, and this ADR has already deleted two
+   fields that travelled to no reader.
+
+   **The floor is checked at REQUEST time, before any join or queue**, and measured from when the
+   last manual read for that scope STARTED. That ordering is what keeps the two rules from
+   contradicting each other: a second click during a running MANUAL read is inside the floor, so it
+   is refused immediately rather than queued behind it — a button left pending because it is waiting
+   out a rate limit is the pending-with-no-answer failure this design is shaped around. The queue is
+   therefore for the case the floor cannot answer: a read is running that PREDATES the click (a
+   cadence tick, or a manual read on a source slower than the floor). Measuring from the start rather
+   than the finish also means a slow source does not extend its own refusal window.
+
+   So the order of checks on a request is: is this subscription still yours and refreshable → the
+   session's token bucket → the scope floor → then join, queue, or start. A queued read never waits
+   for the floor again; it passed on the way in.
 
    **A queued read is dropped when what it was for is gone**, and each of these has a definite
    answer: the scope is released (every waiter gets `CANCELLED`), the source restarts or closes
