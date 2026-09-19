@@ -31,6 +31,8 @@ export {
   type DecodedColumn,
   type FieldVal,
   type SubStatus,
+  type SubscriptionState,
+  INITIAL_SUBSCRIPTION_STATE,
   type CommandValue,
   type CommandMessage,
   type CommandFieldErrorData,

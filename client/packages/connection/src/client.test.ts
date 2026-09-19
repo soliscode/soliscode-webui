@@ -1276,3 +1276,71 @@ describe('pre-close hook ordering (#34, Codex !284)', () => {
     }
   });
 });
+
+describe('subscription state (ADR-0035 §4)', () => {
+  /** A subscribed channel plus the emit hook, so each test starts from a live subscription. */
+  function subscribed(): {
+    emit: (data: unknown) => void;
+    channel: ReturnType<ReturnType<typeof createConnectionClient>['subscribe']>;
+  } {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://localhost:8080/swp');
+    emit({ state: 'connected' } satisfies ConnStatus);
+    const channel = client.subscribe({ tableRef: 't', sort: [], first: 0, last: 9 });
+    return { emit, channel };
+  }
+
+  it('hands a late subscriber the CURRENT state, not just the next change', () => {
+    const { emit, channel } = subscribed();
+    emit({
+      kind: 'tableStatus',
+      subId: channel.subId,
+      status: { state: 'stale' },
+    } satisfies SubMessage);
+
+    // Subscribing AFTER the frame arrived. A per-frame callback would report nothing here, and a
+    // toolbar that mounted a moment late would render a healthy panel for a lagging source — which
+    // is indistinguishable from the feature working, and is how the frame this replaces went
+    // unconsumed for the life of the protocol.
+    const seen: string[] = [];
+    channel.onState((state) => seen.push(`${state.health}/${String(state.incomplete)}`));
+
+    expect(seen).toEqual(['stale/false']);
+  });
+
+  it('merges the two frames into one state', () => {
+    const { emit, channel } = subscribed();
+    const seen: string[] = [];
+    channel.onState((state) => seen.push(`${state.health}/${String(state.incomplete)}`));
+
+    emit({ kind: 'subState', subId: channel.subId, incomplete: true });
+    emit({ kind: 'tableStatus', subId: channel.subId, status: { state: 'error' } });
+    emit({ kind: 'subState', subId: channel.subId, incomplete: false });
+
+    // Health comes from one frame and the data state from the other, produced by different parties
+    // on the server; neither overwrites the other's half.
+    expect(seen).toEqual(['live/false', 'live/true', 'error/true', 'error/false']);
+  });
+
+  it('does not re-emit a state that did not change', () => {
+    const { emit, channel } = subscribed();
+    const seen: string[] = [];
+    channel.onState(() => seen.push('x'));
+    emit({ kind: 'subState', subId: channel.subId, incomplete: true });
+    emit({ kind: 'subState', subId: channel.subId, incomplete: true });
+    expect(seen).toEqual(['x', 'x']); // the replay on subscribe, then ONE change
+  });
+
+  it('keeps `incomplete` across a disconnect — the rows are still a prefix', () => {
+    const { emit, channel } = subscribed();
+    emit({ kind: 'subState', subId: channel.subId, incomplete: true });
+    const seen: boolean[] = [];
+    channel.onState((state) => seen.push(state.incomplete));
+
+    emit({ state: 'disconnected' } satisfies ConnStatus);
+
+    // Nothing about losing the socket makes the truncated rows on screen whole. (A transient flag
+    // WOULD have had to be cleared here, which is one of the things that went with `refreshing`.)
+    expect(seen).toEqual([true]);
+  });
+});

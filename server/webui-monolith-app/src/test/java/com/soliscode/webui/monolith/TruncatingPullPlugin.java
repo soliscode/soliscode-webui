@@ -1,0 +1,92 @@
+package com.soliscode.webui.monolith;
+
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.HealthStatus;
+import com.soliscode.webui.datasource.spi.PluginContext;
+import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.datasource.spi.SnapshotRequest;
+import com.soliscode.webui.datasource.spi.SnapshotResult;
+import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.datasource.spi.Version;
+
+/**
+ * A pull source whose answer can be CUT — the fixture the `SUB_STATE` wire path needs.
+ *
+ * <p>No bundled source truncates: the market simulator pushes, and the system plugin's threads table
+ * says outright that a process's threads are tens of rows. So the only way to exercise `incomplete`
+ * through the real session is to bring a source that does, which is what this is. It is preloaded via
+ * {@link MarketDataBackend#registerPluginForTest} because the monolith's registry is a fixed list
+ * rather than discovered jars.
+ *
+ * <p>Deliberately a REAL plugin driven by the REAL materialisation: the alternative — reaching into
+ * the session with a hand-made state — would start one step downstream of the wiring, which is
+ * exactly the shape of test that let the whole `TABLE_STATUS` path go unsent for years.
+ */
+public final class TruncatingPullPlugin implements DataSourcePlugin {
+
+    static final String PLUGIN_ID = "test.truncating-pull";
+    static final String TABLE_ID = "cut";
+    static final String SOURCE_ID = "cut-src";
+    /** Flipped by a test between materialisations; read on the next snapshot. */
+    static final AtomicBoolean TRUNCATE = new AtomicBoolean(true);
+
+    public TruncatingPullPlugin() {
+    }
+
+    @Override
+    public PluginDescriptor descriptor() {
+        return new PluginDescriptor(PLUGIN_ID, Version.of(1, 0, 0), Version.of(0, 1, 0),
+                Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of(), Set.of());
+    }
+
+    @Override
+    public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
+        final Iterator<Map.Entry<RecordKey, FieldMap>> rows = List.of(
+                Map.entry(RecordKey.of("a"), FieldMap.builder().put("id", "a").build()),
+                Map.entry(RecordKey.of("b"), FieldMap.builder().put("id", "b").build())).iterator();
+        final boolean cut = TRUNCATE.get();
+        return new SnapshotResult() {
+            @Override
+            public Iterator<Map.Entry<RecordKey, FieldMap>> rows() {
+                return rows;
+            }
+
+            @Override
+            public boolean truncated() {
+                // Stably ordered, as §4 requires of anything that truncates: the same prefix each
+                // time, so the diff does not churn a different arbitrary subset in and out.
+                return cut;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    @Override
+    public void init(final PluginContext ctx) {
+    }
+
+    @Override
+    public void start() {
+    }
+
+    @Override
+    public void stop() {
+    }
+
+    @Override
+    public HealthStatus health() {
+        return HealthStatus.up();
+    }
+}

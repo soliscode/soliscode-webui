@@ -167,7 +167,11 @@ Notifications API integration for background windows (permission-gated).
 
 ## Error handling and staleness UX
 
-- Every panel has a status strip: live / stale (with age) / gap-recovering / error.
+- Every panel has a status strip: live / stale (with age) / gap-recovering / error. As built (#184
+  slice 4c) this is a badge in the view's own toolbar carrying source health plus the subscription's
+  data state (`incomplete`); the age and the dimming overlay are not built. See
+  tables.md T22 — until 4b/4c neither end of the health signal existed, which a sentence like this
+  one is very good at hiding.
 - Connection loss: global non-blocking banner + per-panel stale overlays. No modal interruptions
   while streaming.
 - Command failures surface inline at the submission site and in the notification panel; never

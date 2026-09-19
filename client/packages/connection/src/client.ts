@@ -40,7 +40,7 @@ import type {
   SortSpec,
   SubMessage,
   SubscribeSpec,
-  SubStatus,
+  SubscriptionState,
   WindowBoundMessage,
   WindowMessage,
   WsEntryData,
@@ -48,6 +48,7 @@ import type {
   WsResultMessage,
   WsErrorMessage,
 } from './status.js';
+import { INITIAL_SUBSCRIPTION_STATE } from './status.js';
 import { CHANNEL_NONE } from './link-bus.js';
 import type { HostPort } from './host-port.js';
 
@@ -138,7 +139,18 @@ export interface SubscriptionChannel {
   onSubscribed(cb: (info: SubscribedInfo) => void): () => void;
   onDelta(cb: (delta: DecodedDelta) => void): () => void;
   onReject(cb: (rejection: SubscribeRejection) => void): () => void;
-  onStatus(cb: (status: SubStatus) => void): () => void;
+  /**
+   * What this subscription is SHOWING — source health and whether its rows are a truncated prefix
+   * (ADR-0035 §4) — as one
+   * current-value object, emitted immediately on subscribe and again whenever it changes.
+   *
+   * Replaces a per-frame `onStatus` that existed, was decoded, and was consumed by nothing for the
+   * whole life of the protocol: doc 08 promised staleness UX, no view ever read it, and the server
+   * never sent it either. A callback that only fires on a transition is a callback a view must
+   * already be listening on to learn anything — so a view that mounts after the frame arrived shows
+   * a healthy panel for a failing source, which is indistinguishable from the feature working.
+   */
+  onState(cb: (state: SubscriptionState) => void): () => void;
   /**
    * The worker is re-snapshotting this stream after a gap / non-resumed reconnect (NOT a user resort).
    * Fires before the fresh `onSubscribed` echo — the consumer arms its store for an atomic epoch swap;
@@ -942,7 +954,18 @@ export function createConnectionClient(
     const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
     const deltaCbs = new Set<(delta: DecodedDelta) => void>();
     const rejectCbs = new Set<(rejection: SubscribeRejection) => void>();
-    const statusCbs = new Set<(status: SubStatus) => void>();
+    const stateCbs = new Set<(state: SubscriptionState) => void>();
+    let state: SubscriptionState = INITIAL_SUBSCRIPTION_STATE;
+    const setState = (next: Partial<SubscriptionState>): void => {
+      const merged = { ...state, ...next };
+      if (merged.health === state.health && merged.incomplete === state.incomplete) {
+        return;
+      }
+      state = merged;
+      for (const cb of stateCbs) {
+        cb(state);
+      }
+    };
     const resnapshotCbs = new Set<() => void>();
 
     const channel: SubscriptionChannel = {
@@ -959,9 +982,10 @@ export function createConnectionClient(
         rejectCbs.add(cb);
         return () => rejectCbs.delete(cb);
       },
-      onStatus(cb) {
-        statusCbs.add(cb);
-        return () => statusCbs.delete(cb);
+      onState(cb) {
+        stateCbs.add(cb);
+        cb(state); // current value, not an event: a late subscriber still learns what holds
+        return () => stateCbs.delete(cb);
       },
       onResnapshot(cb) {
         resnapshotCbs.add(cb);
@@ -1086,9 +1110,10 @@ export function createConnectionClient(
           }
           break;
         case 'tableStatus':
-          for (const cb of statusCbs) {
-            cb(message.status);
-          }
+          setState({ health: message.status.state });
+          break;
+        case 'subState':
+          setState({ incomplete: message.incomplete });
           break;
         default:
           break;

@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 import com.google.protobuf.Message;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.transport.spi.TableScope;
 
 /**
  * Owns {@link ResumableSession}s across reconnects (doc 06 session-manager; doc 08 §resume). A fresh
@@ -173,6 +174,30 @@ public final class SessionManager {
         for (final Consumer<String> listener : sessionClosedListeners) {
             listener.accept(session.sessionId());
         }
+    }
+
+    /**
+     * Tell every session holding a subscription on {@code scope} that its data state changed
+     * (ADR-0035 §4).
+     *
+     * <p>No state is CARRIED, for the same reason {@link #publishTableStatus} carries none: these
+     * tasks run on a pool, so two changes can be delivered out of order, and reading at send time
+     * makes the order irrelevant because every frame then carries the fact that is true when it goes
+     * out.
+     */
+    void publishSubState(final TableScope scope) {
+        byToken.values().forEach(session -> {
+            if (!session.attached()) {
+                return;
+            }
+            broadcastPool.execute(() -> {
+                try {
+                    session.sendCurrentSubState(scope);
+                } catch (final RuntimeException e) {
+                    log.warn("sub state to session {} failed", session.sessionId(), e);
+                }
+            });
+        });
     }
 
     /** The currently-registered sessions (the notification fan-out resolves audiences over these). */

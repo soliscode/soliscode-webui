@@ -58,6 +58,7 @@ import {
 import {
   DeltaSchema,
   SnapshotSchema,
+  SubStateSchema,
   SubscribeRejectSchema,
   SubscribeSchema,
   SubscribeUpdateSchema,
@@ -102,6 +103,7 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.SNAPSHOT, SnapshotSchema],
   [MsgType.DELTA, DeltaSchema],
   [MsgType.TABLE_STATUS, TableStatusSchema],
+  [MsgType.SUB_STATE, SubStateSchema],
   [MsgType.UNSUBSCRIBE, UnsubscribeSchema],
   [MsgType.LOCATE, LocateSchema],
   [MsgType.LOCATED, LocatedSchema],
@@ -147,6 +149,7 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.SNAPSHOT, 'SNAPSHOT'],
   [MsgType.DELTA, 'DELTA'],
   [MsgType.TABLE_STATUS, 'TABLE_STATUS'],
+  [MsgType.SUB_STATE, 'SUB_STATE'],
   [MsgType.UNSUBSCRIBE, 'UNSUBSCRIBE'],
   [MsgType.LOCATE, 'LOCATE'],
   [MsgType.LOCATED, 'LOCATED'],

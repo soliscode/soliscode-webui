@@ -68,6 +68,7 @@ import {
   type SubscribeReject,
   SubscribeRejectCode,
   type Subscribed,
+  type SubState,
   type TableStatus,
   type Welcome,
   type WsResult,
@@ -1014,6 +1015,18 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           kind: 'tableStatus',
           subId: frame.subId,
           status: toSubStatus(tableStatus),
+        });
+        break;
+      }
+      case MsgType.SUB_STATE: {
+        // This subscription's own data state (ADR-0035 §4) — distinct from the source health above,
+        // which belongs to the whole table. Routed to the owning port like any other sub-addressed
+        // frame; the window tier merges the two into one current-value object.
+        const subState = frame.payload as SubState;
+        routeInbound(frame.subId, {
+          kind: 'subState',
+          subId: frame.subId,
+          incomplete: subState.incomplete,
         });
         break;
       }

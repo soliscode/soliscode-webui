@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
@@ -26,11 +27,13 @@ import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.system.SystemInfoPlugin;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
+import com.soliscode.webui.plugin.host.ScopeState;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.view.MaterializedTable;
 
@@ -72,6 +75,18 @@ public final class MarketDataBackend {
     private static final String UI_SERVER_ID = "monolith-ui";
     /** The adapter group whose plugin host runs the demo sources (their data-source `adapterGroup`). */
     private static final String ADAPTER_GROUP = "monolith";
+
+    /**
+     * Extra plugins a test asked this backend to preload, registered BEFORE the context starts.
+     *
+     * <p>A seam, because there is nowhere else to hang one: the monolith preloads a fixed registry
+     * rather than discovering jars, so a test cannot introduce a source the way a deployment would.
+     * What it buys is a test that drives the REAL path — a real plugin, a real materialisation, a
+     * real truncation, the real session — rather than one that starts downstream of the wiring and
+     * cannot see it break. The bundled definition decides what actually runs; a plugin nobody
+     * declares a source for is inert.
+     */
+    private static final List<DiscoveredPlugin> TEST_PLUGINS = new CopyOnWriteArrayList<>();
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
 
@@ -166,11 +181,23 @@ public final class MarketDataBackend {
         // snapshot serving) over a preloaded registry rather than discovered jars: the market simulator and
         // the demo-system OSHI source (inert unless the active metadata declares a soliscode.system
         // dataSource — the ADR-0024 lazy-native invariant keeps this preload native-free).
-        host = DefaultPluginHost.create(transport, PluginRegistry.of(List.of(
+        final List<DiscoveredPlugin> preloaded = new ArrayList<>(List.of(
                 new DiscoveredPlugin(new MarketSimulatorPlugin().descriptor(), MarketSimulatorPlugin.class),
-                new DiscoveredPlugin(new SystemInfoPlugin().descriptor(), SystemInfoPlugin.class))));
+                new DiscoveredPlugin(new SystemInfoPlugin().descriptor(), SystemInfoPlugin.class)));
+        preloaded.addAll(TEST_PLUGINS);
+        host = DefaultPluginHost.create(transport, PluginRegistry.of(preloaded));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
         host.setNotificationSink(notifications::raiseFromSource);
+        // A scope's data state (ADR-0035 §4) reaches the sessions reading that scope. The sink
+        // carries the ADDRESS of a change; each session reads the current state when it sends, for
+        // the reason slice 4b arrived at: a value carried through a fan-out can be delivered out of
+        // order, and the client left holding the older one has nothing to correct it.
+        host.setScopeStateSink(scope -> {
+            final SessionManager sessions = SessionManager.instance();
+            if (sessions != null) {
+                sessions.publishSubState(scope);
+            }
+        });
         // Drive the source(s) from metadata (O7, ADR-0021): the reconciler reads the active definition's
         // dataSources for this group and starts `prices-sim` (its config + the prices/blotter tables), and
         // adopts an add / hot-patch / remove on republish. subscribe() reconciles the active version
@@ -316,6 +343,11 @@ public final class MarketDataBackend {
         transport.recordPublisher(tableRef).status(status);
     }
 
+    /** Preload {@code plugin} for the next backend start (see {@link #TEST_PLUGINS}). */
+    static void registerPluginForTest(final DiscoveredPlugin plugin) {
+        TEST_PLUGINS.add(plugin);
+    }
+
     /**
      * Record a source-health report and fan it out to clients — but only when the STATE moved.
      *
@@ -353,6 +385,18 @@ public final class MarketDataBackend {
      */
     long statusFanOutsForTest() {
         return statusFanOuts.get();
+    }
+
+    /**
+     * What {@code scope} is currently showing (ADR-0035 §4), or empty when nothing materialises it.
+     *
+     * <p>Empty is the answer for every PUSH table, which is why a `SUB_STATE` frame is never sent for
+     * one: a stream that is always live has no refresh to be in the middle of and no truncation to
+     * report, and sending it {@code {false,false}} would invite a reader to render "not refreshing"
+     * as a fact about a table that will never refresh.
+     */
+    public Optional<ScopeState> scopeState(final TableScope scope) {
+        return host == null ? Optional.empty() : host.scopeState(scope);
     }
 
     public Optional<TableStatus> tableStatus(final String tableRef) {

@@ -100,6 +100,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     private final SupervisionConfig supervisionConfig;
     private final Duration demandPollInterval;
     private final Map<String, SourceController> sources = new ConcurrentHashMap<>();
+    /** Where scope-state changes are announced; replaced by the tier that renders them. */
+    private volatile ScopeStateSink scopeStateSink = scope -> { };
     private final Map<String, RecordPublisher> statusPublishers = new ConcurrentHashMap<>();
     // Serializes reconciles against each other so two rapid metadata activations can't race a source's
     // stop→start (e.g. re-acquiring a singleton lease while the prior close is still releasing it).
@@ -236,6 +238,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                     definition.config(), sourceScheduler, (source, spec) -> notifications().raise(source, spec));
             // The source's own scheduler also drives the inbound-throttle drain (per-source, isolated).
             runtime = SourceRuntime.create(transport, definition, subscribeCapable, clock, sourceScheduler);
+            // Indirect through the FIELD, not the value: the sink is wired by the tier that renders
+            // the state, which may be set before or after a source starts (as the notification sink
+            // is). Capturing it here would make the order load-bearing.
+            runtime.scopeStateSink(scope -> scopeStateSink.changed(scope));
             final SourceSupervisor supervisor = new SourceSupervisor(discovered::newInstance, context,
                     definition.tables(), sourceScheduler, clock, restartPolicyFactory.get(), this::publishStatus,
                     runtime, supervisionConfig);
@@ -621,6 +627,34 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      */
     public void setNotificationSink(final PluginNotifications.Sink sink) {
         this.notificationSink = sink;
+    }
+
+    /**
+     * Set where a scope's {@link ScopeState} change is announced (ADR-0035 §4). The monolith wires
+     * this to the session tier, which then READS the current state when it sends.
+     */
+    public void setScopeStateSink(final ScopeStateSink sink) {
+        this.scopeStateSink = Objects.requireNonNull(sink, "sink");
+    }
+
+    /**
+     * What {@code scope} is currently showing, or empty when nothing here materialises it.
+     *
+     * <p>Read at SEND time by the tier that renders it, which is why this is a lookup rather than a
+     * value pushed through the sink: a value carried through an asynchronous fan-out can arrive out
+     * of order, and a reader left holding the older of two states has nothing to correct it.
+     */
+    public Optional<ScopeState> scopeState(final TableScope scope) {
+        for (final SourceController controller : sources.values()) {
+            final SourceRuntime runtime = controller.runtime();
+            if (runtime.serves(scope.tableId())) {
+                final Optional<ScopeState> state = runtime.scopeState(scope);
+                if (state.isPresent()) {
+                    return state;
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     /** The plugin-notification pipeline, created on first use so an idle host spawns no flush thread. */

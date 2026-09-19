@@ -110,6 +110,39 @@ export interface SubStatus {
   detail?: string;
 }
 
+/**
+ * Everything a view needs to say what one subscription is showing right now (ADR-0035 §4).
+ *
+ * Two wire frames, one object. `TABLE_STATUS` is the SOURCE's health, shared by every subscription on
+ * that table; `SUB_STATE` is this subscription's own data state. They are produced by different
+ * parties on the server, which is why they are separate frames — and they are rendered together,
+ * which is why they are one object here. Two callbacks would be two things for a view to forget, and
+ * this signal has already been forgotten once at each end.
+ *
+ * Always current, never an event: a view that mounts after the frames arrived is handed the values
+ * that hold, which is exactly what a per-frame callback cannot do.
+ *
+ * Both fields are states that HOLD. A `refreshing` flag was built here and removed: on a cadence it
+ * flips twice a tick, and chrome that appears and disappears reflows the grid under the pointer.
+ */
+export interface SubscriptionState {
+  /** Source health for the table behind this subscription. */
+  health: 'live' | 'stale' | 'error';
+  /**
+   * These rows are a PREFIX of the scope: the last materialisation was truncated.
+   *
+   * A property of what is on screen rather than a moment, and not staleness: the source is working
+   * exactly as it was asked to.
+   */
+  incomplete: boolean;
+}
+
+/** What a subscription shows before anything has been said about it. */
+export const INITIAL_SUBSCRIPTION_STATE: SubscriptionState = {
+  health: 'live',
+  incomplete: false,
+};
+
 /** One captured user action (doc 10 §User-action audit). `tsMicros` is epoch microseconds. */
 export interface ActionLogEntry {
   tsMicros: number;
@@ -551,4 +584,5 @@ export type SubMessage =
       terminal: boolean;
       stale: boolean;
     }
-  | { kind: 'tableStatus'; subId: number; status: SubStatus };
+  | { kind: 'tableStatus'; subId: number; status: SubStatus }
+  | { kind: 'subState'; subId: number; incomplete: boolean };

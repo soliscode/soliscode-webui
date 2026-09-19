@@ -32,7 +32,7 @@ because someone asked.
 |---|---|
 | `Subscribe.filter`, `SubscribeUpdate.filter` | the client can already express a scope and **re-point a live subscription with no teardown** — wired end to end by ADR-0033's view params (#180) |
 | `snapshot(TableSpec, SnapshotRequest{filter, maxRows})` | push-down filtering **already exists**, on the one-shot path |
-| `TABLE_STATUS: LIVE \| STALE \| ERROR` | a staleness signal already driving panel UX (doc 08) |
+| `TABLE_STATUS: LIVE \| STALE \| ERROR` | a staleness signal **specified** in doc 08 as driving panel UX. This row said "already driving" until slice 4b went looking for the sender and found there wasn't one; the client half is still missing in the same way (nothing consumes it) and is 4c's. Kept in this table because the FRAME, its codec entry and its decoder are real and are not being reinvented — but it was a signal nobody sent to nobody, and reading this row as "working" is how it stayed that way |
 | `SubscriptionListener.onClear()` | a source can already invalidate wholesale |
 | `Capability.SUBSCRIBE \| QUERY \| COMMAND` | declared per plugin, routed by the host, validated at publish |
 
@@ -892,12 +892,97 @@ to re-read.
    routing race introduced exactly that inversion, and a check that throws where the order is broken
    is the only reason it did not survive the round.
 
-   **4c — the subscription's own data state, and the user's refresh.** `refreshing` and `incomplete`
-   as a SUBSCRIPTION state rather than a health value (§4 explains why the two have different shapes),
-   and `chrome.refresh` as a framework panel-header action. The action routes by live subscription
-   id: the panel asks its mounted views for their `subId`s and the server resolves `(table, scope)`
-   from its own accepted-subscription map — never from client-supplied params, which would let a
-   caller refresh a scope it never opened.
+   **4c — the subscription's own data state, and the staleness UX nobody ever wired.** `refreshing`
+   and `incomplete` as a SUBSCRIPTION state rather than a health value (§4 explains why the two have
+   different shapes) — **plus the client half of 4b**. 4b found the server had never sent
+   `TABLE_STATUS`; the matching hole on the client is that **no view consumes it**. The worker decodes
+   the frame and `Subscription.onStatus` exposes it, and the only callers in the tree are a telemetry
+   sink, the dev-harness `main.ts`, and test stubs. Doc 08 has promised "drives panel staleness UX"
+   for as long as both halves have been missing. Adding a second signal that nothing renders, next to
+   a first signal that nothing renders, would be building the same gap twice.
+
+   **A new frame, not a wider `TableStatus`.** `SUB_STATE` (S→C, rides `sub_id`) carries
+   `{incomplete}`. Health is a fact about a TABLE that every subscription to it shares; data state is
+   a fact about the rows THIS subscription holds. They are produced by different parties — the bus
+   feed versus the pull driver's materialisation — and merging them into one message means whichever
+   party sends must also assert the other's value. Widening `TableStatus` costs no bytes and one
+   round of confusion per reader forever.
+
+   **`refreshing` was built and then taken out.** It was specified here as the other half of the
+   signal, implemented end to end, and removed after one look at it running: on a table with a
+   cadence the badge appears and disappears every tick, and chrome that comes and goes in a toolbar
+   reflows the grid under the pointer. What is left is the state that HOLDS between refreshes, which
+   is the only kind a panel can usefully render. Once nothing rendered it, nothing carries it — the
+   field, the transient/persistent split, the clear-on-disconnect rule, the counted in-flight
+   refreshes and the "shorter than a fan-out tick is invisible" reasoning all went with it. An
+   unconsumed signal is the defect this slice exists to clear up, not one to add.
+
+   **Scope-derived, subscription-addressed.** The state lives on the scope's materialisation (slice
+   4a) — which is what a refresh acts on, and what truncation is a property of — and is DELIVERED per
+   subscription because that is the address a client can route. Two subscriptions on one scope
+   therefore always carry the same values; a per-subscription flag would be a second source of truth
+   for a fact that has one.
+
+   **All five of 4b's rules carry over**, because `incomplete` is the same shape of thing: a fact
+   about now that a client holds until told otherwise. Read inside the same critical section as the
+   write, greet a new subscription, re-assert after a resume, do not re-send a state the client
+   already holds, and never retain one for replay.
+
+   With one addition that follows from there being a default: **"never told" IS the default**, so a
+   scope that is whole sends nothing at all rather than a frame saying nothing is wrong. A truncation
+   that clears still sends — the client is holding `incomplete` and only a frame can take it back.
+
+   The materialisation WAKES the fan-out when the value moves; the payload is read at send time. The
+   wake carries the scope and never the value, for the reason 4b arrived at the hard way: a value
+   carried through a pool can be delivered out of order, and the client left holding the older of two
+   states has nothing to correct it.
+
+   **One state object reaches a view, not two callbacks.** This is the finding that decides whether
+   4c repeats 4b: `Subscription.onStatus` exists, is decoded, and is consumed by nothing — and adding
+   `onDataState` beside it is the same mistake with a second name. The connection layer merges health
+   and data state into ONE current-value object per subscription (`{health, incomplete}`),
+   replayed to whoever subscribes to it — a view that mounts after the frames arrived still gets the
+   current values, which is exactly the property a per-frame callback lacks. The two wire frames stay
+   separate because they are produced by different parties; the client is where they become one fact,
+   because the client is where they are rendered together. The unused `onStatus` callback goes.
+
+   **Acceptance is a rendered view, not a decoded frame.** The slice is not done when the state
+   arrives; it is done when a real view's toolbar shows it, asserted by a test that fails if the
+   rendering is removed. Everything else in this slice has been built before, twice, without that.
+
+   **Monolith-only, like 4a.** The materialisation runs in the adapter tier, so in a distributed
+   deployment this state has to cross the bus — and §4 rejected scoped status records over Kafka.
+   Slice 6 owns that; until then a pull table is a single-process capability and this signal is too.
+   Stated because the alternative is someone deploying it and finding out.
+
+   **Where it renders is per VIEW, not per panel.** A panel can hold two views on two tables, so a
+   panel-level badge is a claim about whichever one the shell happened to ask. The indicator belongs
+   to the view's own toolbar — which, for a one-view panel, folds into the header anyway (#158), so
+   the common case looks panel-level without lying about the uncommon one.
+
+   **4d — the user's refresh.** `chrome.refresh` as a framework action on the VIEW, not the panel —
+   the same targeting 4c's indicator uses, and for the same reason: a panel can hold two views on two
+   tables, and a panel-level refresh is a claim about whichever one the shell happened to ask. A
+   one-view panel folds its view toolbar into its header (#158), so the common case still reads as a
+   panel-header button without lying about the uncommon one. (A panel-scoped "refresh everything
+   here" remains possible later as a separate control that invokes each view's; it is not this, and
+   defining it as this is what makes the multi-view case undefined.)
+
+   It routes by live subscription id: the view exposes a `refresh()` (the shell never learns a
+   `sub_id` — a view already holds its own subscription, and handing ids up to the shell invents a
+   second place that can get them wrong), and the server resolves `(table, scope)` from its own
+   accepted-subscription map — never from client-supplied params, which would let a caller refresh a
+   scope it never opened.
+
+   **A refresh is a source hit, so it is rate limited** like SUBSCRIBE, and the action is offered only
+   where it does something: a push table has nothing to re-materialise, so the client needs the
+   table's `mode` (1.16, published to the client for the first time here) and the server must refuse a
+   refresh on a table that is not pull rather than silently accepting one.
+
+   Split from 4c because the signal is useful without the button — a cadence refresh is the trigger
+   most subscriptions will ever see — and because the button is a protocol change (C→S `REFRESH`), a
+   metadata change (`mode` reaching the client), an action declaration and a rate limit, none of which
+   the signal needs.
 5. **Virtual tables: a scope travels through.** §5's `paramMap`, its reconcile checks, and the rule
    that a scoped aggregate's `groupBy` includes its input's param columns. Its own slice because §5
    described it and no slice owned it — the gap that let slice 3 defer virtual tables without anywhere

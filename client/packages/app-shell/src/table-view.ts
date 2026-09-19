@@ -35,6 +35,7 @@ import {
   type TableViewConfig,
 } from '@soliscode/components';
 import {
+  INITIAL_SUBSCRIPTION_STATE,
   PanelStore,
   type ConnectionClient,
   type FrameScheduler,
@@ -49,6 +50,7 @@ import type { ViewScope } from './view-scope.js';
 import type { ViewModel } from './interpreter.js';
 import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 import type { SelectionStore } from './selection-store.js';
+import type { ViewStateStore } from './view-state-store.js';
 import {
   asFlashDuration,
   asQuickSearchEnabled,
@@ -134,6 +136,13 @@ export function mountTableView(
   theme?: ThemeEngine,
   visibility?: GridVisibility,
   selectionStore?: SelectionStore,
+  /**
+   * Where this view publishes what it is SHOWING (ADR-0035 §4): source health and whether its rows
+   * are a truncated prefix. The view owns the subscription; the toolbar renders the chrome; this is the seam
+   * between them, and it exists because the previous seam (a per-frame callback on the channel) was
+   * decoded by the worker and consumed by nothing for the whole life of the protocol.
+   */
+  viewStateStore?: ViewStateStore,
   onRowContextMenu?: (
     rowKey: string,
     row: PanelRow | undefined,
@@ -365,6 +374,11 @@ export function mountTableView(
     statusMessage = message;
     renderStatus();
   };
+  // What this subscription is showing — one current-value object merging the source's health with
+  // this subscription's own data state. Pushed straight to the store the view toolbar renders from.
+  const offSubState = channel.onState((state) => {
+    viewStateStore?.set(state);
+  });
   const offStatus = store.onStatusChange(() => {
     recovering = store.status() === 'gap_recovering';
     renderStatus();
@@ -802,6 +816,10 @@ export function mountTableView(
       channel.unsubscribe();
       offResnapshot();
       offStatus();
+      offSubState();
+      // A closed view must not leave a spinner (or a staleness badge) standing in chrome that
+      // outlives it — the toolbar disposes separately.
+      viewStateStore?.set(INITIAL_SUBSCRIPTION_STATE);
       offTheme?.();
       offApply?.();
       offLinkFilter?.();

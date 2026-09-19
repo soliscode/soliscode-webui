@@ -143,5 +143,24 @@ message TableStatus {
   string detail = 2;
 }
 
+// S→C: what THIS subscription is showing — its own data state, as distinct from the source health in
+// TableStatus (ADR-0035 §4). Health belongs to a table and every subscription to it shares it; this
+// belongs to the rows one subscription holds. Two panels on two directories of one table are
+// materialised independently, so a table-shaped signal could not say which of them was cut.
+//
+// Scope-derived, subscription-addressed: the value comes from the scope's materialisation, and two
+// subscriptions on one scope always carry the same one.
+message SubState {
+  // The last materialisation was TRUNCATED, so these rows are a prefix of the scope rather than all
+  // of it. PERSISTENT: a property of what is on screen, not a moment, and it stays true until an
+  // untruncated materialisation clears it. Not `STALE` — the source is working exactly as asked.
+  //
+  // The only field, deliberately. A `refreshing` flag was built here and taken out again: on a table
+  // that refreshes on a cadence it appears and disappears every tick, and an indicator that comes and
+  // goes in a toolbar reflows the grid under the pointer. Once nothing rendered it, nothing should
+  // carry it — an unconsumed signal is the defect this slice exists to clear up, not one to add.
+  bool incomplete = 1;
+}
+
 // C→S: teardown.
 message Unsubscribe {}

@@ -28,6 +28,7 @@ import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.conflation.ConflationScheduler;
 import com.soliscode.webui.monolith.ResumeBuffer.SentFrame;
+import com.soliscode.webui.plugin.host.ScopeState;
 import com.soliscode.webui.protocol.ActionId;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
@@ -50,6 +51,7 @@ import com.soliscode.webui.protocol.v1.Row;
 import com.soliscode.webui.protocol.v1.RowMove;
 import com.soliscode.webui.protocol.v1.RowRef;
 import com.soliscode.webui.protocol.v1.SubResume;
+import com.soliscode.webui.protocol.v1.SubState;
 import com.soliscode.webui.protocol.v1.Subscribe;
 import com.soliscode.webui.protocol.v1.SubscribeReject;
 import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
@@ -182,6 +184,8 @@ final class ResumableSession {
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
     // Per-subscription table ref, so a role downgrade can re-run canSubscribe against each active sub (#100).
     private final Map<Integer, String> subTableRefs = new ConcurrentHashMap<>();
+    /** The last `SUB_STATE` each subscription was sent — the suppression's memory (guarded by sendLock). */
+    private final Map<Integer, SubState> lastSubState = new ConcurrentHashMap<>();
     // Terminal STALE rejects for subscriptions dropped by a schema change while DETACHED (#45): a detached
     // send would buffer-and-lose them, so they are queued and flushed on the next rebind. Guarded by
     // lifecycleLock (populated + drained under it, atomic with the bound-socket transition).
@@ -666,6 +670,70 @@ final class ResumableSession {
     }
 
     /**
+     * Push the CURRENT data state of {@code scope} to every live subscription reading it (ADR-0035 §4).
+     *
+     * <p>Scope-derived, subscription-addressed: two subscriptions on one scope always carry the same
+     * pair, because there is one materialisation behind them. An unscoped subscription's scope is the
+     * table with empty params — a pull table with no params still has exactly one.
+     */
+    void sendCurrentSubState(final TableScope scope) {
+        if (!attached()) {
+            return;
+        }
+        requireSubsBeforeSend();
+        synchronized (subsLock) {
+            for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
+                if (scope.equals(scopeOf(entry.getKey(), entry.getValue()))) {
+                    sendCurrentSubState(entry.getKey(), scope);
+                }
+            }
+        }
+    }
+
+    /** Tell ONE subscription its data state, if its table has one (a push table never does). */
+    private void sendCurrentSubState(final int subId, final TableScope scope) {
+        synchronized (sendLock) {
+            if (!attached()) {
+                return;
+            }
+            // Read under the lock that orders sends, so whoever writes last read last (4b).
+            final Optional<ScopeState> current = backend.scopeState(scope);
+            if (current.isEmpty()) {
+                return;
+            }
+            final SubState frame = SubState.newBuilder()
+                    .setIncomplete(current.get().incomplete())
+                    .build();
+            // Do not re-send a state the client already holds — and treat "never told" as the
+            // default, so a subscription that opens on a whole scope is sent NOTHING rather than a
+            // frame that says nothing is wrong. The wake only fires on a change, but the greeting and
+            // the resume re-assert do not go through it, and two subscriptions on one scope share
+            // every wake — so the suppression belongs per SUB, where the claim about what a client
+            // holds actually lives.
+            if (frame.equals(lastSubState.getOrDefault(subId, SubState.getDefaultInstance()))) {
+                return;
+            }
+            lastSubState.put(subId, frame);
+            writeBytes(codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
+                    MsgType.MSG_TYPE_SUB_STATE, subId, 0L, frame)));
+        }
+        frameMetrics.recordOut(MsgType.MSG_TYPE_SUB_STATE);
+    }
+
+    /**
+     * The scope a subscription is reading: its declared params, or the table unscoped.
+     *
+     * <p>{@link #scopes} holds an entry only for a subscription that NARROWED to something — a table
+     * with no params has one scope and needs no entry to say so. Reading the absence as "no scope"
+     * rather than "the whole table" is how a pull table with no params would silently never be told
+     * anything.
+     */
+    private TableScope scopeOf(final int subId, final String tableRef) {
+        final TableScope declared = scopes.get(subId);
+        return declared != null ? declared : TableScope.unscoped(tableRef);
+    }
+
+    /**
      * The wire form of a source's health.
      *
      * <p><strong>The detail does not travel.</strong> A source's health detail is operator-facing and
@@ -808,15 +876,26 @@ final class ResumableSession {
         }
     }
 
-    /** Push the current health of every table this session still has a live subscription on. */
+    /** Push the current health and data state of everything this session still subscribes to. */
     private void resendTableStatuses() {
         final Set<String> tables;
+        final Map<Integer, TableScope> subScopes = new LinkedHashMap<>();
         requireSubsBeforeSend();
         synchronized (subsLock) {
             tables = new LinkedHashSet<>(subTableRefs.values());
+            for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
+                subScopes.put(entry.getKey(), scopeOf(entry.getKey(), entry.getValue()));
+            }
         }
         for (final String tableId : tables) {
             sendCurrentTableStatus(tableId);
+        }
+        // `refreshing` is TRANSIENT, and the client clears it when the connection drops — so the
+        // re-assert is not a tidy-up here, it is the only thing that puts a returning client back in
+        // step. Sent per SUB because that is the address the state is delivered on; the suppression
+        // memory was not cleared by the disconnect, so a state that did not move sends nothing.
+        for (final Map.Entry<Integer, TableScope> entry : subScopes.entrySet()) {
+            sendCurrentSubState(entry.getKey(), entry.getValue());
         }
     }
 
@@ -964,6 +1043,11 @@ final class ResumableSession {
             // it was live forever: there was no further change to report, and nothing had ever told
             // it the state. A status is a fact about now, so a new subscription is entitled to it.
             sendCurrentTableStatus(subId, tableRef);
+            // ...and its DATA state, for the same reason: a scope that is already truncated reports
+            // no further change, so a transitions-only path would leave this client believing it
+            // holds the whole thing.
+            lastSubState.remove(subId);   // a re-SUBSCRIBE is a different subscription on this id
+            sendCurrentSubState(subId, scopeOf(subId, tableRef));
         }
         // Outside the lock: the coordinator is the single writer of this server's demand and takes
         // its own monitor, and holding a session lock across it would couple two unrelated orders.
@@ -1423,6 +1507,7 @@ final class ResumableSession {
         subFieldTypes.remove(subId);
         lastTotal.remove(subId);
         subTableRefs.remove(subId);
+        lastSubState.remove(subId);
         if (scopes.remove(subId) != null) {
             onScopesChanged.run();
         }
