@@ -22,6 +22,8 @@ import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.datasource.spi.ScheduledHandle;
+import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.datasource.spi.SnapshotRequest;
 import com.soliscode.webui.datasource.spi.SnapshotResult;
 import com.soliscode.webui.datasource.spi.TableSpec;
@@ -172,11 +174,125 @@ final class ManualRefreshTest {
     }
 
     @Test
+    void anAskBetweenAStopAndAStartDoesNotREADTheStoppedInstance() throws Exception {
+        final BlockingPlugin plugin = start(Duration.ZERO);
+        runtime.demandScopes(Set.of(HOME));
+        assertTrue(plugin.awaitCalls(1), "the opening read never happened");
+        plugin.releaseAll();
+
+        // The supervisor's pre-restart step. The scope's ROWS survive it — eviction follows demand —
+        // so its entry is still there, and the entry alone cannot say whether the plugin behind it
+        // is alive. An ask now must not call `snapshot` on an instance that has been stopped.
+        runtime.onDeactivate();
+        final int afterStop = plugin.calls.get();
+
+        assertEquals(RefreshOutcome.CANCELLED,
+                runtime.refresh(HOME).orElseThrow().toCompletableFuture().get(5, TimeUnit.SECONDS));
+        assertEquals(afterStop, plugin.calls.get(), "a stopped instance must not be read");
+    }
+
+    @Test
+    void aSchedulerThatWILLNotTakeTheReadStillAnswers() {
+        final BlockingPlugin plugin = new BlockingPlugin();
+        final TableSpec pulled = new TableSpec("files", List.of("dir"),
+                TableSpec.of("files", List.of("dir")).schema(), Map.of(),
+                List.of(TableSpec.Param.of("dir")), TableSpec.Feed.polled(Duration.ofMillis(50)));
+        final RefusingScheduler refusing = new RefusingScheduler(scheduler);
+        runtime = SourceRuntime.create(transport,
+                new SourceDefinition("fs", BlockingPlugin.PLUGIN_ID, Map.of(), List.of(pulled)),
+                false, Clock.systemUTC(), refusing);
+        runtime.start();
+        runtime.onActivate(plugin);
+        runtime.demandScopes(Set.of(HOME));
+
+        // A source closing underneath the ask. Without an answer here the control waits forever —
+        // and the scope's queue would stay marked running, so it would never take another read
+        // either: one rejected dispatch, two failures.
+        refusing.refuse.set(true);
+        final RefreshOutcome outcome =
+                runtime.refresh(HOME).orElseThrow().toCompletableFuture().join();
+
+        assertEquals(RefreshOutcome.CANCELLED, outcome, "a read that cannot be scheduled is answered");
+        refusing.refuse.set(false);
+        assertEquals(RefreshOutcome.APPLIED,
+                runtime.refresh(HOME).orElseThrow().toCompletableFuture().join(),
+                "and the scope is not left wedged by the rejection");
+    }
+
+    @Test
+    void theFloorIsCHECKEDAndStampedInOneStep() throws Exception {
+        final BlockingPlugin plugin = start(Duration.ZERO);
+        runtime.demandScopes(Set.of(HOME));
+        assertTrue(plugin.awaitCalls(1), "the opening read never happened");
+        plugin.releaseAll();
+
+        // Two askers at once, as two sessions on one directory are. Exactly one may pass: a floor
+        // that checks and then stamps lets both read the old value and both spend a read inside the
+        // window that exists to allow one.
+        final int threads = 8;
+        final CountDownLatch go = new CountDownLatch(1);
+        final AtomicInteger allowed = new AtomicInteger();
+        final List<Thread> askers = new java.util.ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            final Thread t = new Thread(() -> {
+                try {
+                    go.await(5, TimeUnit.SECONDS);
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (runtime.allowManualRefresh(HOME, Duration.ofSeconds(30))) {
+                    allowed.incrementAndGet();
+                }
+            });
+            askers.add(t);
+            t.start();
+        }
+        go.countDown();
+        for (final Thread t : askers) {
+            t.join(5_000);
+        }
+
+        assertEquals(1, allowed.get(), "exactly one asker may pass a floor none of them had used");
+    }
+
+    @Test
     void aScopeNobodyMaterialisesCannotBeRefreshed() {
         start(Duration.ZERO);
         assertTrue(runtime.refresh(HOME).isEmpty(), "nothing is materialised yet");
         assertTrue(runtime.refresh(new TableScope("other", FieldMap.empty())).isEmpty(),
                 "a table this source does not serve");
+    }
+
+    /** Delegates, until a test makes it refuse — a source closing underneath an ask. */
+    private static final class RefusingScheduler implements Scheduler {
+
+        final java.util.concurrent.atomic.AtomicBoolean refuse =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        private final Scheduler delegate;
+
+        RefusingScheduler(final Scheduler target) {
+            this.delegate = target;
+        }
+
+        @Override
+        public void execute(final Runnable task) {
+            if (refuse.get()) {
+                throw new java.util.concurrent.RejectedExecutionException("closing");
+            }
+            delegate.execute(task);
+        }
+
+        @Override
+        public ScheduledHandle schedule(final Runnable task, final Duration delay) {
+            return delegate.schedule(task, delay);
+        }
+
+        @Override
+        public ScheduledHandle scheduleAtFixedRate(final Runnable task, final Duration initialDelay,
+                final Duration period) {
+            return delegate.scheduleAtFixedRate(task, initialDelay, period);
+        }
     }
 
     /** A pull plugin whose reads can be held open, and can be made to fail. */

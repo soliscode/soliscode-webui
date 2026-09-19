@@ -1500,23 +1500,31 @@ final class ResumableSession {
             return;
         }
         started.get().whenComplete((outcome, error) -> {
-            if (tenure != subTenure.getOrDefault(subId, -1L)) {
-                // The sub id moved on while the source was reading. Whoever holds it now did not ask
-                // for this, and the view that did has gone — so this answer is addressed to nobody.
-                return;
+            // The tenure check, the flush and the reply are ONE critical section. Checked and then
+            // released, the sub id can be dropped or re-subscribed in the gap — and the answer would
+            // be flushed and delivered to whoever holds that id now, which is the very thing the
+            // tenure exists to prevent. `subsLock` before `sendLock`, this session's one order.
+            requireSubsBeforeSend();
+            synchronized (subsLock) {
+                if (tenure != subTenure.getOrDefault(subId, -1L)) {
+                    // The sub id moved on while the source was reading. Whoever holds it now did not
+                    // ask for this, and the view that did has gone — so this is addressed to nobody.
+                    return;
+                }
+                if (error != null) {
+                    log.warn("refresh of {} failed for session {}", scope, sessionId, error);
+                    replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_SOURCE_FAILED);
+                    return;
+                }
+                // FLUSH, then answer. The diff reaches this client through the subscription's
+                // conflation, which runs on its own cadence: answering first would resolve the
+                // control while the grid still showed the old rows. What the reply then means is
+                // exactly "a read completed, its diff was applied, and this subscription's pending
+                // deltas went out before this frame" — not that anything on screen changed (a
+                // refresh may find nothing) and nothing about paint.
+                conflation.flush(subId);
+                replyRefreshed(subId, correlation, wireOutcome(outcome));
             }
-            if (error != null) {
-                log.warn("refresh of {} failed for session {}", scope, sessionId, error);
-                replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_SOURCE_FAILED);
-                return;
-            }
-            // FLUSH, then answer. The diff reaches this client through the subscription's conflation,
-            // which runs on its own cadence: answering first would resolve the control while the grid
-            // still showed the old rows. What the reply then means is exactly "a read completed, its
-            // diff was applied, and this subscription's pending deltas went out before this frame" —
-            // not that anything on screen changed (a refresh may find nothing) and nothing about paint.
-            conflation.flush(subId);
-            replyRefreshed(subId, correlation, wireOutcome(outcome));
         });
     }
 

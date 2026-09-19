@@ -205,6 +205,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         return driver == null ? Optional.empty() : Optional.of(driver.requestRead());
     }
 
+    /** False when {@code scope} was read manually inside {@code floor} — or is not ours at all. */
+    boolean allowManualRefresh(final TableScope scope, final Duration floor) {
+        final Materialisation driver = driverFor(scope);
+        return driver != null && driver.allowManualRead(floor.toNanos());
+    }
+
     /** The live materialisation for {@code scope}, or null — the owner recorded with its state. */
     private Materialisation driverFor(final TableScope scope) {
         final Owned owned = scopeStates.get(scope);
@@ -589,6 +595,9 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         /** Guards the per-scope read queue: at most one RUNNING, at most one QUEUED (slice 4d). */
         private final Object readLock = new Object();
         private boolean running;                                  // guarded by readLock
+        private boolean fenced;                                   // guarded by readLock
+        /** When a MANUAL read of this scope last started (nanoTime), or null. Guarded by readLock. */
+        private Long lastManualStart;
         private CompletableFuture<RefreshOutcome> manual;         // the running read's waiter, if any
         private CompletableFuture<RefreshOutcome> queued;         // the next read's waiters
 
@@ -629,6 +638,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         private CompletionStage<RefreshOutcome> requestRead() {
             final CompletableFuture<RefreshOutcome> waiter;
             synchronized (readLock) {
+                if (fenced) {
+                    // This materialisation is over — the scope was released, or the instance was
+                    // stopped for a restart. Its plugin must not be called again, and the asker gets
+                    // the answer that says so rather than a read against a dead instance.
+                    return CompletableFuture.completedFuture(RefreshOutcome.CANCELLED);
+                }
                 if (queued != null) {
                     return queued;          // queued-not-started: it will start after this call too
                 }
@@ -642,8 +657,27 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
             // On the source's scheduler, never here: `snapshot` is plugin code that reads a
             // filesystem or a socket, and the caller is a session thread answering a user.
-            scheduler.execute(() -> finishRead(runRead()));
+            dispatchRead();
             return waiter;
+        }
+
+        /**
+         * Hand the pending read to the scheduler, and ANSWER if it will not take it.
+         *
+         * <p>A scheduler that rejects (a source closing underneath) would otherwise throw out of the
+         * caller with the queue already marked running: nobody is answered, and the scope never
+         * takes another read. The failure has to leave the queue as it found it.
+         */
+        private void dispatchRead() {
+            try {
+                scheduler.execute(() -> finishRead(runRead()));
+            } catch (final Throwable t) {
+                LOG.log(Level.WARNING,
+                        () -> "source " + sourceId + " could not schedule a read for " + scope, t);
+                // Answered, but NOT fenced: a scheduler that would not take this task has not ended
+                // the materialisation, and fencing here would kill a scope for one rejected dispatch.
+                answerWaiters(RefreshOutcome.CANCELLED, false);
+            }
         }
 
         /** One read, contained: the outcome is what to tell whoever is waiting. */
@@ -674,25 +708,56 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 // The queued read starts HERE — after the click that queued it, which is the whole
                 // meaning of "refresh now". Dispatched rather than recursed: a held-down button
                 // would otherwise walk the stack one frame per press.
-                scheduler.execute(() -> finishRead(runRead()));
+                dispatchRead();
+            }
+        }
+
+        /**
+         * May a manual read of this scope start now? Stamps the attempt when it may.
+         *
+         * <p>Check and stamp in ONE critical section: two sessions asking at the same instant would
+         * otherwise both read the old stamp, both pass, and spend two reads inside a window that
+         * exists to allow one. And it lives HERE, with the scope's other state, so it is released
+         * when the scope is — a floor kept in a map beside the host would retain an entry per scope
+         * ever refreshed, which for a parameterised table is per value a user ever navigated to.
+         */
+        private boolean allowManualRead(final long floorNanos) {
+            final long now = System.nanoTime();
+            synchronized (readLock) {
+                if (lastManualStart != null && now - lastManualStart < floorNanos) {
+                    return false;
+                }
+                lastManualStart = now;
+                return true;
             }
         }
 
         /** Tell everyone waiting that their read will never happen (release, restart, close). */
         private void cancelWaiters() {
+            // FENCED: this materialisation is finished, and a new ask must not start a read on an
+            // instance that is stopping. A deactivate before a restart leaves the scope's ENTRY in
+            // place (its rows survive — eviction follows demand), so the entry alone cannot say
+            // whether the plugin behind it is still alive.
+            answerWaiters(RefreshOutcome.CANCELLED, true);
+        }
+
+        /** Answer everyone waiting, clear the queue, and optionally end this materialisation. */
+        private void answerWaiters(final RefreshOutcome outcome, final boolean fence) {
             final CompletableFuture<RefreshOutcome> pendingManual;
             final CompletableFuture<RefreshOutcome> pendingQueued;
             synchronized (readLock) {
+                fenced = fenced || fence;
                 pendingManual = manual;
                 pendingQueued = queued;
                 manual = null;
                 queued = null;
+                running = false;
             }
             if (pendingManual != null) {
-                pendingManual.complete(RefreshOutcome.CANCELLED);
+                pendingManual.complete(outcome);
             }
             if (pendingQueued != null) {
-                pendingQueued.complete(RefreshOutcome.CANCELLED);
+                pendingQueued.complete(outcome);
             }
         }
 

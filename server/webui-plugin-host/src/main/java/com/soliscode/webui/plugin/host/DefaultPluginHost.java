@@ -103,8 +103,14 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     private final Map<String, SourceController> sources = new ConcurrentHashMap<>();
     /** Where scope-state changes are announced; replaced by the tier that renders them. */
     private volatile ScopeStateSink scopeStateSink = scope -> { };
-    /** When a manual read of each scope last STARTED — the per-scope floor's memory (slice 4d). */
-    private final Map<TableScope, Long> lastManualRefresh = new ConcurrentHashMap<>();
+    /**
+     * The minimum interval between MANUAL reads of one scope (slice 4d).
+     *
+     * <p>The memory of when each scope was last read lives with the SCOPE (in its materialisation),
+     * not here: a map keyed by scope would keep an entry for every value a user ever navigated to,
+     * and would have to be checked and stamped in two steps — which two sessions asking at once
+     * would both pass.
+     */
     private volatile Duration manualRefreshFloor = Duration.ofSeconds(1);
     private final Map<String, RecordPublisher> statusPublishers = new ConcurrentHashMap<>();
     // Serializes reconciles against each other so two rapid metadata activations can't race a source's
@@ -645,12 +651,12 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * Re-read {@code scope} from its source now (ADR-0035 slice 4d); empty when nothing here
      * materialises it — a push table, or a scope nobody holds.
      *
-     * <p>**The floor is checked here, not per session.** Fifty sessions on one expensive scope each
-     * spend their own budget against ONE source, so the limit that protects the source has to live
-     * beside the source. It is measured from when the last manual read STARTED rather than finished:
-     * a slow source must not extend its own refusal window. And it is checked before the queue,
-     * because a button left pending while it waits out a rate limit is the pending-with-no-answer
-     * failure this design is shaped around.
+     * <p>**The floor is per SOURCE, not per session.** Fifty sessions on one expensive scope each
+     * spend their own budget against ONE source, so the limit that protects the source lives beside
+     * the source — see {@link #allowManualRefresh}. It is measured from when the last manual read
+     * STARTED rather than finished (a slow source must not extend its own refusal window) and is
+     * checked before anything is queued, because a control left pending while it waits out a rate
+     * limit is the pending-with-no-answer failure this design is shaped around.
      */
     public Optional<CompletionStage<RefreshOutcome>> refresh(final TableScope scope) {
         for (final SourceController controller : sources.values()) {
@@ -685,14 +691,13 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * finishes.
      */
     public boolean allowManualRefresh(final TableScope scope) {
-        final long floorNanos = manualRefreshFloor.toNanos();
-        final long now = clock.instant().toEpochMilli() * 1_000_000L;
-        final Long previous = lastManualRefresh.get(scope);
-        if (previous != null && now - previous < floorNanos) {
-            return false;
+        for (final SourceController controller : sources.values()) {
+            final SourceRuntime runtime = controller.runtime();
+            if (runtime.serves(scope.tableId()) && runtime.allowManualRefresh(scope, manualRefreshFloor)) {
+                return true;
+            }
         }
-        lastManualRefresh.put(scope, now);
-        return true;
+        return false;
     }
 
     /** The minimum interval between MANUAL reads of one scope (slice 4d); default one second. */
