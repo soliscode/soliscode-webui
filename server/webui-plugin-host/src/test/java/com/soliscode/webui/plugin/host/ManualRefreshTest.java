@@ -192,6 +192,29 @@ final class ManualRefreshTest {
     }
 
     @Test
+    void aFencedScopeIsNotRATELimited() throws Exception {
+        final BlockingPlugin plugin = start(Duration.ZERO);
+        runtime.demandScopes(Set.of(HOME));
+        assertTrue(plugin.awaitCalls(1), "the opening read never happened");
+        plugin.releaseAll();
+        // Through the FLOOR, so the scope carries a stamp — calling `refresh` alone never sets one,
+        // which is how the first version of this test passed with the fix removed.
+        assertTrue(runtime.allowManualRefresh(HOME, Duration.ofSeconds(30)), "the first ask passes");
+        assertEquals(RefreshOutcome.APPLIED,
+                runtime.refresh(HOME).orElseThrow().toCompletableFuture().get(5, TimeUnit.SECONDS));
+
+        runtime.onDeactivate();
+
+        // Inside the floor of that last read — but the floor has nothing to protect on a scope whose
+        // instance has stopped, and answering RATE_LIMITED would name the wrong reason to a user
+        // whose source is restarting.
+        assertTrue(runtime.allowManualRefresh(HOME, Duration.ofSeconds(30)),
+                "a fenced scope must not be refused by a rate limit it cannot spend");
+        assertEquals(RefreshOutcome.CANCELLED,
+                runtime.refresh(HOME).orElseThrow().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
     void aSchedulerThatWILLNotTakeTheReadStillAnswers() {
         final BlockingPlugin plugin = new BlockingPlugin();
         final TableSpec pulled = new TableSpec("files", List.of("dir"),

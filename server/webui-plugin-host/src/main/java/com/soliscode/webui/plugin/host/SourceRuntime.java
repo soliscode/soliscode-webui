@@ -682,6 +682,16 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
 
         /** One read, contained: the outcome is what to tell whoever is waiting. */
         private RefreshOutcome runRead() {
+            synchronized (readLock) {
+                if (fenced) {
+                    // Fenced between the dispatch and the run. `finishRead` captures the next waiter
+                    // and then hands the task to the scheduler, so a release landing in that gap
+                    // would otherwise reach the plugin — a read against an instance the supervisor
+                    // has stopped, for a scope nobody holds. The last thing before the plugin call
+                    // is where this has to be checked, because it is the last thing that can be.
+                    return RefreshOutcome.CANCELLED;
+                }
+            }
             try {
                 return readAndApply(generation.incrementAndGet());
             } catch (final Throwable t) {
@@ -724,6 +734,13 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         private boolean allowManualRead(final long floorNanos) {
             final long now = System.nanoTime();
             synchronized (readLock) {
+                if (fenced) {
+                    // A fenced scope has no read to protect, so the floor has nothing to say — and
+                    // stamping here would make the NEXT ask inside the window `RATE_LIMITED`, which
+                    // names the wrong reason for a scope that is restarting. Passed through to
+                    // `requestRead`, which answers CANCELLED: the truthful one.
+                    return true;
+                }
                 if (lastManualStart != null && now - lastManualStart < floorNanos) {
                     return false;
                 }
