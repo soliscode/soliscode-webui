@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
@@ -102,7 +103,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * monitor across a plugin call. The map is the state's only home; the sink below carries the
      * address of a change and never the value.
      */
-    private final Map<TableScope, ScopeState> scopeStates = new ConcurrentHashMap<>();
+    private final Map<TableScope, Owned> scopeStates = new ConcurrentHashMap<>();
     /** Told when a scope's state changes, so the tier that renders it can come and read the current one. */
     private volatile ScopeStateSink scopeStateSink = scope -> { };
     private Plugin active;
@@ -176,8 +177,19 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * materialised", idle means "mine, and nothing is in flight or cut".
      */
     Optional<ScopeState> scopeState(final TableScope scope) {
-        return Optional.ofNullable(scopeStates.get(scope));
+        return Optional.ofNullable(scopeStates.get(scope)).map(Owned::state);
     }
+
+    /**
+     * A scope's state and the materialisation ENTITLED to change it.
+     *
+     * <p>The owner is the half that took a review round to find. A released scope's entry is gone, so
+     * a late answer for it writes nothing — but a scope released and then re-opened has an entry
+     * again, and "an entry exists" does not mean "this materialisation still owns it". Without the
+     * owner, a snapshot that had been blocked across the release could land afterwards and overwrite
+     * the fresh materialisation's answer with one about rows nobody holds any more.
+     */
+    private record Owned(Materialisation owner, ScopeState state) { }
 
     /** True when this source serves {@code tableId} (the host routes a scope-state read by table). */
     boolean serves(final String tableId) {
@@ -480,12 +492,21 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
         final Materialisation driver = new Materialisation(scope, table, dataSource, bridge);
         final Duration cadence = table.spec.feed().refresh();
-        // Seeded BEFORE the first refresh can run, because the entry's PRESENCE is what says this
-        // scope is ours (see `record`): the scheduler can fire `materialise` on another thread the
-        // moment it is handed the task, and a first answer that arrived before the seed would be
-        // dropped as belonging to a released scope. Empty and COMPLETE are different answers to a
-        // reader — empty means "not mine", COMPLETE means "mine, and you have all of it".
-        scopeStates.put(scope, ScopeState.COMPLETE);
+        // Registered BEFORE the first refresh can run, because the entry is what says this scope is
+        // ours (see `record`): the scheduler can fire `materialise` on another thread the moment it
+        // is handed the task, and a first answer that arrived before this would be dropped as
+        // belonging to a scope nobody holds. Empty and COMPLETE are different answers to a reader —
+        // empty means "not mine", COMPLETE means "mine, and you have all of it".
+        //
+        // KEEPS what is already known. A scope can be re-opened while it is still materialised — a
+        // deactivate clears `open` without releasing anything, because eviction follows demand — and
+        // its rows are still in the cache, so a claim that they are a truncated prefix is still true.
+        // Seeding COMPLETE over it would tell every client the rows are whole on no authority at all.
+        final AtomicBoolean created = new AtomicBoolean();
+        scopeStates.compute(scope, (key, owned) -> {
+            created.set(owned == null);
+            return new Owned(driver, owned == null ? ScopeState.COMPLETE : owned.state());
+        });
         try {
             // On the SCHEDULER, never inline: `snapshot` is plugin code that reads a filesystem or a
             // socket, and this runs under the runtime monitor — holding it across a slow source would
@@ -496,7 +517,13 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             open.put(scope, new OpenStream(bridge, null, handle::cancel, true));
             materialised.add(scope);
         } catch (final Throwable t) {
-            scopeStates.remove(scope);
+            // Undo only what this call created. A scope that was already materialised keeps its
+            // state: the rows are still in the cache (eviction follows DEMAND, not this), so
+            // deleting the only claim about them because a restart failed to schedule would leave
+            // every client believing a truncated table is whole.
+            if (created.get()) {
+                scopeStates.remove(scope);
+            }
             fenceOpen(bridge, null);
             LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start materialisation for "
                     + scope, t);
@@ -544,16 +571,23 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
          */
         private void record(final boolean truncated) {
             final ScopeState[] before = new ScopeState[1];
+            // Two conditions, and both were found by review rather than by thinking.
+            //
             // computeIfPresent, not compute: a scope RELEASED while its snapshot was still being read
-            // must not be resurrected by the answer that arrives afterwards. Release evicts the rows
-            // and the state together, and a re-opened scope seeds a fresh COMPLETE — without this, a
-            // later subscription could be told `incomplete` by a materialisation nobody holds any
-            // more, with no further refresh coming to correct it.
-            final ScopeState after = scopeStates.computeIfPresent(scope, (key, previous) -> {
-                before[0] = previous;
-                return ScopeState.of(truncated);
+            // must not be resurrected by the answer that lands afterwards — a scope nobody holds,
+            // claiming a truncation, with no further refresh coming to correct it.
+            //
+            // ...and the OWNER check, because an entry is not proof: release-then-re-open leaves an
+            // entry again, owned by a NEW materialisation, and the answer blocked across the release
+            // would otherwise overwrite the fresh one with a claim about rows that are gone.
+            final Owned after = scopeStates.computeIfPresent(scope, (key, owned) -> {
+                if (owned.owner() != this) {
+                    return owned;
+                }
+                before[0] = owned.state();
+                return new Owned(this, ScopeState.of(truncated));
             });
-            if (after != null && !after.equals(before[0])) {
+            if (after != null && after.owner() == this && !after.state().equals(before[0])) {
                 scopeStateSink.changed(scope);
             }
         }

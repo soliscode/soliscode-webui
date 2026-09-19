@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
@@ -139,6 +140,7 @@ final class ScopeStateTest {
 
         // Released while its answer is still being read. The scheduled refresh is cancelled, but the
         // call already inside the plugin is not — it returns when it returns.
+        assertEquals(1, plugin.calls.get(), "exactly one snapshot should be in flight");
         runtime.demandScopes(Set.of());
         assertTrue(runtime.scopeState(HOME).isEmpty(), "release should have evicted the state");
 
@@ -181,11 +183,83 @@ final class ScopeStateTest {
     }
 
     @Test
+    void reOpeningAStillMaterialisedScopeKeepsWhatIsKnownAboutIt() {
+        final PullPlugin plugin = new PullPlugin();
+        plugin.truncate.set(true);
+        startWith(plugin, Duration.ZERO);
+        runtime.demandScopes(Set.of(HOME));
+        assertTrue(waitForState(ScopeState.TRUNCATED), "never became truncated");
+
+        // A restart, with the demand still held. `open` is cleared and re-established, but nothing
+        // is RELEASED — eviction follows demand — so the rows are still in the cache and the claim
+        // that they are a prefix is still true of them.
+        //
+        // The fresh materialisation is held open across the assertion. Otherwise it answers at once
+        // and re-records the same truncation, restoring whatever the re-open clobbered and hiding
+        // the clobber entirely — which is exactly what this test did until it was mutation-checked.
+        plugin.blockNext.set(true);
+        runtime.onDeactivate();
+        runtime.onActivate(plugin);
+
+        try {
+            assertEquals(ScopeState.TRUNCATED, runtime.scopeState(HOME).orElseThrow(),
+                    "a re-open told every client the rows were whole, on no authority at all");
+        } finally {
+            plugin.nextRelease.countDown();
+        }
+    }
+
+    @Test
+    void anAnswerBlockedAcrossAReleaseCannotOverwriteTheScopesNEWMaterialisation() throws Exception {
+        final PullPlugin plugin = new PullPlugin();
+        plugin.truncate.set(true);
+        plugin.blockFirst.set(true);
+        startWith(plugin, Duration.ZERO);
+        runtime.demandScopes(Set.of(HOME));
+        assertTrue(plugin.entered.await(5, TimeUnit.SECONDS), "the snapshot was never asked for");
+
+        // Release, then demand the SAME scope again. The second materialisation is a different
+        // object with a fresh entry, and it answers without truncating.
+        runtime.demandScopes(Set.of());
+        plugin.truncate.set(false);
+        runtime.demandScopes(Set.of(HOME));
+        // Waited on the SOURCE being asked, not on the state reading COMPLETE: the re-open seeds
+        // COMPLETE, so waiting for that waits for nothing and the two answers then land in whichever
+        // order the machine feels like — which is how this test passed against the bug in one run and
+        // failed in the next.
+        assertTrue(awaitCalls(plugin, 2), "the re-opened scope was never asked for a snapshot");
+        assertEquals(ScopeState.COMPLETE, runtime.scopeState(HOME).orElseThrow());
+
+        // ...and now the FIRST answer comes back, truncated, about rows that were evicted. An entry
+        // exists again, so "is there an entry" is not the question — "is this still the
+        // materialisation that owns it" is.
+        plugin.release.countDown();
+        final long deadline = System.nanoTime() + 2_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            assertEquals(ScopeState.COMPLETE, runtime.scopeState(HOME).orElseThrow(),
+                    "a superseded materialisation overwrote the live one's answer");
+            LockSupport.parkNanos(10_000_000L);
+        }
+    }
+
+    @Test
     void aScopeWithNoMaterialisationHasNoState() {
         startWith(new PullPlugin(), Duration.ofMillis(30));
         assertTrue(runtime.scopeState(HOME).isEmpty(), "nothing is materialised yet");
         assertFalse(runtime.serves("other"), "the table routing is by served table");
         assertTrue(runtime.serves("files"));
+    }
+
+    /** Wait until the source has been asked for {@code n} snapshots. */
+    private static boolean awaitCalls(final PullPlugin plugin, final int n) {
+        final long deadline = System.nanoTime() + 5_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            if (plugin.calls.get() >= n) {
+                return true;
+            }
+            LockSupport.parkNanos(5_000_000L);
+        }
+        return false;
     }
 
     private boolean waitForState(final ScopeState expected) {
@@ -243,6 +317,12 @@ final class ScopeStateTest {
         final CountDownLatch release = new CountDownLatch(1);
         final AtomicBoolean truncate = new AtomicBoolean();
         final AtomicBoolean blockFirst = new AtomicBoolean();
+        /** Snapshots ASKED FOR. A test orders its steps on this, never on the state map — the seed
+         *  makes COMPLETE appear before any answer, so waiting for COMPLETE waits for nothing. */
+        final AtomicInteger calls = new AtomicInteger();
+        /** Arm before a RE-open, so the fresh materialisation is still reading while a test looks. */
+        final AtomicBoolean blockNext = new AtomicBoolean();
+        final CountDownLatch nextRelease = new CountDownLatch(1);
         private final AtomicBoolean held = new AtomicBoolean();
 
         public PullPlugin() {
@@ -257,6 +337,12 @@ final class ScopeStateTest {
         @Override
         public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
             entered.countDown();
+            calls.incrementAndGet();
+            // Decided on ENTRY, before any blocking — as a real source does, since the answer
+            // describes what it read. Reading the flag on the way OUT made a held-open snapshot come
+            // back carrying whatever the test had switched to meanwhile, which is how the
+            // superseded-answer test came to prove nothing.
+            final boolean cut = truncate.get();
             if (blockFirst.get() && held.compareAndSet(false, true)) {
                 try {
                     // Only the FIRST read blocks, and only until the test lets it go — a seam kept
@@ -265,11 +351,17 @@ final class ScopeStateTest {
                 } catch (final InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
+            } else if (blockNext.get()) {
+                try {
+                    blockNext.set(false);
+                    nextRelease.await(5, TimeUnit.SECONDS);
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
             }
             final String dir = request.params().has("dir") ? request.params().getString("dir") : "";
             final Iterator<Map.Entry<RecordKey, FieldMap>> rows = List.of(Map.entry(RecordKey.of(dir),
                     FieldMap.builder().put("dir", dir).build())).iterator();
-            final boolean cut = truncate.get();
             return new SnapshotResult() {
                 @Override
                 public Iterator<Map.Entry<RecordKey, FieldMap>> rows() {
