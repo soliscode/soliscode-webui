@@ -131,6 +131,40 @@ const PRICES_COLUMNS = [
 ];
 
 /** A prices Application Definition parameterised by the view's configured columns + the table schema. */
+/** The prices app at 1.16, with the table's `mode` settable — `snapshot` makes it re-readable. */
+function pullDef(mode: string): string {
+  return JSON.stringify({
+    metadataVersion: '1.16',
+    app: { id: 'dev-harness', version: '0.1.0', title: 'Dev Harness' },
+    tables: [
+      {
+        id: 'prices',
+        type: 'source',
+        key: ['symbol'],
+        columns: PRICES_COLUMNS,
+        ...(mode === '' ? {} : { mode, refreshMs: 0 }),
+      },
+    ],
+    panels: [
+      {
+        id: 'panel.prices',
+        title: 'Prices',
+        view: {
+          type: 'table',
+          table: 'prices',
+          config: {
+            columns: [{ ref: 'symbol' }],
+            defaultSort: [{ column: 'symbol', dir: 'asc' }],
+          },
+        },
+      },
+    ],
+    menus: [
+      { id: 'menu.main', title: 'Market', items: [{ type: 'builtin', action: 'notifications' }] },
+    ],
+  });
+}
+
 function pricesDef(
   viewColumns: { ref: string; flashOnChange?: boolean }[],
   tableColumns: { id: string; type: string }[] = PRICES_COLUMNS,
@@ -182,6 +216,17 @@ async function openViaCatalog(panelTitle: string): Promise<void> {
   fireEvent.click(within(dialog).getByText(panelTitle));
 }
 
+/**
+ * The Refresh control, found by its `data-action` rather than by accessible name.
+ *
+ * `getByRole('button', { name })` computes accessible names for every button on the page, and with a
+ * grid mounted that is not slow, it is a hang (#167). The surfaces emit `data-action` for exactly
+ * this.
+ */
+function refreshButton(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[data-action="chrome.refresh"]');
+}
+
 /** The current grid's header labels. */
 function gridHeaders(): string[] {
   return [...document.querySelectorAll('.sc-grid-header .sc-cell')].map((cell) =>
@@ -208,6 +253,8 @@ function makeConnection(
   emitSubscribed: (info: SubscribedInfo) => void;
   /** Fires the subscription-state callbacks (ADR-0035 §4: what a view is SHOWING). */
   emitSubState: (state: SubscriptionState) => void;
+  /** How many times a mounted view's `refresh()` was invoked (slice 4d). */
+  refreshCalls: () => number;
   /** Fires a TERMINAL subscribe reject (the chart swaps itself for an error card). */
   emitTerminalReject: (message?: string) => void;
   saves: SavedWorkspace[];
@@ -234,6 +281,7 @@ function makeConnection(
   const linkLeaves: [string, string | undefined][] = [];
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
   const stateCbs = new Set<(state: SubscriptionState) => void>();
+  let refreshCalls = 0;
   const rejectCbs = new Set<(rejection: SubscribeRejection) => void>();
   const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationCbs = new Set<(notification: NotificationMessage) => void>();
@@ -354,6 +402,10 @@ function makeConnection(
           rejectCbs.add(cb);
           return () => rejectCbs.delete(cb);
         },
+        refresh: vi.fn(() => {
+          refreshCalls += 1;
+          return Promise.resolve('applied' as const);
+        }),
         onState: (cb) => {
           stateCbs.add(cb);
           return () => stateCbs.delete(cb);
@@ -410,6 +462,7 @@ function makeConnection(
         cb(info);
       }
     },
+    refreshCalls: () => refreshCalls,
     emitSubState: (state) => {
       for (const cb of stateCbs) {
         cb(state);
@@ -778,6 +831,46 @@ describe('AppShell', () => {
     });
     // The existing view is still present.
     expect(screen.getAllByText('Prices')).toHaveLength(1);
+  });
+
+  it('offers Refresh only where a view can be re-read, and reaches that view (ADR-0035 slice 4d)', async () => {
+    const conn = makeConnection();
+    // The SAME app twice, differing only in the table's `mode`: a control that appeared for both
+    // would be a control that cannot tell what it can do.
+    const pull = pullDef('snapshot');
+    conn.setDefinition(pull);
+    const mounted = render(<AppShell model={parseAppModel(pull)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    await waitFor(() => {
+      expect(conn.subscribeSpecs.length).toBe(1);
+    });
+    conn.emitSubscribed(PRICES_SCHEMA_ECHO);
+
+    const button = await waitFor(() => {
+      const found = refreshButton();
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    fireEvent.click(button);
+
+    // Reaches the VIEW's own subscription — the shell never learns a sub id.
+    await waitFor(() => {
+      expect(conn.refreshCalls()).toBe(1);
+    });
+    mounted.unmount();
+
+    // ...and a PUSH table offers nothing: there is nothing to re-read, so the control is ABSENT
+    // rather than present-and-refusing.
+    const push = pullDef('');
+    const conn2 = makeConnection();
+    conn2.setDefinition(push);
+    render(<AppShell model={parseAppModel(push)} connection={conn2.client} />);
+    await openViaCatalog('Prices');
+    await waitFor(() => {
+      expect(conn2.subscribeSpecs.length).toBe(1);
+    });
+    conn2.emitSubscribed(PRICES_SCHEMA_ECHO);
+    expect(refreshButton()).toBeNull();
   });
 
   it('shows what an open view is SHOWING in its toolbar (ADR-0035 §4)', async () => {

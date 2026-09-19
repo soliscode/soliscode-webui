@@ -32,6 +32,7 @@ export {
   type FieldVal,
   type SubStatus,
   type SubscriptionState,
+  type RefreshResult,
   INITIAL_SUBSCRIPTION_STATE,
   type CommandValue,
   type CommandMessage,

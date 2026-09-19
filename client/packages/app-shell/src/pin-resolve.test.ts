@@ -195,7 +195,14 @@ describe('what a `toolbars` entry grants an INHERITED action (ADR-0029 §6)', ()
   it('`pinned` grants membership AND seeds the default list', () => {
     const model = parseAppModel(doc({ 'view-toolbar': 'pinned' }));
     const decl = model.settings.find((d) => d.id === 'chrome.view-toolbar.pins');
-    expect(JSON.parse(decl?.default as string)).toEqual(['action:panel:panel.x#export']);
+    // The framework's own pinned control is in there too, last by specificity (it is global). Pins
+    // are MEMBERSHIP, not visibility: the refresh control seeds a default entry in every view
+    // toolbar and its guard decides where it actually renders — exactly as an app action with a
+    // `visibleWhen` does.
+    expect(JSON.parse(decl?.default as string)).toEqual([
+      'action:panel:panel.x#export',
+      'action:global:#chrome.refresh',
+    ]);
   });
 });
 

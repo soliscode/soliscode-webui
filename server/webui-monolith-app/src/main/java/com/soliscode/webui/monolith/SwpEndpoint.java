@@ -184,6 +184,12 @@ public final class SwpEndpoint {
                             () -> session.onLocate(frame.subId(), frame.correlation(), request));
                 }
             }
+            case MSG_TYPE_REFRESH -> {
+                // Re-read this subscription's scope from its source (ADR-0035 slice 4d): replies
+                // REFRESHED, always, because a pending control with no answer is the failure the
+                // whole design is shaped around.
+                session.runIfCurrent(src, () -> session.onRefresh(frame.subId(), frame.correlation()));
+            }
             case MSG_TYPE_ACTION_PARAMS_GET -> {
                 // Server-supplied action parameter defaults + option lists (ADR-0029 §7): replies
                 // ACTION_PARAMS. Unlike LOCATE/RANGE it addresses no subscription, so it carries no

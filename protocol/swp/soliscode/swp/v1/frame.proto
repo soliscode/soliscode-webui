@@ -36,6 +36,11 @@ enum MsgType {
   // S→C: this subscription's own data state (its rows are a truncated prefix), ADR-0035 §4.
   // Distinct from TABLE_STATUS, which is the SOURCE's health for the whole table.
   MSG_TYPE_SUB_STATE = 29;
+  // C→S: re-read this subscription's scope from its source now; S→C the correlated answer
+  // (ADR-0035 slice 4d). A subscription VERB, like VIEWPORT — the framework action is only the
+  // affordance that sends it.
+  MSG_TYPE_REFRESH = 30;
+  MSG_TYPE_REFRESHED = 31;
   // Queries (40-49), doc 08 §Queries. Correlated request/response addressed to a live sub_id: LOCATE
   // asks "where is X in this view's sorted order" (full-table type-ahead, #53), LOCATED echoes the answer.
   // RANGE asks for the key set of a selection range between two anchors (#53 slice 2), RANGED echoes it.

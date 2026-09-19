@@ -68,6 +68,9 @@ import {
   type SubscribeReject,
   SubscribeRejectCode,
   type Subscribed,
+  RefreshOutcome,
+  RefreshSchema,
+  type Refreshed,
   type SubState,
   type TableStatus,
   type Welcome,
@@ -95,6 +98,7 @@ import {
   type ResourceChangedMessage,
   type SubMessage,
   type SubscribeSpec,
+  type RefreshResult,
   type SubStatus,
   type WsOp,
 } from './status.js';
@@ -328,6 +332,9 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   // LOCATE routing, same worker-assigned-correlation scheme (#53): wire correlation → requesting window +
   // its own correlation. One LOCATED reply per LOCATE frees the entry; a TTL backstop bounds the map.
   const locatePorts = new Map<number, { port: HostPort; correlation: number }>();
+  /** In-flight REFRESHes by wire correlation (slice 4d). */
+  const refreshPorts = new Map<number, { port: HostPort; correlation: number }>();
+  let refreshSeq = 0;
   // ACTION_PARAMS_GET routes (ADR-0029 §7). Same two-level correlation as LOCATE: the window's own
   // correlation is remapped to a worker-assigned wire correlation, so two windows cannot collide.
   const actionParamsPorts = new Map<number, { port: HostPort; correlation: number }>();
@@ -1079,6 +1086,19 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         });
         break;
       }
+      case MsgType.REFRESHED: {
+        // The answer to one REFRESH (ADR-0035 slice 4d). Always arrives unless the asker is gone,
+        // which is what lets a control end its pending state on an EVENT rather than a guess.
+        const refreshed = frame.payload as Refreshed | undefined;
+        const waiting = refreshPorts.get(Number(frame.correlation));
+        refreshPorts.delete(Number(frame.correlation)); // one reply per REFRESH
+        waiting?.port.postMessage({
+          kind: 'refreshed',
+          correlation: waiting.correlation,
+          outcome: refreshOutcome(refreshed?.outcome),
+        });
+        break;
+      }
       case MsgType.LOCATED: {
         const located = frame.payload as Located | undefined;
         const entry = locatePorts.get(Number(frame.correlation));
@@ -1500,6 +1520,14 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         );
         break;
       }
+      case 'refresh': {
+        const wire = ++refreshSeq;
+        refreshPorts.set(wire, { port, correlation: request.correlation });
+        // A source read has no bound, so the route is not swept on a timer the way LOCATE's is: the
+        // server answers every REFRESH, and a disconnect resolves what is left (see the drop below).
+        sendFrameCorr(MsgType.REFRESH, request.subId, BigInt(wire), create(RefreshSchema, {}));
+        break;
+      }
       case 'locate': {
         const wire = ++locateSeq;
         locatePorts.set(wire, { port, correlation: request.correlation });
@@ -1720,6 +1748,11 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     for (const [wire, entry] of [...locatePorts]) {
       if (entry.port === port) {
         locatePorts.delete(wire);
+      }
+    }
+    for (const [wire, entry] of [...refreshPorts]) {
+      if (entry.port === port) {
+        refreshPorts.delete(wire);
       }
     }
     for (const [wire, entry] of [...rangePorts]) {
@@ -2148,6 +2181,28 @@ function decodeFieldValue(fv: FieldValue): FieldVal {
       return fv.value.value;
     default:
       return '';
+  }
+}
+
+/** The wire outcome as the window tier's string union; an unknown value is treated as cancelled. */
+function refreshOutcome(outcome: RefreshOutcome | undefined): RefreshResult {
+  switch (outcome) {
+    case RefreshOutcome.APPLIED:
+      return 'applied';
+    case RefreshOutcome.RATE_LIMITED:
+      return 'rateLimited';
+    case RefreshOutcome.NOT_REFRESHABLE:
+      return 'notRefreshable';
+    case RefreshOutcome.NOT_READY:
+      return 'notReady';
+    case RefreshOutcome.UNKNOWN_SUBSCRIPTION:
+      return 'unknownSubscription';
+    case RefreshOutcome.SOURCE_FAILED:
+      return 'sourceFailed';
+    default:
+      // Includes UNSPECIFIED: an answer we cannot read is not an answer, and `cancelled` is the
+      // outcome that says "this did not happen" without claiming to know why.
+      return 'cancelled';
   }
 }
 

@@ -162,5 +162,47 @@ message SubState {
   bool incomplete = 1;
 }
 
+// C→S: re-read this subscription's scope from its source, now (ADR-0035 §4 trigger 2, slice 4d).
+//
+// Addressed to a sub_id, like VIEWPORT and LOCATE, because that is where the AUTHORITY is: the
+// subscription was accepted for this scope and this principal, so the server never takes a scope from
+// the client. The WORK is scope-level though — one read, whose rows reach every subscription on that
+// scope — which is why the coalescing and the rate floor live per scope and not per subscription.
+message Refresh {}
+
+// S→C: the answer to one REFRESH, correlated. ALWAYS sent (unless the asker is gone), because a
+// pending button with no answer is the failure this design is shaped around.
+message Refreshed {
+  RefreshOutcome outcome = 1;
+}
+
+// What became of a REFRESH. Every value is terminal.
+enum RefreshOutcome {
+  REFRESH_OUTCOME_UNSPECIFIED = 0;
+  // A read completed, its diff was applied, and this subscription's pending deltas were flushed
+  // before this frame went out. NOT a claim that the rows on screen changed — a refresh that finds
+  // nothing new emits no delta at all — and nothing about paint.
+  REFRESH_OUTCOME_APPLIED = 1;
+  // Too soon: the session's budget, or the per-scope floor between manual reads.
+  REFRESH_OUTCOME_RATE_LIMITED = 2;
+  // Nothing to re-materialise: a push table, or a virtual table over one (its inputs are not
+  // reachable from here — ADR-0035 slice 5).
+  REFRESH_OUTCOME_NOT_REFRESHABLE = 3;
+  // No such live subscription on this session. Also what a caller who has lost entitlement gets: a
+  // role downgrade DROPS the forbidden subscriptions (#100), so there is no separate unauthorized
+  // outcome and no second place for the two checks to disagree.
+  REFRESH_OUTCOME_UNKNOWN_SUBSCRIPTION = 4;
+  // The source failed the read. The previous rows stay (ADR-0035 §4), and the user is told rather
+  // than left watching a control that never resolves.
+  REFRESH_OUTCOME_SOURCE_FAILED = 5;
+  // The scope was released, the source restarted, or the session is going away.
+  REFRESH_OUTCOME_CANCELLED = 6;
+  // The table IS re-readable, but this scope's first read has not happened yet — a subscription is
+  // demanded and its materialisation is still opening. Distinct from NOT_REFRESHABLE because the
+  // difference matters to a user: one says "there is nothing to ask for here", the other says "the
+  // data you are asking for is already on its way".
+  REFRESH_OUTCOME_NOT_READY = 7;
+}
+
 // C→S: teardown.
 message Unsubscribe {}

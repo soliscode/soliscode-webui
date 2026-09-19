@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -102,6 +103,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     private final Map<String, SourceController> sources = new ConcurrentHashMap<>();
     /** Where scope-state changes are announced; replaced by the tier that renders them. */
     private volatile ScopeStateSink scopeStateSink = scope -> { };
+    /** When a manual read of each scope last STARTED — the per-scope floor's memory (slice 4d). */
+    private final Map<TableScope, Long> lastManualRefresh = new ConcurrentHashMap<>();
+    private volatile Duration manualRefreshFloor = Duration.ofSeconds(1);
     private final Map<String, RecordPublisher> statusPublishers = new ConcurrentHashMap<>();
     // Serializes reconciles against each other so two rapid metadata activations can't race a source's
     // stop→start (e.g. re-acquiring a singleton lease while the prior close is still releasing it).
@@ -635,6 +639,65 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      */
     public void setScopeStateSink(final ScopeStateSink sink) {
         this.scopeStateSink = Objects.requireNonNull(sink, "sink");
+    }
+
+    /**
+     * Re-read {@code scope} from its source now (ADR-0035 slice 4d); empty when nothing here
+     * materialises it — a push table, or a scope nobody holds.
+     *
+     * <p>**The floor is checked here, not per session.** Fifty sessions on one expensive scope each
+     * spend their own budget against ONE source, so the limit that protects the source has to live
+     * beside the source. It is measured from when the last manual read STARTED rather than finished:
+     * a slow source must not extend its own refusal window. And it is checked before the queue,
+     * because a button left pending while it waits out a rate limit is the pending-with-no-answer
+     * failure this design is shaped around.
+     */
+    public Optional<CompletionStage<RefreshOutcome>> refresh(final TableScope scope) {
+        for (final SourceController controller : sources.values()) {
+            final SourceRuntime runtime = controller.runtime();
+            if (!runtime.serves(scope.tableId())) {
+                continue;
+            }
+            final Optional<CompletionStage<RefreshOutcome>> started = runtime.refresh(scope);
+            if (started.isPresent()) {
+                return started;
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * True when {@code tableId} is a table the framework re-materialises.
+     *
+     * <p>Distinct from "this scope has a materialisation": a subscription's first read may still be
+     * opening, and a user who asks then is asking for something that IS coming — which is a
+     * different answer from asking a push table to re-read itself.
+     */
+    public boolean isPullTable(final String tableId) {
+        return sources.values().stream().map(SourceController::runtime).anyMatch(r -> r.isPull(tableId));
+    }
+
+    /**
+     * True when {@code scope} may start a manual read now, stamping the attempt when it may.
+     *
+     * <p>Separate from {@link #refresh} so the tier above can answer RATE_LIMITED without starting
+     * anything, and so the stamp is taken at the moment the read is allowed rather than when it
+     * finishes.
+     */
+    public boolean allowManualRefresh(final TableScope scope) {
+        final long floorNanos = manualRefreshFloor.toNanos();
+        final long now = clock.instant().toEpochMilli() * 1_000_000L;
+        final Long previous = lastManualRefresh.get(scope);
+        if (previous != null && now - previous < floorNanos) {
+            return false;
+        }
+        lastManualRefresh.put(scope, now);
+        return true;
+    }
+
+    /** The minimum interval between MANUAL reads of one scope (slice 4d); default one second. */
+    public void setManualRefreshFloor(final Duration floor) {
+        this.manualRefreshFloor = Objects.requireNonNull(floor, "floor");
     }
 
     /**

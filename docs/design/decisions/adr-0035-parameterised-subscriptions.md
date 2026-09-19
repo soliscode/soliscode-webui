@@ -1076,6 +1076,18 @@ to re-read.
    which is 4a's rule, and the user is told rather than left watching a spinner), and `CANCELLED`
    (the source closed or the session is going away).
 
+   **Plus one the design did not foresee and the implementation did: `NOT_READY`.** A scope's
+   materialisation opens a demand-linger after its subscription is accepted, so a user who presses
+   Refresh in the first moments of a panel is asking about a scope that has no materialisation yet.
+   Answering `NOT_REFRESHABLE` there says something false about the TABLE when the truth is about the
+   timing — the data they asked for is already on its way. The distinction is cheap and the
+   alternative is a control that lies during the one second a user is most likely to press it.
+
+   **A cadence tick SKIPS while a read is running; a manual ask queues.** Both follow from "at most
+   one read per scope", and the asymmetry is the point: a tick's purpose is freshness, a read is
+   already fetching it, and the next tick comes anyway — while an ask has someone waiting on an
+   answer and cannot be dropped.
+
    **`REFRESHED` is not retained for replay.** Same reasoning as 4b's status and 4c's state: an
    answer to a question asked over a socket that no longer exists is not worth delivering, and a
    replayed one would resolve a pending button in a view that has since re-subscribed. The client

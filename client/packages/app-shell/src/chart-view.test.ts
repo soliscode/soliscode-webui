@@ -63,6 +63,7 @@ function makeHarness(): Harness {
       rejectCb = cb;
       return () => undefined;
     },
+    refresh: vi.fn(() => Promise.resolve('applied' as const)),
     onState: () => () => undefined,
     onResnapshot: (cb) => {
       resnapshotCb = cb;
@@ -94,6 +95,7 @@ function makeHarness(): Harness {
           onDelta: () => () => undefined,
           onReject: () => () => undefined,
           onResnapshot: () => () => undefined,
+          refresh: vi.fn(() => Promise.resolve('applied' as const)),
           onState: () => () => undefined,
         };
       }

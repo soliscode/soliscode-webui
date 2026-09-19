@@ -26,9 +26,9 @@
  *  1.17: ActionParamsGet.deadline_ms — the caller's own deadline, so the server does not run a
  *  servicer (plugin code) for a client that has already given up (ADR-0029 §8, #148 slice 7).
  *  All additive. */
-export const PROTOCOL_VERSION = '1.19';
+export const PROTOCOL_VERSION = '1.20';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 19;
+export const PROTOCOL_VERSION_MINOR = 20;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';

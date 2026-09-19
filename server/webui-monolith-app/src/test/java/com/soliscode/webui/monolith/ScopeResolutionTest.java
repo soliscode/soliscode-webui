@@ -46,7 +46,7 @@ final class ScopeResolutionTest {
     /** The ordinary case: a declared param arrives, typed, and becomes the scope. */
     @Test
     void aDeclaredParamBecomesTheScope() {
-        final ResumableSession.ScopeResult result = ResumableSession.resolveScope(
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 wireInt("pid", 4821), List.of(param("pid", "int64", true)), PRINCIPAL, 0);
 
         assertNull(result.rejection(), "expected a scope");
@@ -62,7 +62,7 @@ final class ScopeResolutionTest {
      */
     @Test
     void aValueIsCoercedToItsDeclaredTypeNotItsWireCarrier() {
-        final ResumableSession.ScopeResult result = ResumableSession.resolveScope(
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 wire("pid", "4821"), List.of(param("pid", "int64", true)), PRINCIPAL, 0);
 
         assertNull(result.rejection());
@@ -72,7 +72,7 @@ final class ScopeResolutionTest {
     /** ...and a value that is not of its declared type is refused, not silently stringified. */
     @Test
     void aValueOfTheWrongTypeIsRefused() {
-        final ResumableSession.ScopeResult result = ResumableSession.resolveScope(
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 wire("pid", "not-a-number"), List.of(param("pid", "int64", true)), PRINCIPAL, 0);
 
         assertNotNull(result.rejection());
@@ -83,7 +83,7 @@ final class ScopeResolutionTest {
     /** A param the table never declared is refused — a client cannot invent a scope dimension. */
     @Test
     void anUndeclaredParamIsRefused() {
-        final ResumableSession.ScopeResult result = ResumableSession.resolveScope(
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 wire("tenant", "acme"), List.of(param("pid", "int64", false)), PRINCIPAL, 0);
 
         assertNotNull(result.rejection());
@@ -94,9 +94,9 @@ final class ScopeResolutionTest {
     /** A table declaring no params refuses any params at all, rather than ignoring them. */
     @Test
     void anUnparameterisedTableRefusesParams() {
-        assertNull(ResumableSession.resolveScope(Map.of(), List.of(), PRINCIPAL, 0).rejection(),
+        assertNull(ScopeResolver.resolveScope(Map.of(), List.of(), PRINCIPAL, 0).rejection(),
                 "no params on an unscoped table is the ordinary case");
-        assertNotNull(ResumableSession.resolveScope(wire("pid", "1"), List.of(), PRINCIPAL, 0)
+        assertNotNull(ScopeResolver.resolveScope(wire("pid", "1"), List.of(), PRINCIPAL, 0)
                 .rejection(), "ignoring them would let a client believe it had scoped something");
     }
 
@@ -112,7 +112,7 @@ final class ScopeResolutionTest {
         final ScopeParam tenant = new ScopeParam("tenant", "tenant", "string", true,
                 ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null);
 
-        final ResumableSession.ScopeResult result = ResumableSession.resolveScope(
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 wire("tenant", "someone-else"), List.of(tenant), PRINCIPAL, 0);
 
         assertNotNull(result.rejection(), "a caller must not choose its own entitlement");
@@ -126,8 +126,8 @@ final class ScopeResolutionTest {
         final ScopeParam tenant = new ScopeParam("tenant", "tenant", "string", true,
                 ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null);
 
-        final ResumableSession.ScopeResult result =
-                ResumableSession.resolveScope(Map.of(), List.of(tenant), PRINCIPAL, 0);
+        final ScopeResolver.ScopeResult result =
+                ScopeResolver.resolveScope(Map.of(), List.of(tenant), PRINCIPAL, 0);
 
         assertNull(result.rejection());
         assertEquals(PRINCIPAL, result.scope().getString("tenant"),
@@ -140,10 +140,10 @@ final class ScopeResolutionTest {
         final ScopeParam region = new ScopeParam("region", "region", "string", true, "client",
                 List.of("emea", "apac"), null);
 
-        assertNull(ResumableSession.resolveScope(wire("region", "emea"), List.of(region), PRINCIPAL, 0)
+        assertNull(ScopeResolver.resolveScope(wire("region", "emea"), List.of(region), PRINCIPAL, 0)
                 .rejection());
-        final ResumableSession.ScopeResult refused =
-                ResumableSession.resolveScope(wire("region", "elsewhere"), List.of(region), PRINCIPAL, 0);
+        final ScopeResolver.ScopeResult refused =
+                ScopeResolver.resolveScope(wire("region", "elsewhere"), List.of(region), PRINCIPAL, 0);
         assertNotNull(refused.rejection());
         assertTrue(refused.rejection().message().contains("does not permit"),
                 refused.rejection().message());
@@ -155,9 +155,9 @@ final class ScopeResolutionTest {
         final ScopeParam dir = new ScopeParam("dir", "dir", "string", true, "client", List.of(),
                 Pattern.compile("^/home/[a-z]+$"));
 
-        assertNull(ResumableSession.resolveScope(wire("dir", "/home/alice"), List.of(dir), PRINCIPAL, 0)
+        assertNull(ScopeResolver.resolveScope(wire("dir", "/home/alice"), List.of(dir), PRINCIPAL, 0)
                 .rejection());
-        assertNotNull(ResumableSession
+        assertNotNull(ScopeResolver
                 .resolveScope(wire("dir", "/etc/shadow"), List.of(dir), PRINCIPAL, 0).rejection(),
                 "a path outside the declared shape is refused before any source sees it");
     }
@@ -172,7 +172,7 @@ final class ScopeResolutionTest {
      */
     @Test
     void aRequiredParamThatArrivedMissingIsRefused() {
-        final ResumableSession.ScopeResult result = ResumableSession.resolveScope(
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 Map.of(), List.of(param("pid", "int64", true)), PRINCIPAL, 0);
 
         assertNotNull(result.rejection());
@@ -182,7 +182,7 @@ final class ScopeResolutionTest {
     /** An OPTIONAL param may be absent — absence means the default, not a rejection (§1). */
     @Test
     void anOptionalParamMayBeAbsent() {
-        assertNull(ResumableSession.resolveScope(Map.of(), List.of(param("dir", "string", false)),
+        assertNull(ScopeResolver.resolveScope(Map.of(), List.of(param("dir", "string", false)),
                 PRINCIPAL, 0).rejection());
     }
 
@@ -196,10 +196,10 @@ final class ScopeResolutionTest {
     void theScopeCapRefusesTheSixtyFifthDistinctScope() {
         final List<ScopeParam> declared = List.of(param("pid", "int64", true));
 
-        assertNull(ResumableSession.resolveScope(wireInt("pid", 1), declared, PRINCIPAL, 63).rejection(),
+        assertNull(ScopeResolver.resolveScope(wireInt("pid", 1), declared, PRINCIPAL, 63).rejection(),
                 "64 distinct scopes is within the bound");
-        final ResumableSession.ScopeResult refused =
-                ResumableSession.resolveScope(wireInt("pid", 1), declared, PRINCIPAL, 64);
+        final ScopeResolver.ScopeResult refused =
+                ScopeResolver.resolveScope(wireInt("pid", 1), declared, PRINCIPAL, 64);
         assertNotNull(refused.rejection(), "the 65th is not");
         assertTrue(refused.rejection().message().contains("too many open scopes"),
                 refused.rejection().message());
@@ -217,16 +217,16 @@ final class ScopeResolutionTest {
     void theCapCountsScopesHeldByOthersNotTheTotalMinusOne() {
         final List<ScopeParam> declared = List.of(param("pid", "int64", true));
         // 64 other subscriptions hold distinct scopes: this one's new scope would be the 65th.
-        assertNotNull(ResumableSession.resolveScope(wireInt("pid", 999), declared, PRINCIPAL, 64)
+        assertNotNull(ScopeResolver.resolveScope(wireInt("pid", 999), declared, PRINCIPAL, 64)
                 .rejection(), "the cap counts the set this scope is about to join");
-        assertNull(ResumableSession.resolveScope(wireInt("pid", 999), declared, PRINCIPAL, 63)
+        assertNull(ScopeResolver.resolveScope(wireInt("pid", 999), declared, PRINCIPAL, 63)
                 .rejection());
     }
 
     /** An UNSCOPED subscription never counts against the cap — there is no scope to bound. */
     @Test
     void theCapDoesNotApplyToAnUnscopedSubscription() {
-        assertNull(ResumableSession.resolveScope(Map.of(), List.of(param("dir", "string", false)),
+        assertNull(ScopeResolver.resolveScope(Map.of(), List.of(param("dir", "string", false)),
                 PRINCIPAL, 10_000).rejection());
     }
 
@@ -242,17 +242,17 @@ final class ScopeResolutionTest {
         final List<ScopeParam> declared = List.of(param("pid", "int64", true));
         final Map<String, FieldValue> wire = new LinkedHashMap<>();
         wire.put("pid", FieldValue.newBuilder().setFloat64Value(1.9).build());
-        assertNotNull(ResumableSession.resolveScope(wire, declared, PRINCIPAL, 0).rejection(),
+        assertNotNull(ScopeResolver.resolveScope(wire, declared, PRINCIPAL, 0).rejection(),
                 "1.9 is not a pid; truncating it to 1 would scope onto a different process");
 
         wire.put("pid", FieldValue.newBuilder().setFloat64Value(1e100).build());
-        assertNotNull(ResumableSession.resolveScope(wire, declared, PRINCIPAL, 0).rejection(),
+        assertNotNull(ScopeResolver.resolveScope(wire, declared, PRINCIPAL, 0).rejection(),
                 "a value beyond long range is not a narrower scope");
 
         // ...while an integral float64 IS the value it names, and is accepted.
         wire.put("pid", FieldValue.newBuilder().setFloat64Value(4821).build());
         assertEquals(4821L,
-                ResumableSession.resolveScope(wire, declared, PRINCIPAL, 0).scope().getLong("pid"));
+                ScopeResolver.resolveScope(wire, declared, PRINCIPAL, 0).scope().getLong("pid"));
     }
 
     /**
@@ -266,11 +266,11 @@ final class ScopeResolutionTest {
     @Test
     void aBoolParamRefusesAnythingThatIsNotTrueOrFalse() {
         final List<ScopeParam> declared = List.of(param("admin", "bool", true));
-        assertNotNull(ResumableSession.resolveScope(wire("admin", "lol-nope"), declared, PRINCIPAL, 0)
+        assertNotNull(ScopeResolver.resolveScope(wire("admin", "lol-nope"), declared, PRINCIPAL, 0)
                 .rejection(), "an unparseable boolean is not `false`");
-        assertNull(ResumableSession.resolveScope(wire("admin", "true"), declared, PRINCIPAL, 0)
+        assertNull(ScopeResolver.resolveScope(wire("admin", "true"), declared, PRINCIPAL, 0)
                 .rejection());
-        assertNull(ResumableSession.resolveScope(wire("admin", "false"), declared, PRINCIPAL, 0)
+        assertNull(ScopeResolver.resolveScope(wire("admin", "false"), declared, PRINCIPAL, 0)
                 .rejection());
     }
 
@@ -286,8 +286,8 @@ final class ScopeResolutionTest {
     void aRequiredLiteralParamIsReportedMissingNotInjected() {
         final ScopeParam literal = new ScopeParam("env", "env", "string", true, "literal",
                 List.of(), null);
-        final ResumableSession.ScopeResult result =
-                ResumableSession.resolveScope(Map.of(), List.of(literal), PRINCIPAL, 0);
+        final ScopeResolver.ScopeResult result =
+                ScopeResolver.resolveScope(Map.of(), List.of(literal), PRINCIPAL, 0);
 
         assertNotNull(result.rejection());
         assertTrue(result.rejection().message().contains("is required"), result.rejection().message());
