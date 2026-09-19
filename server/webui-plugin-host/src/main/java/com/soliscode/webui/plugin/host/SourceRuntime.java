@@ -480,6 +480,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
         final Materialisation driver = new Materialisation(scope, table, dataSource, bridge);
         final Duration cadence = table.spec.feed().refresh();
+        // Seeded BEFORE the first refresh can run, because the entry's PRESENCE is what says this
+        // scope is ours (see `record`): the scheduler can fire `materialise` on another thread the
+        // moment it is handed the task, and a first answer that arrived before the seed would be
+        // dropped as belonging to a released scope. Empty and COMPLETE are different answers to a
+        // reader — empty means "not mine", COMPLETE means "mine, and you have all of it".
+        scopeStates.put(scope, ScopeState.COMPLETE);
         try {
             // On the SCHEDULER, never inline: `snapshot` is plugin code that reads a filesystem or a
             // socket, and this runs under the runtime monitor — holding it across a slow source would
@@ -489,10 +495,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                     : scheduler.scheduleAtFixedRate(driver::materialise, Duration.ZERO, cadence);
             open.put(scope, new OpenStream(bridge, null, handle::cancel, true));
             materialised.add(scope);
-            // Present from the moment the scope is opened. Empty and COMPLETE are different answers
-            // to a reader: empty means "not mine", COMPLETE means "mine, and you have all of it".
-            scopeStates.putIfAbsent(scope, ScopeState.COMPLETE);
         } catch (final Throwable t) {
+            scopeStates.remove(scope);
             fenceOpen(bridge, null);
             LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start materialisation for "
                     + scope, t);
@@ -540,11 +544,16 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
          */
         private void record(final boolean truncated) {
             final ScopeState[] before = new ScopeState[1];
-            final ScopeState after = scopeStates.compute(scope, (key, previous) -> {
+            // computeIfPresent, not compute: a scope RELEASED while its snapshot was still being read
+            // must not be resurrected by the answer that arrives afterwards. Release evicts the rows
+            // and the state together, and a re-opened scope seeds a fresh COMPLETE — without this, a
+            // later subscription could be told `incomplete` by a materialisation nobody holds any
+            // more, with no further refresh coming to correct it.
+            final ScopeState after = scopeStates.computeIfPresent(scope, (key, previous) -> {
                 before[0] = previous;
                 return ScopeState.of(truncated);
             });
-            if (!after.equals(before[0])) {
+            if (after != null && !after.equals(before[0])) {
                 scopeStateSink.changed(scope);
             }
         }

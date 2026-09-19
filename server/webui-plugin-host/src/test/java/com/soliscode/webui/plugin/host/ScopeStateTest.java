@@ -22,6 +22,8 @@ import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.datasource.spi.ScheduledHandle;
+import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.datasource.spi.SnapshotRequest;
 import com.soliscode.webui.datasource.spi.SnapshotResult;
 import com.soliscode.webui.datasource.spi.TableSpec;
@@ -127,6 +129,58 @@ final class ScopeStateTest {
     }
 
     @Test
+    void aSnapshotThatLANDSAfterItsScopeWasReleasedRestoresNothing() throws Exception {
+        final PullPlugin plugin = new PullPlugin();
+        plugin.truncate.set(true);
+        plugin.blockFirst.set(true);
+        startWith(plugin, Duration.ZERO);
+        runtime.demandScopes(Set.of(HOME));
+        assertTrue(plugin.entered.await(5, TimeUnit.SECONDS), "the snapshot was never asked for");
+
+        // Released while its answer is still being read. The scheduled refresh is cancelled, but the
+        // call already inside the plugin is not — it returns when it returns.
+        runtime.demandScopes(Set.of());
+        assertTrue(runtime.scopeState(HOME).isEmpty(), "release should have evicted the state");
+
+        plugin.release.countDown();
+
+        // ...and what comes back must not resurrect it. A scope nobody holds whose state says
+        // `incomplete` would tell the NEXT subscription its rows are a prefix, on the authority of a
+        // materialisation that was discarded — and no further refresh would ever correct it.
+        final long deadline = System.nanoTime() + 2_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            assertTrue(runtime.scopeState(HOME).isEmpty(),
+                    "a released scope was given state back by an in-flight snapshot");
+            LockSupport.parkNanos(10_000_000L);
+        }
+    }
+
+    @Test
+    void aFirstAnswerThatBEATSTheScopeRegistrationIsStillRecorded() {
+        // The ordering the seed exists for. `schedule` hands the task to a virtual thread, so a fast
+        // first refresh can finish before `openMaterialisation` has finished registering the scope —
+        // and since the entry's PRESENCE is what says the scope is ours, a truncation that arrived
+        // first would be dropped as belonging to a scope nobody holds, with a ONE-SHOT table then
+        // wrong forever. Made deterministic by a scheduler that runs the task inline at schedule
+        // time, which is the worst case rather than an unlikely one.
+        final PullPlugin plugin = new PullPlugin();
+        plugin.truncate.set(true);
+        final TableSpec pulled = new TableSpec("files", List.of("dir"),
+                TableSpec.of("files", List.of("dir")).schema(), Map.of(),
+                List.of(TableSpec.Param.of("dir")), TableSpec.Feed.polled(Duration.ZERO));
+        runtime = SourceRuntime.create(transport,
+                new SourceDefinition("fs", PullPlugin.PLUGIN_ID, Map.of(), List.of(pulled)),
+                false, Clock.systemUTC(), new InlineScheduler());
+        runtime.start();
+        runtime.onActivate(plugin);
+
+        runtime.demandScopes(Set.of(HOME));
+
+        assertEquals(ScopeState.TRUNCATED, runtime.scopeState(HOME).orElseThrow(),
+                "the first materialisation's truncation was lost to the registration order");
+    }
+
+    @Test
     void aScopeWithNoMaterialisationHasNoState() {
         startWith(new PullPlugin(), Duration.ofMillis(30));
         assertTrue(runtime.scopeState(HOME).isEmpty(), "nothing is materialised yet");
@@ -143,6 +197,41 @@ final class ScopeStateTest {
             LockSupport.parkNanos(5_000_000L);
         }
         return false;
+    }
+
+    /** Runs everything at schedule time, on the calling thread: the worst case for ordering. */
+    private static final class InlineScheduler implements Scheduler {
+
+        @Override
+        public void execute(final Runnable task) {
+            task.run();
+        }
+
+        @Override
+        public ScheduledHandle schedule(final Runnable task, final Duration delay) {
+            task.run();
+            return new DoneHandle();
+        }
+
+        @Override
+        public ScheduledHandle scheduleAtFixedRate(final Runnable task, final Duration initialDelay,
+                final Duration period) {
+            task.run();
+            return new DoneHandle();
+        }
+    }
+
+    /** Already run, nothing to cancel. */
+    private static final class DoneHandle implements ScheduledHandle {
+
+        @Override
+        public void cancel() {
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return true;
+        }
     }
 
     /** A pull plugin whose snapshot can be held open, and can claim truncation on demand. */
