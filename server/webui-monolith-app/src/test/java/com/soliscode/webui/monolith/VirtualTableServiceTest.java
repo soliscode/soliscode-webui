@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +21,8 @@ import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
+import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.view.MaterializedTable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -87,6 +92,19 @@ class VirtualTableServiceTest {
                 "pipeline":[{"op":"filter","input":"book","expr":"qty > 100",
                              "paramMap":{"book":{"desk":{"literal":"eq"}}}}] }
             ] }""";
+
+    // `big` joins a source that is NOT in the base demand, so its presence in the contribution can
+    // only have come from the catalog this activation compiled.
+    private static final String BIG_OVER_QUOTES = """
+            { "tables": [
+            %s,
+              { "id":"quotes","type":"source","source":"s","key":["symbol"],
+                "columns":[{"id":"symbol","type":"string"},{"id":"last","type":"float64"}] },
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 100"},
+                            {"op":"join","right":"quotes","on":{"symbol":"symbol"},
+                             "select":{"last":"last"}}] }
+            ] }""".formatted(PRICES_SOURCE);
 
     private static final String BIG_OVER_PRICES = """
             { "tables": [
@@ -245,6 +263,61 @@ class VirtualTableServiceTest {
         new VirtualTableService(tables).onActivated(def(BIG_OVER_PRICES));
 
         assertTrue(tables.containsKey("big"), "the refusal is about params, not about being virtual");
+    }
+
+
+    /**
+     * ONE activation both SERVES and contributes DEMAND — the invariant slice 5b's snapshot exists
+     * for (ADR-0035 §5).
+     *
+     * <p>They were two metadata listeners, each parsing the same document independently, and that is
+     * the drift shape this issue has paid for repeatedly: a handle could exist while the demand
+     * contribution described a different set of tables, and every rule about ordering windows had to
+     * be remembered rather than being a property of the code. Splitting them again — or letting
+     * either half fail to run — fails here.
+     */
+    @Test
+    void oneActivationBothServesAndContributesDemand() {
+        final List<Set<String>> published = new ArrayList<>();
+        final DemandCoordinator coordinator = new DemandCoordinator(
+                new DemandPublisher() {
+                    @Override
+                    public void demand(final Set<String> tableIds) {
+                        published.add(tableIds);
+                    }
+
+                    @Override
+                    public void demandScopes(final Set<TableScope> scopes) {
+                        published.add(scopes.stream().map(TableScope::tableId)
+                                .collect(java.util.stream.Collectors.toSet()));
+                    }
+
+                    @Override
+                    public void close() {
+                    }
+                },
+                new ScheduledThreadPoolExecutor(1) {
+                    @Override
+                    public ScheduledFuture<?> schedule(final Runnable command, final long delay,
+                            final TimeUnit unit) {
+                        command.run();
+                        return super.schedule(() -> { }, 0, unit);
+                    }
+                });
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        tables.put("quotes", new TableHandle(new MaterializedTable("quotes"), List.of()));
+
+        // The base demand is `prices` alone; `quotes` is reachable ONLY through the virtual table's
+        // closure. Asserting on `quotes` is what makes this test about the shared parse — an
+        // assertion on `prices` would pass on the base demand even if the catalog were never read.
+        new VirtualTableService(tables, (ref, schema) -> { }, coordinator,
+                Set.of("prices"), Set.of()).onActivated(def(BIG_OVER_QUOTES));
+
+        assertTrue(tables.containsKey("big"), "the same activation must SERVE");
+        assertEquals(1, published.size(), "...and must contribute demand exactly once");
+        assertTrue(published.get(0).contains("quotes"),
+                "...from the SAME catalog it served from — `quotes` is in the demand only because"
+                        + " the virtual table's closure reaches it: " + published);
     }
 
     @Test

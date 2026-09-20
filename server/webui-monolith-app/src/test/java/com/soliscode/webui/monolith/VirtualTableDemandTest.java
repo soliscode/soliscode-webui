@@ -54,10 +54,24 @@ class VirtualTableDemandTest {
         });
     }
 
+    /**
+     * The demand half of {@link VirtualTableService}, with no tables to serve.
+     *
+     * <p>Serving and demand come from ONE activation snapshot since slice 5b (they were two
+     * listeners parsing the same document). An empty served-table map means every virtual table is
+     * skipped for want of a materialized input — which is what this test wants: the demand
+     * contribution is computed from the CATALOG, and is a statement about what would be needed.
+     */
+    private static VirtualTableService demandOnly(final DemandCoordinator coordinator,
+            final Set<String> base, final Set<String> withParams) {
+        return new VirtualTableService(new java.util.concurrent.ConcurrentHashMap<>(),
+                (ref, schema) -> { }, coordinator, base, withParams);
+    }
+
     @Test
     void demandsBaseSourcesPlusEachVirtualTablesPhysicalClosure() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        new VirtualTableDemand(inlineCoordinator(publisher), Set.of("prices"), Set.of()).onActivated(def("""
+        demandOnly(inlineCoordinator(publisher), Set.of("prices"), Set.of()).onActivated(def("""
                 { "tables": [
                   {"id":"prices","type":"source","source":"s","key":["symbol"],
                    "columns":[{"id":"symbol","type":"string"},{"id":"qty","type":"int64"}]},
@@ -77,7 +91,7 @@ class VirtualTableDemandTest {
     @Test
     void reachesPhysicalSourcesThroughAVirtualTableOverAVirtualTable() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        new VirtualTableDemand(inlineCoordinator(publisher), Set.of(), Set.of()).onActivated(def("""
+        demandOnly(inlineCoordinator(publisher), Set.of(), Set.of()).onActivated(def("""
                 { "tables": [
                   {"id":"src","type":"source","source":"s","key":["k"],
                    "columns":[{"id":"k","type":"string"},{"id":"v","type":"int64"}]},
@@ -94,7 +108,7 @@ class VirtualTableDemandTest {
     @Test
     void withNoVirtualTablesDemandsJustTheBase() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        new VirtualTableDemand(inlineCoordinator(publisher), Set.of("prices", "blotter"), Set.of()).onActivated(def("""
+        demandOnly(inlineCoordinator(publisher), Set.of("prices", "blotter"), Set.of()).onActivated(def("""
                 { "tables": [
                   {"id":"prices","type":"source","source":"s","key":["k"],"columns":[{"id":"k","type":"string"}]}
                 ] }"""));
@@ -105,8 +119,8 @@ class VirtualTableDemandTest {
     @Test
     void recomputesTheFullSetOnEachActivationDroppingAStaleSource() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        final VirtualTableDemand demand =
-                new VirtualTableDemand(inlineCoordinator(publisher), Set.of("prices"), Set.of());
+        final VirtualTableService demand =
+                demandOnly(inlineCoordinator(publisher), Set.of("prices"), Set.of());
         // A virtual table over 'quotes' pulls it into the demand.
         demand.onActivated(def("""
                 { "tables": [
@@ -131,7 +145,7 @@ class VirtualTableDemandTest {
     @Test
     void fallsBackToBaseDemandOnAParseFailure() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        new VirtualTableDemand(inlineCoordinator(publisher), Set.of("prices", "blotter"), Set.of())
+        demandOnly(inlineCoordinator(publisher), Set.of("prices", "blotter"), Set.of())
                 .onActivated(def("{ not valid json"));
 
         assertEquals(Set.of("prices", "blotter"), publisher.lastDemand,
