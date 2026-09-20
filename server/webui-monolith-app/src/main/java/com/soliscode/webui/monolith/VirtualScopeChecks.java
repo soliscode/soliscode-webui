@@ -5,7 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.FieldType;
@@ -52,7 +54,7 @@ final class VirtualScopeChecks {
      */
     static List<String> check(final String id, final JsonNode node, final List<ScopeParam> params,
             final List<VirtualScopes.StageMap> stages,
-            final java.util.function.Function<String, List<ScopeParam>> paramsOf,
+            final Function<String, List<ScopeParam>> paramsOf,
             final List<String> outputKey, final Map<String, FieldType> outputSchema) {
         final Set<String> outputColumns = outputSchema.keySet();
         final List<String> errors = new ArrayList<>();
@@ -179,7 +181,7 @@ final class VirtualScopeChecks {
     /** What the HEAD stage's inputs carry: param → the column each supplies it in. */
     private static Map<String, String> seedCarrier(final String id, final JsonNode pipeline,
             final List<VirtualScopes.StageMap> stages,
-            final java.util.function.Function<String, List<ScopeParam>> paramsOf,
+            final Function<String, List<ScopeParam>> paramsOf,
             final List<String> errors) {
         final Map<String, String> carrier = new LinkedHashMap<>();
         for (final String head : headInputs(pipeline.path(0))) {
@@ -224,7 +226,7 @@ final class VirtualScopeChecks {
      */
     private static void carryThrough(final String id, final JsonNode stage, final int index,
             final List<VirtualScopes.StageMap> stages, final Map<String, String> carrier,
-            final java.util.function.Function<String, List<ScopeParam>> paramsOf,
+            final Function<String, List<ScopeParam>> paramsOf,
             final List<String> errors) {
         switch (stage.path("op").asText("")) {
             case "join" -> checkJoin(id, stage, stages, carrier, paramsOf, errors);
@@ -365,7 +367,7 @@ final class VirtualScopeChecks {
      */
     private static void checkJoin(final String id, final JsonNode stage,
             final List<VirtualScopes.StageMap> allStages, final Map<String, String> carrier,
-            final java.util.function.Function<String, List<ScopeParam>> paramsOf,
+            final Function<String, List<ScopeParam>> paramsOf,
             final List<String> errors) {
         final String right = stage.path("right").asText("");
         if (right.isEmpty()) {
@@ -407,14 +409,14 @@ final class VirtualScopeChecks {
     }
 
     /** The LEFT column a join's `on` equates one of the right's columns to, if it equates one. */
-    private static java.util.Optional<String> equatedWith(final JsonNode stage, final String rightColumn) {
+    private static Optional<String> equatedWith(final JsonNode stage, final String rightColumn) {
         return stage.path("on").properties().stream()
                 .filter(entry -> rightColumn.equals(entry.getValue().asText("")))
                 .map(Map.Entry::getKey).findFirst();
     }
 
     /** The output name a join's `select` exposes one of the right's columns under, if it does. */
-    private static java.util.Optional<String> selectedAs(final JsonNode stage, final String rightColumn) {
+    private static Optional<String> selectedAs(final JsonNode stage, final String rightColumn) {
         return stage.path("select").properties().stream()
                 .filter(entry -> rightColumn.equals(entry.getValue().asText("")))
                 .map(Map.Entry::getKey).findFirst();
@@ -456,9 +458,17 @@ final class VirtualScopeChecks {
                             + " — a mapping carries a value, it does not convert one"));
             return;
         }
-        if (coerceLiteral(param, supplied.literal()) == null) {
+        final Object coerced = coerceLiteral(param, supplied.literal());
+        if (coerced == null) {
             errors.add(id + ": input '" + input + "' param '" + param.id() + "' is " + param.type()
                     + ", which its literal " + supplied.literal() + " is not");
+        } else if (!param.permits(String.valueOf(coerced))) {
+            // `values`/`pattern` are what an app constrains up front SO THE SOURCE NEVER SEES THE
+            // REST, and the resolver enforces them on every client-supplied value. A paramMap
+            // literal is a second path to the same param, and it is a compile-time constant — so
+            // skipping the check here would hand the source a scope its own declaration forbids.
+            errors.add(id + ": input '" + input + "' param '" + param.id() + "' does not permit "
+                    + supplied.literal() + " — its own declaration constrains the values it takes");
         }
     }
 
@@ -500,9 +510,9 @@ final class VirtualScopeChecks {
      * not — they write {@code 4821}. Without the kind check, {@code {"literal": true}} for a string
      * param coerces to {@code "true"} and pins the scope to a value nobody wrote.
      *
-     * <p>A {@code decimal} accepts the STRING form too, and an author who cares about scale should
-     * use it: JSON's {@code 1.50} is parsed as a double and its trailing zero is gone before
-     * anything here sees it.
+     * <p>A {@code decimal} takes ONLY the string form, for the same reason: JSON's {@code 1.50} is
+     * parsed as a double and its trailing zero is gone before anything here sees it, so a numeric
+     * decimal literal would pin a scope that matches no row and says nothing about it (#186).
      */
     static Object coerceLiteral(final ScopeParam param, final JsonNode literal) {
         if (literal == null) {
@@ -511,7 +521,12 @@ final class VirtualScopeChecks {
         final boolean kindMatches = switch (param.type()) {
             case "int64", "timestamp" -> literal.isIntegralNumber();
             case "float64" -> literal.isNumber();
-            case "decimal" -> literal.isNumber() || literal.isTextual();
+            // #186: a JSON number arrives here as a double, so 1.50 and 1e2 have already lost
+            // their scale — and a decimal scope is compared with BigDecimal.equals, which is
+            // scale-sensitive. The string form is the only one that survives the journey, so it is
+            // the only one accepted. This is the one literal kind whose looser reading is SILENTLY
+            // wrong rather than merely absent, which is why the ADR picked the strict one.
+            case "decimal" -> literal.isTextual();
             case "bool" -> literal.isBoolean();
             default -> literal.isTextual();
         };
@@ -538,11 +553,20 @@ final class VirtualScopeChecks {
 
     private static void checkNoDoubleUse(final String id, final JsonNode pipeline,
             final List<VirtualScopes.StageMap> stages, final List<String> errors) {
+        // Refused when TWO stages each carry a map for one input, which is the genuinely ambiguous
+        // case: `mappedFor` merges them by input name, so the second silently wins. ONE map is not
+        // ambiguous wherever it sits — both occurrences then read that table at one scope, which
+        // §5 says is unaffected. Keying this on "the second occurrence has a map" made the same
+        // document legal or illegal depending on which stage the author wrote the map, and refused
+        // it with a reason ("cannot say which use it means") that was not what happened.
         final Set<String> seen = new LinkedHashSet<>();
+        final Map<String, Integer> mapped = new LinkedHashMap<>();
         final Set<String> scopedTwice = new LinkedHashSet<>();
         for (int i = 0; i < stages.size(); i++) {
             for (final String input : stageInputs(pipeline.path(i), i)) {
-                if (!seen.add(input) && !stages.get(i).forInput(input).isEmpty()) {
+                final boolean again = !seen.add(input);
+                if (!stages.get(i).forInput(input).isEmpty()
+                        && mapped.merge(input, 1, Integer::sum) > 1 && again) {
                     scopedTwice.add(input);
                 }
             }

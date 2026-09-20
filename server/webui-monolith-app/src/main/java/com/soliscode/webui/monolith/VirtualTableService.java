@@ -82,8 +82,11 @@ final class VirtualTableService implements MetadataChangeListener {
             catalog = VirtualTableSpecParser.parse(MAPPER.readTree(definition.json()));
         } catch (final JsonProcessingException | RuntimeException e) {
             // The definition already passed the publish gate; leave running virtual tables as-is rather than
-            // tearing them down over an unexpected parse failure.
-            log.warn("could not compile virtual tables for {} {}: {}",
+            // tearing them down over an unexpected parse failure. ERROR, not warn: the parser refuses the
+            // whole CATALOG on one bad table, so an unrelated virtual table stops being served too, and the
+            // likeliest trigger publishes completely clean — a source that gained `params` while a pipeline
+            // reading it has no `paramMap`. Per-table isolation is tracked separately (#188).
+            log.error("could not compile virtual tables for {} {} — NO virtual table is served: {}",
                     definition.appId(), definition.version(), e.getMessage());
             return;
         }

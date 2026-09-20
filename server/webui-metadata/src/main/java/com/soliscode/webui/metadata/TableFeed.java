@@ -94,18 +94,7 @@ final class TableFeed {
         return !node.isMissingNode() && !node.isNull();
     }
 
-    /** Lexical comparison is wrong across a two-digit minor ("1.10" &lt; "1.9"), so compare numerically. */
     private static boolean versionBelow(final String version) {
-        final String[] parts = version.split("\\.", -1);
-        if (parts.length < 2) {
-            return true;
-        }
-        try {
-            final int major = Integer.parseInt(parts[0]);
-            final int minor = Integer.parseInt(parts[1]);
-            return major < 1 || (major == 1 && minor < 16);
-        } catch (final NumberFormatException e) {
-            return true;
-        }
+        return MetadataVersions.below(version, 1, 16);
     }
 }

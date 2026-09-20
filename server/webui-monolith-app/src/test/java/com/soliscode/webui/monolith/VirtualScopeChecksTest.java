@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
-import com.soliscode.webui.transport.spi.TableScope;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -67,14 +66,14 @@ class VirtualScopeChecksTest {
                 { "op": "filter", "input": "files", "expr": "size > 1000",
                   "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
 
-        // The names differ on purpose — that is why this is a map and not inheritance.
-        final Set<TableScope> physical = VirtualScopes.physicalScopes("big-files",
-                FieldMap.builder().put("folder", "/home").build(),
-                Map.of("big-files", catalog.virtualTables().get("big-files").scopes()),
-                Set.of("files", "owners"));
+        // The names differ on purpose — that is why this is a map and not inheritance. Translating
+        // a scope into the PHYSICAL demand it becomes is the next slice's; what 5a owns is this,
+        // the compiled map, one input at a time.
+        final Map<String, FieldMap> inputs = catalog.virtualTables().get("big-files").scopes()
+                .inputScopes(FieldMap.builder().put("folder", "/home").build());
 
-        assertEquals(Set.of(new TableScope("files", FieldMap.builder().put("dir", "/home").build())),
-                physical, "the subscription's scope must reach the SOURCE, under the source's name");
+        assertEquals(Map.of("files", FieldMap.builder().put("dir", "/home").build()), inputs,
+                "the subscription's scope must reach the input under the INPUT's own param name");
     }
 
     @Test
@@ -307,6 +306,67 @@ class VirtualScopeChecksTest {
         final String projected = refused("{ \"tables\": [ " + SOURCES + ", " + sizes
                 + pipeline.formatted("{ \"op\": \"project\", \"columns\": [\"name\",\"size\"] },"));
         assertTrue(projected.contains("projects away 'dir'"), projected);
+    }
+
+    /**
+     * The ACCEPT direction of the stage rules — the half a false positive would break.
+     *
+     * <p>Every refusal here has a shape that must still reconcile, and without pinning them a rule
+     * that refuses EVERY project, or every derive, in any scoped pipeline passes the whole suite.
+     * That is the same unobserved-half failure this slice has paid for repeatedly, pointed the
+     * other way: a spurious refusal breaks working pipelines and no test sees it.
+     */
+    @Test
+    void theStageRulesLeaveLegitimatePipelinesAlone() {
+        // A project that KEEPS the carrier column.
+        parse(app("""
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
+                { "op": "project", "columns": ["dir","name","size"] } ] }"""));
+
+        // A derive that writes a column the scope does not travel in.
+        parse(app("""
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
+                { "op": "derive", "columns": [ {"id":"kb","type":"int64","expr":"size / 1024"} ] } ] }"""));
+
+        // A project in a pipeline that declares no params at all: the rules are vacuous, not eager.
+        parse(app("""
+            { "id": "v", "type": "virtual", "key": ["owner"],
+              "pipeline": [
+                { "op": "filter", "input": "owners", "expr": "team != ''" },
+                { "op": "project", "columns": ["owner"] } ] }"""));
+    }
+
+    /**
+     * A literal is a compile-time constant, so the target param's own `values`/`pattern` are
+     * checkable here — and must be, because the resolver enforces them on every CLIENT value and a
+     * paramMap literal is a second path to the same param. Skipping it hands the source a scope its
+     * own declaration says cannot exist.
+     */
+    @Test
+    void aLiteralMustSATISFYTheTargetParamsOwnConstraints() {
+        final String constrained = """
+            { "id": "audit", "type": "source", "source": "fs", "key": ["env","id"],
+              "params": [ {"id":"env","column":"env","type":"string","required":true,
+                           "values":["prod"]} ],
+              "columns": [ {"id":"env","type":"string"}, {"id":"id","type":"string"} ] }""";
+        final String pipeline = """
+            , { "id": "v", "type": "virtual", "key": ["env","id"],
+                "pipeline": [ { "op": "filter", "input": "audit", "expr": "id != ''",
+                                "paramMap": { "audit": { "env": {"literal": "%s"} } } } ] } ] }""";
+        final String refusedValue = refused(
+                "{ \"tables\": [ " + SOURCES + ", " + constrained + pipeline.formatted("staging"));
+        assertTrue(refusedValue.contains("does not permit"), refusedValue);
+
+        // ...and the permitted one reconciles.
+        parse("{ \"tables\": [ " + SOURCES + ", " + constrained + pipeline.formatted("prod"));
     }
 
     @Test
@@ -719,6 +779,16 @@ class VirtualScopeChecksTest {
 
         final Object pinned = catalog.virtualTables().get("v").scopes()
                 .inputScopes(FieldMap.builder().build()).get("rates").get("rate");
+        // ...and the NUMERIC form is refused, which is the half the ADR promises and the code did
+        // not do: JSON parses 1.50 as a double, so the scale is gone before anything here can see
+        // it, and the pinned scope would silently match no row at all (#186). It is the one literal
+        // kind whose looser reading is wrong rather than merely absent.
+        final String numeric = refused("{ \"tables\": [ " + SOURCES + ", " + rated + """
+            , { "id": "v2", "type": "virtual", "key": ["rate","ccy"],
+                "pipeline": [ { "op": "filter", "input": "rates", "expr": "ccy != ''",
+                                "paramMap": { "rates": { "rate": {"literal": 1.50} } } } ] } ] }""");
+        assertTrue(numeric.contains("is decimal, which its literal 1.5 is not"), numeric);
+
         assertEquals(new java.math.BigDecimal("1.50"), pinned,
                 "a decimal param's literal must arrive as the carrier a row compares against,"
                         + " with the scale the author wrote — FieldMap equality is scale-sensitive");
@@ -798,8 +868,8 @@ class VirtualScopeChecksTest {
 
         // A typo on the INPUT's side of the map. Nothing downstream would ever ask for `directory`,
         // so ignoring it would leave a map that reads as if it scopes something and does not.
-        assertTrue(refused(app(pipeline)).contains("declares no param 'directory'"),
-                refused(app(pipeline)));
+        final String message = refused(app(pipeline));
+        assertTrue(message.contains("declares no param 'directory'"), message);
     }
 
     @Test
@@ -817,4 +887,26 @@ class VirtualScopeChecksTest {
         // resolved by guess; aliases would be a metadata change every stage has to learn.
         assertTrue(refused(app(pipeline)).contains("more than once with a paramMap"));
     }
+    /**
+     * ONE map is not ambiguous, wherever the author wrote it.
+     *
+     * <p>The rule was keyed on "the second occurrence's stage carries a map", so the same document
+     * was legal or illegal depending on which stage the map sat on — and the refusal said "cannot
+     * say which use it means" when there was only ever one thing it could mean. What is genuinely
+     * ambiguous is TWO maps for one input, because `mappedFor` merges them by name and the second
+     * silently wins. That is what is refused; this reads `files` twice at one scope, which §5 says
+     * is unaffected.
+     */
+    @Test
+    void oneMapForATableReadTwiceIsNotAmbiguous() {
+        parse(app("""
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0" },
+                { "op": "join", "right": "files", "on": {"dir":"dir","name":"name"},
+                  "select": {"peer":"owner"},
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
+    }
+
 }

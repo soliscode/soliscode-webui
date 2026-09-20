@@ -1,15 +1,12 @@
 package com.soliscode.webui.monolith;
 
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.metadata.ParamMap;
-import com.soliscode.webui.transport.spi.TableScope;
 
 /**
  * How a SCOPE travels down a virtual table's pipeline (ADR-0035 §5, slice 5a).
@@ -19,11 +16,10 @@ import com.soliscode.webui.transport.spi.TableScope;
  * each stage declares a {@code paramMap} — per INPUT, a map from that input's param id to a value
  * this table supplies, either a reference to one of its own params or a literal.
  *
- * <p>This class is the compiled form of that: the checks that make it safe, and the translation that
- * turns one subscription's scope into the PHYSICAL scopes its inputs must be demanded at. The checks
- * live here rather than at publish because every one of them needs the compiled schema — which
- * columns a stage emits, which key it produces, what an input's params are — and publish sees a
- * document, not a pipeline.
+ * <p>This class is the COMPILED FORM of that map: the syntax (shared with publish), and the
+ * per-input mapping with every literal coerced to the carrier its target param declares. Turning a
+ * subscription's scope into the PHYSICAL scopes its inputs must be demanded at is the next slice's,
+ * and lives with the caller that needs it — nothing here should exist before something calls it.
  */
 final class VirtualScopes {
 
@@ -101,39 +97,6 @@ final class VirtualScopes {
             });
         }));
         return byInput;
-    }
-
-    /**
-     * Translate one scope of {@code table} into the scopes its inputs must be demanded at.
-     *
-     * <p>Composes through a virtual input: its own map is applied to the values substituted here, a
-     * literal ends that chain, and the physical scopes are deduped. Returns only PHYSICAL scopes —
-     * those are what demand is expressed in.
-     */
-    static Set<TableScope> physicalScopes(final String table, final FieldMap scope,
-            final Map<String, ScopedVirtualTable> virtualTables, final Set<String> physicalTables) {
-        final Set<TableScope> out = new LinkedHashSet<>();
-        collect(table, scope, virtualTables, physicalTables, out, new LinkedHashSet<>());
-        return out;
-    }
-
-    private static void collect(final String table, final FieldMap scope,
-            final Map<String, ScopedVirtualTable> virtualTables, final Set<String> physicalTables,
-            final Set<TableScope> out, final Set<String> visiting) {
-        final ScopedVirtualTable virtual = virtualTables.get(table);
-        if (virtual == null) {
-            // A physical table: the scope as translated so far is what it is demanded at.
-            if (physicalTables.contains(table)) {
-                out.add(new TableScope(table, scope));
-            }
-            return;
-        }
-        if (!visiting.add(table)) {
-            return; // a cycle is refused at compile time; this is belt to those braces
-        }
-        virtual.inputScopes(scope).forEach(
-                (input, inputScope) -> collect(input, inputScope, virtualTables, physicalTables, out, visiting));
-        visiting.remove(table);
     }
 
     /** A virtual table's declared params and the mapping that carries them into its inputs. */

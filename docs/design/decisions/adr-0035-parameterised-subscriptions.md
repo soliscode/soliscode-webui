@@ -1253,7 +1253,18 @@ to re-read.
    Reconcile therefore allows `principal` ← `principal` only. A `client` param accepts `client`, a
    literal, or a `principal` — that last one only NARROWS (a session value landing in a slot a caller
    could have typed), and refusing it would make a table harder to lock down than to leave open. An
-   input param declared `literal` is fixed by its own declaration and may not be mapped at all.
+   input param declared `literal` is fixed by its own declaration and may not be mapped at all —
+   and, since nothing yet gives a literal a value to be fixed AT, such a param cannot be read by a
+   pipeline in either direction today
+   ([#187](https://gitlab.com/soliscode/soliscode-webui/-/issues/187)).
+
+   **A literal must also satisfy the target param's own `values`/`pattern`.** Those exist so the
+   source never sees anything else, and the resolver enforces them on every client-supplied value; a
+   `paramMap` literal is a second path to the same param, and a compile-time constant, so checking
+   it here costs nothing and skipping it hands the source a scope its own declaration forbids. The
+   `ref` form is the same question one level out — a virtual param with no constraint feeding a
+   constrained input param WIDENS it — and that one is 5b's, at the boundary where the translated
+   value is built, because it is not decidable from the declarations alone.
 
    The check is applied at **each** virtual boundary, not only where a physical source is reached: a
    table mapping its own `client` param into an intermediate virtual table's `principal` param is
@@ -1329,7 +1340,9 @@ to re-read.
    last one surfaced [#186](https://gitlab.com/soliscode/soliscode-webui/-/issues/186): a `decimal`
    scope is compared with `BigDecimal.equals`, which is scale-sensitive, so `1.50` and `1.5` are two
    scopes and neither matches a row carrying the other. Pre-existing, fail-closed, and not 5a's to
-   fix; 5a refuses the literal kinds that would walk into it and says to write the string form.
+   fix. 5a refuses the literal kinds that walk into it: a `decimal` literal takes ONLY the string
+   form, because JSON parses `1.50` as a double and the scale is gone before anything can read it.
+   It is the one literal kind whose looser reading is silently WRONG rather than merely absent.
 
    *And the refusal 5a had to ADD.* Making publish accept a scoped virtual table made it reachable,
    and the MR review found what it reached: `VirtualTableService` serves a virtual table as a handle

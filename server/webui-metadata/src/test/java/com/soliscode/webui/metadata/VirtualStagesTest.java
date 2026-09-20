@@ -102,8 +102,7 @@ final class VirtualStagesTest {
     @Test
     void aParamMapMustKeyAnInputOfItsOwnStage() {
         rejects(doc("1.17", MAPPED.replace("{ \"dir\": {\"ref\": \"folder\"} }",
-                        "{ \"dir\": {\"ref\": \"folder\"} }, \"other\": { \"x\": {\"literal\": 1} }")
-                        .replace("\"files\": {", "\"files\": {")),
+                        "{ \"dir\": {\"ref\": \"folder\"} }, \"other\": { \"x\": {\"literal\": 1} }")),
                 "this stage does not read 'other'");
     }
 
