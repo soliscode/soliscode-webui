@@ -31,7 +31,7 @@ import com.soliscode.webui.metadata.ParamMap.Supplied;
  *   <li>a join equates the columns carrying the SAME param on both sides, or one scope's left rows
  *       enrich from another scope's right rows — no error, just wrong data;</li>
  *   <li>a mapping never weakens provenance, at every boundary it crosses;</li>
- *   <li>an input's required param is supplied by something.</li>
+ *   <li>every param of an input is supplied by something — not only the required ones.</li>
  * </ul>
  */
 final class VirtualScopeChecks {
@@ -103,7 +103,12 @@ final class VirtualScopeChecks {
                         // arrives, this is the rule that relaxes.
                         errors.add(id + ": input '" + input + "' declares param '" + param.id()
                                 + "', which nothing supplies — an unmapped param demands '" + input
-                                + "' with no scope at all");
+                                + "' with no scope at all"
+                                + ("literal".equals(param.provenance())
+                                        ? "; and this one is fixed by its own declaration, which"
+                                                + " carries no value yet, so no pipeline can read"
+                                                + " this table until a literal default exists"
+                                        : ""));
                     }
                     if (supplied != null) {
                         checkProvenance(id, input, param, supplied, params, errors);
@@ -200,12 +205,17 @@ final class VirtualScopeChecks {
     /**
      * One stage, and what it does to the scope the pipeline is carrying.
      *
-     * <p>Three of the operators can break the link between a param and its column, and each breaks
-     * it differently. A JOIN can equate it to a new column, which is a translation to follow. An
-     * AGGREGATE that does not group by it COLLAPSES two scopes into one row — the failure §5 names
-     * first, and the one that has to be refused at the aggregate rather than inferred from the
-     * output schema, because a later stage can put the NAME back. A DERIVE that writes a carrier
-     * column rebinds the scope to an arbitrary expression, which is how that name gets put back.
+     * <p>Each operator that can break the link between a param and its column breaks it differently.
+     * A JOIN can equate it to a new column, which is a translation to follow; its `select` writes
+     * columns too, but one colliding with a live carrier is already refused by the pipeline factory,
+     * so a select can only introduce a NEW name — never rebind a carried one. An AGGREGATE that
+     * does not group by it COLLAPSES two scopes into one row — the
+     * failure §5 names first, and the one that has to be refused at the aggregate rather than
+     * inferred from the output schema, because a later stage can put the NAME back. A DERIVE that
+     * writes a carrier column rebinds the scope to an arbitrary expression. A PROJECT that narrows
+     * one out ends the binding, which is not an error here — rule 4c then reports the param as
+     * reaching no input — but the carrier must be DROPPED, or a later stage re-creating the name
+     * would inherit a claim that is no longer true.
      */
     private static void carryThrough(final String id, final JsonNode stage, final int index,
             final List<VirtualScopes.StageMap> stages, final Map<String, String> carrier,
@@ -213,6 +223,14 @@ final class VirtualScopeChecks {
             final List<String> errors) {
         switch (stage.path("op").asText("")) {
             case "join" -> checkJoin(id, stage, stages, carrier, paramsOf, errors);
+            case "project" -> {
+                // Narrowing a carrier out is not an error here — 4c reports the param as reaching
+                // no input — but the claim must END, or a later stage re-creating the name inherits
+                // it. "project's drop is rule 1's" holds only for a name nothing re-creates.
+                final Set<String> kept = new LinkedHashSet<>();
+                stage.path("columns").forEach(column -> kept.add(column.asText("")));
+                carrier.values().removeIf(column -> !kept.contains(column));
+            }
             case "aggregate" -> {
                 final Set<String> groupBy = new LinkedHashSet<>();
                 stage.path("groupBy").forEach(column -> groupBy.add(column.asText("")));
@@ -234,7 +252,7 @@ final class VirtualScopeChecks {
                     }
                 });
             });
-            default -> { /* filter and project change no binding; project's drop is rule 1's */ }
+            default -> { /* filter and union change no binding */ }
         }
     }
 
@@ -444,13 +462,13 @@ final class VirtualScopeChecks {
      */
     private static void checkRequired(final String id, final String input, final ScopeParam param,
             final Supplied supplied, final List<ScopeParam> ownParams, final List<String> errors) {
-        if (!param.required() || supplied.ref() == null) {
-            return;
+        if (supplied.ref() == null) {
+            return;   // NOT gated on the INPUT param's `required`: rule 2 stopped trusting that
         }
         ownParams.stream().filter(own -> own.id().equals(supplied.ref())).findFirst()
                 .filter(own -> !alwaysPresent(own))
-                .ifPresent(own -> errors.add(id + ": input '" + input + "' requires param '"
-                        + param.id() + "', but '" + own.id() + "' is "
+                .ifPresent(own -> errors.add(id + ": input '" + input + "' param '"
+                        + param.id() + "' is supplied by '" + own.id() + "', which is "
                         + ("literal".equals(own.provenance()) ? "never supplied by a subscription"
                                 : "optional")
                         + " — a subscription without it would demand '" + input

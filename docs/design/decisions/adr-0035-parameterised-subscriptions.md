@@ -454,9 +454,12 @@ with `$` is both a plausible reference and a plausible value, and being wrong ab
   new `dir` out of `name`, then a second aggregate keyed on that, and the declared column is present
   and keyed while the rows behind it were folded two stages earlier. **A carrier that is computed
   once and read at the end is a name, not a binding.** So the scope is tracked through every stage,
-  an aggregate that does not group by a carrier column is refused where it happens, and a `derive`
-  that writes one is refused too — a derived column is an expression, not the scope the source was
-  asked for. A **literal-pinned** input is the exception and is safe for the reason the rule exists:
+  an aggregate that does not group by a carrier column is refused where it happens, a `derive` that
+  writes one is refused too — a derived column is an expression, not the scope the source was asked
+  for — and a `project` that narrows one out **ends the binding**, so the param is reported as
+  reaching no input rather than leaving a claim a later stage could inherit. (A join's `select`
+  writes columns as well, but one colliding with a live carrier is already refused by the pipeline
+  factory, so a select can only introduce a NEW name; it is the project that frees the old one.) A **literal-pinned** input is the exception and is safe for the reason the rule exists:
   every row the stage sees is from one scope, so no two scopes can merge in a group.
 - No operator may **enumerate** scopes. There is no "aggregate over every directory", because there is
   no way to ask a source what scopes exist — that would be the whole-table materialisation this ADR

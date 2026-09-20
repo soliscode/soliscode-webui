@@ -34,6 +34,14 @@ class VirtualScopeChecksTest {
           "columns": [ {"id":"owner","type":"string"}, {"id":"team","type":"string"} ] }""";
 
 
+    /** A source whose only param is OPTIONAL and plain `client` — neither required nor principal. */
+    private static final String OPTIONAL_CLIENT =
+            "{ \"id\": \"loose\", \"type\": \"source\", \"source\": \"fs\","
+                    + " \"key\": [\"room\",\"id\"],"
+                    + " \"params\": [ {\"id\":\"room\",\"column\":\"room\",\"type\":\"string\"} ],"
+                    + " \"columns\": [ {\"id\":\"room\",\"type\":\"string\"},"
+                    + " {\"id\":\"id\",\"type\":\"string\"} ] }";
+
     private static VirtualTableCatalog parse(final String json) {
         try {
             return VirtualTableSpecParser.parse(MAPPER.readTree(json));
@@ -204,6 +212,55 @@ class VirtualScopeChecksTest {
                   "aggregates": [ {"id":"total","fn":"sum","of":"size"} ] } ] }"""));
     }
 
+    /**
+     * A join's `select` writes a column exactly as a `derive` does (round 7).
+     *
+     * <p>The stage walk covered `aggregate` and `derive` and stopped at three operators. It is
+     * four: `select` does `schema.put(out, ...)`, so a `project` can drop the real carrier and the
+     * NEXT join's `select` can re-create its NAME out of an unrelated table's column. Every rule
+     * then agrees on the fiction — emitted, typed, keyed, grouped-by and carried — while the demand
+     * still goes to the original source on the original column. With `principal` params that is one
+     * tenant's rows reaching another wherever the unrelated column happens to match.
+     */
+    @Test
+    void aJoinsSELECTCannotREBINDACarriedScope() {
+        final String extra = """
+            { "id": "dirs", "type": "source", "source": "fs", "key": ["label"],
+              "columns": [ {"id":"label","type":"string"} ] },
+            { "id": "sizes", "type": "source", "source": "fs", "key": ["folder","name"],
+              "params": [ {"id":"d","column":"folder","type":"string","required":true} ],
+              "columns": [ {"id":"folder","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"bytes","type":"int64"} ] },
+            { "id": "zones", "type": "source", "source": "fs", "key": ["oname"],
+              "columns": [ {"id":"oname","type":"string"}, {"id":"zone","type":"string"} ] }""";
+        final String head = """
+            , { "id": "v", "type": "virtual", "key": ["folder"],
+                "params": [ {"id":"f","column":"folder","type":"string","required":true} ],
+                "pipeline": [
+                  { "op": "filter", "input": "dirs", "expr": "label != ''" },
+                  { "op": "join", "right": "sizes", "on": {"label":"name"},
+                    "select": {"folder":"folder"},
+                    "paramMap": { "sizes": { "d": {"ref": "f"} } } },""";
+        final String tail = """
+                  { "op": "join", "right": "zones", "on": {"label":"oname"},
+                    "select": {"folder":"zone"} },
+                  { "op": "aggregate", "groupBy": ["folder"],
+                    "aggregates": [ {"id":"n","fn":"count"} ] } ] } ] }""";
+
+        // A PROJECT drops the real carrier, so by the second join the param carries nothing — and
+        // rule 4c says so, rather than letting the re-created name stand in for it.
+        final String dropped = refused("{ \"tables\": [ " + SOURCES + ", " + extra + head
+                + " { \"op\": \"project\", \"columns\": [\"label\"] }," + tail);
+        assertTrue(dropped.contains("param 'f' reaches no input"), dropped);
+
+        // A select that overwrites a LIVE carrier needs no rule here: its column is in the schema,
+        // so the pipeline factory already refuses the collision. That is why the escape above needs
+        // a PROJECT — dropping the column is what makes the name free to re-create.
+        final String collides =
+                refused("{ \"tables\": [ " + SOURCES + ", " + extra + head + tail);
+        assertTrue(collides.contains("collides with an existing column"), collides);
+    }
+
     @Test
     void anInputWhoseREQUIREDParamNothingSuppliesIsRefused() {
         assertTrue(refused(app("""
@@ -234,13 +291,34 @@ class VirtualScopeChecksTest {
                 "pipeline": [ { "op": "filter", "input": "mine", "expr": "id != ''" } ] } ] }""");
         assertTrue(unmapped.contains("which nothing supplies"), unmapped);
 
+        // The case that isolates "EVERY param, not only the required ones": an input param that is
+        // OPTIONAL and plain `client`. Neither of the two reasons above applies to it, so a rule
+        // keyed on required-or-principal passes it — and it demands the input with no scope just
+        // the same. Nothing implements the default §1 gestures at.
+        final String unmappedOptional = refused("{ \"tables\": [ " + SOURCES + ", " + OPTIONAL_CLIENT
+                + ", { \"id\": \"v3\", \"type\": \"virtual\", \"key\": [\"room\",\"id\"],"
+                + " \"pipeline\": [ { \"op\": \"filter\", \"input\": \"loose\","
+                + " \"expr\": \"id != ''\" } ] } ] }");
+        assertTrue(unmappedOptional.contains("declares param 'room', which nothing supplies"),
+                unmappedOptional);
+
         final String optionalRef = refused(app("""
             { "id": "v", "type": "virtual", "key": ["dir","name"],
               "params": [ {"id":"folder","column":"dir","type":"string"} ],
               "pipeline": [
                 { "op": "filter", "input": "files", "expr": "size > 0",
                   "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
-        assertTrue(optionalRef.contains("but 'folder' is optional"), optionalRef);
+        assertTrue(optionalRef.contains("is supplied by 'folder', which is optional"), optionalRef);
+
+        // ...and the same holds when the INPUT param is OPTIONAL too. Gating on the input's
+        // `required` was the very property rule 2 had just stopped trusting, one side over.
+        final String optionalBoth = refused("{ \"tables\": [ " + SOURCES + ", " + OPTIONAL_CLIENT
+                + ", { \"id\": \"v4\", \"type\": \"virtual\", \"key\": [\"room\",\"id\"],"
+                + " \"params\": [ {\"id\":\"r\",\"column\":\"room\",\"type\":\"string\"} ],"
+                + " \"pipeline\": [ { \"op\": \"filter\", \"input\": \"loose\","
+                + " \"expr\": \"id != ''\","
+                + " \"paramMap\": { \"loose\": { \"room\": {\"ref\": \"r\"} } } } ] } ] }");
+        assertTrue(optionalBoth.contains("is supplied by 'r', which is optional"), optionalBoth);
 
         // ...but a PRINCIPAL own param is always filled from the session, so an OPTIONAL one is
         // always there — feeding a REQUIRED input param, which is the case the rule is about.

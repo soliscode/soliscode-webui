@@ -71,7 +71,7 @@ final class TableParams {
     private static final int MAX_PATTERN_LENGTH = 200;
 
     /** A SOURCE table's params (ADR-0035 §1). */
-    private static final String SOURCE_VERSION = "1.14";
+    private static final int SOURCE_MINOR = 14;
 
     /**
      * A VIRTUAL table's params (ADR-0035 §5) — later, because they are useless without the
@@ -79,7 +79,7 @@ final class TableParams {
      * window where a scoped virtual table publishes clean and cannot be loaded at all: the same
      * asymmetry as `union` past the head, in the gate that is supposed to catch it.
      */
-    private static final String VIRTUAL_VERSION = "1.17";
+    private static final int VIRTUAL_MINOR = 17;
 
     private TableParams() {
     }
@@ -104,10 +104,11 @@ final class TableParams {
             return List.of();
         }
         // A virtual table is the `columnTypes == null` case, and its fence is later than a source
-        // table's: its params need the `paramMap` that carries them, which arrives at 1.17.
-        final String required = columnTypes == null ? VIRTUAL_VERSION : SOURCE_VERSION;
-        if (MetadataVersions.below(version, 1, Integer.parseInt(required.split("\\.")[1]))) {
-            err.accept(base + "/params", "table 'params' require metadataVersion " + required
+        // table's: its params need the `paramMap` that carries them, which arrives at 1.17. The
+        // minor is the constant; the display string is derived from it, never the other way round.
+        final int minor = columnTypes == null ? VIRTUAL_MINOR : SOURCE_MINOR;
+        if (MetadataVersions.below(version, 1, minor)) {
+            err.accept(base + "/params", "table 'params' require metadataVersion 1." + minor
                     + " or later (document declares " + version + ")");
             return List.of();
         }
@@ -255,7 +256,5 @@ final class TableParams {
                     + e.getDescription());
         }
     }
-
-    /** Lexical comparison is wrong across a two-digit minor ("1.10" &lt; "1.9"), so compare numerically. */
 
 }
