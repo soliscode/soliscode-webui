@@ -461,7 +461,11 @@ final class VirtualScopeChecks {
         final Object coerced = coerceLiteral(param, supplied.literal());
         if (coerced == null) {
             errors.add(id + ": input '" + input + "' param '" + param.id() + "' is " + param.type()
-                    + ", which its literal " + supplied.literal() + " is not");
+                    + ", which its literal " + supplied.literal() + " is not"
+                    + ("decimal".equals(param.type())
+                            ? " — a decimal literal takes the STRING form, e.g. \"1.50\", because"
+                                    + " JSON parses a number as a double and the scale is lost"
+                            : ""));
         } else if (!param.permits(String.valueOf(coerced))) {
             // `values`/`pattern` are what an app constrains up front SO THE SOURCE NEVER SEES THE
             // REST, and the resolver enforces them on every client-supplied value. A paramMap
@@ -520,7 +524,9 @@ final class VirtualScopeChecks {
         }
         final boolean kindMatches = switch (param.type()) {
             case "int64", "timestamp" -> literal.isIntegralNumber();
-            case "float64" -> literal.isNumber();
+            // A non-finite double would throw out of decimalValue() rather than be refused, which
+            // at reconcile takes the whole catalog down (#188) with an opaque message.
+            case "float64" -> literal.isNumber() && Double.isFinite(literal.doubleValue());
             // #186: a JSON number arrives here as a double, so 1.50 and 1e2 have already lost
             // their scale — and a decimal scope is compared with BigDecimal.equals, which is
             // scale-sensitive. The string form is the only one that survives the journey, so it is
@@ -535,7 +541,11 @@ final class VirtualScopeChecks {
         }
         final Object raw;
         if (literal.isIntegralNumber()) {
-            raw = literal.asLong();
+            // numberValue(), NOT asLong(): a BigIntegerNode truncates, so LONG_MAX+1 would arrive
+            // as a negative long and pin a scope nobody wrote. `ScopeParam.exactLong` exists to
+            // refuse exactly that, via a BigDecimal round-trip — and it never sees the original if
+            // this narrows first. Third time this truncation has been found in this codebase.
+            raw = literal.numberValue();
         } else if (literal.isFloatingPointNumber()) {
             raw = literal.decimalValue();
         } else if (literal.isBoolean()) {
@@ -564,9 +574,11 @@ final class VirtualScopeChecks {
         final Set<String> scopedTwice = new LinkedHashSet<>();
         for (int i = 0; i < stages.size(); i++) {
             for (final String input : stageInputs(pipeline.path(i), i)) {
-                final boolean again = !seen.add(input);
+                seen.add(input);
+                // `again` is not tested: merge() runs once per (stage, input) while seen.add runs
+                // for every one, so a count above 1 already implies a prior occurrence.
                 if (!stages.get(i).forInput(input).isEmpty()
-                        && mapped.merge(input, 1, Integer::sum) > 1 && again) {
+                        && mapped.merge(input, 1, Integer::sum) > 1) {
                     scopedTwice.add(input);
                 }
             }

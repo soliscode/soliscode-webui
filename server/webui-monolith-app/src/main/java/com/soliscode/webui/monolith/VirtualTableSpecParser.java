@@ -212,8 +212,7 @@ public final class VirtualTableSpecParser {
         }
         return new VirtualTableCatalog.Compiled(spec, outputSchema, key, inputs,
                 physicalClosure(inputs, sourceSchemas, resolved), params,
-                new VirtualScopes.ScopedVirtualTable(id, params,
-                        VirtualScopes.compile(stageMaps, paramsOf)),
+                new VirtualScopes.ScopedVirtualTable(VirtualScopes.compile(stageMaps, paramsOf)),
                 scopedInputs(inputs, sourceParams, resolved));
     }
 

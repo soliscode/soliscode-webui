@@ -794,6 +794,87 @@ class VirtualScopeChecksTest {
                         + " with the scale the author wrote — FieldMap equality is scale-sensitive");
     }
 
+    /**
+     * An out-of-range integral literal is refused, not TRUNCATED into a real-but-wrong scope.
+     *
+     * <p>`asLong()` on a BigIntegerNode narrows silently, so LONG_MAX+1 arrived as a negative long
+     * and `ScopeParam.exactLong` — which exists to refuse exactly this, via a BigDecimal round-trip
+     * — never saw the original. It is the decimal-literal defect one type over, and reachable with
+     * real data: an unsigned 64-bit id above 2^63 becomes a negative one and pins a scope nobody
+     * wrote. The third time this truncation has been found in this codebase.
+     */
+    @Test
+    void anOutOfRangeIntegralLiteralIsRefusedNotTruncated() {
+        final String pids = """
+            { "id": "procs", "type": "source", "source": "os", "key": ["pid","tid"],
+              "params": [ {"id":"pid","column":"pid","type":"int64","required":true} ],
+              "columns": [ {"id":"pid","type":"int64"}, {"id":"tid","type":"int64"} ] }""";
+        final String pipeline = """
+            , { "id": "v", "type": "virtual", "key": ["pid","tid"],
+                "pipeline": [ { "op": "filter", "input": "procs", "expr": "tid > 0",
+                                "paramMap": { "procs": { "pid": {"literal": %s} } } } ] } ] }""";
+
+        final String tooBig = refused(
+                "{ \"tables\": [ " + SOURCES + ", " + pids + pipeline.formatted("9223372036854775808"));
+        assertTrue(tooBig.contains("is int64, which its literal"), tooBig);
+
+        // ...and one that fits is unchanged.
+        parse("{ \"tables\": [ " + SOURCES + ", " + pids + pipeline.formatted("4821"));
+    }
+    /**
+     * A non-finite `float64` literal is REFUSED, not thrown out of.
+     *
+     * <p>`1e400` parses to an infinite double, and `decimalValue()` throws on one — so the failure
+     * left `coerceLiteral` as a NumberFormatException rather than a refusal, and at reconcile that
+     * takes the whole catalog down (#188) carrying the message "Infinite or NaN". A clean refusal
+     * was what the rule intended.
+     */
+    @Test
+    void aNonFiniteFloatLiteralIsRefusedCleanly() {
+        final String rates = """
+            { "id": "loads", "type": "source", "source": "os", "key": ["load","id"],
+              "params": [ {"id":"load","column":"load","type":"float64","required":true} ],
+              "columns": [ {"id":"load","type":"float64"}, {"id":"id","type":"string"} ] }""";
+        final String pipeline = """
+            , { "id": "v", "type": "virtual", "key": ["load","id"],
+                "pipeline": [ { "op": "filter", "input": "loads", "expr": "id != ''",
+                                "paramMap": { "loads": { "load": {"literal": %s} } } } ] } ] }""";
+
+        final String infinite = refused(
+                "{ \"tables\": [ " + SOURCES + ", " + rates + pipeline.formatted("1e400"));
+        assertTrue(infinite.contains("is float64, which its literal"), infinite);
+
+        // ...and a finite one is unaffected.
+        parse("{ \"tables\": [ " + SOURCES + ", " + rates + pipeline.formatted("0.75"));
+    }
+
+    /**
+     * Two parses of one document compile EQUAL, even when a param declares a `pattern`.
+     *
+     * <p>`Pattern` has identity equality, so a record's generated `equals` would make these unequal
+     * — and `VirtualTableService.unchanged()` compares `Compiled`, so it would answer false on
+     * every activation and tear down and rebuild every virtual table, fencing their subscribers,
+     * when nothing had changed. Invisible in 5a, which serves none of these; live the moment 5b does.
+     */
+    @Test
+    void aCompiledTableIsEqualToItselfEvenWithAPatternConstraint() {
+        final String constrained = """
+            { "id": "audit", "type": "source", "source": "fs", "key": ["env","id"],
+              "params": [ {"id":"env","column":"env","type":"string","required":true,
+                           "pattern":"^[a-z]+$"} ],
+              "columns": [ {"id":"env","type":"string"}, {"id":"id","type":"string"} ] }""";
+        final String doc = "{ \"tables\": [ " + SOURCES + ", " + constrained + """
+            , { "id": "v", "type": "virtual", "key": ["env","id"],
+                "params": [ {"id":"e","column":"env","type":"string","required":true,
+                             "pattern":"^[a-z]+$"} ],
+                "pipeline": [ { "op": "filter", "input": "audit", "expr": "id != ''",
+                                "paramMap": { "audit": { "env": {"ref": "e"} } } } ] } ] }""";
+
+        assertEquals(parse(doc).virtualTables().get("v"), parse(doc).virtualTables().get("v"),
+                "a rebuild must be able to tell that nothing changed");
+    }
+
+
     @Test
     void aMappingMayNotWEAKENProvenance() {
         final String principalSource = """

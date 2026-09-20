@@ -3,6 +3,7 @@ package com.soliscode.webui.monolith;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.FieldMap;
@@ -80,7 +81,7 @@ final class VirtualScopes {
      * @param paramsOf an input table's declared params
      */
     static Map<String, Map<String, Supplied>> compile(final List<StageMap> stages,
-            final java.util.function.Function<String, List<ScopeParam>> paramsOf) {
+            final Function<String, List<ScopeParam>> paramsOf) {
         final Map<String, Map<String, Supplied>> byInput = new LinkedHashMap<>();
         stages.forEach(stage -> stage.byInput().forEach((input, mapped) -> {
             final List<ScopeParam> declared = paramsOf.apply(input);
@@ -99,11 +100,15 @@ final class VirtualScopes {
         return byInput;
     }
 
-    /** A virtual table's declared params and the mapping that carries them into its inputs. */
-    record ScopedVirtualTable(String id, List<ScopeParam> params, Map<String, Map<String, Supplied>> byInput) {
+    /**
+     * The mapping that carries this table's params into its inputs.
+     *
+     * <p>The params themselves live on {@code Compiled}; carrying a second copy here would be a
+     * field nothing reads, which is the same rule that kept the demand translation out of 5a.
+     */
+    record ScopedVirtualTable(Map<String, Map<String, Supplied>> byInput) {
 
         ScopedVirtualTable {
-            params = List.copyOf(params);
             final Map<String, Map<String, Supplied>> copy = new LinkedHashMap<>();
             byInput.forEach((input, map) -> copy.put(input, Map.copyOf(map)));
             byInput = Map.copyOf(copy);
