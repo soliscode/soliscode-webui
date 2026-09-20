@@ -57,7 +57,14 @@ public record VirtualTableCatalog(
             /** This table's own declared params (ADR-0035 §5) — empty for an unscoped virtual table. */
             List<ScopeParam> params,
             /** Its params and the map that carries them into its inputs; the translation demand uses. */
-            VirtualScopes.ScopedVirtualTable scopes) {
+            VirtualScopes.ScopedVirtualTable scopes,
+            /**
+             * Every table in this pipeline's closure that declares params — whether or not THIS
+             * table does. A pipeline can touch a scope without declaring one (a literal-pinned
+             * input, or an input param nothing maps), and such a table is no more servable than a
+             * scoped one until a scope can travel: see {@code VirtualTableService}.
+             */
+            Set<String> scopedInputs) {
 
         public Compiled {
             // The output schema is ordered (SUBSCRIBED is ordered) — a LinkedHashMap copy, not Map.copyOf.

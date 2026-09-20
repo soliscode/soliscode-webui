@@ -566,10 +566,18 @@ load-bearing, because the failure it guards is a scope that quietly does not hap
   ("a view over a table with a required param must supply one") read a collection the virtual path
   never wrote to;
 - **reconcile** owns everything that needs the compiled pipeline: that a param names a column the
-  pipeline emits and keys, that every required input param is supplied and no unknown one is, that a
-  `ref` names a declared param **of the same type** and a `literal` is of the target param's type,
-  that a join equates the columns carrying the same param on both sides, that a mapping never
-  weakens `provenance`, and that no table is read twice at two scopes.
+  pipeline emits and keys, **of the declared type, and that the pipeline actually carries the param
+  in that column** (a different claim from the first two, and the one an aggregate can break); that
+  every required input param is supplied — plus every `principal` one, required or not — and that no
+  unknown one is mapped; that a `ref` names a declared param **of the same type and at least as
+  required**, and a `literal` is of the target param's type; that a join equates the columns
+  carrying the same param on both sides, a self-join included; that a mapping never weakens
+  `provenance`; and that no table is read twice at two scopes.
+
+A virtual table that declares params — **or reads anything that does** — is not served at all yet;
+carrying a scope down a live pipeline is the next slice. A pipeline can touch a scope without
+declaring one (a literal-pinned input, or an input param nothing maps), and serving such a table
+would hand every subscriber every scope resident in its inputs' stores.
 
 The shape rule has ONE implementation (`ParamMap`, in `webui-metadata`) called by both gates. A rule
 enforced in two places drifts, and this repo has paid for that: `union` was reconcilable and

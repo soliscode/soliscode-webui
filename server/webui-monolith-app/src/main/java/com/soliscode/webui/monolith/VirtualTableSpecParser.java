@@ -200,24 +200,21 @@ public final class VirtualTableSpecParser {
             final VirtualTableCatalog.Compiled input = resolved.get(table);
             return input == null ? List.of() : input.params();
         };
-        final Function<String, Set<String>> columnsOf = table -> {
-            final Map<String, FieldType> schema = schemaOf.apply(table);
-            return schema == null ? Set.of() : schema.keySet();
-        };
         if (!mapErrors.isEmpty()) {
             // Stop at the SYNTAX. A value that did not parse was dropped, so every rule below would
             // then report a param nothing supplies — one typo as a page of unrelated errors.
             throw new IllegalArgumentException(String.join("; ", mapErrors));
         }
         final List<String> errors = VirtualScopeChecks.check(id, node, params, stageMaps, paramsOf,
-                columnsOf, key, outputSchema.keySet());
+                key, outputSchema);
         if (!errors.isEmpty()) {
             throw new IllegalArgumentException(String.join("; ", errors));
         }
         return new VirtualTableCatalog.Compiled(spec, outputSchema, key, inputs,
                 physicalClosure(inputs, sourceSchemas, resolved), params,
                 new VirtualScopes.ScopedVirtualTable(id, params,
-                        VirtualScopes.compile(stageMaps, paramsOf)));
+                        VirtualScopes.compile(stageMaps, paramsOf)),
+                scopedInputs(inputs, sourceParams, resolved));
     }
 
     /**
@@ -438,6 +435,33 @@ public final class VirtualTableSpecParser {
     }
 
     /** The physical (source) tables reached transitively through {@code inputs} (virtual inputs expand). */
+    /**
+     * Every table this pipeline reads, transitively, that declares params.
+     *
+     * <p>Mirrors {@link #physicalClosure} because it answers the same question one layer up: not
+     * "which sources feed this" but "does anything under it have a scope". A pipeline can touch a
+     * scope without declaring one — a literal-pinned input, or an input param nothing maps — and
+     * those are exactly the doors a refusal keyed on {@code params()} alone leaves open.
+     */
+    private static Set<String> scopedInputs(final Set<String> inputs,
+            final Map<String, List<ScopeParam>> sourceParams,
+            final Map<String, VirtualTableCatalog.Compiled> resolved) {
+        final Set<String> scoped = new LinkedHashSet<>();
+        for (final String table : inputs) {
+            if (!sourceParams.getOrDefault(table, List.of()).isEmpty()) {
+                scoped.add(table);
+            }
+            final VirtualTableCatalog.Compiled input = resolved.get(table);
+            if (input != null) {
+                scoped.addAll(input.scopedInputs());
+                if (!input.params().isEmpty()) {
+                    scoped.add(table);
+                }
+            }
+        }
+        return scoped;
+    }
+
     private static Set<String> physicalClosure(final Set<String> inputs,
             final Map<String, Map<String, FieldType>> sourceSchemas,
             final Map<String, VirtualTableCatalog.Compiled> resolved) {

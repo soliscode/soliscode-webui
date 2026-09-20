@@ -1180,6 +1180,14 @@ to re-read.
   The fourth is the one the ADR meant by "the same logical param after translation". The first three
   all pass every fixture whose head is scoped, which is why each survived a round of review.
 
+  **A SELF-JOIN is not exempt**, though "the same table at the same scope on both sides" sounds like
+  it should be — and that reading shipped for one round. The map gives both sides the same DEMAND;
+  it does not give them the same rows. They are independent taps of one store holding every scope
+  anyone demanded, and the per-subscription predicate narrows at the very end on the LEFT's columns,
+  so a self-join on `name` alone attaches an arbitrary other directory's row and the predicate then
+  passes it. **Demand is not membership** — the distinction this whole section exists to maintain,
+  lost inside a fix for it.
+
   **But survival is not enough for a JOIN, and a join is §5's own example.** `JoinOperator` indexes
    the right side by the declared `on` value alone, so carrying scope columns in the key still lets a
    left row from one scope enrich from a right row in another: no error, just wrong data, for a user
@@ -1205,6 +1213,16 @@ to re-read.
    input's store also holds whatever scopes other subscriptions demanded — so without a stage-local
    predicate the pipeline would consume rows from a scope this table was never pinned to.
 
+   **A param's declared column must be the one the pipeline CARRIES it in**, which is a different
+   claim from "that column is emitted and keyed" and does not follow from it. Any key column
+   satisfies the weaker one — so `param folder → column name` over an input scoped by `dir` sends the
+   demand out on `dir` while the subscription predicate narrows on `name`, two unrelated columns, and
+   an aggregate grouped by `name` folds two directories into one row. That is the failure this
+   section names first, and the reason it needs no separate aggregate rule is precisely that THIS
+   rule holds. It was written here and, for one round, implemented as the weaker one. A param that
+   reaches no input at all is refused for the same reason: a param says which data EXISTS, so one no
+   `paramMap` carries demands nothing and only filters a column.
+
    A `ref`-mapped input needs no such filter — but **only because the key rule above holds**, and the
    two have to be read together. Every demanded scope flows through carrying its columns, and the
    per-subscription predicate narrows at the end; between them sits any aggregate, which collapses
@@ -1217,7 +1235,9 @@ to re-read.
    that a `principal` param's value comes from the session and a client-supplied one is refused — and
    translated demand does not pass back through the source-side resolver, so a virtual `client` param
    mapped into an input's `principal` param would hand a caller the entitlement §6 exists to protect.
-   Reconcile therefore allows `principal` ← `principal` only, and `client` ← `client` or a literal; an
+   Reconcile therefore allows `principal` ← `principal` only. A `client` param accepts `client`, a
+   literal, or a `principal` — that last one only NARROWS (a session value landing in a slot a caller
+   could have typed), and refusing it would make a table harder to lock down than to leave open. An
    input param declared `literal` is fixed by its own declaration and may not be mapped at all.
 
    The check is applied at **each** virtual boundary, not only where a physical source is reached: a
@@ -1250,6 +1270,16 @@ to re-read.
    **Publish must learn that a virtual table may declare params at all.** Today `params` is validated
    for source tables and silently ignored on a virtual one — so a scoped virtual table publishes
    clean and serves nothing, which is the failure mode this ADR has now hit three times.
+
+   **A pipeline that TOUCHES a scope is not servable, whether or not it declares one.** Keying that
+   refusal on the table's own `params` leaves two doors to the same room: a literal-pinned input
+   (whose rows still arrive from every scope the shared store holds — the tap filter is above), and
+   an input param that is not `required` and nothing maps, which for a `principal` param is one
+   principal's rows reaching another. `required` is a property of the DECLARATION, not of the value:
+   the resolver injects a principal param whether or not it is required, so "optional" never means
+   "absent" there. Both are refused, and so is an OPTIONAL own param feeding a REQUIRED input param
+   — a subscription that omits it would demand an empty scope, the "all files" fabrication §3 exists
+   to refuse.
 
    **Slice 3's refusal is NARROWED, not deleted.** What goes is the blanket refusal to demand a
    closure containing a parameterised table. What remains: metadata demands a virtual table's closure

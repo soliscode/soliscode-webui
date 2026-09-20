@@ -61,15 +61,29 @@ class VirtualTableServiceTest {
                              "paramMap":{"book":{"desk":{"ref":"desk"}}}}] }
             ] }""";
 
-    // The SAME id as SCOPED_OVER_PRICES, without params — so a second activation can ADD them and
-    // the id goes from served to refused while a subscriber is attached.
-    private static final String UNSCOPED_OVER_BOOK = """
+    // `big` over the UNSCOPED `prices`, then over the scoped `book` — the same id going from
+    // served to refused while a subscriber is attached.
+    private static final String BIG_OVER_BOOK = """
             { "tables": [
               { "id":"book","type":"source","source":"s","key":["desk","symbol"],
                 "params":[{"id":"desk","column":"desk","type":"string","required":true}],
                 "columns":[{"id":"desk","type":"string"},{"id":"symbol","type":"string"},
                            {"id":"qty","type":"int64"}] },
-              { "id":"scoped","type":"virtual","key":["desk","symbol"],
+              { "id":"big","type":"virtual","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "pipeline":[{"op":"filter","input":"book","expr":"qty > 100",
+                             "paramMap":{"book":{"desk":{"ref":"desk"}}}}] }
+            ] }""";
+
+    // A pipeline that touches a scope WITHOUT declaring one: the input is pinned to a literal.
+    // Its rows still arrive from every scope the shared store holds (the tap filter is slice 5b).
+    private static final String LITERAL_PINNED_OVER_BOOK = """
+            { "tables": [
+              { "id":"book","type":"source","source":"s","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "columns":[{"id":"desk","type":"string"},{"id":"symbol","type":"string"},
+                           {"id":"qty","type":"int64"}] },
+              { "id":"pinned","type":"virtual","key":["desk","symbol"],
                 "pipeline":[{"op":"filter","input":"book","expr":"qty > 100",
                              "paramMap":{"book":{"desk":{"literal":"eq"}}}}] }
             ] }""";
@@ -185,23 +199,42 @@ class VirtualTableServiceTest {
      */
     @Test
     void aTableThatSTOPSBeingServedDropsItsSubscribers() {
-        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
         tables.put("book", new TableHandle(new MaterializedTable("book"), List.of()));
         final List<Invalidation> fired = new ArrayList<>();
         final VirtualTableService service = new VirtualTableService(tables,
                 (ref, schema) -> fired.add(new Invalidation(ref, schema)));
 
-        service.onActivated(def(UNSCOPED_OVER_BOOK));
-        assertTrue(tables.containsKey("scoped"), "served while it declares no params");
+        service.onActivated(def(BIG_OVER_PRICES));
+        assertTrue(tables.containsKey("big"), "served while nothing in its pipeline has a scope");
         fired.clear();
 
-        service.onActivated(def(SCOPED_OVER_PRICES));   // the same id, now declaring params
+        service.onActivated(def(BIG_OVER_BOOK));   // the same id, now over a scoped source
 
-        assertFalse(tables.containsKey("scoped"), "it stops being served");
+        assertFalse(tables.containsKey("big"), "it stops being served");
         assertEquals(1, fired.size(), "ceasing to serve a table must fence its subscribers");
-        assertEquals("scoped", fired.get(0).ref());
+        assertEquals("big", fired.get(0).ref());
         assertTrue(fired.get(0).schema().isEmpty(),
                 "an EMPTY schema differs from any a subscriber captured, so every one is dropped");
+    }
+
+    /**
+     * ...and so is one that touches a scope WITHOUT declaring one — two more doors to the same room.
+     *
+     * <p>Keying the refusal on {@code params()} alone was not enough. A LITERAL-pinned input still
+     * consumes rows from every scope the shared store holds (the stage-local tap filter is slice
+     * 5b), and an input param that is not {@code required} and nothing maps demands the table with
+     * NO scope — which for a {@code principal} param is one principal's rows reaching another, the
+     * exact sentence this refusal was written for.
+     */
+    @Test
+    void aPipelineThatTOUCHESAScopeIsNotServedEither() {
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        tables.put("book", new TableHandle(new MaterializedTable("book"), List.of()));
+        new VirtualTableService(tables).onActivated(def(LITERAL_PINNED_OVER_BOOK));
+
+        assertFalse(tables.containsKey("pinned"),
+                "a literal-pinned input still reads a store holding every demanded scope");
     }
 
     /** ...and an UNSCOPED virtual table over the same kind of source still is. */

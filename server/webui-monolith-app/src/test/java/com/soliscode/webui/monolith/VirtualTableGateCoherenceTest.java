@@ -145,6 +145,26 @@ class VirtualTableGateCoherenceTest {
                 "and reconcile still does");
     }
 
+    /**
+     * A mid-pipeline `input`: the same asymmetry as the union above, and the one `ParamMap`'s own
+     * javadoc names. A stage past the head reads the PIPELINE, not a table, so an `input` there
+     * names nothing it consumes — reconcile has always thrown, publish said nothing.
+     */
+    @Test
+    void aMidPipelineInputIsRefusedByBOTHGates() {
+        final String json = definition("""
+                { "op": "filter", "input": "eu", "expr": "true" },
+                { "op": "filter", "input": "eu", "expr": "px > 1.0" }""")
+                .replace("\"metadataVersion\": \"1.0\"", "\"metadataVersion\": \"1.17\"");
+        assertTrue(new MetadataValidator().validate(json).stream()
+                        .anyMatch(e -> e.message().contains("only the first pipeline stage")),
+                "publish must refuse what reconcile has always refused");
+        assertTrue(org.junit.jupiter.api.Assertions
+                        .assertThrows(IllegalArgumentException.class, () -> parse(json))
+                        .getMessage().contains("only the first pipeline stage"),
+                "and reconcile still does");
+    }
+
     private static VirtualTableCatalog parse(final String json) {
         try {
             return VirtualTableSpecParser.parse(MAPPER.readTree(json));

@@ -94,6 +94,56 @@ class VirtualScopeChecksTest {
         assertTrue(reAdded.contains("not in the key"), reAdded);
     }
 
+    /**
+     * A param's declared COLUMN must be the one the pipeline actually carries it in (ADR §5).
+     *
+     * <p>Rule 1 only asks that the declared column be emitted and keyed — which ANY key column
+     * satisfies. So `param folder → column name` over an input scoped by `dir` passed everything:
+     * the demand goes out on `dir` and the subscription predicate narrows on `name`, two unrelated
+     * columns. An aggregate grouped by `name` then folds two directories into one row — the failure
+     * §5 names first and says needs no separate check *because this rule holds*.
+     */
+    @Test
+    void aParamsDeclaredColumnMustBeTheOneThePipelineCARRIESItIn() {
+        final String folded = refused(app("""
+            { "id": "v", "type": "virtual", "key": ["name"],
+              "params": [ {"id":"folder","column":"name","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
+                { "op": "aggregate", "groupBy": ["name"],
+                  "aggregates": [ {"id":"n","fn":"count"} ] } ] }"""));
+        assertTrue(folded.contains("the pipeline carries it in 'dir'"), folded);
+
+        // ...and a param no map carries at all demands nothing: it would only filter a column.
+        final String orphan = refused(app("""
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true},
+                          {"id":"who","column":"owner","type":"string"} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
+        assertTrue(orphan.contains("param 'who' reaches no input"), orphan);
+    }
+
+    /**
+     * A virtual param's declared TYPE must match the column it names.
+     *
+     * <p>Publish checks this for a source table against its declared `columns`; a virtual table has
+     * none to check against until its pipeline is compiled. Unchecked it fails the silent way — a
+     * Long scope never equals a String column, so the panel is empty and stays empty.
+     */
+    @Test
+    void aVirtualParamsTypeMustMatchItsColumn() {
+        final String message = refused(app("""
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"int64","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
+        assertTrue(message.contains("is declared int64 but column 'dir' is string"), message);
+    }
+
     @Test
     void anInputWhoseREQUIREDParamNothingSuppliesIsRefused() {
         assertTrue(refused(app("""
@@ -101,6 +151,36 @@ class VirtualScopeChecksTest {
               "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 1" } ] }"""))
                 .contains("requires param 'dir', which nothing supplies"),
                 "the whole point: a source that needs a scope must be given one");
+    }
+
+    /**
+     * Two ways rule 2's "required" reading fabricated an UNSCOPED demand.
+     *
+     * <p>`required` is a property of the DECLARATION, not of the value. A direct subscription gets a
+     * `principal` param injected whether or not it is required, so leaving one unmapped here demands
+     * the table with no scope at all — every principal's rows, which is the one thing §6 exists to
+     * prevent. And symmetrically: an OPTIONAL own param feeding a REQUIRED input param means a
+     * subscription that omits it demands an empty scope, the "all files" fabrication §3 refuses.
+     */
+    @Test
+    void anUnscopedDemandCannotBeFabricatedThroughOptionality() {
+        final String principalSource = """
+            { "id": "mine", "type": "source", "source": "fs", "key": ["tenant","id"],
+              "params": [ {"id":"tenant","column":"tenant","type":"string",
+                           "provenance":"principal"} ],
+              "columns": [ {"id":"tenant","type":"string"}, {"id":"id","type":"string"} ] }""";
+        final String unmapped = refused("{ \"tables\": [ " + SOURCES + ", " + principalSource + """
+            , { "id": "v", "type": "virtual", "key": ["tenant","id"],
+                "pipeline": [ { "op": "filter", "input": "mine", "expr": "id != ''" } ] } ] }""");
+        assertTrue(unmapped.contains("must be supplied even though it is not required"), unmapped);
+
+        final String optionalRef = refused(app("""
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string"} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
+        assertTrue(optionalRef.contains("but 'folder' is optional"), optionalRef);
     }
 
     @Test
@@ -180,89 +260,36 @@ class VirtualScopeChecksTest {
                   "paramMap": { "tags": { "dir": {"ref": "folder"} } } } ] }""";
         final String message = refused(
                 "{ \"tables\": [ " + SOURCES + ", " + aligned + ", " + pipeline + " ] }");
-        assertTrue(message.contains("must equate 'dir' with 'dir'"), message);
+        assertTrue(message.contains("join on 'tags' must equate 'dir' with 'dir'"), message);
     }
 
     /**
-     * A join at the HEAD of a pipeline must not be compared against itself (Codex, !393 round 2).
+     * A join at the HEAD: its `right` is not part of its own LEFT.
      *
-     * <p>The first fix for the union case read the head's inputs with the helper that also returns a
-     * join's `right` — so for a head-stage join the right table landed on the LEFT side too, and the
-     * rule demanded `on` equate that table's scope column to itself. A refusal with no defect behind
-     * it is as bad as a check that never fires, and it would have made the shape ADR §5 uses as its
-     * own example unpublishable.
+     * <p>The left of a join is the pipeline BEFORE it, so the head contributes only its `input` (or
+     * a union's `inputs[]`). Folding the right in too made the head's two sides look like two union
+     * members, and two members carrying one param in different columns is an error — so a perfectly
+     * good join whose whole point is translating `dir` to `folder` was refused by the union rule.
      */
     @Test
-    void aJoinATTheHeadIsNotComparedAgainstItself() {
-        final String tags = """
-            { "id": "tags", "type": "source", "source": "fs", "key": ["dir", "name"],
-              "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
-              "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
-                           {"id":"tag","type":"string"} ] }""";
+    void aJoinATTheHeadDoesNotSeeItsOwnRightAsPartOfItsLeft() {
+        final String twoScoped = """
+            { "id": "sizes", "type": "source", "source": "fs", "key": ["folder","name"],
+              "params": [ {"id":"d","column":"folder","type":"string","required":true} ],
+              "columns": [ {"id":"folder","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"bytes","type":"int64"} ] }""";
         final String pipeline = """
             { "id": "v", "type": "virtual", "key": ["dir","name"],
               "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
               "pipeline": [
-                { "op": "join", "input": "files", "right": "tags",
-                  "on": {"dir":"dir","name":"name"}, "select": {"tag":"tag"},
+                { "op": "join", "input": "files", "right": "sizes",
+                  "on": {"dir":"folder","name":"name"}, "select": {"bytes":"bytes"},
                   "paramMap": { "files": { "dir": {"ref": "folder"} },
-                                "tags":  { "dir": {"ref": "folder"} } } } ] }""";
-        // Both sides carry `folder` and `on` equates their columns: this is the §5 example, and it
-        // must RECONCILE.
-        parse("{ \"tables\": [ " + SOURCES + ", " + tags + ", " + pipeline + " ] }");
-
-        // ...and the rule still fires on the same shape with the scope pair dropped from `on`.
-        final String unequated = refused("{ \"tables\": [ " + SOURCES + ", " + tags + ", "
-                + pipeline.replace("\"on\": {\"dir\":\"dir\",\"name\":\"name\"}",
-                        "\"on\": {\"name\":\"name\"}") + " ] }");
-        assertTrue(unequated.contains("must equate 'dir' with 'dir'"), unequated);
-
-        // The case that actually shows the self-comparison, and it has to satisfy every OTHER rule
-        // to get there: the left is the unscoped `owners` (so the output key is `owner`, which the
-        // table's own param names), and the scoped right takes its `dir` from that same param.
-        // Comparing the right against ITSELF then demands `on` equate `dir` to `dir` — but the left
-        // has no `dir` at all, so there is nothing to equate and nothing wrong. Both assertions
-        // above pass with the bug present; only this one sees it.
-        parse("{ \"tables\": [ " + SOURCES + ", " + """
-            { "id": "v", "type": "virtual", "key": ["owner"],
-              "params": [ {"id":"o","column":"owner","type":"string","required":true} ],
-              "pipeline": [
-                { "op": "join", "input": "owners", "right": "files", "on": {"owner":"owner"},
-                  "select": {"bytes":"size"},
-                  "paramMap": { "files": { "dir": {"ref": "o"} } } } ] }""" + " ] }");
-    }
-
-    /**
-     * The left of a join is the PIPELINE SO FAR, and an UNSCOPED head is what proves it (Codex, !393
-     * round 3).
-     *
-     * <p>Checking every join against the head input alone looks right while the head is scoped —
-     * it carries the param column, so the rule fires anyway. Put an unscoped table at the head and
-     * the second join is compared against a table with no params: nothing to cross, no error, and
-     * `JoinOperator` attaches a `tags` row from another folder to a `files` row on a shared `name`.
-     * The scope that needed defending arrived at stage 1, not at stage 0.
-     */
-    @Test
-    void aScopeJOINEDInEarlierStillConstrainsALaterJoin() {
-        final String extra = """
-            { "id": "dirs", "type": "source", "source": "fs", "key": ["dir"],
-              "columns": [ {"id":"dir","type":"string"}, {"id":"label","type":"string"} ] },
-            { "id": "tags", "type": "source", "source": "fs", "key": ["dir", "name"],
-              "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
-              "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
-                           {"id":"tag","type":"string"} ] }""";
-        final String pipeline = """
-            { "id": "v", "type": "virtual", "key": ["dir"],
-              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
-              "pipeline": [
-                { "op": "filter", "input": "dirs", "expr": "label != ''" },
-                { "op": "join", "right": "files", "on": {"dir":"dir"}, "select": {"size":"size"},
-                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
-                { "op": "join", "right": "tags", "on": {"label":"name"}, "select": {"tag":"tag"},
-                  "paramMap": { "tags": { "dir": {"ref": "folder"} } } } ] }""";
-        final String message = refused(
-                "{ \"tables\": [ " + SOURCES + ", " + extra + ", " + pipeline + " ] }");
-        assertTrue(message.contains("must equate 'dir' with 'dir'"), message);
+                                "sizes": { "d":   {"ref": "folder"} } } } ] }""";
+        // The two sides carry `folder` in `dir` and in `folder`, and `on` equates them. Correct,
+        // and it must RECONCILE — the head's right is the other side of this join, not a second
+        // source of the left's scope.
+        parse("{ \"tables\": [ " + SOURCES + ", " + twoScoped + ", " + pipeline + " ] }");
     }
 
     /**
@@ -303,7 +330,7 @@ class VirtualScopeChecksTest {
         final String message = refused("{ \"tables\": [ " + SOURCES + ", " + extra + ", "
                 + pipeline.replace("\"on\": {\"dir\":\"dir\",\"label\":\"name\"}",
                         "\"on\": {\"label\":\"name\"}") + " ] }");
-        assertTrue(message.contains("must equate 'dir' with 'dir'"), message);
+        assertTrue(message.contains("join on 'tags' must equate 'dir' with 'dir'"), message);
     }
 
     /**
@@ -369,6 +396,51 @@ class VirtualScopeChecksTest {
         final String message = refused(
                 "{ \"tables\": [ " + SOURCES + ", " + alt + ", " + pipeline + " ] }");
         assertTrue(message.contains("in different columns"), message);
+    }
+
+    /**
+     * A SELF-JOIN is not exempt from the rule, and it still carries its scope onward.
+     *
+     * <p>"The same table at the same scope on both sides" sounds like there is nothing to cross, and
+     * that reading shipped for one round. It is wrong: the two sides are independent taps of ONE
+     * store, which holds every scope anyone demanded, and the per-subscription predicate narrows at
+     * the very end on the LEFT's columns. A self-join on `name` alone therefore attaches an
+     * arbitrary other directory's row and the predicate passes it — this rule's own failure wearing
+     * a disguise, and the exemption written for it was pure fail-open.
+     */
+    @Test
+    void aHeadSelfJoinIsNotExemptAndStillCarriesItsScopeOnward() {
+        final String tags = """
+            { "id": "tags", "type": "source", "source": "fs", "key": ["dir", "name"],
+              "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
+              "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"tag","type":"string"} ] }""";
+        final String pipeline = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "join", "input": "files", "right": "files", "on": {%s},
+                  "select": {"peer":"owner"},
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
+                { "op": "join", "right": "tags", "on": {%s}, "select": {"tag":"tag"},
+                  "paramMap": { "tags": { "dir": {"ref": "folder"} } } } ] }""";
+        final String scoped = "\"dir\":\"dir\",\"name\":\"name\"";
+        final String unscoped = "\"name\":\"name\"";
+        final java.util.function.BiFunction<String, String, String> doc = (head, next) ->
+                "{ \"tables\": [ " + SOURCES + ", " + tags + ", "
+                        + pipeline.formatted(head, next) + " ] }";
+
+        // The self-join itself must equate the scope column...
+        final String selfJoin = refused(doc.apply(unscoped, scoped));
+        assertTrue(selfJoin.contains("join on 'files' must equate 'dir' with 'dir'"), selfJoin);
+
+        // ...and having done so, the scope still constrains the NEXT join, which is the half the
+        // exemption silently removed.
+        final String onward = refused(doc.apply(scoped, unscoped));
+        assertTrue(onward.contains("join on 'tags' must equate 'dir' with 'dir'"), onward);
+
+        // Both equated: the document is correct and reconciles.
+        parse(doc.apply(scoped, scoped));
     }
 
     @Test

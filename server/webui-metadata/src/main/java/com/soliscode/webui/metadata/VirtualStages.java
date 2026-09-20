@@ -60,6 +60,14 @@ final class VirtualStages {
                 }
             });
         }
+        if (index > 0 && !op.path("input").isMissingNode()) {
+            // Reconcile throws "only the first pipeline stage may declare 'input'" — a stage past
+            // the head reads the PIPELINE, not a table. Publish said nothing, so such a document
+            // published clean and failed to load; and ParamMap.inputsOf reads `input` only at the
+            // head, so a map keyed by a mid-pipeline one would be refused for a reason that reads
+            // like the wrong one.
+            err.accept(base + "/input", "only the first pipeline stage may declare 'input'");
+        }
         if ("union".equals(opName) && index > 0) {
             // Reconcile has always required this (`union must be the head (first) pipeline stage`)
             // and publish never said it, so such a document published and then failed to load. It

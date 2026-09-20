@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.metadata.ParamMap;
 import com.soliscode.webui.metadata.ParamMap.Supplied;
 
@@ -46,15 +47,14 @@ final class VirtualScopeChecks {
      * @param params    its own declared params
      * @param stages    per pipeline stage, the parsed paramMap (index-aligned with the pipeline)
      * @param paramsOf  any table's declared params (source or virtual)
-     * @param columnsOf a table's columns, for deciding which column carries a param on each side
      * @param outputKey the key this table's pipeline actually produces
-     * @param outputColumns the columns its pipeline actually emits
+     * @param outputSchema the columns its pipeline actually emits, with their types
      */
     static List<String> check(final String id, final JsonNode node, final List<ScopeParam> params,
             final List<VirtualScopes.StageMap> stages,
             final java.util.function.Function<String, List<ScopeParam>> paramsOf,
-            final java.util.function.Function<String, Set<String>> columnsOf,
-            final List<String> outputKey, final Set<String> outputColumns) {
+            final List<String> outputKey, final Map<String, FieldType> outputSchema) {
+        final Set<String> outputColumns = outputSchema.keySet();
         final List<String> errors = new ArrayList<>();
         final JsonNode pipeline = node.path("pipeline");
 
@@ -65,6 +65,14 @@ final class VirtualScopeChecks {
             if (!outputColumns.contains(param.column())) {
                 errors.add(id + ": param '" + param.id() + "' names column '" + param.column()
                         + "', which this pipeline does not emit");
+            } else if (!declaredAs(outputSchema.get(param.column())).equals(param.type())) {
+                // Publish checks this for a SOURCE table against its declared columns; a virtual
+                // table has no columns to check against until here. Its failure is the silent kind:
+                // a Long scope never equals a String column, so the panel is empty forever — the
+                // same shape as the decimal-carrier problem, one type away.
+                errors.add(id + ": param '" + param.id() + "' is declared " + param.type()
+                        + " but column '" + param.column() + "' is "
+                        + declaredAs(outputSchema.get(param.column())));
             } else if (!outputKey.contains(param.column())) {
                 errors.add(id + ": param '" + param.id() + "' names column '" + param.column()
                         + "', which is not in the key — two scopes' rows would merge");
@@ -85,13 +93,25 @@ final class VirtualScopeChecks {
                 for (final ScopeParam param : declared) {
                     declaredIds.add(param.id());
                     final Supplied supplied = mapped.get(param.id());
-                    if (param.required() && supplied == null) {
+                    if (supplied == null && param.required()) {
                         errors.add(id + ": input '" + input + "' requires param '" + param.id()
                                 + "', which nothing supplies");
+                    } else if (supplied == null
+                            && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
+                        // `required` is a property of the DECLARATION, not of the value: for a
+                        // direct subscription the resolver injects a principal param whether or not
+                        // it is required, so "optional" never means "absent" there. Leaving it
+                        // unmapped here would demand the table with NO scope — every principal's
+                        // rows — which is the one thing §6 exists to prevent.
+                        errors.add(id + ": input '" + input + "' param '" + param.id()
+                                + "' takes its value from the session, so it must be supplied even"
+                                + " though it is not required — an unmapped one demands every"
+                                + " principal's rows");
                     }
                     if (supplied != null) {
                         checkProvenance(id, input, param, supplied, params, errors);
                         checkType(id, input, param, supplied, params, errors);
+                        checkRequired(id, input, param, supplied, params, errors);
                     }
                 }
                 mapped.keySet().stream().filter(p -> !declaredIds.contains(p)).forEach(p ->
@@ -111,11 +131,7 @@ final class VirtualScopeChecks {
             }));
         }
 
-        // 4. A JOIN equates the columns carrying the same param on BOTH sides. Over the same logical
-        //    param after translation, never over same-named columns: two sides scoped by DIFFERENT
-        //    params have nothing to cross, and one param can reach the two sides under two names —
-        //    which is the case a map exists for.
-        // 4b. A join must equate the columns carrying the same param on BOTH sides — over the same
+        // 4. A join must equate the columns carrying the same param on BOTH sides — over the same
         //     logical param AFTER TRANSLATION, never over same-named columns.
         //
         //     What the left side IS took four readings. It is not the head's `input` (a `union` head
@@ -151,10 +167,45 @@ final class VirtualScopeChecks {
             checkJoin(id, stageNode, stages, carrier, paramsOf, errors);
         }
 
+        // 4c. ...and the column the pipeline ends up carrying a param in must be the one the table
+        //     DECLARED. This is the rule §5 states as "the COLUMN is what has to survive, so
+        //     reconcile checks the mapped input's param column reaches it", and rule 1 is not it:
+        //     rule 1 only asks that the declared column be emitted and keyed, which ANY key column
+        //     satisfies. Without this, `param folder → column name` over an input scoped by `dir`
+        //     reconciles, the demand goes out on `dir`, and the subscription predicate narrows on
+        //     `name` — two unrelated columns. An aggregate grouped by `name` then folds two
+        //     directories into one row, which §5 calls out by name and says needs no separate
+        //     check *because this one holds*.
+        for (final ScopeParam param : params) {
+            final String carried = carrier.get(param.id());
+            if (carried == null) {
+                errors.add(id + ": param '" + param.id() + "' reaches no input — a param says"
+                        + " which data exists, so one that no paramMap carries demands nothing and"
+                        + " only filters a column");
+            } else if (!carried.equals(param.column())) {
+                errors.add(id + ": param '" + param.id() + "' is declared on column '"
+                        + param.column() + "' but the pipeline carries it in '" + carried
+                        + "' — the demand and the predicate would narrow on different columns");
+            }
+        }
+
         // 5. The same physical table twice at two scopes cannot be expressed: a paramMap keyed by
         //    input name cannot say which use it means. Refused by name rather than resolved by guess.
         checkNoDoubleUse(id, pipeline, stages, errors);
         return errors;
+    }
+
+    /** A compiled column type under the name a document declares it by (ScopeParam.type). */
+    private static String declaredAs(final FieldType type) {
+        return type == null ? "" : switch (type) {
+            case STRING, ENUM -> "string";
+            case INT64 -> "int64";
+            case FLOAT64 -> "float64";
+            case DECIMAL -> "decimal";
+            case BOOL -> "bool";
+            case TIMESTAMP -> "timestamp";
+            default -> "bytes";
+        };
     }
 
     /** The tables one stage reads — the ONE derivation, shared with publish (see ParamMap). */
@@ -173,7 +224,9 @@ final class VirtualScopeChecks {
      */
     private static Set<String> headInputs(final JsonNode head) {
         final Set<String> inputs = new LinkedHashSet<>(ParamMap.inputsOf(head, 0));
-        inputs.remove(head.path("right").asText(""));
+        if (!"union".equals(head.path("op").asText(""))) {
+            inputs.retainAll(Set.of(head.path("input").asText("")));
+        }
         return inputs;
     }
 
@@ -214,6 +267,12 @@ final class VirtualScopeChecks {
      *
      * <p>An equated pair collapses to the left's column, so a param the left already carried keeps
      * the column it had: that is the translation this whole rule exists to follow.
+     *
+     * <p>A SELF-JOIN is not exempt, though "the same table at the same scope on both sides" sounds
+     * like it should be. The two sides are independent taps of ONE store, and that store holds every
+     * scope anyone demanded — the per-subscription predicate narrows at the very end, on the LEFT's
+     * columns. So a self-join on `name` alone attaches an arbitrary other directory's row and the
+     * predicate then passes it, which is this rule's own failure wearing a disguise.
      */
     private static void checkJoin(final String id, final JsonNode stage,
             final List<VirtualScopes.StageMap> allStages, final Map<String, String> carrier,
@@ -221,7 +280,7 @@ final class VirtualScopeChecks {
             final List<String> errors) {
         final String right = stage.path("right").asText("");
         if (right.isEmpty()) {
-            return;
+            return;   // unreachable: parsePipeline already throws on a join with no `right`
         }
         // `on` is an OBJECT of leftColumn -> rightColumn (the parser reads it that way), and it is
         // already multi-column — which is why this rule needs no change to the operator.
@@ -312,6 +371,27 @@ final class VirtualScopeChecks {
             errors.add(id + ": input '" + input + "' param '" + param.id() + "' is " + param.type()
                     + ", which its literal " + supplied.literal() + " is not");
         }
+    }
+
+    /**
+     * A `ref` must be at least as REQUIRED as the param it supplies.
+     *
+     * <p>An optional own param feeding a required input param is an unscoped demand waiting to
+     * happen: when the subscription does not carry it, the substituted scope is simply absent and
+     * the input is demanded with an EMPTY scope — the "all files" fabrication §3 exists to refuse,
+     * produced by a document that looked like it scoped something. A `literal`-provenance own param
+     * is the same hole by another route: the resolver never fills one, so it is never there.
+     */
+    private static void checkRequired(final String id, final String input, final ScopeParam param,
+            final Supplied supplied, final List<ScopeParam> ownParams, final List<String> errors) {
+        if (!param.required() || supplied.ref() == null) {
+            return;
+        }
+        ownParams.stream().filter(own -> own.id().equals(supplied.ref())).findFirst()
+                .filter(own -> !own.required())
+                .ifPresent(own -> errors.add(id + ": input '" + input + "' requires param '"
+                        + param.id() + "', but '" + own.id() + "' is optional — a subscription"
+                        + " without it would demand '" + input + "' with no scope at all"));
     }
 
     /**
