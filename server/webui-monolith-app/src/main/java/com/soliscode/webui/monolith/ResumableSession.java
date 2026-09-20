@@ -1089,6 +1089,14 @@ final class ResumableSession {
                 subScopeGenerations.put(subId, generation);
             } else {
                 scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
+                // ...and so must the generation, or the false positive survives a REUSED sub id: a
+                // re-SUBSCRIBE moves this id from a guarded table to a plain one without going
+                // through `dropSubLocked`, so a stale entry left here would drop the new, untracked
+                // subscription on the next activation it happened to race. Every branch of this
+                // commit now either puts or removes — the stale-entry class is gone by exhaustion
+                // rather than by remembering. Unpinned by a test for want of a bundled app that
+                // declares a scoped virtual table (#189).
+                subScopeGenerations.remove(subId);
             }
             if (contractRaced) {
                 // Nothing further is installed: this sub id points at nothing now.

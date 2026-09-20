@@ -191,24 +191,7 @@ final class VirtualTableService implements MetadataChangeListener {
         // table (has a materialized table to tap) or an already-desired upstream virtual table.
         final Map<String, VirtualTableCatalog.Compiled> desired = new LinkedHashMap<>();
         catalog.virtualTables().forEach((id, compiled) -> {
-            if (false) {
-                // A table that declares params is NOT SERVED until slice 5b wires them onto its
-                // handle (ADR-0035 §5). Serving it now would be worse than not serving it: the
-                // handle carries no params, so `ScopeResolver` takes the declares-no-params path —
-                // an empty wire scope resolves to an EMPTY scope with no membership predicate, and
-                // every scope resident in the inputs' stores flows to every subscriber. For a
-                // `principal` param the injection never happens either, so that is one principal's
-                // rows reaching another. Fail-closed until the scope can actually travel.
-                // ...or reads something that does. Keying this on `params()` alone left two doors
-                // open, both ending in the same place: a LITERAL-pinned input (whose rows still
-                // arrive from every scope the shared store holds — the tap filter is slice 5b), and
-                // an input param that is not `required` and nothing maps, which for a `principal`
-                // param is one principal's rows reaching another. A pipeline that touches a scope
-                // is not servable until a scope can travel, whether or not it declares one.
-                log.error("virtual table {} declares params or reads {} which do, and cannot be"
-                        + " served until a scope travels through its pipeline — refusing to serve"
-                        + " it unscoped", id, compiled.scopedInputs());
-            } else if (compiled.immediateInputs().stream()
+            if (compiled.immediateInputs().stream()
                     .allMatch(input -> tappable(input, catalog, desired))) {
                 desired.put(id, compiled);
             } else {
