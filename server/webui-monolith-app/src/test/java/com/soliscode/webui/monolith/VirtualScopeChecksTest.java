@@ -232,6 +232,39 @@ class VirtualScopeChecksTest {
                   "paramMap": { "files": { "dir": {"ref": "o"} } } } ] }""" + " ] }");
     }
 
+    /**
+     * The left of a join is the PIPELINE SO FAR, and an UNSCOPED head is what proves it (Codex, !393
+     * round 3).
+     *
+     * <p>Checking every join against the head input alone looks right while the head is scoped —
+     * it carries the param column, so the rule fires anyway. Put an unscoped table at the head and
+     * the second join is compared against a table with no params: nothing to cross, no error, and
+     * `JoinOperator` attaches a `tags` row from another folder to a `files` row on a shared `name`.
+     * The scope that needed defending arrived at stage 1, not at stage 0.
+     */
+    @Test
+    void aScopeJOINEDInEarlierStillConstrainsALaterJoin() {
+        final String extra = """
+            { "id": "dirs", "type": "source", "source": "fs", "key": ["dir"],
+              "columns": [ {"id":"dir","type":"string"}, {"id":"label","type":"string"} ] },
+            { "id": "tags", "type": "source", "source": "fs", "key": ["dir", "name"],
+              "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
+              "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"tag","type":"string"} ] }""";
+        final String pipeline = """
+            { "id": "v", "type": "virtual", "key": ["dir"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "dirs", "expr": "label != ''" },
+                { "op": "join", "right": "files", "on": {"dir":"dir"}, "select": {"size":"size"},
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
+                { "op": "join", "right": "tags", "on": {"label":"name"}, "select": {"tag":"tag"},
+                  "paramMap": { "tags": { "dir": {"ref": "folder"} } } } ] }""";
+        final String message = refused(
+                "{ \"tables\": [ " + SOURCES + ", " + extra + ", " + pipeline + " ] }");
+        assertTrue(message.contains("must equate 'dir' with 'dir'"), message);
+    }
+
     @Test
     void aJoinAgainstAnUNSCOPEDLookupIsFine() {
         final VirtualTableCatalog catalog = parse(app("""

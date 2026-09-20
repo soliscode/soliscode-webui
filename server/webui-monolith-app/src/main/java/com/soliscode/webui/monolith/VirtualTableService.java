@@ -164,7 +164,15 @@ final class VirtualTableService implements MetadataChangeListener {
      */
     private void unserve(final String id) {
         tables.remove(id);
-        invalidator.schemaChanged(id, Map.of());
+        try {
+            invalidator.schemaChanged(id, Map.of());
+        } catch (final RuntimeException e) {
+            // Removing the handle is the half that must not be undone. The production invalidator
+            // hands each session to a pool, and a pool rejects after `SessionManager.shutdown` —
+            // which would otherwise propagate out of here and abort the reconcile MID-TEARDOWN,
+            // leaving `running` cleared and `tables` half-populated over a notification failure.
+            log.warn("could not fence subscribers of unserved virtual table {}: {}", id, e.toString());
+        }
     }
 
     private void instantiate(final String id, final VirtualTableCatalog.Compiled compiled,

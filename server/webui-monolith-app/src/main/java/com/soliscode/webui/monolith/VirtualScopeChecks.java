@@ -114,22 +114,29 @@ final class VirtualScopeChecks {
         //    param after translation, never over same-named columns: two sides scoped by DIFFERENT
         //    params have nothing to cross, and one param can reach the two sides under two names —
         //    which is the case a map exists for.
-        // The LEFT of any join is the pipeline so far, which carries the head stage's scope — and a
-        // `union` head has SEVERAL inputs, named in `inputs[]` rather than `input`. Reading only
-        // `input` made this rule vanish after a union (empty left, early return), so a union of
-        // scoped inputs joined to a scoped right on `name` alone reconciled and cross-enriched.
-        // #138's shape exactly: a rule that never looked at `inputs[]`.
-        final Set<String> leftInputs = headInputs(pipeline.path(0));
+        // The LEFT of a join is the PIPELINE SO FAR — the head's inputs plus everything earlier joins
+        // brought in — and it ACCUMULATES. Two narrower readings were wrong in turn: reading only
+        // `pipeline[0].input` made the rule vanish after a `union` head (which names `inputs[]`),
+        // and checking every join against the head alone missed the scope a previous join added. An
+        // unscoped head is what exposes the second: `filter(dirs)` then `join(files)` then
+        // `join(tags)` compares `tags` against `dirs`, which carries no param, so nothing is
+        // compared and a `tags` row from another folder attaches on a shared `name`.
+        final Set<String> leftInputs = new LinkedHashSet<>(headInputs(pipeline.path(0)));
         for (int i = 0; i < stages.size(); i++) {
             final JsonNode stageNode = pipeline.path(i);
             if (!"join".equals(stageNode.path("op").asText(""))) {
                 continue;
             }
-            // Every head input must equate independently: a union's members are schema-aligned, so
-            // a right row crossing the join must be constrained against each of them.
+            // Each left input must equate independently: a union's members are schema-aligned, and
+            // a right row crossing the join must be constrained against every scope already there.
             for (final String left : leftInputs) {
                 checkJoin(id, stageNode, stages, left, mappedFor(left, stages), paramsOf, columnsOf,
                         errors);
+            }
+            // ...and only THEN does this join's right become part of the left for the next one.
+            final String right = stageNode.path("right").asText("");
+            if (!right.isEmpty()) {
+                leftInputs.add(right);
             }
         }
 

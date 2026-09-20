@@ -1159,7 +1159,17 @@ to re-read.
    to filter on. So the rule generalises — **a scope's param columns survive every stage, and stay in
    the key** — which is §3's invariant applied transitively, checked per stage at reconcile.
 
-   **But survival is not enough for a JOIN, and a join is §5's own example.** `JoinOperator` indexes
+   **The left of a join is the PIPELINE SO FAR, and it accumulates.** Three readings of that were
+  tried and two were wrong, each looking right from the shape that exposed the previous one: the
+  head's scalar `input` (which a `union` head does not have, so the rule vanished after one), and
+  the head's inputs alone (which misses the scope a PREVIOUS join brought in). The second only shows
+  with an UNSCOPED head — while the head is scoped it carries the param column and the rule fires
+  anyway, so `filter(dirs) → join(files) → join(tags)` compared `tags` against a table with no
+  params, found nothing to cross, and let a `tags` row from another folder attach on a shared name.
+  So the rule walks the stages: each join is checked against every input accumulated so far, and
+  only then does its own `right` join that set.
+
+  **But survival is not enough for a JOIN, and a join is §5's own example.** `JoinOperator` indexes
    the right side by the declared `on` value alone, so carrying scope columns in the key still lets a
    left row from one scope enrich from a right row in another: no error, just wrong data, for a user
    who asked for neither. `on` is already a LIST of column pairs, so the rule is expressible without
