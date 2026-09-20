@@ -102,6 +102,33 @@ class VirtualScopeContractTest {
                         + " — own declaration, target declaration, literals — compares equal");
     }
 
+
+    /**
+     * A table's OWN param declaration is part of its contract (Codex, !395 round 2).
+     *
+     * <p>The contract records what a table REACHES — its targets' declarations — and for a while
+     * that was all. But `ScopeResolver` validates a client's value against THIS table's own
+     * `values`/`pattern` before anything is translated, so tightening one changes what a
+     * subscription may hold while leaving the output schema, every reached target and every literal
+     * identical. A same-schema rebuild would then fence nobody: no schema change, no contract
+     * change, and a live subscription keeps holding a value the table no longer accepts.
+     */
+    @Test
+    void aTablesOwnDeclarationIsPartOfItsContract() {
+        final String own = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true%s} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }""";
+
+        assertNotEquals(contractOf(own.formatted("")).of("v"),
+                contractOf(own.formatted(", \"values\":[\"/home\"]")).of("v"),
+                "tightening the table's OWN param is a contract change, though it reaches exactly"
+                        + " the same target with exactly the same edge");
+        assertEquals(contractOf(own.formatted("")).of("v"), contractOf(own.formatted("")).of("v"),
+                "...and an unchanged declaration is an unchanged contract");
+    }
+
     /** ...and the identical document twice is the same contract, or every activation fences. */
     @Test
     void anUnchangedDocumentHasAnUnchangedContract() {
@@ -131,11 +158,11 @@ class VirtualScopeContractTest {
         final VirtualScopeContract contract = contractOf(pinned, above);
 
         assertEquals(Set.of("files"),
-                contract.of("v2").stream().map(VirtualScopeContract.Reached::table)
+                contract.reached("v2").stream().map(VirtualScopeContract.Reached::table)
                         .collect(java.util.stream.Collectors.toSet()),
                 "v2 reaches `files` through an intermediate nothing maps");
         assertEquals(Set.of("/home"),
-                contract.of("v2").stream().map(VirtualScopeContract.Reached::literal)
+                contract.reached("v2").stream().map(VirtualScopeContract.Reached::literal)
                         .collect(java.util.stream.Collectors.toSet()),
                 "...at the literal the intermediate pins it to");
 
@@ -165,11 +192,11 @@ class VirtualScopeContractTest {
         final VirtualScopeContract contract = contractOf(inner, outer);
 
         assertEquals(Set.of("files"),
-                contract.of("v2").stream().map(VirtualScopeContract.Reached::table)
+                contract.reached("v2").stream().map(VirtualScopeContract.Reached::table)
                         .collect(java.util.stream.Collectors.toSet()),
                 "v2 reaches the PHYSICAL table two levels down");
         assertEquals(Set.of("top"),
-                contract.of("v2").stream().map(VirtualScopeContract.Reached::fromParam)
+                contract.reached("v2").stream().map(VirtualScopeContract.Reached::fromParam)
                         .collect(java.util.stream.Collectors.toSet()),
                 "...and the edge is re-pointed at v2's OWN param");
         // ...so the leaf's constraint is enforced from the top, which is the point of composing.

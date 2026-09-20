@@ -261,6 +261,29 @@ public final class MarketDataBackend {
     }
 
     /**
+     * A table handle together with the generation that was current BEFORE it was read.
+     *
+     * <p>The ORDER is the whole point, and it lives here so that no caller can get it wrong. A
+     * subscription is built from the handle, its params and the contract; the generation has to
+     * bracket all of it, so it must be sampled first. Sampling it after the lookup leaves exactly
+     * the window it exists to close — an activation in between hands the caller a stale handle
+     * under a generation that is still current when it commits, and the check passes.
+     *
+     * <p>That ordering cannot be expressed as a convention and checked: the race is an activation
+     * landing between two statements on another thread, which no test here can place. So it is not
+     * a convention — it is one method that returns both, and reversing it is not something a later
+     * edit can do by accident.
+     */
+    record ScopedLookup(long generation, Optional<TableHandle> handle) {
+    }
+
+    /** The handle for {@code tableRef}, and the scope generation it was read under. */
+    ScopedLookup lookupForSubscribe(final String tableRef) {
+        final long generation = scopeGeneration();
+        return new ScopedLookup(generation, tableHandle(tableRef));
+    }
+
+    /**
      * What a scope on a served virtual table currently MEANS (ADR-0035 §5, slice 5b).
      *
      * <p>Read at SUBSCRIBE to validate a client's scope against every target it will be carried to —

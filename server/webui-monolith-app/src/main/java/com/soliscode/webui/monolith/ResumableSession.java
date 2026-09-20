@@ -928,7 +928,12 @@ final class ResumableSession {
 
     void onSubscribe(final int subId, final Subscribe sub) {
         final String tableRef = sub.getTableRef();
-        final Optional<MarketDataBackend.TableHandle> lookup = backend.tableHandle(tableRef);
+        // One call, because the ORDER matters and a convention cannot be checked: the generation
+        // must be sampled BEFORE the handle, or an activation in between hands us a stale handle
+        // under a generation still current at commit. See MarketDataBackend.ScopedLookup.
+        final MarketDataBackend.ScopedLookup read = backend.lookupForSubscribe(tableRef);
+        final long generation = read.generation();
+        final Optional<MarketDataBackend.TableHandle> lookup = read.handle();
         if (lookup.isEmpty()) {
             send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNKNOWN_TABLE)
@@ -997,7 +1002,6 @@ final class ResumableSession {
         // Checked HERE, before SUBSCRIBED and before the view exists, because the demand boundary
         // has no sub id and nothing to reject with.
         boolean contractRaced = false;
-        final long generation = backend.scopeGeneration();
         final String widened = backend.scopeContract().refuse(tableRef, scope);
         if (widened != null) {
             rejectParams(subId, widened);
@@ -1043,8 +1047,8 @@ final class ResumableSession {
         }
         // Buffer the view seed; register conflation only after SUBSCRIBED so no DELTA precedes it.
         final SubSink subSink = new SubSink(conflation, subId);
-        final List<SortKey> sort = mapSort(sub.getSortList());
-        final Viewport viewport = mapViewport(sub, limits.maxViewportRows());
+        final List<SortKey> sort = SubscribeMapping.sort(sub.getSortList());
+        final Viewport viewport = SubscribeMapping.viewport(sub, limits.maxViewportRows());
         final SubscriptionView view = parentKey == null
                 ? handle.table().createView(filter, sort, viewport, subSink)
                 : handle.table().createTreeView(parentKey, sort,
@@ -1079,7 +1083,7 @@ final class ResumableSession {
             } else if (scope.size() > 0) {
                 scopes.put(subId, new TableScope(tableRef, scope));
                 subScopeGenerations.put(subId, generation);
-            } else if (!backend.scopeContract().of(tableRef).isEmpty()) {
+            } else if (!backend.scopeContract().reached(tableRef).isEmpty()) {
                 // No scope of its own, but it READS one — a literal-pinned pipeline. It still has a
                 // contract, so it still has to notice when that contract changes.
                 scopes.remove(subId);
@@ -1126,7 +1130,7 @@ final class ResumableSession {
     void onViewport(final int subId, final ViewportUpdate update) {
         final SubscriptionView view = views.get(subId);
         if (view != null) {
-            view.setViewport(mapViewport(update.getViewport(), limits.maxViewportRows()));
+            view.setViewport(SubscribeMapping.viewport(update.getViewport(), limits.maxViewportRows()));
         }
     }
 
@@ -1697,7 +1701,8 @@ final class ResumableSession {
         // SUBSCRIBE_UPDATE is full-state (doc 08 T19): apply sort + filter + the expand set as one atomic
         // change (each view applies its relevant pair) so no intermediate window leaks via the conflation
         // timer.
-        view.applyUpdate(mapSort(update.getSortList()), filter, mapExpanded(update.getHierarchyExpandList()));
+        view.applyUpdate(SubscribeMapping.sort(update.getSortList()), filter,
+                mapExpanded(update.getHierarchyExpandList()));
     }
 
     void onUnsubscribe(final int subId) {
@@ -1967,31 +1972,5 @@ final class ResumableSession {
             fv.setBytesValue(ByteString.copyFrom(bytes));
         }
         return fv.build();
-    }
-
-    private static List<SortKey> mapSort(final List<com.soliscode.webui.protocol.v1.SortKey> sort) {
-        final List<SortKey> result = new ArrayList<>(sort.size());
-        for (final com.soliscode.webui.protocol.v1.SortKey key : sort) {
-            result.add(key.getDir() == com.soliscode.webui.protocol.v1.SortDir.SORT_DIR_DESC
-                    ? SortKey.desc(key.getColumn()) : SortKey.asc(key.getColumn()));
-        }
-        return result;
-    }
-
-    private static Viewport mapViewport(final Subscribe sub, final int maxRows) {
-        return sub.hasViewport()
-                ? mapViewport(sub.getViewport(), maxRows)
-                : Viewport.of(0, Math.min(DEFAULT_LIMIT, maxRows));
-    }
-
-    private static Viewport mapViewport(final com.soliscode.webui.protocol.v1.Viewport viewport,
-            final int maxRows) {
-        // first/last are proto uint32: read them unsigned in long space so a large but valid range
-        // can't overflow / go negative before the clamp (doc 09 resource cap).
-        final long first = Integer.toUnsignedLong(viewport.getFirst());
-        final long last = Integer.toUnsignedLong(viewport.getLast());
-        final long rows = last >= first ? Math.min(last - first + 1, maxRows) : 0;
-        final int offset = (int) Math.min(first, Integer.MAX_VALUE);
-        return Viewport.of(offset, (int) rows);
     }
 }

@@ -35,7 +35,24 @@ import com.soliscode.webui.common.field.FieldMap;
  * existence — together with every target declaration met on the way, because a source constraint can
  * tighten while all else compares equal.
  */
-record VirtualScopeContract(Map<String, Set<Reached>> byTable) {
+record VirtualScopeContract(Map<String, Table> byTable) {
+
+    /**
+     * One served table's whole contract: what it reaches, AND what it declares.
+     *
+     * <p>The own params belong here even though nothing downstream reads them, because
+     * {@code ScopeResolver} does — it validates a client's value against THIS table's
+     * `values`/`pattern` before anything is translated. Tightening one changes what a subscription
+     * may hold while leaving the output schema and every reached target identical, so a contract
+     * that recorded only what it reaches would fence nobody for a change in what it accepts.
+     */
+    record Table(List<ScopeParam> own, Set<Reached> reached) {
+
+        Table {
+            own = List.copyOf(own);
+            reached = Set.copyOf(reached);
+        }
+    }
 
     /**
      * One physical param a virtual table reaches, and how.
@@ -50,14 +67,17 @@ record VirtualScopeContract(Map<String, Set<Reached>> byTable) {
     }
 
     VirtualScopeContract {
-        final Map<String, Set<Reached>> copy = new LinkedHashMap<>();
-        byTable.forEach((id, reached) -> copy.put(id, Set.copyOf(reached)));
-        byTable = Map.copyOf(copy);
+        byTable = Map.copyOf(byTable);
     }
 
-    /** The contract of one served table, or empty when it reaches no scope at all. */
-    Set<Reached> of(final String tableId) {
-        return byTable.getOrDefault(tableId, Set.of());
+    /** One served table's whole contract — what it reaches AND what it declares. */
+    Table of(final String tableId) {
+        return byTable.getOrDefault(tableId, new Table(List.of(), Set.of()));
+    }
+
+    /** What one served table reaches, or empty when it reaches no scope at all. */
+    Set<Reached> reached(final String tableId) {
+        return of(tableId).reached();
     }
 
     /**
@@ -67,7 +87,7 @@ record VirtualScopeContract(Map<String, Set<Reached>> byTable) {
      * virtual table's own resolver has already applied ITS constraints, and those may be looser.
      */
     String refuse(final String tableId, final FieldMap scope) {
-        for (final Reached reached : of(tableId)) {
+        for (final Reached reached : reached(tableId)) {
             if (reached.fromParam() == null || !scope.has(reached.fromParam())) {
                 continue;   // a literal was checked at compile time; an absent optional sends nothing
             }
@@ -89,9 +109,9 @@ record VirtualScopeContract(Map<String, Set<Reached>> byTable) {
      */
     static VirtualScopeContract compose(final Map<String, VirtualTableCatalog.Compiled> served,
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical) {
-        final Map<String, Set<Reached>> byTable = new LinkedHashMap<>();
-        served.keySet().forEach(id ->
-                byTable.put(id, reach(id, served, paramsOf, physical, new LinkedHashSet<>())));
+        final Map<String, Table> byTable = new LinkedHashMap<>();
+        served.forEach((id, compiled) -> byTable.put(id, new Table(compiled.params(),
+                reach(id, served, paramsOf, physical, new LinkedHashSet<>()))));
         return new VirtualScopeContract(byTable);
     }
 
