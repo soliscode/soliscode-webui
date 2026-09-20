@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +21,8 @@ import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
+import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.view.MaterializedTable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -245,6 +250,56 @@ class VirtualTableServiceTest {
         new VirtualTableService(tables).onActivated(def(BIG_OVER_PRICES));
 
         assertTrue(tables.containsKey("big"), "the refusal is about params, not about being virtual");
+    }
+
+
+    /**
+     * ONE activation both SERVES and contributes DEMAND — the invariant slice 5b's snapshot exists
+     * for (ADR-0035 §5).
+     *
+     * <p>They were two metadata listeners, each parsing the same document independently, and that is
+     * the drift shape this issue has paid for repeatedly: a handle could exist while the demand
+     * contribution described a different set of tables, and every rule about ordering windows had to
+     * be remembered rather than being a property of the code. Splitting them again — or letting
+     * either half fail to run — fails here.
+     */
+    @Test
+    void oneActivationBothServesAndContributesDemand() {
+        final List<Set<String>> published = new ArrayList<>();
+        final DemandCoordinator coordinator = new DemandCoordinator(
+                new DemandPublisher() {
+                    @Override
+                    public void demand(final Set<String> tableIds) {
+                        published.add(tableIds);
+                    }
+
+                    @Override
+                    public void demandScopes(final Set<TableScope> scopes) {
+                        published.add(scopes.stream().map(TableScope::tableId)
+                                .collect(java.util.stream.Collectors.toSet()));
+                    }
+
+                    @Override
+                    public void close() {
+                    }
+                },
+                new ScheduledThreadPoolExecutor(1) {
+                    @Override
+                    public ScheduledFuture<?> schedule(final Runnable command, final long delay,
+                            final TimeUnit unit) {
+                        command.run();
+                        return super.schedule(() -> { }, 0, unit);
+                    }
+                });
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+
+        new VirtualTableService(tables, (ref, schema) -> { }, coordinator,
+                Set.of("prices"), Set.of()).onActivated(def(BIG_OVER_PRICES));
+
+        assertTrue(tables.containsKey("big"), "the same activation must SERVE");
+        assertEquals(1, published.size(), "...and must contribute demand exactly once");
+        assertTrue(published.get(0).contains("prices"),
+                "...describing the sources the tables it just served actually read: " + published);
     }
 
     @Test

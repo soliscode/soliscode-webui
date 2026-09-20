@@ -1358,7 +1358,71 @@ to re-read.
    boundary it is), translated physical demand, the tap filter for a literal-pinned input, and slice
    3's refusal narrowed to what remains. **5c — `incomplete`**, the OR over mapped scopes.
 
-   **Still refused: a refresh of a virtual table** (slice 4d answers `NOT_REFRESHABLE`). The mapping
+   *5b as designed, after four gate rounds.* Every round found the defect inside the previous
+   round's fix, and the design converged on one idea that makes most of the rest fall out.
+
+   **ONE ACTIVATION SNAPSHOT.** `MarketDataBackend` registered TWO metadata listeners that each
+   parsed the document — one for demand, one for serving. Two parses of one document is the drift
+   shape this issue has paid for repeatedly, and it is why the earlier rounds kept needing extra
+   rules about windows. Activation now produces ONE snapshot — the compiled catalog, the served
+   handles (each carrying its `params`), the input prefilters, the translator, the scope-contract
+   generation, and the fixed-scope demand — published in one step. There is then no window in which
+   a handle exists without its params, a translator disagrees with the catalog that produced it, or
+   demand describes a table that was not served. The ordering constraint is that the served physical
+   handles are known first and the demand contribution stays inline, ahead of the plugin host's
+   demand router.
+
+   **ONE TRANSLATOR, TWO CALL SITES, AND A LINEARIZED GENERATION.** A session keeps holding VIRTUAL
+   scopes — the per-subscription membership predicate and the per-session cap both need them — and
+   the translator is called at SUBSCRIBE (to validate and reject) and again at demand publication
+   (to expand). A one-sided generation read is not enough: `SUBSCRIBED` is sent and conflation
+   activated BEFORE the `subsLock` section that installs the binding, so an activation landing in
+   between would commit a subscription validated against a contract that is gone. The generation is
+   captured with the validation and re-read inside that same section, with nothing published or
+   activated in between unless they still match; a mismatch closes the provisional view, deregisters
+   conflation, drops the retained scope and sends a terminal STALE. **`SUBSCRIBE_UPDATE` carries the
+   same guard**, because it re-resolves the live handle and would otherwise apply a new-contract
+   predicate to an old subscription. A virtual table that stops being served is a **terminal fence**,
+   not merely an empty expansion — retraction and fence are one event, for the reason 5a already
+   established on the schema path.
+
+   **THREE DEMAND BUCKETS, cut by "is anything still a `ref` after full recursive composition".**
+   Unscoped physical inputs keep their metadata demand; a physical scope that resolves ENTIRELY to
+   literals is a fixed scope metadata CAN name, and without it a pinned scoped input is never fed
+   and the output is permanently empty; everything with a `ref` left is subscription demand only.
+   Both metadata buckets are computed over the tables ACTUALLY SERVED and retract when serving does.
+   A partially pinned input (`{tenant: literal, dir: ref}`) is the third bucket and carries both.
+   Slice 3's refusal narrows to exactly that third bucket.
+
+   **THE LITERAL PREFILTER FILTERS COMPONENTS, NOT INPUTS.** A stateless row predicate at the tap is
+   fail-open — a tap carries `Patch` (changed fields only) and `Delete` (no fields at all) — so the
+   mechanism is `FilterOperator`'s state machine, which materialises the full row, tracks passing
+   keys and emits a delete when a row leaves. It narrows on the LITERAL COMPONENTS of a mapping:
+   for `{tenant: literal, dir: ref}` it filters `tenant`, because the subscription's own predicate
+   narrows on the VIRTUAL table's params and `tenant` is not one of them. It is tap-local to the
+   virtual table instance — a direct subscriber shares the `MaterializedTable` but never the
+   prefilter — and a rebuild re-taps and rebuilds its key set from the fresh snapshot.
+
+   **THE SCOPE CONTRACT IS THE CANONICAL COMPOSED PHYSICAL MAPPING.** Not the output schema, and not
+   the compiled spec: changing `{dir: ref "folder"}` to `{dir: ref "tenant"}` leaves own params,
+   target declarations, literals, prefilters and fully-literal scopes all equal while changing the
+   demand of every scoped subscription. The contract is what translation actually computes —
+   per served table, each physical table id with each of its params supplied by either a typed
+   literal or **the id of the virtual param that supplies it after full composition** (the `ref`
+   EDGE, not merely its existence), plus every target param declaration reached on the way
+   (`values`, `pattern`, `provenance`, required, column — a source constraint can tighten while all
+   else compares equal), plus the prefilter predicates. Compared by value at activation; a change
+   fences that table's scoped subscriptions and republishes demand, alongside the schema comparison.
+
+   **The per-session scope cap keeps counting what the SESSION holds**, not the physical fan-out one
+   scope translates to. The cap bounds a client's reach, and a client that subscribed once has
+   reached once; the fan-out is a property of the document, which an author controls and a client
+   cannot.
+
+   **Cut in two for review.** *5b-i* is the activation snapshot alone — a refactor collapsing the two
+   listeners into one, with no behaviour change. *5b-ii* is the feature on top of it.
+
+      **Still refused: a refresh of a virtual table** (slice 4d answers `NOT_REFRESHABLE`). The mapping
    to reach its inputs' materialisations exists after this slice, but a refresh that fans out to
    several physical scopes needs its own answer for what a partial failure means, and that is a
    decision rather than a consequence.

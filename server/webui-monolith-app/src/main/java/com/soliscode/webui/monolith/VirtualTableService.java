@@ -3,8 +3,10 @@ package com.soliscode.webui.monolith;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,6 +48,10 @@ final class VirtualTableService implements MetadataChangeListener {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final Map<String, TableHandle> tables;
+    private final DemandCoordinator coordinator;
+    private final Set<String> baseDemand;
+    /** The served tables that declare params (ADR-0035) — never demanded unscoped. */
+    private final Set<String> parameterised;
     private final SchemaChangeInvalidator invalidator;
     /** Running virtual tables in dependency order (upstream before downstream); teardown reverses it. */
     private final Map<String, Running> running = new LinkedHashMap<>();
@@ -71,8 +77,23 @@ final class VirtualTableService implements MetadataChangeListener {
 
     VirtualTableService(final Map<String, TableHandle> servedTables,
             final SchemaChangeInvalidator schemaChangeInvalidator) {
+        this(servedTables, schemaChangeInvalidator, null, Set.of(), Set.of());
+    }
+
+    /**
+     * @param demandCoordinator the one writer of demand, or null to serve without contributing any
+     * @param servedSources     the directly-served source tables (the demand base)
+     * @param withParams        those of them that declare params — never demanded unscoped
+     */
+    VirtualTableService(final Map<String, TableHandle> servedTables,
+            final SchemaChangeInvalidator schemaChangeInvalidator,
+            final DemandCoordinator demandCoordinator, final Set<String> servedSources,
+            final Set<String> withParams) {
         this.tables = servedTables;
         this.invalidator = schemaChangeInvalidator;
+        this.coordinator = demandCoordinator;
+        this.baseDemand = Set.copyOf(servedSources);
+        this.parameterised = Set.copyOf(withParams);
     }
 
     @Override
@@ -81,6 +102,7 @@ final class VirtualTableService implements MetadataChangeListener {
         try {
             catalog = VirtualTableSpecParser.parse(MAPPER.readTree(definition.json()));
         } catch (final JsonProcessingException | RuntimeException e) {
+            contributeDemand(definition, null);
             // The definition already passed the publish gate; leave running virtual tables as-is rather than
             // tearing them down over an unexpected parse failure. ERROR, not warn: the parser refuses the
             // whole CATALOG on one bad table, so an unrelated virtual table stops being served too, and the
@@ -90,7 +112,53 @@ final class VirtualTableService implements MetadataChangeListener {
                     definition.appId(), definition.version(), e.getMessage());
             return;
         }
+        // ONE activation snapshot (ADR-0035 §5, slice 5b): serving and demand come from the SAME
+        // parse. They used to be two listeners parsing the same document independently — the drift
+        // shape this issue has paid for repeatedly, and the reason a handle could exist while the
+        // demand contribution described a different set of tables. Serve first, then contribute:
+        // demand is a statement about what the served set needs, so it cannot be computed before
+        // the served set is known.
         reconcile(catalog);
+        contributeDemand(definition, catalog);
+    }
+
+    /**
+     * Contribute this activation's metadata demand: the directly-served sources UNION every virtual
+     * table's transitive physical-source closure (#45).
+     *
+     * <p>A CONTRIBUTION, not a publish (ADR-0035): `DemandPublisher.demand` is a full-set replace
+     * per UI server, so metadata and the live subscriptions writing independently would clobber each
+     * other last-writer-wins; the coordinator unions them and publishes once.
+     *
+     * <p>A null {@code catalog} means the parse failed — declare the base demand (the directly
+     * served sources) rather than dropping demand entirely, exactly as the separate listener did.
+     */
+    private void contributeDemand(final AppDefinition definition, final VirtualTableCatalog catalog) {
+        if (coordinator == null) {
+            return;   // no demand wiring (tests construct the service with the serving half alone)
+        }
+        final Set<String> demand = new LinkedHashSet<>(baseDemand);
+        if (catalog != null) {
+            catalog.virtualTables().values()
+                    .forEach(compiled -> demand.addAll(compiled.physicalSourceClosure()));
+        }
+        // A virtual table whose physical-source closure contains a PARAMETERISED table is refused
+        // (ADR-0035 slice 3, until 5b makes a scope travel through §5's paramMap). It cannot be
+        // served: metadata has no scope to demand it at, so the vtable would either be fed nothing
+        // or be fed whatever scope another session happened to demand — one user's directory
+        // appearing in another's aggregate. A log line would be the only evidence, which is why this
+        // is an error rather than the silent skip the adapter applies to unscoped demand.
+        final Set<String> scopedInputs = new LinkedHashSet<>(demand);
+        scopedInputs.retainAll(parameterised);
+        scopedInputs.removeAll(baseDemand);
+        if (!scopedInputs.isEmpty()) {
+            log.error("virtual tables in {} {} read parameterised table(s) {}, which cannot be scoped"
+                    + " from metadata — refusing to demand them until a scope can travel through",
+                    definition.appId(), definition.version(), scopedInputs);
+            demand.removeAll(scopedInputs);
+        }
+        coordinator.metadataDemand(demand, parameterised);
+        log.info("contributed demand for {} source table(s): {}", demand.size(), demand);
     }
 
     private void reconcile(final VirtualTableCatalog catalog) {

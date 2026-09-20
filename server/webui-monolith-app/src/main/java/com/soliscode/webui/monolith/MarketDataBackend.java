@@ -174,14 +174,33 @@ public final class MarketDataBackend {
         // demand router is created after this write, so it adopts the demand immediately (the sim opens its
         // subscriptions at start, no poll wait); on a later REPUBLISH the router adopts a demand change on its
         // next poll — a bounded, self-healing window documented on VirtualTableDemand.
+
+        // declare it (demo-system) doesn't expose it.
+        if (served.treeSchema() != null) {
+            final MaterializedTable treeTable = new MaterializedTable(TREE_TABLE_REF);
+            tables.put(TREE_TABLE_REF, new TableHandle(treeTable, served.treeSchema()));
+            seedTree(treeTable);
+        }
+
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
         // ONE writer of demand (ADR-0035): metadata and the live subscriptions are both contributors,
         // because `demand` is a full-set replace per UI server and two writers would clobber.
         demandCoordinator = new DemandCoordinator(demandPublisher);
         final Set<String> parameterised = served.tables().keySet().stream()
                 .filter(id -> !served.paramsOf(id).isEmpty()).collect(Collectors.toSet());
-        metadataService.subscribe(
-                new VirtualTableDemand(demandCoordinator, served.tables().keySet(), parameterised));
+        // ONE activation snapshot (ADR-0035 slice 5b): serving and demand from the SAME parse, in one
+        // listener. They were two, each parsing the document independently — and a handle could then
+        // exist while the demand contribution described a different set of tables. Every table a
+        // virtual table can tap is registered ABOVE this point, which is why the tree fixture moved
+        // with it. Registered BEFORE the plugin host so the demand router adopts the initial demand
+        // at startup rather than on its next poll (the window documented on VirtualTableService).
+        virtualTableService = new VirtualTableService(tables, (ref, schema) -> {
+            final SessionManager sessions = SessionManager.instance();
+            if (sessions != null) {
+                sessions.invalidateTableSchema(ref, schema);
+            }
+        }, demandCoordinator, served.tables().keySet(), parameterised);
+        metadataService.subscribe(virtualTableService);
 
         // Adapter side: run the bundled sources under the plugin host (supervision + demand-driven ingest +
         // snapshot serving) over a preloaded registry rather than discovered jars: the market simulator and
@@ -234,28 +253,6 @@ public final class MarketDataBackend {
 
         // The static tree fixture (M6.21) is gated on the active definition declaring it (bound to an
         // out-of-group placeholder source) — its schema follows the declaration, and an app that doesn't
-        // declare it (demo-system) doesn't expose it.
-        if (served.treeSchema() != null) {
-            final MaterializedTable treeTable = new MaterializedTable(TREE_TABLE_REF);
-            tables.put(TREE_TABLE_REF, new TableHandle(treeTable, served.treeSchema()));
-            seedTree(treeTable);
-        }
-
-        // Run the active metadata's virtual tables (issue #45): each taps its inputs' materialized tables (a
-        // source table's above, or an upstream virtual table's OUTPUT table) and serves its computed output as
-        // another TableHandle, exactly like a source table. subscribe() reconciles the active version
-        // synchronously — the source tables are already registered above, so a virtual table over them taps a
-        // live snapshot at once. Nothing is republished onto the bus (one evaluation per UI server).
-        // On a virtual-table SCHEMA change the service serves a fresh output table, so fence + STALE-reject the
-        // now-stale subscriptions across sessions (#45) — they re-subscribe to the new schema.
-        virtualTableService = new VirtualTableService(tables, (ref, schema) -> {
-            final SessionManager sessions = SessionManager.instance();
-            if (sessions != null) {
-                sessions.invalidateTableSchema(ref, schema);
-            }
-        });
-        metadataService.subscribe(virtualTableService);
-
         instance = this;
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
     }
