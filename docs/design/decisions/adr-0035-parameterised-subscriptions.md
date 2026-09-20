@@ -1152,9 +1152,17 @@ to re-read.
    the right side by the declared `on` value alone, so carrying scope columns in the key still lets a
    left row from one scope enrich from a right row in another: no error, just wrong data, for a user
    who asked for neither. `on` is already a LIST of column pairs, so the rule is expressible without
-   touching the operator — **for every param column both sides carry, `on` must equate them**, and
-   reconcile rejects a join that does not. A side that carries no scope at all is a lookup table and
-   may enrich every scope, which is the point of joining it.
+   touching the operator.
+
+   The rule is over the **same logical param after translation**, not over same-named columns:
+   **for each of this table's params that `paramMap` feeds into BOTH sides, `on` must equate the
+   column carrying it on the left with the column carrying it on the right.** Stated as "every param
+   column both sides carry" it would be wrong twice — forcing a left scoped by `tenant_id` and a
+   right scoped by `dir` to equate two unrelated columns, and missing one param that reaches the two
+   sides under different names, which is the case `paramMap` exists for. A side that carries no scope
+   is a lookup table and may enrich every scope, which is the point of joining it; a side scoped by a
+   param the other side never sees is likewise unconstrained by this rule, because there is nothing
+   to cross.
 
    **`paramMap` is per input, maps by NAME, and its values are typed**: `{"<input>": {"<input's
    param>": {"ref": "<this table's param>"}}}`, or `{"literal": "/etc"}` where a pipeline pins one
@@ -1163,16 +1171,27 @@ to re-read.
 
    **A literal-pinned input is filtered AT THE TAP.** Demand asks for the literal's scope, but the
    input's store also holds whatever scopes other subscriptions demanded — so without a stage-local
-   predicate the pipeline would consume rows from a scope this table was never pinned to. A
-   `ref`-mapped input needs no such filter: every demanded scope flows through, carrying its columns,
-   and the per-subscription predicate narrows at the end.
+   predicate the pipeline would consume rows from a scope this table was never pinned to.
 
-   **A mapping may not WEAKEN provenance.** §6's whole mechanism is that a `principal` param's value
-   comes from the session and a client-supplied one is refused — and translated demand does not pass
-   back through the source-side resolver, so a virtual `client` param mapped into an input's
-   `principal` param would hand a caller the entitlement §6 exists to protect. Reconcile therefore
-   allows `principal` ← `principal` only, and `client` ← `client` or a literal; an input param
-   declared `literal` is fixed by its own declaration and may not be mapped at all.
+   A `ref`-mapped input needs no such filter — but **only because the key rule above holds**, and the
+   two have to be read together. Every demanded scope flows through carrying its columns, and the
+   per-subscription predicate narrows at the end; between them sits any aggregate, which collapses
+   whatever it sees. If its `groupBy` did not keep the ref-mapped param columns it would fold one
+   user's directory into another's total before any predicate could separate them, and the answer
+   would be wrong rather than merely unfiltered. The no-filter claim is therefore a consequence of
+   the invariant, not an independent one.
+
+   **A mapping may not WEAKEN provenance, at EVERY boundary it crosses.** §6's whole mechanism is
+   that a `principal` param's value comes from the session and a client-supplied one is refused — and
+   translated demand does not pass back through the source-side resolver, so a virtual `client` param
+   mapped into an input's `principal` param would hand a caller the entitlement §6 exists to protect.
+   Reconcile therefore allows `principal` ← `principal` only, and `client` ← `client` or a literal; an
+   input param declared `literal` is fixed by its own declaration and may not be mapped at all.
+
+   The check is applied at **each** virtual boundary, not only where a physical source is reached: a
+   table mapping its own `client` param into an intermediate virtual table's `principal` param is
+   rejected there, before that intermediate composes anything onward. Checking only at the bottom
+   would let a chain launder provenance one hop at a time, which is the same defect with more steps.
 
    **A virtual table's params are declared the way a source table's are** — each names a `column`
    that must be in the table's OUTPUT schema and in its key (§3, unchanged, now applied one level up),
