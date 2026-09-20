@@ -6,13 +6,17 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataChangeListener;
@@ -20,6 +24,7 @@ import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.view.MaterializedTable;
+import com.soliscode.webui.view.vtable.FilterOperator;
 import com.soliscode.webui.view.vtable.VirtualTable;
 
 /**
@@ -49,6 +54,26 @@ final class VirtualTableService implements MetadataChangeListener {
 
     private final Map<String, TableHandle> tables;
     private final DemandCoordinator coordinator;
+    /**
+     * What a scope on each served table currently MEANS, and a counter that changes whenever any of
+     * it does. Volatile because the subscribe path reads it from a session thread while a metadata
+     * thread replaces it; the generation is what makes a read that lost the race detectable rather
+     * than merely unlucky (ADR-0035 §5, slice 5b).
+     */
+    private volatile VirtualScopeContract contract = new VirtualScopeContract(Map.of());
+    /**
+     * A SEQLOCK over the served handles: EVEN when they are settled, ODD while they are being
+     * mutated (ADR-0035 §5, slice 5b).
+     *
+     * <p>A counter that merely changed at both edges of the window was not enough, and the reason is
+     * worth keeping: a subscribe STARTING INSIDE the window samples the opened value, reads a handle
+     * that is still the old one, and commits before the closing bump — same value, check passes,
+     * stale handle installed. The parity is what makes that impossible. A reader that captures an
+     * ODD value knows the world is mid-change and may not commit at all; a reader that captures an
+     * EVEN value and still sees it at commit knows no mutation intervened, because any would have
+     * left it at least two higher.
+     */
+    private volatile long generation;
     private final Set<String> baseDemand;
     /** The served tables that declare params (ADR-0035) — never demanded unscoped. */
     private final Set<String> parameterised;
@@ -166,24 +191,7 @@ final class VirtualTableService implements MetadataChangeListener {
         // table (has a materialized table to tap) or an already-desired upstream virtual table.
         final Map<String, VirtualTableCatalog.Compiled> desired = new LinkedHashMap<>();
         catalog.virtualTables().forEach((id, compiled) -> {
-            if (!compiled.params().isEmpty() || !compiled.scopedInputs().isEmpty()) {
-                // A table that declares params is NOT SERVED until slice 5b wires them onto its
-                // handle (ADR-0035 §5). Serving it now would be worse than not serving it: the
-                // handle carries no params, so `ScopeResolver` takes the declares-no-params path —
-                // an empty wire scope resolves to an EMPTY scope with no membership predicate, and
-                // every scope resident in the inputs' stores flows to every subscriber. For a
-                // `principal` param the injection never happens either, so that is one principal's
-                // rows reaching another. Fail-closed until the scope can actually travel.
-                // ...or reads something that does. Keying this on `params()` alone left two doors
-                // open, both ending in the same place: a LITERAL-pinned input (whose rows still
-                // arrive from every scope the shared store holds — the tap filter is slice 5b), and
-                // an input param that is not `required` and nothing maps, which for a `principal`
-                // param is one principal's rows reaching another. A pipeline that touches a scope
-                // is not servable until a scope can travel, whether or not it declares one.
-                log.error("virtual table {} declares params or reads {} which do, and cannot be"
-                        + " served until a scope travels through its pipeline — refusing to serve"
-                        + " it unscoped", id, compiled.scopedInputs());
-            } else if (compiled.immediateInputs().stream()
+            if (compiled.immediateInputs().stream()
                     .allMatch(input -> tappable(input, catalog, desired))) {
                 desired.put(id, compiled);
             } else {
@@ -191,40 +199,160 @@ final class VirtualTableService implements MetadataChangeListener {
             }
         });
 
-        if (unchanged(desired)) {
-            return;
-        }
 
-        // Teardown in REVERSE dependency order; keep a persisting id's prior Running (its output table + its
-        // schema) so the rebuild can reuse the table when the schema is unchanged.
-        final List<String> teardownOrder = new ArrayList<>(running.keySet());
-        Collections.reverse(teardownOrder);
-        final Map<String, Running> retained = new LinkedHashMap<>();
-        for (final String id : teardownOrder) {
-            final Running current = running.get(id);
-            current.table().close(); // closes its input taps
-            if (desired.containsKey(id)) {
-                retained.put(id, current);
-            } else {
-                unserve(id);
+        // ONE WINDOW, whichever way this goes. The generation is a SEQLOCK over what a subscribe
+        // reads — the served handles AND the contract — and both exits below change one of them:
+        // the rebuild replaces handles, and the "nothing compiled differently" exit can still
+        // replace the contract, because that also reads each target's own declaration and those
+        // live outside `Compiled`. A reader spanning either must be refused, so there is one pair
+        // of edges rather than a pair per path and a rule about which needs them.
+        //
+        // CLOSED IN A FINALLY. A parity invariant with a path that can skip its closing edge is
+        // worse than no invariant: the counter stays odd, `settledAt` is false forever, and every
+        // subscription from then on — to any table, scoped or not — is refused.
+        generation++;
+        try {
+            if (unchanged(desired)) {
+                republishContract(desired, contract);
+                return;
             }
-        }
-        running.clear();
+            // Teardown in REVERSE dependency order; keep a persisting id's prior Running (its output table + its
+            // schema) so the rebuild can reuse the table when the schema is unchanged.
+            final List<String> teardownOrder = new ArrayList<>(running.keySet());
+            Collections.reverse(teardownOrder);
+            final Map<String, Running> retained = new LinkedHashMap<>();
+            for (final String id : teardownOrder) {
+                final Running current = running.get(id);
+                current.table().close(); // closes its input taps
+                if (desired.containsKey(id)) {
+                    retained.put(id, current);
+                } else {
+                    unserve(id);
+                }
+            }
+            running.clear();
 
-        // Rebuild in dependency order (an upstream output exists + is seeded before a downstream taps it).
-        desired.forEach((id, compiled) -> {
-            try {
-                instantiate(id, compiled, catalog, desired, retained.get(id));
-            } catch (final RuntimeException e) {
-                // The catalog already validated + compiled this spec, so a build/subscribe failure here is
-                // unexpected — isolate it so one bad virtual table can't abort the whole reconcile and leave a
-                // partial running set. VirtualTable.instantiate rolls back its own partial taps; drop any stale
-                // handle so the table is unserved. A dependent that taps this now-missing output throws here
-                // too and is skipped the same way (its input tap resolves to null).
-                unserve(id);
-                log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
+            final VirtualScopeContract previous = contract;
+            // Rebuild in dependency order (an upstream output exists + is seeded before a downstream taps it).
+            desired.forEach((id, compiled) -> {
+                try {
+                    instantiate(id, compiled, catalog, desired, retained.get(id));
+                } catch (final RuntimeException e) {
+                    // The catalog already validated + compiled this spec, so a build/subscribe failure here is
+                    // unexpected — isolate it so one bad virtual table can't abort the whole reconcile and leave a
+                    // partial running set. VirtualTable.instantiate rolls back its own partial taps; drop any stale
+                    // handle so the table is unserved. A dependent that taps this now-missing output throws here
+                    // too and is skipped the same way (its input tap resolves to null).
+                    unserve(id);
+                    log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
+                }
+            });
+        republishContract(desired, previous);
+        } finally {
+            generation++;   // EVEN again: settled, and two higher than any reader that spanned this
+        }
+    }
+
+    /**
+     * Publish what a scope on each served table now means, and fence anyone who agreed to something
+     * else.
+     *
+     * <p>A SCOPE CONTRACT change is not a schema change and the two do not imply each other: a
+     * `paramMap`, a target's `values`/`pattern`, a provenance or a param declaration can all change
+     * while the output schema stays byte-identical. Translated demand does not pass back through the
+     * source-side resolver, so a subscription that validated against the old contract would keep
+     * running against the new one — including one the new contract would now refuse.
+     *
+     * <p>Published AFTER every handle is in place, so a subscribe that reads it finds the tables it
+     * describes. A subscribe that read the OLD one and commits after this is caught by the
+     * generation, which is the half this cannot do alone.
+     */
+    private void republishContract(final Map<String, VirtualTableCatalog.Compiled> desired,
+            final VirtualScopeContract previous) {
+        final Set<String> physical = new LinkedHashSet<>(tables.keySet());
+        physical.removeAll(desired.keySet());
+        final VirtualScopeContract fresh =
+                VirtualScopeContract.compose(desired, paramsOf(desired), physical);
+        final Set<String> changed = new LinkedHashSet<>(fresh.byTable().keySet());
+        changed.addAll(previous.byTable().keySet());
+        changed.removeIf(id -> fresh.of(id).equals(previous.of(id)));
+        contract = fresh;
+        if (!changed.isEmpty()) {
+            // NOT a bump: the parity is the invariant, and a lone increment here would leave the
+            // counter odd — permanently un-committable — or, on the unchanged path, flip it odd
+            // with no closing edge. The callers own the edges; this only fences.
+            //
+            // An EMPTY schema fences every subscriber of that table, whatever schema it captured —
+            // the terminal form of the schema-change signal, reused because the answer is the same:
+            // re-subscribe and find out what the table means now.
+            changed.forEach(id -> {
+                log.info("scope contract changed for virtual table {} — fencing its subscribers", id);
+                invalidator.schemaChanged(id, Map.of());
+            });
+        }
+    }
+
+    /** What a scope on {@code tableId} means right now, for the subscribe path to validate against. */
+    VirtualScopeContract contract() {
+        return contract;
+    }
+
+    /** Changes whenever any served table's scope contract does; captured and re-checked at commit. */
+    long generation() {
+        return generation;
+    }
+
+    /**
+     * The rows a literal-pinned input may contribute, or null when nothing about it is pinned.
+     *
+     * <p>Read from the compiled MAPPING, never from {@code compiled.params()}: a table that pins
+     * every input to a literal declares no params of its own and still needs every filter. And it
+     * narrows on the literal COMPONENTS of a mapping, not only on wholly-literal inputs — for
+     * {@code {tenant: literal, dir: ref}} it filters `tenant`, because the subscription's own
+     * predicate narrows on the VIRTUAL table's params and `tenant` is not one of them.
+     */
+    private static Predicate<FieldMap> pinnedRows(final VirtualTableCatalog.Compiled compiled,
+            final String input, final Function<String, List<ScopeParam>> paramsOf) {
+        final Map<String, String> columnOf = new LinkedHashMap<>();
+        paramsOf.apply(input).forEach(param -> columnOf.put(param.id(), param.column()));
+        final Map<String, Object> byColumn = new LinkedHashMap<>();
+        compiled.scopes().byInput().getOrDefault(input, Map.of()).forEach((paramId, supplied) -> {
+            if (supplied.literal() == null) {
+                return;
             }
+            final String column = columnOf.get(paramId);
+            if (column == null) {
+                // A pin whose column cannot be resolved must not degrade to NO FILTER: that is the
+                // fail-open direction, and it would serve every scope in the input's store under a
+                // table whose subscribers have nothing to narrow on. Throwing unserves this one
+                // table (instantiate isolates it) instead.
+                throw new IllegalStateException("cannot pin '" + input + "' param '" + paramId
+                        + "': the input declares no such param, so its column is unknown");
+            }
+            byColumn.put(column, supplied.literal());
         });
+        if (byColumn.isEmpty()) {
+            return null;
+        }
+        return row -> byColumn.entrySet().stream()
+                .allMatch(pin -> Objects.equals(row.get(pin.getKey()), pin.getValue()));
+    }
+
+    /**
+     * Any table's declared params: a served handle carries them, and a virtual table about to be
+     * served carries them on its compiled form. One lookup, because the prefilter and the contract
+     * both have to agree with the resolver about what an input's params ARE.
+     */
+    private Function<String, List<ScopeParam>> paramsOf(
+            final Map<String, VirtualTableCatalog.Compiled> desired) {
+        return table -> {
+            final TableHandle handle = tables.get(table);
+            if (handle != null && !handle.params().isEmpty()) {
+                return handle.params();
+            }
+            final VirtualTableCatalog.Compiled compiled = desired.get(table);
+            return compiled == null ? List.of() : compiled.params();
+        };
     }
 
     /**
@@ -271,8 +399,25 @@ final class VirtualTableService implements MetadataChangeListener {
         }
         // Consume each input via a tap of its materialized table: the tap delivers a consistent snapshot then
         // the live, self-healing stream. The VirtualTable closes these taps on close().
-        final VirtualTable.SourceSubscriber subscriber = (tableId, onDelta) ->
-                tables.get(tableId).table().tap(onDelta::accept);
+        final VirtualTable.SourceSubscriber subscriber = (tableId, onDelta) -> {
+            final Predicate<FieldMap> pinned = pinnedRows(compiled, tableId, paramsOf(desired));
+            if (pinned == null) {
+                return tables.get(tableId).table().tap(onDelta::accept);
+            }
+            // A LITERAL-pinned input is filtered AT THE PORT: demand asks for the literal's scope,
+            // but one store holds every scope anyone demanded, so without this the pipeline consumes
+            // rows from a scope this table was never pinned to. A `ref`-mapped input needs no filter
+            // — every demanded scope flows through carrying its columns and the per-subscription
+            // predicate narrows at the end, which is sound only because slice 5a's carrier rules
+            // hold. FilterOperator, not a bare predicate: a tap carries `Patch` (changed fields
+            // only) and `Delete` (no fields at all), so testing the delta would drop every update
+            // that does not mention the pinned column and pass every delete. It materialises the
+            // full row and tracks the passing keys. Fresh per INSTANCE, so a rebuild re-taps and
+            // rebuilds its key set from the new snapshot; a direct subscriber to the same
+            // MaterializedTable shares the table and never the filter.
+            final FilterOperator port = new FilterOperator(pinned);
+            return tables.get(tableId).table().tap(delta -> port.apply(delta, onDelta::accept));
+        };
         final VirtualTable table;
         if (reuse) {
             // Reuse the output table but reseed it ATOMICALLY: the rebuild buffers into the table's shadow and
@@ -287,7 +432,12 @@ final class VirtualTableService implements MetadataChangeListener {
         } else {
             table = VirtualTable.instantiate(compiled.spec(), inputSchemas, subscriber, output::apply);
         }
-        tables.put(id, new TableHandle(output, columns(compiled.outputSchema())));
+        // The handle carries the params in the SAME put that makes the table reachable. A handle
+        // published without them makes `ScopeResolver` take its declares-no-params path — an empty
+        // scope, no membership predicate, and every demanded scope reaching every subscriber. That
+        // is what slice 5a refused to serve at all rather than risk, and attaching them afterwards
+        // would re-open exactly the window the refusal existed to close.
+        tables.put(id, new TableHandle(output, columns(compiled.outputSchema()), compiled.params()));
         running.put(id, new Running(compiled, output, table));
         if (retained != null && !reuse) {
             // A persisting id whose OUTPUT SCHEMA changed: the fresh table (registered above) has a different

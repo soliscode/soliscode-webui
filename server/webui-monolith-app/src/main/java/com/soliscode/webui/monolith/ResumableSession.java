@@ -91,7 +91,6 @@ final class ResumableSession {
     private static final Logger log = LoggerFactory.getLogger(ResumableSession.class);
     private static final int HEARTBEAT_MS = 5000;
     private static final int DEFAULT_CADENCE_MS = 100;
-    private static final int DEFAULT_LIMIT = 100;
     // Welcome capability advertising the LOCATE row-locator query (full-table type-ahead, #53).
     private static final String CAPABILITY_LOCATE = "locate";
     // A type-ahead prefix beyond this cannot be a real prefix; a longer one fails closed (matches
@@ -200,6 +199,14 @@ final class ResumableSession {
      * dropped instead of delivered to whoever holds that id now.
      */
     private final Map<Integer, Long> subTenure = new ConcurrentHashMap<>();
+    /**
+     * The scope-contract generation each live subscription was validated against (ADR-0035 §5).
+     *
+     * <p>A SUBSCRIBE_UPDATE re-resolves the live handle and rebuilds the scoped predicate, so a
+     * contract change whose fence has not yet reached this session would let an update apply a
+     * new-contract predicate to a subscription that agreed to the old one.
+     */
+    private final Map<Integer, Long> subScopeGenerations = new ConcurrentHashMap<>();
     private final AtomicLong tenureSeq = new AtomicLong();
     // Terminal STALE rejects for subscriptions dropped by a schema change while DETACHED (#45): a detached
     // send would buffer-and-lose them, so they are queued and flushed on the next rebind. Guarded by
@@ -920,7 +927,12 @@ final class ResumableSession {
 
     void onSubscribe(final int subId, final Subscribe sub) {
         final String tableRef = sub.getTableRef();
-        final Optional<MarketDataBackend.TableHandle> lookup = backend.tableHandle(tableRef);
+        // One call, because the ORDER matters and a convention cannot be checked: the generation
+        // must be sampled BEFORE the handle, or an activation in between hands us a stale handle
+        // under a generation still current at commit. See MarketDataBackend.ScopedLookup.
+        final MarketDataBackend.ScopedLookup read = backend.lookupForSubscribe(tableRef);
+        final long generation = read.generation();
+        final Optional<MarketDataBackend.TableHandle> lookup = read.handle();
         if (lookup.isEmpty()) {
             send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNKNOWN_TABLE)
@@ -982,6 +994,18 @@ final class ResumableSession {
             return;   // already rejected, with the reason
         }
         final FieldMap scope = resolved.get();
+        // The scope is about to be carried to this table's INPUTS, and their own `values`/`pattern`
+        // are not this table's. Translated demand never passes back through the source-side
+        // resolver, so a virtual param with no constraint feeding a constrained one would WIDEN it:
+        // the client supplies a value this table permits and the source's own declaration forbids.
+        // Checked HERE, before SUBSCRIBED and before the view exists, because the demand boundary
+        // has no sub id and nothing to reject with.
+        boolean contractRaced = false;
+        final String widened = backend.scopeContract().refuse(tableRef, scope);
+        if (widened != null) {
+            rejectParams(subId, widened);
+            return;
+        }
         final RowFilter filter;
         try {
             // Params BOTH demand and narrow (ADR-0035). The scope reaches the source as a contract,
@@ -1022,8 +1046,8 @@ final class ResumableSession {
         }
         // Buffer the view seed; register conflation only after SUBSCRIBED so no DELTA precedes it.
         final SubSink subSink = new SubSink(conflation, subId);
-        final List<SortKey> sort = mapSort(sub.getSortList());
-        final Viewport viewport = mapViewport(sub, limits.maxViewportRows());
+        final List<SortKey> sort = SubscribeMapping.sort(sub.getSortList());
+        final Viewport viewport = SubscribeMapping.viewport(sub, limits.maxViewportRows());
         final SubscriptionView view = parentKey == null
                 ? handle.table().createView(filter, sort, viewport, subSink)
                 : handle.table().createTreeView(parentKey, sort,
@@ -1047,11 +1071,38 @@ final class ResumableSession {
             // Register the scope so the demand coordinator can union it. A scoped table is only fed
             // BECAUSE something demanded this scope, so the entry and the subscription must have the
             // same lifetime exactly — see dropSub and closeResources, which are both teardown paths.
-            if (scope.size() > 0) {
+            if (!backend.settledAt(generation)) {
+                // An activation replaced the contract between the validation above and this install.
+                // The validation is therefore about a contract that is gone, and the activation's
+                // own fence could not have seen this subscription — it is not registered yet, so
+                // nothing else will ever catch it. Dropped HERE and told to re-subscribe, which
+                // validates against what the table now means (and refuses then, if it now says so).
+                dropSubLocked(subId);
+                contractRaced = true;
+            } else if (scope.size() > 0) {
                 scopes.put(subId, new TableScope(tableRef, scope));
+                subScopeGenerations.put(subId, generation);
+            } else if (!backend.scopeContract().reached(tableRef).isEmpty()) {
+                // No scope of its own, but it READS one — a literal-pinned pipeline. It still has a
+                // contract, so it still has to notice when that contract changes.
+                scopes.remove(subId);
+                subScopeGenerations.put(subId, generation);
             } else {
                 scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
+                // ...and so must the generation, or the false positive survives a REUSED sub id: a
+                // re-SUBSCRIBE moves this id from a guarded table to a plain one without going
+                // through `dropSubLocked`, so a stale entry left here would drop the new, untracked
+                // subscription on the next activation it happened to race. Every branch of this
+                // commit now either puts or removes — the stale-entry class is gone by exhaustion
+                // rather than by remembering. Unpinned by a test for want of a bundled app that
+                // declares a scoped virtual table (#189).
+                subScopeGenerations.remove(subId);
             }
+            if (contractRaced) {
+                // Nothing further is installed: this sub id points at nothing now.
+                log.info("SWP scope-contract race on subscribe: session={} subId={} table={}",
+                        sessionId, subId, tableRef);
+            } else {
             // Remembered so a later SUBSCRIBE_UPDATE recompiles its filter / a role downgrade can
             // re-authorize this sub (#100).
             subFieldTypes.put(subId, fieldTypes);
@@ -1070,6 +1121,12 @@ final class ResumableSession {
             // holds the whole thing.
             lastSubState.remove(subId);   // a re-SUBSCRIBE is a different subscription on this id
             sendCurrentSubState(subId, scopeOf(subId, tableRef));
+            }
+        }
+        if (contractRaced) {
+            rejectStale(List.of(new DroppedSub(subId, tableRef)));
+            onScopesChanged.run();
+            return;
         }
         // Outside the lock: the coordinator is the single writer of this server's demand and takes
         // its own monitor, and holding a session lock across it would couple two unrelated orders.
@@ -1080,7 +1137,7 @@ final class ResumableSession {
     void onViewport(final int subId, final ViewportUpdate update) {
         final SubscriptionView view = views.get(subId);
         if (view != null) {
-            view.setViewport(mapViewport(update.getViewport(), limits.maxViewportRows()));
+            view.setViewport(SubscribeMapping.viewport(update.getViewport(), limits.maxViewportRows()));
         }
     }
 
@@ -1626,6 +1683,28 @@ final class ResumableSession {
                         + " re-applied; re-subscribe");
                 return;
             }
+            // NOT gated on a non-empty held scope: a literal-pinned table declares no params, so
+            // its subscriptions hold nothing, and its contract still changes when the pin moves.
+            // A BACKSTOP, said plainly rather than implying coverage it lacks: the contract change
+            // already fences these subscribers, so this closes only the window between that fence
+            // being submitted (per session, on a pool) and landing. No test distinguishes the two.
+            // Only a subscription that RECORDED a generation is guarded by one. The default used
+            // to be "whatever is current", which fabricates a value the subscription never
+            // captured — and once the counter had a parity, that fabricated value could be ODD, so
+            // an update to a table with no contract at all was terminally dropped for racing an
+            // activation it had nothing to do with. Absent means untracked, not stale.
+            final Long agreedGeneration = subScopeGenerations.get(subId);
+            if (agreedGeneration != null && !backend.settledAt(agreedGeneration)) {
+                // The scope contract changed under a LIVE subscription and this session's fence has
+                // not arrived yet. Rebuilding the predicate from the new handle would apply the new
+                // contract to a subscription that agreed to the old one — so this is terminal, not a
+                // params reject: the sub is dropped and the client re-subscribes against what the
+                // table means now. The fence is still coming; arriving twice is harmless, and
+                // arriving too late is not.
+                dropSub(subId);
+                rejectStale(List.of(new DroppedSub(subId, subTableRefs.getOrDefault(subId, ""))));
+                return;
+            }
             filter = scopedFilter(update.getFilter(), fieldTypes, held, handle);
         } catch (final FilterCompileException e) {
             rejectFilter(subId, e.getMessage());
@@ -1634,7 +1713,8 @@ final class ResumableSession {
         // SUBSCRIBE_UPDATE is full-state (doc 08 T19): apply sort + filter + the expand set as one atomic
         // change (each view applies its relevant pair) so no intermediate window leaks via the conflation
         // timer.
-        view.applyUpdate(mapSort(update.getSortList()), filter, mapExpanded(update.getHierarchyExpandList()));
+        view.applyUpdate(SubscribeMapping.sort(update.getSortList()), filter,
+                mapExpanded(update.getHierarchyExpandList()));
     }
 
     void onUnsubscribe(final int subId) {
@@ -1659,6 +1739,7 @@ final class ResumableSession {
         subTableRefs.remove(subId);
         lastSubState.remove(subId);
         subTenure.remove(subId);
+        subScopeGenerations.remove(subId);
         if (scopes.remove(subId) != null) {
             onScopesChanged.run();
         }
@@ -1731,6 +1812,7 @@ final class ResumableSession {
      * silently produces a predicate over a column that does not exist, which matches nothing — an
      * empty panel that looks exactly like an empty directory.
      */
+
     /**
      * Compile a wire filter AND the subscription's scope — the ONLY way a subscription's filter is
      * built, so the scope cannot be left off one path.
@@ -1748,44 +1830,7 @@ final class ResumableSession {
     private static RowFilter scopedFilter(final String wireFilter,
             final Map<String, FieldType> fieldTypes, final FieldMap scope,
             final MarketDataBackend.TableHandle handle) throws FilterCompileException {
-        return andScope(compileFilter(wireFilter, fieldTypes), scope, handle, fieldTypes);
-    }
-
-    private static RowFilter andScope(final RowFilter userFilter, final FieldMap scope,
-            final MarketDataBackend.TableHandle handle, final Map<String, FieldType> fieldTypes) {
-        if (scope == null || scope.size() == 0) {
-            return userFilter;
-        }
-        if (handle == null) {
-            // A held scope with nothing to resolve it against must never degrade to "no predicate":
-            // that is the fail-OPEN direction, and it un-scopes a live subscription silently.
-            throw new IllegalStateException("cannot apply a scope without its table handle");
-        }
-        final Map<String, String> columnById = new LinkedHashMap<>();
-        for (final ScopeParam param : handle.params()) {
-            columnById.put(param.id(), param.column());
-        }
-        final Map<String, Object> byColumn = new LinkedHashMap<>();
-        for (final String id : scope.columns()) {
-            final String column = columnById.getOrDefault(id, id);
-            if (fieldTypes.containsKey(column)) {
-                byColumn.put(column, scope.get(id));
-            }
-        }
-        if (byColumn.isEmpty()) {
-            return userFilter;
-        }
-        final RowFilter membership = (key, row) -> {
-            for (final Map.Entry<String, Object> entry : byColumn.entrySet()) {
-                if (!Objects.equals(row.get(entry.getKey()), entry.getValue())) {
-                    return false;
-                }
-            }
-            return true;
-        };
-        return userFilter == null
-                ? membership
-                : (key, row) -> userFilter.test(key, row) && membership.test(key, row);
+        return ScopePredicate.and(compileFilter(wireFilter, fieldTypes), scope, handle, fieldTypes);
     }
 
     /** The live scope of a subscription, or empty — the half a full-state update must not withdraw. */
@@ -1887,6 +1932,9 @@ final class ResumableSession {
         lastTotal.clear();
         subFieldTypes.clear();
         subTableRefs.clear();
+        subTenure.clear();
+        subScopeGenerations.clear();
+        lastSubState.clear();
         // The OTHER teardown path. `closeResources` clears `views` without going through `dropSub`, so
         // releasing scopes only there would leak every scope of every session that ends — and a source
         // would keep enumerating a directory after the last tab holding it closed.
@@ -1939,31 +1987,5 @@ final class ResumableSession {
             fv.setBytesValue(ByteString.copyFrom(bytes));
         }
         return fv.build();
-    }
-
-    private static List<SortKey> mapSort(final List<com.soliscode.webui.protocol.v1.SortKey> sort) {
-        final List<SortKey> result = new ArrayList<>(sort.size());
-        for (final com.soliscode.webui.protocol.v1.SortKey key : sort) {
-            result.add(key.getDir() == com.soliscode.webui.protocol.v1.SortDir.SORT_DIR_DESC
-                    ? SortKey.desc(key.getColumn()) : SortKey.asc(key.getColumn()));
-        }
-        return result;
-    }
-
-    private static Viewport mapViewport(final Subscribe sub, final int maxRows) {
-        return sub.hasViewport()
-                ? mapViewport(sub.getViewport(), maxRows)
-                : Viewport.of(0, Math.min(DEFAULT_LIMIT, maxRows));
-    }
-
-    private static Viewport mapViewport(final com.soliscode.webui.protocol.v1.Viewport viewport,
-            final int maxRows) {
-        // first/last are proto uint32: read them unsigned in long space so a large but valid range
-        // can't overflow / go negative before the clamp (doc 09 resource cap).
-        final long first = Integer.toUnsignedLong(viewport.getFirst());
-        final long last = Integer.toUnsignedLong(viewport.getLast());
-        final long rows = last >= first ? Math.min(last - first + 1, maxRows) : 0;
-        final int offset = (int) Math.min(first, Integer.MAX_VALUE);
-        return Viewport.of(offset, (int) rows);
     }
 }

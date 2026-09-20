@@ -260,6 +260,65 @@ public final class MarketDataBackend {
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
     }
 
+    /**
+     * A table handle together with the generation that was current BEFORE it was read.
+     *
+     * <p>The ORDER is the whole point, and it lives here so that no caller can get it wrong. A
+     * subscription is built from the handle, its params and the contract; the generation has to
+     * bracket all of it, so it must be sampled first. Sampling it after the lookup leaves exactly
+     * the window it exists to close — an activation in between hands the caller a stale handle
+     * under a generation that is still current when it commits, and the check passes.
+     *
+     * <p>That ordering cannot be expressed as a convention and checked: the race is an activation
+     * landing between two statements on another thread, which no test here can place. So it is not
+     * a convention — it is one method that returns both, and reversing it is not something a later
+     * edit can do by accident.
+     */
+    record ScopedLookup(long generation, Optional<TableHandle> handle) {
+    }
+
+    /** The handle for {@code tableRef}, and the scope generation it was read under. */
+    ScopedLookup lookupForSubscribe(final String tableRef) {
+        final long generation = scopeGeneration();
+        return new ScopedLookup(generation, tableHandle(tableRef));
+    }
+
+    /**
+     * What a scope on a served virtual table currently MEANS (ADR-0035 §5, slice 5b).
+     *
+     * <p>Read at SUBSCRIBE to validate a client's scope against every target it will be carried to —
+     * translated demand does not pass back through the source-side resolver, so a virtual param with
+     * no constraint feeding a constrained one would widen it.
+     */
+    VirtualScopeContract scopeContract() {
+        return virtualTableService == null
+                ? new VirtualScopeContract(Map.of()) : virtualTableService.contract();
+    }
+
+    /**
+     * The served handles' SEQLOCK: EVEN when settled, ODD while an activation is mutating them.
+     *
+     * <p>EVEN when settled, ODD while an activation is mutating them. Captured before anything a
+     * subscription is built from, and re-checked where the binding is installed; {@link #settledAt}
+     * is the predicate that goes with it.
+     */
+    long scopeGeneration() {
+        return virtualTableService == null ? 0L : virtualTableService.generation();
+    }
+
+    /**
+     * Whether a subscription captured at {@code generation} may be installed now.
+     *
+     * <p>Two conditions, and the parity is the one a plain counter was missing: the value must be
+     * UNCHANGED (nothing intervened) and it must be EVEN (the handles were settled when it was
+     * taken). A reader that starts inside a mutation window captures the opened, odd value — and
+     * without the parity it would find that same value still current a moment later and commit
+     * against a handle that was already being replaced.
+     */
+    boolean settledAt(final long generation) {
+        return generation % 2 == 0 && scopeGeneration() == generation;
+    }
+
     /** Start a gap-recovering drain of one source table's bus stream into {@code target}. */
     private void startFeed(final String tableRef, final MaterializedTable target) {
         // Source health reaches the CLIENT from here (doc 08 `TABLE_STATUS`). The frame, its codec
