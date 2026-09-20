@@ -1932,6 +1932,9 @@ final class ResumableSession {
         lastTotal.clear();
         subFieldTypes.clear();
         subTableRefs.clear();
+        subTenure.clear();
+        subScopeGenerations.clear();
+        lastSubState.clear();
         // The OTHER teardown path. `closeResources` clears `views` without going through `dropSub`, so
         // releasing scopes only there would leak every scope of every session that ends — and a source
         // would keep enumerating a directory after the last tab holding it closed.
