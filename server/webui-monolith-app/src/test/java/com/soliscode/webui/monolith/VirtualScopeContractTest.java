@@ -44,14 +44,10 @@ class VirtualScopeContractTest {
     private static VirtualScopeContract contractOf(final String... virtualTables) {
         final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + SOURCES + ", "
                 + String.join(", ", virtualTables) + " ] }");
-        final Map<String, VirtualScopes.ScopedVirtualTable> served = new java.util.LinkedHashMap<>();
         final Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
-        catalog.virtualTables().forEach((id, compiled) -> {
-            served.put(id, compiled.scopes());
-            params.put(id, compiled.params());
-        });
+        catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
         params.put("files", sourceParams());
-        return VirtualScopeContract.compose(served, params::get, Set.of("files"));
+        return VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("files"));
     }
 
     private static List<ScopeParam> sourceParams() {
@@ -111,6 +107,42 @@ class VirtualScopeContractTest {
     void anUnchangedDocumentHasAnUnchangedContract() {
         assertEquals(contractOf(SCOPED.formatted("folder")).of("v"),
                 contractOf(SCOPED.formatted("folder")).of("v"));
+    }
+
+
+    /**
+     * A literal-pinned intermediate is IN the contract of the table above it, even though nothing
+     * maps it (Codex, !395).
+     *
+     * <p>`v1` pins `files.dir` to a literal and therefore declares no params; `v2` reads `v1` and so
+     * has no map for it — slice 5a only requires a map where an input declares params. Descending
+     * through the map alone leaves `v2`'s contract EMPTY, so re-pinning `v1` would fence nobody: a
+     * subscriber of `v2` would keep reading a table now pinned somewhere else.
+     */
+    @Test
+    void aLiteralPinnedIntermediateIsInTheContractAbove() {
+        final String pinned = """
+            { "id": "v1", "type": "virtual", "key": ["dir","name"],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"literal": "/home"} } } } ] }""";
+        final String above = """
+            { "id": "v2", "type": "virtual", "key": ["dir","name"],
+              "pipeline": [ { "op": "filter", "input": "v1", "expr": "size > 1" } ] }""";
+        final VirtualScopeContract contract = contractOf(pinned, above);
+
+        assertEquals(Set.of("files"),
+                contract.of("v2").stream().map(VirtualScopeContract.Reached::table)
+                        .collect(java.util.stream.Collectors.toSet()),
+                "v2 reaches `files` through an intermediate nothing maps");
+        assertEquals(Set.of("/home"),
+                contract.of("v2").stream().map(VirtualScopeContract.Reached::literal)
+                        .collect(java.util.stream.Collectors.toSet()),
+                "...at the literal the intermediate pins it to");
+
+        // ...so re-pinning the intermediate is a contract CHANGE for the table above it.
+        final String repinned = pinned.replace("/home", "/etc");
+        assertNotEquals(contract.of("v2"), contractOf(repinned, above).of("v2"),
+                "a re-pinned literal two levels down must fence v2's subscribers");
     }
 
     /**

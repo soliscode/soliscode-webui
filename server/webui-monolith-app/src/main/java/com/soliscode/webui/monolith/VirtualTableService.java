@@ -205,8 +205,23 @@ final class VirtualTableService implements MetadataChangeListener {
         });
 
         if (unchanged(desired)) {
+            // The compiled set is identical — but the CONTRACT may not be, because it also reads
+            // each target's own declaration, and those live outside `Compiled`. Recomputed before
+            // returning, or a tightened target would leave `refuse()` accepting values it no longer
+            // permits.
+            republishContract(desired, contract);
             return;
         }
+
+        // The generation changes at BOTH EDGES of the window in which handles are mutated, and that
+        // is what makes it a linearization point rather than a hint. A retained id stays in `tables`
+        // until its fresh handle replaces it, so a subscribe racing the rebuild can resolve the OLD
+        // handle — including one from before this table had params at all, which is the fail-open
+        // case slice 5a refused to serve for. Bumping only afterwards would leave that subscribe
+        // holding a generation that is still current when it commits. With both edges, a subscribe
+        // that spans any part of the window sees a different generation at commit than it captured,
+        // whichever side it started on, and is dropped.
+        generation++;
 
         // Teardown in REVERSE dependency order; keep a persisting id's prior Running (its output table + its
         // schema) so the rebuild can reuse the table when the schema is unchanged.
@@ -240,6 +255,7 @@ final class VirtualTableService implements MetadataChangeListener {
             }
         });
         republishContract(desired, previous);
+        generation++;   // the far edge of the window opened above
     }
 
     /**
@@ -258,12 +274,10 @@ final class VirtualTableService implements MetadataChangeListener {
      */
     private void republishContract(final Map<String, VirtualTableCatalog.Compiled> desired,
             final VirtualScopeContract previous) {
-        final Map<String, VirtualScopes.ScopedVirtualTable> scopes = new LinkedHashMap<>();
-        desired.forEach((id, compiled) -> scopes.put(id, compiled.scopes()));
         final Set<String> physical = new LinkedHashSet<>(tables.keySet());
         physical.removeAll(desired.keySet());
         final VirtualScopeContract fresh =
-                VirtualScopeContract.compose(scopes, paramsOf(desired), physical);
+                VirtualScopeContract.compose(desired, paramsOf(desired), physical);
         final Set<String> changed = new LinkedHashSet<>(fresh.byTable().keySet());
         changed.addAll(previous.byTable().keySet());
         changed.removeIf(id -> fresh.of(id).equals(previous.of(id)));

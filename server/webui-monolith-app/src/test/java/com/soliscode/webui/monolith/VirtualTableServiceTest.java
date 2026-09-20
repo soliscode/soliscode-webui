@@ -315,6 +315,51 @@ class VirtualTableServiceTest {
                 "a pin that cannot be enforced unserves the table rather than serving it unpinned");
     }
 
+
+    /**
+     * The generation changes at BOTH EDGES of the window in which handles are mutated (Codex, !395).
+     *
+     * <p>A retained id stays in `tables` until its fresh handle replaces it, so a subscribe racing a
+     * rebuild can resolve the OLD handle — including one from before the table had params, which is
+     * the fail-open case slice 5a refused to serve for. Bumping only AFTER the rebuild leaves that
+     * subscribe holding a generation still current when it commits, so the check passes and the
+     * stale binding is installed. With both edges, a subscribe overlapping any part of the window
+     * sees a different generation at commit than it captured, whichever side it began on.
+     */
+    @Test
+    void theGenerationChangesAtBothEdgesOfARebuild() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final VirtualTableService service = new VirtualTableService(tables, (ref, schema) -> { });
+
+        service.onActivated(def(BIG_OVER_PRICES));
+        final long afterFirst = service.generation();
+
+        service.onActivated(def(BIG_PROJECTED));           // a rebuild: schema changes
+        assertTrue(service.generation() >= afterFirst + 2,
+                "a rebuild moves the generation twice — once opening the window, once closing it;"
+                        + " was " + afterFirst + " then " + service.generation());
+    }
+
+    /**
+     * ...and a contract recomputation happens even when the compiled set is UNCHANGED.
+     *
+     * <p>`unchanged(desired)` returned before the contract was recomputed, so a change reaching the
+     * contract from anywhere other than `Compiled` — a target's own declaration — left the old one
+     * standing, and `refuse()` kept accepting values the target no longer permits.
+     */
+    @Test
+    void anUnchangedCompiledSetStillRepublishesTheContract() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final VirtualTableService service = new VirtualTableService(tables, (ref, schema) -> { });
+
+        service.onActivated(def(BIG_OVER_PRICES));
+        final VirtualScopeContract first = service.contract();
+        service.onActivated(def(BIG_OVER_PRICES));         // byte-identical: no rebuild
+
+        assertNotSame(first, service.contract(),
+                "the contract is recomputed even when nothing about the pipelines changed");
+    }
+
     /** ...and an UNSCOPED virtual table over the same kind of source still is. */
     @Test
     void aVirtualTableThatDeclaresNoParamsIsUnaffected() {

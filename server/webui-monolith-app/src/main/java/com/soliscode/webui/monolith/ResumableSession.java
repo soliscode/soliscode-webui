@@ -1079,6 +1079,11 @@ final class ResumableSession {
             } else if (scope.size() > 0) {
                 scopes.put(subId, new TableScope(tableRef, scope));
                 subScopeGenerations.put(subId, generation);
+            } else if (!backend.scopeContract().of(tableRef).isEmpty()) {
+                // No scope of its own, but it READS one — a literal-pinned pipeline. It still has a
+                // contract, so it still has to notice when that contract changes.
+                scopes.remove(subId);
+                subScopeGenerations.put(subId, generation);
             } else {
                 scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
             }
@@ -1667,9 +1672,13 @@ final class ResumableSession {
                         + " re-applied; re-subscribe");
                 return;
             }
-            if (held.size() > 0
-                    && subScopeGenerations.getOrDefault(subId, backend.scopeGeneration())
-                            != backend.scopeGeneration()) {
+            // NOT gated on a non-empty held scope: a literal-pinned table declares no params, so
+            // its subscriptions hold nothing, and its contract still changes when the pin moves.
+            // A BACKSTOP, said plainly rather than implying coverage it lacks: the contract change
+            // already fences these subscribers, so this closes only the window between that fence
+            // being submitted (per session, on a pool) and landing. No test distinguishes the two.
+            if (subScopeGenerations.getOrDefault(subId, backend.scopeGeneration())
+                    != backend.scopeGeneration()) {
                 // The scope contract changed under a LIVE subscription and this session's fence has
                 // not arrived yet. Rebuilding the predicate from the new handle would apply the new
                 // contract to a subscription that agreed to the old one — so this is terminal, not a

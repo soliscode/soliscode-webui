@@ -87,7 +87,7 @@ record VirtualScopeContract(Map<String, Set<Reached>> byTable) {
      * @param paramsOf  any table's declared params
      * @param physical  the physical table ids
      */
-    static VirtualScopeContract compose(final Map<String, VirtualScopes.ScopedVirtualTable> served,
+    static VirtualScopeContract compose(final Map<String, VirtualTableCatalog.Compiled> served,
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical) {
         final Map<String, Set<Reached>> byTable = new LinkedHashMap<>();
         served.keySet().forEach(id ->
@@ -97,14 +97,23 @@ record VirtualScopeContract(Map<String, Set<Reached>> byTable) {
 
     /** Everything {@code table} reaches, with each virtual param id carried through the chain. */
     private static Set<Reached> reach(final String table,
-            final Map<String, VirtualScopes.ScopedVirtualTable> served,
+            final Map<String, VirtualTableCatalog.Compiled> served,
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical,
             final Set<String> visiting) {
-        final VirtualScopes.ScopedVirtualTable mapping = served.get(table);
-        if (mapping == null || !visiting.add(table)) {
+        final VirtualTableCatalog.Compiled compiled = served.get(table);
+        if (compiled == null || !visiting.add(table)) {
             return Set.of();   // physical, unserved, or a cycle the parser already refuses
         }
+        final VirtualScopes.ScopedVirtualTable mapping = compiled.scopes();
         final Set<Reached> reached = new LinkedHashSet<>();
+        // A virtual input with NO map is still descended into. It declares no params of its own —
+        // slice 5a refuses a map that leaves an input param unsupplied — so everything it reaches is
+        // pinned to a literal, and it reaches that whether or not anything above names it.
+        // Descending only through the map drops a literal-pinned intermediate out of the contract
+        // entirely, and a change to its pin then fences nobody.
+        compiled.immediateInputs().stream()
+                .filter(input -> !mapping.byInput().containsKey(input))
+                .forEach(input -> reached.addAll(reach(input, served, paramsOf, physical, visiting)));
         mapping.byInput().forEach((input, supplied) -> supplied.forEach((paramId, value) -> {
             final ScopeParam declared = declaredParam(paramsOf.apply(input), paramId);
             if (declared == null) {
