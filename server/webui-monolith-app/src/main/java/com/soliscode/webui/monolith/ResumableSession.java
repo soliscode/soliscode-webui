@@ -1687,8 +1687,10 @@ final class ResumableSession {
      *       one — where the only alternative to rejecting is serving the table unscoped.</li>
      * </ol>
      *
-     * <p>Then {@code principal} params are injected from the session and {@code literal} ones from the
-     * declaration, so a source receives a complete scope however little the client sent.
+     * <p>Then {@code principal} params are injected from the session, so a source receives a
+     * complete scope however little the client sent. A {@code literal} param is NOT injected: no
+     * member carries the value it is supposed to be fixed at, so the declaration cannot be honoured
+     * and the param behaves like a {@code client} one (#187).
      *
      * @return the resolved scope, or empty when the subscription was rejected (the caller stops)
      */

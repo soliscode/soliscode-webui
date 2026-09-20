@@ -201,6 +201,105 @@ final class TableParamsTest {
                 """);
     }
 
+    /**
+     * A VIRTUAL table may declare params too (ADR-0035 §5), and until this rule existed one
+     * published clean and served nothing: `params` was validated for a source table and silently
+     * ignored on a virtual one, so every rule downstream of this collection — the view-side ones
+     * below above all — behaved as though the table had none.
+     */
+    @Test
+    void aVirtualTablesParamsAreValidatedToo() {
+        rejects(virtual("1.17", "[\"name\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]"),
+                "must be a KEY column");
+        rejects(virtual("1.17", "[\"dir\", \"name\"]",
+                "[ { \"id\": \"dir\", \"type\": \"nonsense\" } ]"), "unknown param type");
+        accepts(virtual("1.17", "[\"dir\", \"name\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]"));
+    }
+
+    /**
+     * A VIRTUAL table's params are fenced at 1.17, not at a source table's 1.14.
+     *
+     * <p>They are useless without the `paramMap` that carries them, which is 1.17 — so sharing the
+     * source fence would leave 1.14-1.16 a window where a scoped virtual table publishes clean and
+     * cannot be loaded at all, the same asymmetry as a `union` past the head.
+     */
+    @Test
+    void aVirtualTablesParamsAreFencedAtTheirOwnVersion() {
+        rejects(virtual("1.16", "[\"dir\", \"name\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\" } ]"),
+                "require metadataVersion 1.17");
+        // ...while a SOURCE table's stay at 1.14.
+        accepts(doc("1.14", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]"));
+    }
+
+    /**
+     * ...but only the half a DOCUMENT can decide. A virtual table's columns are whatever its pipeline
+     * emits, which exists once the pipelines are compiled in dependency order — so a param naming a
+     * column nothing emits is the reconcile parser's to refuse, as a key column that is not in the
+     * output schema already is. Pinned so the asymmetry is a decision, not a surprise.
+     */
+    @Test
+    void aVirtualParamNamingNoEmittedColumnIsLeftToReconcile() {
+        accepts(virtual("1.17", "[\"dir\", \"name\", \"nowhere\"]",
+                "[ { \"id\": \"nowhere\", \"type\": \"string\" } ]"));
+    }
+
+    /**
+     * The point of collecting them: a view over a scoped VIRTUAL table obeys the same §7 rule as one
+     * over a source table. This is the failure the collection existed to prevent and did not — the
+     * view publishes, mounts UNSET, and shows an empty panel with nothing able to change it.
+     */
+    @Test
+    void aViewOverAScopedVirtualTableMustSupplyItsRequiredParamToo() {
+        final String required =
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]";
+        rejects(virtualWithView("1.17", required,
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"big\" }"),
+                "is required, so this view must declare a param scoping its column");
+        accepts(virtualWithView("1.17", required,
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"big\","
+                        + " \"params\": { \"d\": { \"scopes\": \"dir\" } } }"));
+    }
+
+    private static String virtualWithView(final String version, final String params,
+            final String view) {
+        return """
+                {
+                  "metadataVersion": "%s",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "fs", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [
+                    { "id": "files", "type": "source", "source": "fs", "key": ["dir", "name"],
+                      "columns": [ { "id": "dir", "type": "string" },
+                                   { "id": "name", "type": "string" } ] },
+                    { "id": "big", "type": "virtual", "key": ["dir", "name"], "params": %s,
+                      "pipeline": [ { "op": "filter", "input": "files", "expr": "true" } ] } ],
+                  "contextTypes": [ { "type": "t" } ],
+                  "panels": [ { "id": "p", "title": "P", "view": %s } ]
+                }
+                """.formatted(version, params, view);
+    }
+
+    /** A source `files` table and a virtual table over it that declares `params` with `key`. */
+    private static String virtual(final String version, final String key, final String params) {
+        return """
+                {
+                  "metadataVersion": "%s",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "fs", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [
+                    { "id": "files", "type": "source", "source": "fs", "key": ["dir", "name"],
+                      "columns": [ { "id": "dir", "type": "string" },
+                                   { "id": "name", "type": "string" } ] },
+                    { "id": "big", "type": "virtual", "key": %s, "params": %s,
+                      "pipeline": [ { "op": "filter", "input": "files", "expr": "true" } ] } ]
+                }
+                """.formatted(version, key, params);
+    }
+
     /** A document with a scoped `files` table and one view over it, at `version`. */
     private static String withView(final String version, final String params, final String view) {
         return """

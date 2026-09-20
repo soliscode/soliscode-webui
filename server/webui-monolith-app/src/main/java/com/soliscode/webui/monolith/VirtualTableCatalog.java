@@ -53,9 +53,22 @@ public record VirtualTableCatalog(
             Map<String, FieldType> outputSchema,
             List<String> key,
             Set<String> immediateInputs,
-            Set<String> physicalSourceClosure) {
+            Set<String> physicalSourceClosure,
+            /** This table's own declared params (ADR-0035 §5) — empty for an unscoped virtual table. */
+            List<ScopeParam> params,
+            /** The map that carries this table's params into its inputs; the translation demand uses. */
+            VirtualScopes.ScopedVirtualTable scopes,
+            /**
+             * Every table in this pipeline's closure that declares params — whether or not THIS
+             * table does. A pipeline can touch a scope without declaring one (a literal-pinned
+             * input, or an input param nothing maps), and such a table is no more servable than a
+             * scoped one until a scope can travel: see {@code VirtualTableService}.
+             */
+            Set<String> scopedInputs) {
 
         public Compiled {
+            params = List.copyOf(params);
+            scopedInputs = Set.copyOf(scopedInputs);
             // The output schema is ordered (SUBSCRIBED is ordered) — a LinkedHashMap copy, not Map.copyOf.
             outputSchema = Collections.unmodifiableMap(new LinkedHashMap<>(outputSchema));
             key = List.copyOf(key);

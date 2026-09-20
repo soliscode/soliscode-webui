@@ -47,6 +47,47 @@ class VirtualTableServiceTest {
                 "pipeline":[{"op":"project","input":"blobs","columns":["k","blob"]}] }
             ] }""";
 
+    // A SCOPED source and a virtual table over it that declares a param of its own (ADR-0035 §5).
+    // Publishable from 5a; not servable until 5b wires the params onto the handle.
+    private static final String SCOPED_OVER_PRICES = """
+            { "tables": [
+              { "id":"book","type":"source","source":"s","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "columns":[{"id":"desk","type":"string"},{"id":"symbol","type":"string"},
+                           {"id":"qty","type":"int64"}] },
+              { "id":"scoped","type":"virtual","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "pipeline":[{"op":"filter","input":"book","expr":"qty > 100",
+                             "paramMap":{"book":{"desk":{"ref":"desk"}}}}] }
+            ] }""";
+
+    // `big` over the UNSCOPED `prices`, then over the scoped `book` — the same id going from
+    // served to refused while a subscriber is attached.
+    private static final String BIG_OVER_BOOK = """
+            { "tables": [
+              { "id":"book","type":"source","source":"s","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "columns":[{"id":"desk","type":"string"},{"id":"symbol","type":"string"},
+                           {"id":"qty","type":"int64"}] },
+              { "id":"big","type":"virtual","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "pipeline":[{"op":"filter","input":"book","expr":"qty > 100",
+                             "paramMap":{"book":{"desk":{"ref":"desk"}}}}] }
+            ] }""";
+
+    // A pipeline that touches a scope WITHOUT declaring one: the input is pinned to a literal.
+    // Its rows still arrive from every scope the shared store holds (the tap filter is slice 5b).
+    private static final String LITERAL_PINNED_OVER_BOOK = """
+            { "tables": [
+              { "id":"book","type":"source","source":"s","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "columns":[{"id":"desk","type":"string"},{"id":"symbol","type":"string"},
+                           {"id":"qty","type":"int64"}] },
+              { "id":"pinned","type":"virtual","key":["desk","symbol"],
+                "pipeline":[{"op":"filter","input":"book","expr":"qty > 100",
+                             "paramMap":{"book":{"desk":{"literal":"eq"}}}}] }
+            ] }""";
+
     private static final String BIG_OVER_PRICES = """
             { "tables": [
             %s,
@@ -122,6 +163,88 @@ class VirtualTableServiceTest {
         final Map<String, ColumnType> schema = schema(tables.get("big"));
         assertEquals(ColumnType.COLUMN_TYPE_STRING, schema.get("symbol"));
         assertEquals(ColumnType.COLUMN_TYPE_INT64, schema.get("qty"));
+    }
+
+    /**
+     * A virtual table that declares PARAMS is not served at all, until slice 5b carries a scope down
+     * its pipeline (ADR-0035 §5; Codex on !393).
+     *
+     * <p>Serving it unscoped is strictly worse than not serving it. The handle would carry no
+     * params, so {@code ScopeResolver} takes its declares-no-params path: an empty wire scope
+     * resolves to an EMPTY scope with no membership predicate, and every scope resident in the
+     * inputs' store reaches every subscriber. With a {@code principal} param the session injection
+     * never happens either — one principal's rows going to another. Fail-closed until it can be
+     * scoped for real.
+     */
+    @Test
+    void aVirtualTableThatDeclaresParamsIsNotServedYet() {
+        final MaterializedTable book = new MaterializedTable("book");
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        tables.put("book", new TableHandle(book, List.of()));
+        new VirtualTableService(tables).onActivated(def(SCOPED_OVER_PRICES));
+
+        assertFalse(tables.containsKey("scoped"),
+                "a scoped virtual table must not be served unscoped — every scope would reach"
+                        + " every subscriber, and a principal param would never be injected");
+    }
+
+    /**
+     * ...and when a RUNNING table gains params, its subscribers are dropped, not left frozen.
+     *
+     * <p>Removing the handle is not enough on its own: a live subscriber holds the detached
+     * MaterializedTable and keeps the last rows it saw forever, with no delta and no error — a panel
+     * that looks fine and is stale on data whose table no longer exists. The schema-change path has
+     * always fenced its subscribers (#45); this way of ceasing to serve had not, and 5a's refusal
+     * made it reachable on purpose. The empty schema is the terminal form of that signal.
+     */
+    @Test
+    void aTableThatSTOPSBeingServedDropsItsSubscribers() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        tables.put("book", new TableHandle(new MaterializedTable("book"), List.of()));
+        final List<Invalidation> fired = new ArrayList<>();
+        final VirtualTableService service = new VirtualTableService(tables,
+                (ref, schema) -> fired.add(new Invalidation(ref, schema)));
+
+        service.onActivated(def(BIG_OVER_PRICES));
+        assertTrue(tables.containsKey("big"), "served while nothing in its pipeline has a scope");
+        fired.clear();
+
+        service.onActivated(def(BIG_OVER_BOOK));   // the same id, now over a scoped source
+
+        assertFalse(tables.containsKey("big"), "it stops being served");
+        assertEquals(1, fired.size(), "ceasing to serve a table must fence its subscribers");
+        assertEquals("big", fired.get(0).ref());
+        assertTrue(fired.get(0).schema().isEmpty(),
+                "an EMPTY schema differs from any a subscriber captured, so every one is dropped");
+    }
+
+    /**
+     * ...and so is one that touches a scope WITHOUT declaring one — two more doors to the same room.
+     *
+     * <p>Keying the refusal on {@code params()} alone was not enough. A LITERAL-pinned input still
+     * consumes rows from every scope the shared store holds (the stage-local tap filter is slice
+     * 5b), and an input param that is not {@code required} and nothing maps demands the table with
+     * NO scope — which for a {@code principal} param is one principal's rows reaching another, the
+     * exact sentence this refusal was written for.
+     */
+    @Test
+    void aPipelineThatTOUCHESAScopeIsNotServedEither() {
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        tables.put("book", new TableHandle(new MaterializedTable("book"), List.of()));
+        new VirtualTableService(tables).onActivated(def(LITERAL_PINNED_OVER_BOOK));
+
+        assertFalse(tables.containsKey("pinned"),
+                "a literal-pinned input still reads a store holding every demanded scope");
+    }
+
+    /** ...and an UNSCOPED virtual table over the same kind of source still is. */
+    @Test
+    void aVirtualTableThatDeclaresNoParamsIsUnaffected() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        new VirtualTableService(tables).onActivated(def(BIG_OVER_PRICES));
+
+        assertTrue(tables.containsKey("big"), "the refusal is about params, not about being virtual");
     }
 
     @Test

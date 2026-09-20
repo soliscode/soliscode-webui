@@ -82,8 +82,11 @@ final class VirtualTableService implements MetadataChangeListener {
             catalog = VirtualTableSpecParser.parse(MAPPER.readTree(definition.json()));
         } catch (final JsonProcessingException | RuntimeException e) {
             // The definition already passed the publish gate; leave running virtual tables as-is rather than
-            // tearing them down over an unexpected parse failure.
-            log.warn("could not compile virtual tables for {} {}: {}",
+            // tearing them down over an unexpected parse failure. ERROR, not warn: the parser refuses the
+            // whole CATALOG on one bad table, so an unrelated virtual table stops being served too, and the
+            // likeliest trigger publishes completely clean — a source that gained `params` while a pipeline
+            // reading it has no `paramMap`. Per-table isolation is tracked separately (#188).
+            log.error("could not compile virtual tables for {} {} — NO virtual table is served: {}",
                     definition.appId(), definition.version(), e.getMessage());
             return;
         }
@@ -95,7 +98,25 @@ final class VirtualTableService implements MetadataChangeListener {
         // table (has a materialized table to tap) or an already-desired upstream virtual table.
         final Map<String, VirtualTableCatalog.Compiled> desired = new LinkedHashMap<>();
         catalog.virtualTables().forEach((id, compiled) -> {
-            if (compiled.immediateInputs().stream().allMatch(input -> tappable(input, catalog, desired))) {
+            if (!compiled.params().isEmpty() || !compiled.scopedInputs().isEmpty()) {
+                // A table that declares params is NOT SERVED until slice 5b wires them onto its
+                // handle (ADR-0035 §5). Serving it now would be worse than not serving it: the
+                // handle carries no params, so `ScopeResolver` takes the declares-no-params path —
+                // an empty wire scope resolves to an EMPTY scope with no membership predicate, and
+                // every scope resident in the inputs' stores flows to every subscriber. For a
+                // `principal` param the injection never happens either, so that is one principal's
+                // rows reaching another. Fail-closed until the scope can actually travel.
+                // ...or reads something that does. Keying this on `params()` alone left two doors
+                // open, both ending in the same place: a LITERAL-pinned input (whose rows still
+                // arrive from every scope the shared store holds — the tap filter is slice 5b), and
+                // an input param that is not `required` and nothing maps, which for a `principal`
+                // param is one principal's rows reaching another. A pipeline that touches a scope
+                // is not servable until a scope can travel, whether or not it declares one.
+                log.error("virtual table {} declares params or reads {} which do, and cannot be"
+                        + " served until a scope travels through its pipeline — refusing to serve"
+                        + " it unscoped", id, compiled.scopedInputs());
+            } else if (compiled.immediateInputs().stream()
+                    .allMatch(input -> tappable(input, catalog, desired))) {
                 desired.put(id, compiled);
             } else {
                 log.info("virtual table {} has an input with no materialized table — skipped", id);
@@ -117,7 +138,7 @@ final class VirtualTableService implements MetadataChangeListener {
             if (desired.containsKey(id)) {
                 retained.put(id, current);
             } else {
-                tables.remove(id);
+                unserve(id);
             }
         }
         running.clear();
@@ -132,10 +153,36 @@ final class VirtualTableService implements MetadataChangeListener {
                 // partial running set. VirtualTable.instantiate rolls back its own partial taps; drop any stale
                 // handle so the table is unserved. A dependent that taps this now-missing output throws here
                 // too and is skipped the same way (its input tap resolves to null).
-                tables.remove(id);
+                unserve(id);
                 log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
             }
         });
+    }
+
+    /**
+     * Stop serving a table id, and DROP the subscriptions attached to it.
+     *
+     * <p>Removing the handle is not enough on its own: a live subscriber holds the detached
+     * {@link MaterializedTable} and keeps the last rows it saw, forever, with no delta and no error
+     * — a panel that looks fine and is frozen on data whose table no longer exists. The
+     * schema-change path has always fenced its subscribers (#45); every other way a table stops
+     * being served had not, and slice 5a's params refusal made that reachable on purpose.
+     *
+     * <p>An EMPTY schema is the terminal form of the same signal: it differs from any schema a
+     * subscriber can have captured, so every one of them is STALE-rejected and re-subscribes — to
+     * an unknown table, which is the honest answer.
+     */
+    private void unserve(final String id) {
+        tables.remove(id);
+        try {
+            invalidator.schemaChanged(id, Map.of());
+        } catch (final RuntimeException e) {
+            // Removing the handle is the half that must not be undone. The production invalidator
+            // hands each session to a pool, and a pool rejects after `SessionManager.shutdown` —
+            // which would otherwise propagate out of here and abort the reconcile MID-TEARDOWN,
+            // leaving `running` cleared and `tables` half-populated over a notification failure.
+            log.warn("could not fence subscribers of unserved virtual table {}: {}", id, e.toString());
+        }
     }
 
     private void instantiate(final String id, final VirtualTableCatalog.Compiled compiled,

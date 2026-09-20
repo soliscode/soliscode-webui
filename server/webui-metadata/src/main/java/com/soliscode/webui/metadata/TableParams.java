@@ -70,7 +70,16 @@ final class TableParams {
     /** The longest a `pattern` constraint may be; a bounded pattern is a checkable one. */
     private static final int MAX_PATTERN_LENGTH = 200;
 
-    private static final String VERSION = "1.14";
+    /** A SOURCE table's params (ADR-0035 §1). */
+    private static final int SOURCE_MINOR = 14;
+
+    /**
+     * A VIRTUAL table's params (ADR-0035 §5) — later, because they are useless without the
+     * `paramMap` that carries them, which is 1.17. Sharing the source fence would leave 1.14-1.16 a
+     * window where a scoped virtual table publishes clean and cannot be loaded at all: the same
+     * asymmetry as `union` past the head, in the gate that is supposed to catch it.
+     */
+    private static final int VIRTUAL_MINOR = 17;
 
     private TableParams() {
     }
@@ -78,9 +87,10 @@ final class TableParams {
     /**
      * Check a source table's {@code params}, and return the ids it declares.
      *
-     * @param table       the source table node
+     * @param table       the table node
      * @param base        its path, for error messages
-     * @param columnTypes the table's declared column id → type
+     * @param columnTypes the table's declared column id → type, or {@code null} for a VIRTUAL table,
+     *                    whose output schema exists only once its pipeline is compiled
      * @param keyColumns  its declared key columns
      * @param version     the document's {@code metadataVersion}
      * @param err         the error sink
@@ -93,8 +103,12 @@ final class TableParams {
         if (params.isMissingNode() || params.isNull()) {
             return List.of();
         }
-        if (versionBelow(version)) {
-            err.accept(base + "/params", "table 'params' require metadataVersion " + VERSION
+        // A virtual table is the `columnTypes == null` case, and its fence is later than a source
+        // table's: its params need the `paramMap` that carries them, which arrives at 1.17. The
+        // minor is the constant; the display string is derived from it, never the other way round.
+        final int minor = columnTypes == null ? VIRTUAL_MINOR : SOURCE_MINOR;
+        if (MetadataVersions.below(version, 1, minor)) {
+            err.accept(base + "/params", "table 'params' require metadataVersion 1." + minor
                     + " or later (document declares " + version + ")");
             return List.of();
         }
@@ -161,6 +175,17 @@ final class TableParams {
             final String id, final Map<String, String> columnTypes, final List<String> keyColumns,
             final BiConsumer<String, String> err) {
         final String column = param.path("column").asText(id);
+        if (columnTypes == null) {
+            // A VIRTUAL table (ADR-0035 §5): its columns are whatever its pipeline emits, which the
+            // reconcile-side parser computes and a document cannot. The IDENTITY half of the contract
+            // is still decidable, because `key[]` is declared metadata on both table kinds — and it is
+            // the half whose failure is silent, two scopes' rows merging rather than a missing column.
+            if (!keyColumns.contains(column)) {
+                err.accept(base, "a param's column must be a KEY column, or two scopes' rows collide:"
+                        + " '" + column + "' is not in the table's key " + keyColumns);
+            }
+            return;
+        }
         final String columnType = columnTypes.get(column);
         if (columnType == null) {
             err.accept(base, "a param must name a column of its table so a row's scope can be"
@@ -232,18 +257,4 @@ final class TableParams {
         }
     }
 
-    /** Lexical comparison is wrong across a two-digit minor ("1.10" &lt; "1.9"), so compare numerically. */
-    private static boolean versionBelow(final String version) {
-        final String[] parts = version.split("\\.", -1);
-        if (parts.length < 2) {
-            return true;
-        }
-        try {
-            final int major = Integer.parseInt(parts[0]);
-            final int minor = Integer.parseInt(parts[1]);
-            return major < 1 || (major == 1 && minor < 14);
-        } catch (final NumberFormatException e) {
-            return true;
-        }
-    }
 }

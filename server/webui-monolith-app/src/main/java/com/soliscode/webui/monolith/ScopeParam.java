@@ -47,6 +47,35 @@ public record ScopeParam(String id, String column, String type, boolean required
                 regex.isEmpty() ? null : Pattern.compile(regex));
     }
 
+    /**
+     * Value equality, because {@link Pattern} has IDENTITY equality.
+     *
+     * <p>A record's generated {@code equals} would make two parses of the same document unequal the
+     * moment a param declares a {@code pattern} — and {@code VirtualTableCatalog.Compiled} carries
+     * these, so {@code VirtualTableService.unchanged()} would answer false on every activation and
+     * tear down and rebuild every virtual table (fencing their subscribers on the way) when nothing
+     * had changed. Invisible in slice 5a, which serves none of these tables; live the moment 5b does.
+     */
+    @Override
+    public boolean equals(final Object other) {
+        if (!(other instanceof final ScopeParam that)) {
+            return false;
+        }
+        return required == that.required && id.equals(that.id) && column.equals(that.column)
+                && Objects.equals(type, that.type) && Objects.equals(provenance, that.provenance)
+                && values.equals(that.values) && Objects.equals(regex(), that.regex());
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(id, column, type, required, provenance, values, regex());
+    }
+
+    /** The pattern as its SOURCE, which is the part that carries meaning. */
+    private String regex() {
+        return pattern == null ? null : pattern.pattern();
+    }
+
     /** Whether a client may supply this param's value at all (§6: a principal param's may not). */
     public boolean clientSuppliable() {
         return !PROVENANCE_PRINCIPAL.equals(provenance);

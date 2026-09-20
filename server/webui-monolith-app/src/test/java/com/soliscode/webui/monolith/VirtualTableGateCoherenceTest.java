@@ -92,6 +92,79 @@ class VirtualTableGateCoherenceTest {
                 "reconcile is where a union's key alignment is decided");
     }
 
+    /**
+     * A SCOPED virtual table is the newest way the two gates can disagree (ADR-0035 §5): `params` on
+     * a virtual table was read by neither for its whole life, and `paramMap` is a member publish has
+     * never seen. A pipeline that reconciles must still publish — including the view over it, which
+     * is where the §7 obligation ("a required param needs a view param") lands.
+     */
+    @Test
+    void aScopedVirtualTableBothPublishesAndReconciles() {
+        final String json = """
+            { "metadataVersion": "1.17",
+              "app": { "id": "coherence-app", "version": "1.0.0" },
+              "dataSources": [ { "id": "s", "plugin": "p" } ],
+              "contextTypes": [ { "type": "t" } ],
+              "tables": [
+                { "id": "files", "type": "source", "source": "s", "key": ["dir", "name"],
+                  "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
+                  "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                               {"id":"size","type":"int64"} ] },
+                { "id": "derived", "type": "virtual", "key": ["dir", "name"],
+                  "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+                  "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                                  "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] } ],
+              "panels": [ { "id": "p", "title": "P", "view":
+                { "id": "v", "type": "table", "table": "derived",
+                  "params": { "f": { "scopes": "dir" } } } } ] }""";
+
+        final List<MetadataError> errors = new MetadataValidator().validate(json);
+        assertTrue(errors.isEmpty(), () -> "a scoped virtual table does not PUBLISH: " + errors);
+        assertNotNull(parse(json).virtualTables().get("derived"),
+                "a scoped virtual table does not RECONCILE");
+    }
+
+    /**
+     * A `union` past the head: reconcile has always refused it and publish never said so, which is
+     * the #138 shape in the other direction — a document that publishes clean and fails to load.
+     * Closed because the scope rules now lean on it: `inputs[]` is read only at the head, so a union
+     * anywhere else would have its members unchecked by every rule that looks at a stage's inputs.
+     */
+    @Test
+    void aUnionPastTheHeadIsRefusedByBOTHGates() {
+        final String json = definition("""
+                { "op": "filter", "input": "eu", "expr": "true" },
+                { "op": "union", "inputs": ["eu", "us"] }""")
+                .replace("\"metadataVersion\": \"1.0\"", "\"metadataVersion\": \"1.17\"");
+        assertTrue(new MetadataValidator().validate(json).stream()
+                        .anyMatch(e -> e.message().contains("must be the head")),
+                "publish must refuse what reconcile has always refused");
+        assertTrue(org.junit.jupiter.api.Assertions
+                        .assertThrows(IllegalArgumentException.class, () -> parse(json))
+                        .getMessage().contains("must be the head"),
+                "and reconcile still does");
+    }
+
+    /**
+     * A mid-pipeline `input`: the same asymmetry as the union above, and the one `ParamMap`'s own
+     * javadoc names. A stage past the head reads the PIPELINE, not a table, so an `input` there
+     * names nothing it consumes — reconcile has always thrown, publish said nothing.
+     */
+    @Test
+    void aMidPipelineInputIsRefusedByBOTHGates() {
+        final String json = definition("""
+                { "op": "filter", "input": "eu", "expr": "true" },
+                { "op": "filter", "input": "eu", "expr": "px > 1.0" }""")
+                .replace("\"metadataVersion\": \"1.0\"", "\"metadataVersion\": \"1.17\"");
+        assertTrue(new MetadataValidator().validate(json).stream()
+                        .anyMatch(e -> e.message().contains("only the first pipeline stage")),
+                "publish must refuse what reconcile has always refused");
+        assertTrue(org.junit.jupiter.api.Assertions
+                        .assertThrows(IllegalArgumentException.class, () -> parse(json))
+                        .getMessage().contains("only the first pipeline stage"),
+                "and reconcile still does");
+    }
+
     private static VirtualTableCatalog parse(final String json) {
         try {
             return VirtualTableSpecParser.parse(MAPPER.readTree(json));
