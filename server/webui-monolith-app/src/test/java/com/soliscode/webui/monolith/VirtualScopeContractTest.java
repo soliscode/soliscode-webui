@@ -1,0 +1,148 @@
+package com.soliscode.webui.monolith;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.common.field.FieldMap;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * What a scope on a served virtual table MEANS, as a comparable value (ADR-0035 §5, slice 5b).
+ *
+ * <p>The design gate got this wrong three times before it was right, and each wrong answer looked
+ * correct: the output schema is not it, the compiled spec is not it, and "the declarations plus the
+ * literals" is not it either. It is the CANONICAL COMPOSED PHYSICAL MAPPING — every physical param
+ * a table reaches, and whether a literal or a named virtual param supplies it after composing the
+ * whole chain.
+ */
+class VirtualScopeContractTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** `files` is scoped by `dir`, which permits only two values. */
+    private static final String SOURCES = """
+        { "id": "files", "type": "source", "source": "fs", "key": ["dir", "name"],
+          "params": [ {"id":"dir","column":"dir","type":"string","required":true,
+                       "values":["/home","/etc"]} ],
+          "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                       {"id":"size","type":"int64"} ] }""";
+
+    private static final String SCOPED = """
+        { "id": "v", "type": "virtual", "key": ["dir","name"],
+          "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+          "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                          "paramMap": { "files": { "dir": {"ref": "%s"} } } } ] }""";
+
+    private static VirtualScopeContract contractOf(final String... virtualTables) {
+        final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + SOURCES + ", "
+                + String.join(", ", virtualTables) + " ] }");
+        final Map<String, VirtualScopes.ScopedVirtualTable> served = new java.util.LinkedHashMap<>();
+        final Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> {
+            served.put(id, compiled.scopes());
+            params.put(id, compiled.params());
+        });
+        params.put("files", sourceParams());
+        return VirtualScopeContract.compose(served, params::get, Set.of("files"));
+    }
+
+    private static List<ScopeParam> sourceParams() {
+        return List.of(new ScopeParam("dir", "dir", "string", true, "client",
+                List.of("/home", "/etc"), null));
+    }
+
+    private static VirtualTableCatalog parse(final String json) {
+        try {
+            return VirtualTableSpecParser.parse(MAPPER.readTree(json));
+        } catch (final com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * A virtual param with NO constraint feeding a constrained one WIDENS it — and this is where
+     * that is caught, because translated demand never passes back through the source-side resolver.
+     */
+    @Test
+    void aValueTheTargetDoesNotPermitIsRefused() {
+        final VirtualScopeContract contract = contractOf(SCOPED.formatted("folder"));
+
+        assertNull(contract.refuse("v", FieldMap.builder().put("folder", "/home").build()),
+                "a value the source permits passes");
+        final String refusal =
+                contract.refuse("v", FieldMap.builder().put("folder", "/secret").build());
+        assertTrue(refusal != null && refusal.contains("does not permit"), String.valueOf(refusal));
+        assertTrue(refusal.contains("files"), "the refusal names the table whose rule it is");
+    }
+
+    /**
+     * The REF EDGE is part of the contract, not merely its existence.
+     *
+     * <p>Re-pointing a map from one virtual param to another leaves the own params, the target
+     * declarations, the literals and the fully-literal scopes all equal — and changes the demand of
+     * every scoped subscription. A contract that compares equal across that change would let a live
+     * subscription keep running against a mapping it never agreed to.
+     */
+    @Test
+    void repointingARefChangesTheContract() {
+        // Identical in every other respect — same column, same target, same declaration — and the
+        // only difference is WHICH virtual param the edge names.
+        final String named = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"%1$s","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "%1$s"} } } } ] }""";
+        assertNotEquals(contractOf(named.formatted("folder")).of("v"),
+                contractOf(named.formatted("other")).of("v"),
+                "an edge naming a different param is a DIFFERENT contract, though everything else"
+                        + " — own declaration, target declaration, literals — compares equal");
+    }
+
+    /** ...and the identical document twice is the same contract, or every activation fences. */
+    @Test
+    void anUnchangedDocumentHasAnUnchangedContract() {
+        assertEquals(contractOf(SCOPED.formatted("folder")).of("v"),
+                contractOf(SCOPED.formatted("folder")).of("v"));
+    }
+
+    /**
+     * A chain COMPOSES: what the leaf reaches is reached from the top, with the edge re-pointed at
+     * the outer table's param. Checking only the immediate mapping would miss a tightening two
+     * levels down.
+     */
+    @Test
+    void aChainComposesToThePhysicalTargetItReaches() {
+        final String inner = """
+            { "id": "v1", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }""";
+        final String outer = """
+            { "id": "v2", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"top","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "v1", "expr": "size > 1",
+                              "paramMap": { "v1": { "folder": {"ref": "top"} } } } ] }""";
+        final VirtualScopeContract contract = contractOf(inner, outer);
+
+        assertEquals(Set.of("files"),
+                contract.of("v2").stream().map(VirtualScopeContract.Reached::table)
+                        .collect(java.util.stream.Collectors.toSet()),
+                "v2 reaches the PHYSICAL table two levels down");
+        assertEquals(Set.of("top"),
+                contract.of("v2").stream().map(VirtualScopeContract.Reached::fromParam)
+                        .collect(java.util.stream.Collectors.toSet()),
+                "...and the edge is re-pointed at v2's OWN param");
+        // ...so the leaf's constraint is enforced from the top, which is the point of composing.
+        assertNull(contract.refuse("v2", FieldMap.builder().put("top", "/etc").build()));
+        assertTrue(contract.refuse("v2", FieldMap.builder().put("top", "/nope").build())
+                .contains("does not permit"), "the leaf's own rule reaches the top of the chain");
+    }
+}

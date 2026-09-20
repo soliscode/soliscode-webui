@@ -1,0 +1,61 @@
+package com.soliscode.webui.monolith;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.FieldType;
+import com.soliscode.webui.view.RowFilter;
+
+/**
+ * The MEMBERSHIP half of a scope (ADR-0035 §3).
+ *
+ * <p>A param does two things, and they are easy to confuse: it reaches the source as a contract
+ * about which data should exist, and it ALSO becomes a predicate here. It has to, because every
+ * scope of a table shares ONE {@code MaterializedTable} — demand is not membership — so without
+ * this a subscription to {@code /home} sees the rows another subscription pulled in for
+ * {@code /etc}. This is not the push-down §1 rejects: the param still travels to the source.
+ */
+final class ScopePredicate {
+
+    private ScopePredicate() {
+    }
+
+    static RowFilter and(final RowFilter userFilter, final FieldMap scope,
+            final MarketDataBackend.TableHandle handle, final Map<String, FieldType> fieldTypes) {
+        if (scope == null || scope.size() == 0) {
+            return userFilter;
+        }
+        if (handle == null) {
+            // A held scope with nothing to resolve it against must never degrade to "no predicate":
+            // that is the fail-OPEN direction, and it un-scopes a live subscription silently.
+            throw new IllegalStateException("cannot apply a scope without its table handle");
+        }
+        final Map<String, String> columnById = new LinkedHashMap<>();
+        for (final ScopeParam param : handle.params()) {
+            columnById.put(param.id(), param.column());
+        }
+        final Map<String, Object> byColumn = new LinkedHashMap<>();
+        for (final String id : scope.columns()) {
+            final String column = columnById.getOrDefault(id, id);
+            if (fieldTypes.containsKey(column)) {
+                byColumn.put(column, scope.get(id));
+            }
+        }
+        if (byColumn.isEmpty()) {
+            return userFilter;
+        }
+        final RowFilter membership = (key, row) -> {
+            for (final Map.Entry<String, Object> entry : byColumn.entrySet()) {
+                if (!Objects.equals(row.get(entry.getKey()), entry.getValue())) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        return userFilter == null
+                ? membership
+                : (key, row) -> userFilter.test(key, row) && membership.test(key, row);
+    }
+}

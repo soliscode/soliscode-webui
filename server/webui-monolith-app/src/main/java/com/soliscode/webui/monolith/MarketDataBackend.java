@@ -260,6 +260,27 @@ public final class MarketDataBackend {
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
     }
 
+    /**
+     * What a scope on a served virtual table currently MEANS (ADR-0035 §5, slice 5b).
+     *
+     * <p>Read at SUBSCRIBE to validate a client's scope against every target it will be carried to —
+     * translated demand does not pass back through the source-side resolver, so a virtual param with
+     * no constraint feeding a constrained one would widen it.
+     */
+    VirtualScopeContract scopeContract() {
+        return virtualTableService == null
+                ? new VirtualScopeContract(Map.of()) : virtualTableService.contract();
+    }
+
+    /**
+     * The generation of that contract — captured with a validation and re-read where the
+     * subscription is installed, so a subscribe that validated against a contract an activation has
+     * since replaced is detectable rather than merely unlucky.
+     */
+    long scopeGeneration() {
+        return virtualTableService == null ? 0L : virtualTableService.generation();
+    }
+
     /** Start a gap-recovering drain of one source table's bus stream into {@code target}. */
     private void startFeed(final String tableRef, final MaterializedTable target) {
         // Source health reaches the CLIENT from here (doc 08 `TABLE_STATUS`). The frame, its codec

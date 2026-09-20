@@ -200,6 +200,14 @@ final class ResumableSession {
      * dropped instead of delivered to whoever holds that id now.
      */
     private final Map<Integer, Long> subTenure = new ConcurrentHashMap<>();
+    /**
+     * The scope-contract generation each live subscription was validated against (ADR-0035 §5).
+     *
+     * <p>A SUBSCRIBE_UPDATE re-resolves the live handle and rebuilds the scoped predicate, so a
+     * contract change whose fence has not yet reached this session would let an update apply a
+     * new-contract predicate to a subscription that agreed to the old one.
+     */
+    private final Map<Integer, Long> subScopeGenerations = new ConcurrentHashMap<>();
     private final AtomicLong tenureSeq = new AtomicLong();
     // Terminal STALE rejects for subscriptions dropped by a schema change while DETACHED (#45): a detached
     // send would buffer-and-lose them, so they are queued and flushed on the next rebind. Guarded by
@@ -982,6 +990,19 @@ final class ResumableSession {
             return;   // already rejected, with the reason
         }
         final FieldMap scope = resolved.get();
+        // The scope is about to be carried to this table's INPUTS, and their own `values`/`pattern`
+        // are not this table's. Translated demand never passes back through the source-side
+        // resolver, so a virtual param with no constraint feeding a constrained one would WIDEN it:
+        // the client supplies a value this table permits and the source's own declaration forbids.
+        // Checked HERE, before SUBSCRIBED and before the view exists, because the demand boundary
+        // has no sub id and nothing to reject with.
+        boolean contractRaced = false;
+        final long generation = backend.scopeGeneration();
+        final String widened = backend.scopeContract().refuse(tableRef, scope);
+        if (widened != null) {
+            rejectParams(subId, widened);
+            return;
+        }
         final RowFilter filter;
         try {
             // Params BOTH demand and narrow (ADR-0035). The scope reaches the source as a contract,
@@ -1047,11 +1068,25 @@ final class ResumableSession {
             // Register the scope so the demand coordinator can union it. A scoped table is only fed
             // BECAUSE something demanded this scope, so the entry and the subscription must have the
             // same lifetime exactly — see dropSub and closeResources, which are both teardown paths.
-            if (scope.size() > 0) {
+            if (backend.scopeGeneration() != generation) {
+                // An activation replaced the contract between the validation above and this install.
+                // The validation is therefore about a contract that is gone, and the activation's
+                // own fence could not have seen this subscription — it is not registered yet, so
+                // nothing else will ever catch it. Dropped HERE and told to re-subscribe, which
+                // validates against what the table now means (and refuses then, if it now says so).
+                dropSubLocked(subId);
+                contractRaced = true;
+            } else if (scope.size() > 0) {
                 scopes.put(subId, new TableScope(tableRef, scope));
+                subScopeGenerations.put(subId, generation);
             } else {
                 scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
             }
+            if (contractRaced) {
+                // Nothing further is installed: this sub id points at nothing now.
+                log.info("SWP scope-contract race on subscribe: session={} subId={} table={}",
+                        sessionId, subId, tableRef);
+            } else {
             // Remembered so a later SUBSCRIBE_UPDATE recompiles its filter / a role downgrade can
             // re-authorize this sub (#100).
             subFieldTypes.put(subId, fieldTypes);
@@ -1070,6 +1105,12 @@ final class ResumableSession {
             // holds the whole thing.
             lastSubState.remove(subId);   // a re-SUBSCRIBE is a different subscription on this id
             sendCurrentSubState(subId, scopeOf(subId, tableRef));
+            }
+        }
+        if (contractRaced) {
+            rejectStale(List.of(new DroppedSub(subId, tableRef)));
+            onScopesChanged.run();
+            return;
         }
         // Outside the lock: the coordinator is the single writer of this server's demand and takes
         // its own monitor, and holding a session lock across it would couple two unrelated orders.
@@ -1626,6 +1667,19 @@ final class ResumableSession {
                         + " re-applied; re-subscribe");
                 return;
             }
+            if (held.size() > 0
+                    && subScopeGenerations.getOrDefault(subId, backend.scopeGeneration())
+                            != backend.scopeGeneration()) {
+                // The scope contract changed under a LIVE subscription and this session's fence has
+                // not arrived yet. Rebuilding the predicate from the new handle would apply the new
+                // contract to a subscription that agreed to the old one — so this is terminal, not a
+                // params reject: the sub is dropped and the client re-subscribes against what the
+                // table means now. The fence is still coming; arriving twice is harmless, and
+                // arriving too late is not.
+                dropSub(subId);
+                rejectStale(List.of(new DroppedSub(subId, subTableRefs.getOrDefault(subId, ""))));
+                return;
+            }
             filter = scopedFilter(update.getFilter(), fieldTypes, held, handle);
         } catch (final FilterCompileException e) {
             rejectFilter(subId, e.getMessage());
@@ -1659,6 +1713,7 @@ final class ResumableSession {
         subTableRefs.remove(subId);
         lastSubState.remove(subId);
         subTenure.remove(subId);
+        subScopeGenerations.remove(subId);
         if (scopes.remove(subId) != null) {
             onScopesChanged.run();
         }
@@ -1731,6 +1786,7 @@ final class ResumableSession {
      * silently produces a predicate over a column that does not exist, which matches nothing — an
      * empty panel that looks exactly like an empty directory.
      */
+
     /**
      * Compile a wire filter AND the subscription's scope — the ONLY way a subscription's filter is
      * built, so the scope cannot be left off one path.
@@ -1748,44 +1804,7 @@ final class ResumableSession {
     private static RowFilter scopedFilter(final String wireFilter,
             final Map<String, FieldType> fieldTypes, final FieldMap scope,
             final MarketDataBackend.TableHandle handle) throws FilterCompileException {
-        return andScope(compileFilter(wireFilter, fieldTypes), scope, handle, fieldTypes);
-    }
-
-    private static RowFilter andScope(final RowFilter userFilter, final FieldMap scope,
-            final MarketDataBackend.TableHandle handle, final Map<String, FieldType> fieldTypes) {
-        if (scope == null || scope.size() == 0) {
-            return userFilter;
-        }
-        if (handle == null) {
-            // A held scope with nothing to resolve it against must never degrade to "no predicate":
-            // that is the fail-OPEN direction, and it un-scopes a live subscription silently.
-            throw new IllegalStateException("cannot apply a scope without its table handle");
-        }
-        final Map<String, String> columnById = new LinkedHashMap<>();
-        for (final ScopeParam param : handle.params()) {
-            columnById.put(param.id(), param.column());
-        }
-        final Map<String, Object> byColumn = new LinkedHashMap<>();
-        for (final String id : scope.columns()) {
-            final String column = columnById.getOrDefault(id, id);
-            if (fieldTypes.containsKey(column)) {
-                byColumn.put(column, scope.get(id));
-            }
-        }
-        if (byColumn.isEmpty()) {
-            return userFilter;
-        }
-        final RowFilter membership = (key, row) -> {
-            for (final Map.Entry<String, Object> entry : byColumn.entrySet()) {
-                if (!Objects.equals(row.get(entry.getKey()), entry.getValue())) {
-                    return false;
-                }
-            }
-            return true;
-        };
-        return userFilter == null
-                ? membership
-                : (key, row) -> userFilter.test(key, row) && membership.test(key, row);
+        return ScopePredicate.and(compileFilter(wireFilter, fieldTypes), scope, handle, fieldTypes);
     }
 
     /** The live scope of a subscription, or empty — the half a full-state update must not withdraw. */

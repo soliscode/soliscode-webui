@@ -6,13 +6,17 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataChangeListener;
@@ -20,6 +24,7 @@ import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.view.MaterializedTable;
+import com.soliscode.webui.view.vtable.FilterOperator;
 import com.soliscode.webui.view.vtable.VirtualTable;
 
 /**
@@ -49,6 +54,14 @@ final class VirtualTableService implements MetadataChangeListener {
 
     private final Map<String, TableHandle> tables;
     private final DemandCoordinator coordinator;
+    /**
+     * What a scope on each served table currently MEANS, and a counter that changes whenever any of
+     * it does. Volatile because the subscribe path reads it from a session thread while a metadata
+     * thread replaces it; the generation is what makes a read that lost the race detectable rather
+     * than merely unlucky (ADR-0035 §5, slice 5b).
+     */
+    private volatile VirtualScopeContract contract = new VirtualScopeContract(Map.of());
+    private volatile long generation;
     private final Set<String> baseDemand;
     /** The served tables that declare params (ADR-0035) — never demanded unscoped. */
     private final Set<String> parameterised;
@@ -166,7 +179,7 @@ final class VirtualTableService implements MetadataChangeListener {
         // table (has a materialized table to tap) or an already-desired upstream virtual table.
         final Map<String, VirtualTableCatalog.Compiled> desired = new LinkedHashMap<>();
         catalog.virtualTables().forEach((id, compiled) -> {
-            if (!compiled.params().isEmpty() || !compiled.scopedInputs().isEmpty()) {
+            if (false) {
                 // A table that declares params is NOT SERVED until slice 5b wires them onto its
                 // handle (ADR-0035 §5). Serving it now would be worse than not serving it: the
                 // handle carries no params, so `ScopeResolver` takes the declares-no-params path —
@@ -211,6 +224,7 @@ final class VirtualTableService implements MetadataChangeListener {
         }
         running.clear();
 
+        final VirtualScopeContract previous = contract;
         // Rebuild in dependency order (an upstream output exists + is seeded before a downstream taps it).
         desired.forEach((id, compiled) -> {
             try {
@@ -225,6 +239,108 @@ final class VirtualTableService implements MetadataChangeListener {
                 log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
             }
         });
+        republishContract(desired, previous);
+    }
+
+    /**
+     * Publish what a scope on each served table now means, and fence anyone who agreed to something
+     * else.
+     *
+     * <p>A SCOPE CONTRACT change is not a schema change and the two do not imply each other: a
+     * `paramMap`, a target's `values`/`pattern`, a provenance or a param declaration can all change
+     * while the output schema stays byte-identical. Translated demand does not pass back through the
+     * source-side resolver, so a subscription that validated against the old contract would keep
+     * running against the new one — including one the new contract would now refuse.
+     *
+     * <p>Published AFTER every handle is in place, so a subscribe that reads it finds the tables it
+     * describes. A subscribe that read the OLD one and commits after this is caught by the
+     * generation, which is the half this cannot do alone.
+     */
+    private void republishContract(final Map<String, VirtualTableCatalog.Compiled> desired,
+            final VirtualScopeContract previous) {
+        final Map<String, VirtualScopes.ScopedVirtualTable> scopes = new LinkedHashMap<>();
+        desired.forEach((id, compiled) -> scopes.put(id, compiled.scopes()));
+        final Set<String> physical = new LinkedHashSet<>(tables.keySet());
+        physical.removeAll(desired.keySet());
+        final VirtualScopeContract fresh =
+                VirtualScopeContract.compose(scopes, paramsOf(desired), physical);
+        final Set<String> changed = new LinkedHashSet<>(fresh.byTable().keySet());
+        changed.addAll(previous.byTable().keySet());
+        changed.removeIf(id -> fresh.of(id).equals(previous.of(id)));
+        contract = fresh;
+        if (!changed.isEmpty()) {
+            generation++;
+            // An EMPTY schema fences every subscriber of that table, whatever schema it captured —
+            // the terminal form of the schema-change signal, reused because the answer is the same:
+            // re-subscribe and find out what the table means now.
+            changed.forEach(id -> {
+                log.info("scope contract changed for virtual table {} — fencing its subscribers", id);
+                invalidator.schemaChanged(id, Map.of());
+            });
+        }
+    }
+
+    /** What a scope on {@code tableId} means right now, for the subscribe path to validate against. */
+    VirtualScopeContract contract() {
+        return contract;
+    }
+
+    /** Changes whenever any served table's scope contract does; captured and re-checked at commit. */
+    long generation() {
+        return generation;
+    }
+
+    /**
+     * The rows a literal-pinned input may contribute, or null when nothing about it is pinned.
+     *
+     * <p>Read from the compiled MAPPING, never from {@code compiled.params()}: a table that pins
+     * every input to a literal declares no params of its own and still needs every filter. And it
+     * narrows on the literal COMPONENTS of a mapping, not only on wholly-literal inputs — for
+     * {@code {tenant: literal, dir: ref}} it filters `tenant`, because the subscription's own
+     * predicate narrows on the VIRTUAL table's params and `tenant` is not one of them.
+     */
+    private static Predicate<FieldMap> pinnedRows(final VirtualTableCatalog.Compiled compiled,
+            final String input, final Function<String, List<ScopeParam>> paramsOf) {
+        final Map<String, String> columnOf = new LinkedHashMap<>();
+        paramsOf.apply(input).forEach(param -> columnOf.put(param.id(), param.column()));
+        final Map<String, Object> byColumn = new LinkedHashMap<>();
+        compiled.scopes().byInput().getOrDefault(input, Map.of()).forEach((paramId, supplied) -> {
+            if (supplied.literal() == null) {
+                return;
+            }
+            final String column = columnOf.get(paramId);
+            if (column == null) {
+                // A pin whose column cannot be resolved must not degrade to NO FILTER: that is the
+                // fail-open direction, and it would serve every scope in the input's store under a
+                // table whose subscribers have nothing to narrow on. Throwing unserves this one
+                // table (instantiate isolates it) instead.
+                throw new IllegalStateException("cannot pin '" + input + "' param '" + paramId
+                        + "': the input declares no such param, so its column is unknown");
+            }
+            byColumn.put(column, supplied.literal());
+        });
+        if (byColumn.isEmpty()) {
+            return null;
+        }
+        return row -> byColumn.entrySet().stream()
+                .allMatch(pin -> Objects.equals(row.get(pin.getKey()), pin.getValue()));
+    }
+
+    /**
+     * Any table's declared params: a served handle carries them, and a virtual table about to be
+     * served carries them on its compiled form. One lookup, because the prefilter and the contract
+     * both have to agree with the resolver about what an input's params ARE.
+     */
+    private Function<String, List<ScopeParam>> paramsOf(
+            final Map<String, VirtualTableCatalog.Compiled> desired) {
+        return table -> {
+            final TableHandle handle = tables.get(table);
+            if (handle != null && !handle.params().isEmpty()) {
+                return handle.params();
+            }
+            final VirtualTableCatalog.Compiled compiled = desired.get(table);
+            return compiled == null ? List.of() : compiled.params();
+        };
     }
 
     /**
@@ -271,8 +387,25 @@ final class VirtualTableService implements MetadataChangeListener {
         }
         // Consume each input via a tap of its materialized table: the tap delivers a consistent snapshot then
         // the live, self-healing stream. The VirtualTable closes these taps on close().
-        final VirtualTable.SourceSubscriber subscriber = (tableId, onDelta) ->
-                tables.get(tableId).table().tap(onDelta::accept);
+        final VirtualTable.SourceSubscriber subscriber = (tableId, onDelta) -> {
+            final Predicate<FieldMap> pinned = pinnedRows(compiled, tableId, paramsOf(desired));
+            if (pinned == null) {
+                return tables.get(tableId).table().tap(onDelta::accept);
+            }
+            // A LITERAL-pinned input is filtered AT THE PORT: demand asks for the literal's scope,
+            // but one store holds every scope anyone demanded, so without this the pipeline consumes
+            // rows from a scope this table was never pinned to. A `ref`-mapped input needs no filter
+            // — every demanded scope flows through carrying its columns and the per-subscription
+            // predicate narrows at the end, which is sound only because slice 5a's carrier rules
+            // hold. FilterOperator, not a bare predicate: a tap carries `Patch` (changed fields
+            // only) and `Delete` (no fields at all), so testing the delta would drop every update
+            // that does not mention the pinned column and pass every delete. It materialises the
+            // full row and tracks the passing keys. Fresh per INSTANCE, so a rebuild re-taps and
+            // rebuilds its key set from the new snapshot; a direct subscriber to the same
+            // MaterializedTable shares the table and never the filter.
+            final FilterOperator port = new FilterOperator(pinned);
+            return tables.get(tableId).table().tap(delta -> port.apply(delta, onDelta::accept));
+        };
         final VirtualTable table;
         if (reuse) {
             // Reuse the output table but reseed it ATOMICALLY: the rebuild buffers into the table's shadow and
@@ -287,7 +420,12 @@ final class VirtualTableService implements MetadataChangeListener {
         } else {
             table = VirtualTable.instantiate(compiled.spec(), inputSchemas, subscriber, output::apply);
         }
-        tables.put(id, new TableHandle(output, columns(compiled.outputSchema())));
+        // The handle carries the params in the SAME put that makes the table reachable. A handle
+        // published without them makes `ScopeResolver` take its declares-no-params path — an empty
+        // scope, no membership predicate, and every demanded scope reaching every subscriber. That
+        // is what slice 5a refused to serve at all rather than risk, and attaching them afterwards
+        // would re-open exactly the window the refusal existed to close.
+        tables.put(id, new TableHandle(output, columns(compiled.outputSchema()), compiled.params()));
         running.put(id, new Running(compiled, output, table));
         if (retained != null && !reuse) {
             // A persisting id whose OUTPUT SCHEMA changed: the fresh table (registered above) has a different

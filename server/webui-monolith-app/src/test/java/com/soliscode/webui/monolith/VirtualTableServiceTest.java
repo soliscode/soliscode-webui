@@ -27,6 +27,7 @@ import com.soliscode.webui.view.MaterializedTable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -54,6 +55,10 @@ class VirtualTableServiceTest {
 
     // A SCOPED source and a virtual table over it that declares a param of its own (ADR-0035 §5).
     // Publishable from 5a; not servable until 5b wires the params onto the handle.
+    /** `book`'s own param, as MarketDataBackend puts it on the handle. */
+    private static final ScopeParam DESK_PARAM =
+            new ScopeParam("desk", "desk", "string", true, "client", List.of(), null);
+
     private static final String SCOPED_OVER_PRICES = """
             { "tables": [
               { "id":"book","type":"source","source":"s","key":["desk","symbol"],
@@ -183,28 +188,6 @@ class VirtualTableServiceTest {
         assertEquals(ColumnType.COLUMN_TYPE_INT64, schema.get("qty"));
     }
 
-    /**
-     * A virtual table that declares PARAMS is not served at all, until slice 5b carries a scope down
-     * its pipeline (ADR-0035 §5; Codex on !393).
-     *
-     * <p>Serving it unscoped is strictly worse than not serving it. The handle would carry no
-     * params, so {@code ScopeResolver} takes its declares-no-params path: an empty wire scope
-     * resolves to an EMPTY scope with no membership predicate, and every scope resident in the
-     * inputs' store reaches every subscriber. With a {@code principal} param the session injection
-     * never happens either — one principal's rows going to another. Fail-closed until it can be
-     * scoped for real.
-     */
-    @Test
-    void aVirtualTableThatDeclaresParamsIsNotServedYet() {
-        final MaterializedTable book = new MaterializedTable("book");
-        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
-        tables.put("book", new TableHandle(book, List.of()));
-        new VirtualTableService(tables).onActivated(def(SCOPED_OVER_PRICES));
-
-        assertFalse(tables.containsKey("scoped"),
-                "a scoped virtual table must not be served unscoped — every scope would reach"
-                        + " every subscriber, and a principal param would never be injected");
-    }
 
     /**
      * ...and when a RUNNING table gains params, its subscribers are dropped, not left frozen.
@@ -224,10 +207,15 @@ class VirtualTableServiceTest {
                 (ref, schema) -> fired.add(new Invalidation(ref, schema)));
 
         service.onActivated(def(BIG_OVER_PRICES));
-        assertTrue(tables.containsKey("big"), "served while nothing in its pipeline has a scope");
+        assertTrue(tables.containsKey("big"), "served while the definition declares it");
         fired.clear();
 
-        service.onActivated(def(BIG_OVER_BOOK));   // the same id, now over a scoped source
+        // The id is gone from the definition entirely. (It used to be "the id gains params", which
+        // stopped being a way to stop being served the moment 5b started serving scoped tables.)
+        service.onActivated(def("""
+                { "tables": [
+                  { "id":"prices","type":"source","source":"s","key":["symbol"],
+                    "columns":[{"id":"symbol","type":"string"},{"id":"qty","type":"int64"}] } ] }"""));
 
         assertFalse(tables.containsKey("big"), "it stops being served");
         assertEquals(1, fired.size(), "ceasing to serve a table must fence its subscribers");
@@ -236,23 +224,95 @@ class VirtualTableServiceTest {
                 "an EMPTY schema differs from any a subscriber captured, so every one is dropped");
     }
 
+
     /**
-     * ...and so is one that touches a scope WITHOUT declaring one — two more doors to the same room.
+     * A scoped virtual table IS served now, and its handle carries its params — the invariant that
+     * replaced slice 5a's blanket refusal (ADR-0035 §5, slice 5b).
      *
-     * <p>Keying the refusal on {@code params()} alone was not enough. A LITERAL-pinned input still
-     * consumes rows from every scope the shared store holds (the stage-local tap filter is slice
-     * 5b), and an input param that is not {@code required} and nothing maps demands the table with
-     * NO scope — which for a {@code principal} param is one principal's rows reaching another, the
-     * exact sentence this refusal was written for.
+     * <p>5a refused to serve one at all, because a handle published WITHOUT params makes
+     * `ScopeResolver` take its declares-no-params path: an empty scope, no membership predicate, and
+     * every demanded scope reaching every subscriber. The params must therefore arrive in the same
+     * `tables.put` that makes the table reachable — attaching them afterwards re-opens exactly the
+     * window the refusal existed to close.
      */
     @Test
-    void aPipelineThatTOUCHESAScopeIsNotServedEither() {
+    void aScopedVirtualTablesHandleCarriesItsParamsInTheSamePutThatServesIt() {
+        final MaterializedTable book = new MaterializedTable("book");
         final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        tables.put("book", new TableHandle(book, List.of(), List.of(DESK_PARAM)));
+        new VirtualTableService(tables, (ref, schema) -> { }).onActivated(def(SCOPED_OVER_PRICES));
+
+        final TableHandle served = tables.get("scoped");
+        assertNotNull(served, "a scoped virtual table is served from slice 5b");
+        assertEquals(List.of("desk"), served.params().stream().map(ScopeParam::id).toList(),
+                "...and its handle carries its params, or the resolver applies no predicate at all");
+        assertEquals("desk", served.params().get(0).column(),
+                "the COLUMN is what the membership predicate narrows on");
+    }
+
+    /**
+     * A LITERAL-pinned input is filtered at the port: the pipeline never sees a row from a scope the
+     * table was not pinned to.
+     *
+     * <p>One `MaterializedTable` holds every scope anyone demanded — demand is not membership — so
+     * without this the pinned table consumes another scope's rows, and its own subscribers have no
+     * predicate that would exclude them (the table declares no params, so there is nothing to
+     * narrow on). The filter is a `FilterOperator`, not a bare row predicate, because a tap carries
+     * `Patch` (changed fields only) and `Delete` (no fields at all).
+     */
+    @Test
+    void aLiteralPinnedInputIsFilteredAtThePort() {
+        final MaterializedTable book = new MaterializedTable("book");
+        book.apply(desk("eq", "AAPL", 500));
+        book.apply(desk("fi", "GOVT", 900));       // another desk's row, in the same store
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        // Registered the way MarketDataBackend does it — WITH its params, because the pin resolves
+        // its column through them (a handle without them cannot be pinned at all, and says so).
+        tables.put("book", new TableHandle(book, List.of(), List.of(DESK_PARAM)));
+
+        new VirtualTableService(tables, (ref, schema) -> { })
+                .onActivated(def(LITERAL_PINNED_OVER_BOOK));
+
+        assertEquals(Set.of(RecordKey.of("eq|AAPL")), keys(tables.get("pinned").table()),
+                "only the pinned desk's rows reach a pipeline pinned to that desk");
+
+        // ...and the filter is STATEFUL, so a later Patch that does not mention the pinned column
+        // still lands, and a row from the other desk still does not.
+        book.apply(new RecordDelta.Patch(RecordKey.of("eq|AAPL"),
+                FieldMap.builder().int64("qty", 501).build()));
+        book.apply(desk("fi", "CORP", 700));
+        assertEquals(Set.of(RecordKey.of("eq|AAPL")), keys(tables.get("pinned").table()),
+                "a patch on a passing row keeps it; another desk's new row still never arrives");
+        assertEquals(501L, rowOf(tables.get("pinned").table(), RecordKey.of("eq|AAPL")).get("qty"),
+                "and the patch was APPLIED — a stateless predicate would have dropped it");
+    }
+
+    private static RecordDelta desk(final String deskId, final String symbol, final long qty) {
+        return new RecordDelta.Upsert(RecordKey.of(deskId + "|" + symbol), FieldMap.builder()
+                .string("desk", deskId).string("symbol", symbol).int64("qty", qty).build());
+    }
+
+
+    /**
+     * A pin whose column cannot be resolved must UNSERVE the table, not degrade to no filter.
+     *
+     * <p>This is the fail-open direction and it was the first version of the code: `pinnedRows`
+     * returned null — "nothing is pinned" — whenever the input's handle carried no params to resolve
+     * the column through. The table was then served with every scope in its input's store flowing
+     * through it, and its own subscribers had nothing to narrow on because a literal-pinned table
+     * declares no params. A pin that cannot be enforced is worse than one that was never written.
+     */
+    @Test
+    void aPinWhoseColumnCannotBeResolvedUnservesTheTable() {
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        // Registered WITHOUT its params, so `desk` has no column to narrow on.
         tables.put("book", new TableHandle(new MaterializedTable("book"), List.of()));
-        new VirtualTableService(tables).onActivated(def(LITERAL_PINNED_OVER_BOOK));
+
+        new VirtualTableService(tables, (ref, schema) -> { })
+                .onActivated(def(LITERAL_PINNED_OVER_BOOK));
 
         assertFalse(tables.containsKey("pinned"),
-                "a literal-pinned input still reads a store holding every demanded scope");
+                "a pin that cannot be enforced unserves the table rather than serving it unpinned");
     }
 
     /** ...and an UNSCOPED virtual table over the same kind of source still is. */
@@ -505,6 +565,22 @@ class VirtualTableServiceTest {
     }
 
     /** The keys currently held by {@code table}, read via a throwaway tap of its snapshot. */
+    /** The current row for {@code key}, read the same way {@link #keys} reads the snapshot. */
+    private static FieldMap rowOf(final MaterializedTable table, final RecordKey key) {
+        final Map<RecordKey, FieldMap> rows = new LinkedHashMap<>();
+        final AutoCloseable closer = table.tap(delta -> {
+            if (delta instanceof RecordDelta.Upsert upsert) {
+                rows.put(upsert.key(), upsert.fields());
+            }
+        });
+        try {
+            closer.close();
+        } catch (final Exception e) {
+            throw new IllegalStateException(e);
+        }
+        return rows.get(key);
+    }
+
     private static Set<RecordKey> keys(final MaterializedTable table) {
         final Set<RecordKey> keys = new LinkedHashSet<>();
         // tap() replays the current snapshot synchronously, so keys is fully populated when it returns.
