@@ -131,7 +131,7 @@ class VirtualScopeChecksTest {
               "pipeline": [
                 { "op": "filter", "input": "files", "expr": "size > 0",
                   "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
-        assertTrue(orphan.contains("param 'who' reaches no input"), orphan);
+        assertTrue(orphan.contains("param 'who' is carried by no column"), orphan);
     }
 
     /**
@@ -247,11 +247,12 @@ class VirtualScopeChecksTest {
                   { "op": "aggregate", "groupBy": ["folder"],
                     "aggregates": [ {"id":"n","fn":"count"} ] } ] } ] }""";
 
-        // A PROJECT drops the real carrier, so by the second join the param carries nothing — and
-        // rule 4c says so, rather than letting the re-created name stand in for it.
+        // A PROJECT narrows the real carrier out, so the second join's `select` is free to
+        // re-create the NAME from an unrelated table. Refused at the project — forgetting the claim
+        // there would also silence the aggregate and join rules for every stage after it.
         final String dropped = refused("{ \"tables\": [ " + SOURCES + ", " + extra + head
                 + " { \"op\": \"project\", \"columns\": [\"label\"] }," + tail);
-        assertTrue(dropped.contains("param 'f' reaches no input"), dropped);
+        assertTrue(dropped.contains("projects away 'folder'"), dropped);
 
         // A select that overwrites a LIVE carrier needs no rule here: its column is in the schema,
         // so the pipeline factory already refuses the collision. That is why the escape above needs
@@ -259,6 +260,53 @@ class VirtualScopeChecksTest {
         final String collides =
                 refused("{ \"tables\": [ " + SOURCES + ", " + extra + head + tail);
         assertTrue(collides.contains("collides with an existing column"), collides);
+    }
+
+    /**
+     * Inserting ONE `project` stage must not turn a refusal into an acceptance (round 8).
+     *
+     * <p>Merely forgetting the carrier at a project forgets every rule that READS it: the aggregate
+     * rule and the join rule go quiet for the rest of the pipeline, and a later join re-seeds the
+     * carrier from a second scoped input — so rule 4c, the last one standing, finds the param
+     * carried in its declared column and agrees. The accepted document sums `size` across every
+     * demanded directory and then labels each merged group with a `folder` from an arbitrary
+     * `sizes` row, which the per-subscription predicate hands to whoever that name matches. With
+     * `principal` params it is one tenant's amounts inside another tenant's group.
+     *
+     * <p>So the two documents here differ by exactly one stage, and BOTH are refused.
+     */
+    @Test
+    void oneProjectStageCannotTurnARefusalIntoAnAcceptance() {
+        final String sizes = """
+            { "id": "sizes", "type": "source", "source": "fs", "key": ["folder","name"],
+              "params": [ {"id":"d","column":"folder","type":"string","required":true} ],
+              "columns": [ {"id":"folder","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"bytes","type":"int64"} ] }""";
+        final String pipeline = """
+            , { "id": "v", "type": "virtual", "key": ["folder"],
+                "params": [ {"id":"f","column":"folder","type":"string","required":true} ],
+                "pipeline": [
+                  { "op": "filter", "input": "files", "expr": "size > 0",
+                    "paramMap": { "files": { "dir": {"ref": "f"} } } },
+                  %s
+                  { "op": "aggregate", "groupBy": ["name"],
+                    "aggregates": [ {"id":"total","fn":"sum","of":"size"} ] },
+                  { "op": "join", "right": "sizes", "on": {"name":"name"},
+                    "select": {"folder":"folder"},
+                    "paramMap": { "sizes": { "d": {"ref": "f"} } } },
+                  { "op": "aggregate", "groupBy": ["folder"],
+                    "aggregates": [ {"id":"n","fn":"count"} ] } ] } ] }""";
+
+        // Without the project: the aggregate rule sees the carrier and refuses.
+        final String direct = refused(
+                "{ \"tables\": [ " + SOURCES + ", " + sizes + pipeline.formatted(""));
+        assertTrue(direct.contains("aggregates away 'dir'"), direct);
+
+        // With it: refused at the PROJECT, so the rules downstream never have to be right about a
+        // scope that is no longer there.
+        final String projected = refused("{ \"tables\": [ " + SOURCES + ", " + sizes
+                + pipeline.formatted("{ \"op\": \"project\", \"columns\": [\"name\",\"size\"] },"));
+        assertTrue(projected.contains("projects away 'dir'"), projected);
     }
 
     @Test

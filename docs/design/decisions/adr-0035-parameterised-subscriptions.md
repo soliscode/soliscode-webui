@@ -453,13 +453,20 @@ with `$` is both a plausible reference and a plausible value, and being wrong ab
   name can be dropped and re-created — an aggregate grouped by `name`, then a `derive` that builds a
   new `dir` out of `name`, then a second aggregate keyed on that, and the declared column is present
   and keyed while the rows behind it were folded two stages earlier. **A carrier that is computed
-  once and read at the end is a name, not a binding.** So the scope is tracked through every stage,
-  an aggregate that does not group by a carrier column is refused where it happens, a `derive` that
-  writes one is refused too — a derived column is an expression, not the scope the source was asked
-  for — and a `project` that narrows one out **ends the binding**, so the param is reported as
-  reaching no input rather than leaving a claim a later stage could inherit. (A join's `select`
-  writes columns as well, but one colliding with a live carrier is already refused by the pipeline
-  factory, so a select can only introduce a NEW name; it is the project that frees the old one.) A **literal-pinned** input is the exception and is safe for the reason the rule exists:
+  once and read at the end is a name, not a binding.** So the scope is tracked through every
+  stage, and each stage that would break the binding is refused where it happens: an `aggregate`
+  that does not group by a carrier column, a `derive` that writes one (a derived column is an
+  expression, not the scope the source was asked for), and a `project` that narrows one out.
+
+  The project case is the one that looks like an exception and is not. Merely forgetting the claim
+  there also forgets every rule that READS it — the aggregate rule and the join rule go quiet for
+  the rest of the pipeline — so a single `project` turned a document refused with four errors into
+  an accepted one, whose later join re-seeded the carrier from a second scoped input and made the
+  final check agree. **A scope's column survives every stage**, which is what this section said
+  before it was implemented as anything weaker. (A join's `select` writes columns too, but one
+  colliding with a live carrier is already refused by the pipeline factory, so a select can only
+  introduce a NEW name — and with the project refused, nothing frees an old one.) A
+  **literal-pinned** input is the exception and is safe for the reason the rule exists:
   every row the stage sees is from one scope, so no two scopes can merge in a group.
 - No operator may **enumerate** scopes. There is no "aggregate over every directory", because there is
   no way to ask a source what scopes exist — that would be the whole-table materialisation this ADR

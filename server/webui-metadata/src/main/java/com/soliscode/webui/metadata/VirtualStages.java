@@ -42,8 +42,8 @@ final class VirtualStages {
      * @param op      the stage node
      * @param opName  its declared {@code op}
      * @param base    its json path, for error messages
-     * @param version the document's {@code metadataVersion}
      * @param index   its position in the pipeline
+     * @param version the document's {@code metadataVersion}
      * @param err     the error sink
      */
     static void check(final JsonNode op, final String opName, final String base, final int index,

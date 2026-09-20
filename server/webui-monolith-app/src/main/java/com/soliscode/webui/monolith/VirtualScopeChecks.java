@@ -106,8 +106,8 @@ final class VirtualScopeChecks {
                                 + "' with no scope at all"
                                 + ("literal".equals(param.provenance())
                                         ? "; and this one is fixed by its own declaration, which"
-                                                + " carries no value yet, so no pipeline can read"
-                                                + " this table until a literal default exists"
+                                                + " carries no value yet (#187), so no pipeline can"
+                                                + " read this table until a literal carries one"
                                         : ""));
                     }
                     if (supplied != null) {
@@ -160,9 +160,9 @@ final class VirtualScopeChecks {
         for (final ScopeParam param : params) {
             final String carried = carrier.get(param.id());
             if (carried == null) {
-                errors.add(id + ": param '" + param.id() + "' reaches no input — a param says"
-                        + " which data exists, so one that no paramMap carries demands nothing and"
-                        + " only filters a column");
+                errors.add(id + ": param '" + param.id() + "' is carried by no column the pipeline"
+                        + " produces — a param says which data exists, so one no paramMap carries"
+                        + " demands nothing and only filters a column");
             } else if (!carried.equals(param.column())) {
                 errors.add(id + ": param '" + param.id() + "' is declared on column '"
                         + param.column() + "' but the pipeline carries it in '" + carried
@@ -213,9 +213,14 @@ final class VirtualScopeChecks {
      * failure §5 names first, and the one that has to be refused at the aggregate rather than
      * inferred from the output schema, because a later stage can put the NAME back. A DERIVE that
      * writes a carrier column rebinds the scope to an arbitrary expression. A PROJECT that narrows
-     * one out ends the binding, which is not an error here — rule 4c then reports the param as
-     * reaching no input — but the carrier must be DROPPED, or a later stage re-creating the name
-     * would inherit a claim that is no longer true.
+     * one out leaves every demanded scope's rows flowing on with nothing to tell them apart.
+     *
+     * <p>All three are refused HERE rather than inferred from the output schema, and a project is
+     * not the exception it first looks like. Merely forgetting the claim would also forget every
+     * rule that reads it — the aggregate rule and the join rule go quiet for the rest of the
+     * pipeline — so a single project turned a four-error refusal into an accepted document whose
+     * later join re-seeded the carrier from a second scoped input. A scope's column survives every
+     * stage, which is what §5 says.
      */
     private static void carryThrough(final String id, final JsonNode stage, final int index,
             final List<VirtualScopes.StageMap> stages, final Map<String, String> carrier,
@@ -224,12 +229,23 @@ final class VirtualScopeChecks {
         switch (stage.path("op").asText("")) {
             case "join" -> checkJoin(id, stage, stages, carrier, paramsOf, errors);
             case "project" -> {
-                // Narrowing a carrier out is not an error here — 4c reports the param as reaching
-                // no input — but the claim must END, or a later stage re-creating the name inherits
-                // it. "project's drop is rule 1's" holds only for a name nothing re-creates.
+                // REFUSED, not dropped. Dropping the claim also drops every rule that reads it: the
+                // aggregate rule below and the join rule both go quiet for the rest of the
+                // pipeline, so one `project` turned a document refused with four errors — including
+                // "aggregates away", the failure §5 names first — into an accepted one, whose later
+                // join re-seeded the carrier from a second scoped input and made rule 4c agree.
+                // There is no legitimate document behind it either: if nothing re-carries the
+                // param, 4c refuses anyway; if something does, that is precisely the unsafe case.
                 final Set<String> kept = new LinkedHashSet<>();
                 stage.path("columns").forEach(column -> kept.add(column.asText("")));
-                carrier.values().removeIf(column -> !kept.contains(column));
+                carrier.forEach((param, column) -> {
+                    if (!kept.contains(column)) {
+                        errors.add(id + ": stage " + index + " projects away '" + column
+                                + "', which carries param '" + param + "' — every demanded scope's"
+                                + " rows would continue with nothing to tell them apart, and a"
+                                + " later stage could re-create the name from another column");
+                    }
+                });
             }
             case "aggregate" -> {
                 final Set<String> groupBy = new LinkedHashSet<>();

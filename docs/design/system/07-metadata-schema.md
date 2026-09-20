@@ -575,8 +575,9 @@ load-bearing, because the failure it guards is a scope that quietly does not hap
   an unmapped param means "demanded with no scope") and no unknown one is mapped; that a `ref` names
   a declared param of the same type which a subscription ALWAYS carries (`required`, or `principal`
   — never `literal`); that a `literal` is of the target param's type; that **no stage breaks the
-  binding** — an `aggregate` must group by a column carrying a param, and a `derive` may not write
-  one; that a join equates the columns carrying the same param on both sides, a self-join included;
+  binding** — an `aggregate` must group by a column carrying a param, a `derive` may not write one,
+  and a `project` may not narrow one out; that a join equates the columns carrying the same param
+  on both sides, a self-join included;
   that a mapping never weakens `provenance`; and that no table is read twice at two scopes.
 
 A virtual table that declares params — **or reads anything that does** — is not served at all yet;
