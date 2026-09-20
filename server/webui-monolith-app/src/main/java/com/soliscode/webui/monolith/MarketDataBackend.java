@@ -167,15 +167,20 @@ public final class MarketDataBackend {
             tables.put(tableRef, new TableHandle(materialized, schema, served.paramsOf(tableRef)));
         });
 
-        // UI-server side: declare demand BEFORE the source reconciler runs. The demand set is the
-        // directly-served sources UNION every virtual table's physical-source closure (#45), recomputed by
-        // VirtualTableDemand on each activation. Its onActivated fires synchronously here for the active
-        // version, declaring the initial demand exactly as the old static call did. At STARTUP the host's
-        // demand router is created after this write, so it adopts the demand immediately (the sim opens its
-        // subscriptions at start, no poll wait); on a later REPUBLISH the router adopts a demand change on its
-        // next poll — a bounded, self-healing window documented on VirtualTableDemand.
+        // UI-server side: serve the virtual tables and declare demand, BEFORE the source reconciler
+        // runs. The demand set is the directly-served sources UNION every virtual table's
+        // physical-source closure (#45), recomputed on each activation by the same listener that
+        // serves them. Its onActivated fires synchronously here for the active version, declaring the
+        // initial demand exactly as the old static call did. At STARTUP the host's demand router is
+        // created after this write, so it adopts the demand immediately (the sim opens its
+        // subscriptions at start, no poll wait); on a later REPUBLISH the router adopts a demand
+        // change on its next poll — a bounded, self-healing window documented on VirtualTableService.
 
-        // declare it (demo-system) doesn't expose it.
+        // The static tree fixture (M6.21) is gated on the active definition declaring it (bound to an
+        // out-of-group placeholder source) — its schema follows the declaration, and an app that
+        // doesn't declare it (demo-system) doesn't expose it. It is registered HERE, ahead of the
+        // activation below, because a virtual table may tap it: every table a pipeline can read has
+        // to exist before the listener that serves those pipelines runs.
         if (served.treeSchema() != null) {
             final MaterializedTable treeTable = new MaterializedTable(TREE_TABLE_REF);
             tables.put(TREE_TABLE_REF, new TableHandle(treeTable, served.treeSchema()));
@@ -251,8 +256,6 @@ public final class MarketDataBackend {
         ActionParamsRegistry.bind(
                 new PluginActionParamsService(commandService::catalog, host::activePlugin));
 
-        // The static tree fixture (M6.21) is gated on the active definition declaring it (bound to an
-        // out-of-group placeholder source) — its schema follows the declaration, and an app that doesn't
         instance = this;
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
     }
