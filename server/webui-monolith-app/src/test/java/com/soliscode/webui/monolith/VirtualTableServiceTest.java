@@ -338,6 +338,13 @@ class VirtualTableServiceTest {
         assertTrue(service.generation() >= afterFirst + 2,
                 "a rebuild moves the generation twice — once opening the window, once closing it;"
                         + " was " + afterFirst + " then " + service.generation());
+
+        // ...and it is a SEQLOCK, not just a counter: EVEN when the handles are settled. A plain
+        // counter was not enough, because a subscribe STARTING INSIDE the window captures the
+        // opened value, reads a handle still being replaced, and commits before the closing bump —
+        // same value, check passes. Only the parity makes that value un-committable.
+        assertEquals(0, afterFirst % 2, "settled between activations: " + afterFirst);
+        assertEquals(0, service.generation() % 2, "settled after: " + service.generation());
     }
 
     /**
@@ -354,10 +361,17 @@ class VirtualTableServiceTest {
 
         service.onActivated(def(BIG_OVER_PRICES));
         final VirtualScopeContract first = service.contract();
+        final long before = service.generation();
         service.onActivated(def(BIG_OVER_PRICES));         // byte-identical: no rebuild
 
         assertNotSame(first, service.contract(),
                 "the contract is recomputed even when nothing about the pipelines changed");
+        // ...and that replacement gets its own pair of seqlock edges. It mutates no handle, but a
+        // reader spanning it read one contract and would commit under another, which is the same
+        // staleness the rebuild path opens a window for.
+        assertTrue(service.generation() >= before + 2,
+                "replacing the contract is a window too: " + before + " then " + service.generation());
+        assertEquals(0, service.generation() % 2, "and it closes: " + service.generation());
     }
 
     /** ...and an UNSCOPED virtual table over the same kind of source still is. */

@@ -91,7 +91,6 @@ final class ResumableSession {
     private static final Logger log = LoggerFactory.getLogger(ResumableSession.class);
     private static final int HEARTBEAT_MS = 5000;
     private static final int DEFAULT_CADENCE_MS = 100;
-    private static final int DEFAULT_LIMIT = 100;
     // Welcome capability advertising the LOCATE row-locator query (full-table type-ahead, #53).
     private static final String CAPABILITY_LOCATE = "locate";
     // A type-ahead prefix beyond this cannot be a real prefix; a longer one fails closed (matches
@@ -1072,7 +1071,7 @@ final class ResumableSession {
             // Register the scope so the demand coordinator can union it. A scoped table is only fed
             // BECAUSE something demanded this scope, so the entry and the subscription must have the
             // same lifetime exactly — see dropSub and closeResources, which are both teardown paths.
-            if (backend.scopeGeneration() != generation) {
+            if (!backend.settledAt(generation)) {
                 // An activation replaced the contract between the validation above and this install.
                 // The validation is therefore about a contract that is gone, and the activation's
                 // own fence could not have seen this subscription — it is not registered yet, so
@@ -1681,8 +1680,8 @@ final class ResumableSession {
             // A BACKSTOP, said plainly rather than implying coverage it lacks: the contract change
             // already fences these subscribers, so this closes only the window between that fence
             // being submitted (per session, on a pool) and landing. No test distinguishes the two.
-            if (subScopeGenerations.getOrDefault(subId, backend.scopeGeneration())
-                    != backend.scopeGeneration()) {
+            if (!backend.settledAt(subScopeGenerations.getOrDefault(subId,
+                    backend.scopeGeneration()))) {
                 // The scope contract changed under a LIVE subscription and this session's fence has
                 // not arrived yet. Rebuilding the predicate from the new handle would apply the new
                 // contract to a subscription that agreed to the old one — so this is terminal, not a

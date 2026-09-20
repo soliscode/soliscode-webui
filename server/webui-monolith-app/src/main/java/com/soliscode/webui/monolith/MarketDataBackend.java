@@ -296,12 +296,27 @@ public final class MarketDataBackend {
     }
 
     /**
-     * The generation of that contract — captured with a validation and re-read where the
-     * subscription is installed, so a subscribe that validated against a contract an activation has
-     * since replaced is detectable rather than merely unlucky.
+     * The served handles' SEQLOCK: EVEN when settled, ODD while an activation is mutating them.
+     *
+     * <p>EVEN when settled, ODD while an activation is mutating them. Captured before anything a
+     * subscription is built from, and re-checked where the binding is installed; {@link #settledAt}
+     * is the predicate that goes with it.
      */
     long scopeGeneration() {
         return virtualTableService == null ? 0L : virtualTableService.generation();
+    }
+
+    /**
+     * Whether a subscription captured at {@code generation} may be installed now.
+     *
+     * <p>Two conditions, and the parity is the one a plain counter was missing: the value must be
+     * UNCHANGED (nothing intervened) and it must be EVEN (the handles were settled when it was
+     * taken). A reader that starts inside a mutation window captures the opened, odd value — and
+     * without the parity it would find that same value still current a moment later and commit
+     * against a handle that was already being replaced.
+     */
+    boolean settledAt(final long generation) {
+        return generation % 2 == 0 && scopeGeneration() == generation;
     }
 
     /** Start a gap-recovering drain of one source table's bus stream into {@code target}. */

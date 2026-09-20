@@ -61,6 +61,18 @@ final class VirtualTableService implements MetadataChangeListener {
      * than merely unlucky (ADR-0035 §5, slice 5b).
      */
     private volatile VirtualScopeContract contract = new VirtualScopeContract(Map.of());
+    /**
+     * A SEQLOCK over the served handles: EVEN when they are settled, ODD while they are being
+     * mutated (ADR-0035 §5, slice 5b).
+     *
+     * <p>A counter that merely changed at both edges of the window was not enough, and the reason is
+     * worth keeping: a subscribe STARTING INSIDE the window samples the opened value, reads a handle
+     * that is still the old one, and commits before the closing bump — same value, check passes,
+     * stale handle installed. The parity is what makes that impossible. A reader that captures an
+     * ODD value knows the world is mid-change and may not commit at all; a reader that captures an
+     * EVEN value and still sees it at commit knows no mutation intervened, because any would have
+     * left it at least two higher.
+     */
     private volatile long generation;
     private final Set<String> baseDemand;
     /** The served tables that declare params (ADR-0035) — never demanded unscoped. */
@@ -209,7 +221,11 @@ final class VirtualTableService implements MetadataChangeListener {
             // each target's own declaration, and those live outside `Compiled`. Recomputed before
             // returning, or a tightened target would leave `refuse()` accepting values it no longer
             // permits.
+            // Its own pair of edges: this path mutates no handle, but it can replace the
+            // contract, and a reader that spanned that must be told just the same.
+            generation++;
             republishContract(desired, contract);
+            generation++;
             return;
         }
 
@@ -221,7 +237,7 @@ final class VirtualTableService implements MetadataChangeListener {
         // holding a generation that is still current when it commits. With both edges, a subscribe
         // that spans any part of the window sees a different generation at commit than it captured,
         // whichever side it started on, and is dropped.
-        generation++;
+        generation++;   // ODD: the handles are now in flux and nothing may commit against them
 
         // Teardown in REVERSE dependency order; keep a persisting id's prior Running (its output table + its
         // schema) so the rebuild can reuse the table when the schema is unchanged.
@@ -255,7 +271,7 @@ final class VirtualTableService implements MetadataChangeListener {
             }
         });
         republishContract(desired, previous);
-        generation++;   // the far edge of the window opened above
+        generation++;   // EVEN again: settled, and two higher than any reader that spanned this
     }
 
     /**
@@ -283,7 +299,10 @@ final class VirtualTableService implements MetadataChangeListener {
         changed.removeIf(id -> fresh.of(id).equals(previous.of(id)));
         contract = fresh;
         if (!changed.isEmpty()) {
-            generation++;
+            // NOT a bump: the parity is the invariant, and a lone increment here would leave the
+            // counter odd — permanently un-committable — or, on the unchanged path, flip it odd
+            // with no closing edge. The callers own the edges; this only fences.
+            //
             // An EMPTY schema fences every subscriber of that table, whatever schema it captured —
             // the terminal form of the schema-change signal, reused because the answer is the same:
             // re-subscribe and find out what the table means now.
