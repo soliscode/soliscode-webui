@@ -1256,7 +1256,18 @@ to re-read.
    last one surfaced [#186](https://gitlab.com/soliscode/soliscode-webui/-/issues/186): a `decimal`
    scope is compared with `BigDecimal.equals`, which is scale-sensitive, so `1.50` and `1.5` are two
    scopes and neither matches a row carrying the other. Pre-existing, fail-closed, and not 5a's to
-   fix; 5a refuses the literal kinds that would walk into it and says to write the string form. **5b — serving
+   fix; 5a refuses the literal kinds that would walk into it and says to write the string form.
+
+   *And the refusal 5a had to ADD.* Making publish accept a scoped virtual table made it reachable,
+   and the MR review found what it reached: `VirtualTableService` serves a virtual table as a handle
+   carrying no params, so `ScopeResolver` takes its declares-no-params path — an empty wire scope
+   resolves to an EMPTY scope with **no membership predicate**, and every scope resident in the
+   inputs' store reaches every subscriber. A `principal` param is never injected either, so that is
+   one principal's rows reaching another. Fail-OPEN, from a slice whose every other rule is about
+   keeping two scopes apart. So a virtual table that declares params is **not served at all** until
+   5b wires them onto its handle, logged as an error rather than skipped quietly. The lesson is the
+   one this ADR keeps re-teaching from the other side: **making something publishable makes it
+   reachable**, and the reachable path has to be checked in the same slice. **5b — serving
    and demand**: a virtual table's params on its handle (so the resolver treats it as the trust
    boundary it is), translated physical demand, the tap filter for a literal-pinned input, and slice
    3's refusal narrowed to what remains. **5c — `incomplete`**, the OR over mapped scopes.

@@ -95,7 +95,18 @@ final class VirtualTableService implements MetadataChangeListener {
         // table (has a materialized table to tap) or an already-desired upstream virtual table.
         final Map<String, VirtualTableCatalog.Compiled> desired = new LinkedHashMap<>();
         catalog.virtualTables().forEach((id, compiled) -> {
-            if (compiled.immediateInputs().stream().allMatch(input -> tappable(input, catalog, desired))) {
+            if (!compiled.params().isEmpty()) {
+                // A table that declares params is NOT SERVED until slice 5b wires them onto its
+                // handle (ADR-0035 §5). Serving it now would be worse than not serving it: the
+                // handle carries no params, so `ScopeResolver` takes the declares-no-params path —
+                // an empty wire scope resolves to an EMPTY scope with no membership predicate, and
+                // every scope resident in the inputs' stores flows to every subscriber. For a
+                // `principal` param the injection never happens either, so that is one principal's
+                // rows reaching another. Fail-closed until the scope can actually travel.
+                log.error("virtual table {} declares params, which cannot be served until a scope"
+                        + " travels through its pipeline — refusing to serve it unscoped", id);
+            } else if (compiled.immediateInputs().stream()
+                    .allMatch(input -> tappable(input, catalog, desired))) {
                 desired.put(id, compiled);
             } else {
                 log.info("virtual table {} has an input with no materialized table — skipped", id);

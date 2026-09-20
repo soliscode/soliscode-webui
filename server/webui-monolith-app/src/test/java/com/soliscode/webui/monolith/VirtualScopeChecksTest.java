@@ -150,6 +150,39 @@ class VirtualScopeChecksTest {
         assertTrue(message.contains("must equate 'dir' with 'folder'"), message);
     }
 
+    /**
+     * The join rule must survive a UNION head, which names its inputs in `inputs[]` (Codex, !393).
+     *
+     * <p>Reading only the head's scalar `input` left the rule with an empty left side and an early
+     * return, so a union of scoped inputs joined to a scoped right on `name` alone reconciled — and
+     * `JoinOperator` then enriched one scope's rows from another's. That is #138's shape exactly: a
+     * rule that never looked at `inputs[]`, passing because it examined nothing.
+     */
+    @Test
+    void aUnionHeadDoesNotHideTheJoinRule() {
+        final String aligned = """
+            { "id": "archive", "type": "source", "source": "fs", "key": ["dir", "name"],
+              "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
+              "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"owner","type":"string"}, {"id":"size","type":"int64"} ] },
+            { "id": "tags", "type": "source", "source": "fs", "key": ["dir", "name"],
+              "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
+              "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"tag","type":"string"} ] }""";
+        final String pipeline = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "union", "inputs": ["files", "archive"],
+                  "paramMap": { "files": { "dir": {"ref": "folder"} },
+                                "archive": { "dir": {"ref": "folder"} } } },
+                { "op": "join", "right": "tags", "on": {"name":"name"}, "select": {"tag":"tag"},
+                  "paramMap": { "tags": { "dir": {"ref": "folder"} } } } ] }""";
+        final String message = refused(
+                "{ \"tables\": [ " + SOURCES + ", " + aligned + ", " + pipeline + " ] }");
+        assertTrue(message.contains("must equate 'dir' with 'dir'"), message);
+    }
+
     @Test
     void aJoinAgainstAnUNSCOPEDLookupIsFine() {
         final VirtualTableCatalog catalog = parse(app("""

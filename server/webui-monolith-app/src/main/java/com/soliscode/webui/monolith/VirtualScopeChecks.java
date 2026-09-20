@@ -114,15 +114,23 @@ final class VirtualScopeChecks {
         //    param after translation, never over same-named columns: two sides scoped by DIFFERENT
         //    params have nothing to cross, and one param can reach the two sides under two names —
         //    which is the case a map exists for.
-        final String headInput = pipeline.path(0).path("input").asText("");
-        final Map<String, Supplied> headMapped =
-                headInput.isEmpty() ? Map.of() : mappedFor(headInput, stages);
+        // The LEFT of any join is the pipeline so far, which carries the head stage's scope — and a
+        // `union` head has SEVERAL inputs, named in `inputs[]` rather than `input`. Reading only
+        // `input` made this rule vanish after a union (empty left, early return), so a union of
+        // scoped inputs joined to a scoped right on `name` alone reconciled and cross-enriched.
+        // #138's shape exactly: a rule that never looked at `inputs[]`.
+        final Set<String> leftInputs = stageInputs(pipeline.path(0), 0);
         for (int i = 0; i < stages.size(); i++) {
             final JsonNode stageNode = pipeline.path(i);
             if (!"join".equals(stageNode.path("op").asText(""))) {
                 continue;
             }
-            checkJoin(id, stageNode, stages, headInput, headMapped, paramsOf, columnsOf, errors);
+            // Every head input must equate independently: a union's members are schema-aligned, so
+            // a right row crossing the join must be constrained against each of them.
+            for (final String left : leftInputs) {
+                checkJoin(id, stageNode, stages, left, mappedFor(left, stages), paramsOf, columnsOf,
+                        errors);
+            }
         }
 
         // 5. The same physical table twice at two scopes cannot be expressed: a paramMap keyed by

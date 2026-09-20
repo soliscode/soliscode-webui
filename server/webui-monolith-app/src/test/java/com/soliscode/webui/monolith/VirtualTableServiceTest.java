@@ -47,6 +47,20 @@ class VirtualTableServiceTest {
                 "pipeline":[{"op":"project","input":"blobs","columns":["k","blob"]}] }
             ] }""";
 
+    // A SCOPED source and a virtual table over it that declares a param of its own (ADR-0035 §5).
+    // Publishable from 5a; not servable until 5b wires the params onto the handle.
+    private static final String SCOPED_OVER_PRICES = """
+            { "tables": [
+              { "id":"book","type":"source","source":"s","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "columns":[{"id":"desk","type":"string"},{"id":"symbol","type":"string"},
+                           {"id":"qty","type":"int64"}] },
+              { "id":"scoped","type":"virtual","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "pipeline":[{"op":"filter","input":"book","expr":"qty > 100",
+                             "paramMap":{"book":{"desk":{"ref":"desk"}}}}] }
+            ] }""";
+
     private static final String BIG_OVER_PRICES = """
             { "tables": [
             %s,
@@ -122,6 +136,39 @@ class VirtualTableServiceTest {
         final Map<String, ColumnType> schema = schema(tables.get("big"));
         assertEquals(ColumnType.COLUMN_TYPE_STRING, schema.get("symbol"));
         assertEquals(ColumnType.COLUMN_TYPE_INT64, schema.get("qty"));
+    }
+
+    /**
+     * A virtual table that declares PARAMS is not served at all, until slice 5b carries a scope down
+     * its pipeline (ADR-0035 §5; Codex on !393).
+     *
+     * <p>Serving it unscoped is strictly worse than not serving it. The handle would carry no
+     * params, so {@code ScopeResolver} takes its declares-no-params path: an empty wire scope
+     * resolves to an EMPTY scope with no membership predicate, and every scope resident in the
+     * inputs' store reaches every subscriber. With a {@code principal} param the session injection
+     * never happens either — one principal's rows going to another. Fail-closed until it can be
+     * scoped for real.
+     */
+    @Test
+    void aVirtualTableThatDeclaresParamsIsNotServedYet() {
+        final MaterializedTable book = new MaterializedTable("book");
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        tables.put("book", new TableHandle(book, List.of()));
+        new VirtualTableService(tables).onActivated(def(SCOPED_OVER_PRICES));
+
+        assertFalse(tables.containsKey("scoped"),
+                "a scoped virtual table must not be served unscoped — every scope would reach"
+                        + " every subscriber, and a principal param would never be injected");
+    }
+
+    /** ...and an UNSCOPED virtual table over the same kind of source still is. */
+    @Test
+    void aVirtualTableThatDeclaresNoParamsIsUnaffected() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        new VirtualTableService(tables).onActivated(def(BIG_OVER_PRICES));
+
+        assertTrue(tables.containsKey("big"), "the refusal is about params, not about being virtual");
     }
 
     @Test
