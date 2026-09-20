@@ -56,7 +56,7 @@ public record VirtualTableCatalog(
             Set<String> physicalSourceClosure,
             /** This table's own declared params (ADR-0035 §5) — empty for an unscoped virtual table. */
             List<ScopeParam> params,
-            /** Its params and the map that carries them into its inputs; the translation demand uses. */
+            /** The map that carries this table's params into its inputs; the translation demand uses. */
             VirtualScopes.ScopedVirtualTable scopes,
             /**
              * Every table in this pipeline's closure that declares params — whether or not THIS

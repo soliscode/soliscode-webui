@@ -569,14 +569,12 @@ final class VirtualScopeChecks {
         // §5 says is unaffected. Keying this on "the second occurrence has a map" made the same
         // document legal or illegal depending on which stage the author wrote the map, and refused
         // it with a reason ("cannot say which use it means") that was not what happened.
-        final Set<String> seen = new LinkedHashSet<>();
         final Map<String, Integer> mapped = new LinkedHashMap<>();
         final Set<String> scopedTwice = new LinkedHashSet<>();
         for (int i = 0; i < stages.size(); i++) {
             for (final String input : stageInputs(pipeline.path(i), i)) {
-                seen.add(input);
-                // `again` is not tested: merge() runs once per (stage, input) while seen.add runs
-                // for every one, so a count above 1 already implies a prior occurrence.
+                // The count alone is the test: merge() runs at most once per (stage, input), so a
+                // value above 1 means a SECOND stage carried a map for this input.
                 if (!stages.get(i).forInput(input).isEmpty()
                         && mapped.merge(input, 1, Integer::sum) > 1) {
                     scopedTwice.add(input);
