@@ -374,6 +374,35 @@ class VirtualTableServiceTest {
         assertEquals(0, service.generation() % 2, "and it closes: " + service.generation());
     }
 
+
+    /**
+     * The seqlock closes even when the rebuild THROWS.
+     *
+     * <p>A parity invariant with a path that can skip its closing edge is worse than no invariant:
+     * the counter stays odd, `settledAt` is false forever, and every subscription from then on — to
+     * any table, scoped or not — is refused. The window is therefore closed in a `finally`.
+     */
+    @Test
+    void theSeqlockClosesEvenWhenAnActivationThrows() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final VirtualTableService service = new VirtualTableService(tables, (ref, schema) -> {
+            throw new IllegalStateException("invalidator blew up");
+        });
+
+        service.onActivated(def(BIG_OVER_PRICES));
+        final long settled = service.generation();
+        assertEquals(0, settled % 2, "settled after a clean activation: " + settled);
+
+        // A schema-changing rebuild, whose invalidation throws on the way through.
+        try {
+            service.onActivated(def(BIG_PROJECTED));
+        } catch (final RuntimeException expected) {
+            // whether it escapes or is swallowed, the parity must not be left open
+        }
+        assertEquals(0, service.generation() % 2,
+                "the window closed despite the throw: " + service.generation());
+    }
+
     /** ...and an UNSCOPED virtual table over the same kind of source still is. */
     @Test
     void aVirtualTableThatDeclaresNoParamsIsUnaffected() {

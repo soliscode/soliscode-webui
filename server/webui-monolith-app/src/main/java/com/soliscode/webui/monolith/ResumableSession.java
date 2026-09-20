@@ -1680,8 +1680,13 @@ final class ResumableSession {
             // A BACKSTOP, said plainly rather than implying coverage it lacks: the contract change
             // already fences these subscribers, so this closes only the window between that fence
             // being submitted (per session, on a pool) and landing. No test distinguishes the two.
-            if (!backend.settledAt(subScopeGenerations.getOrDefault(subId,
-                    backend.scopeGeneration()))) {
+            // Only a subscription that RECORDED a generation is guarded by one. The default used
+            // to be "whatever is current", which fabricates a value the subscription never
+            // captured — and once the counter had a parity, that fabricated value could be ODD, so
+            // an update to a table with no contract at all was terminally dropped for racing an
+            // activation it had nothing to do with. Absent means untracked, not stale.
+            final Long agreedGeneration = subScopeGenerations.get(subId);
+            if (agreedGeneration != null && !backend.settledAt(agreedGeneration)) {
                 // The scope contract changed under a LIVE subscription and this session's fence has
                 // not arrived yet. Rebuilding the predicate from the new handle would apply the new
                 // contract to a subscription that agreed to the old one — so this is terminal, not a

@@ -216,62 +216,58 @@ final class VirtualTableService implements MetadataChangeListener {
             }
         });
 
-        if (unchanged(desired)) {
-            // The compiled set is identical — but the CONTRACT may not be, because it also reads
-            // each target's own declaration, and those live outside `Compiled`. Recomputed before
-            // returning, or a tightened target would leave `refuse()` accepting values it no longer
-            // permits.
-            // Its own pair of edges: this path mutates no handle, but it can replace the
-            // contract, and a reader that spanned that must be told just the same.
-            generation++;
-            republishContract(desired, contract);
-            generation++;
-            return;
-        }
 
-        // The generation changes at BOTH EDGES of the window in which handles are mutated, and that
-        // is what makes it a linearization point rather than a hint. A retained id stays in `tables`
-        // until its fresh handle replaces it, so a subscribe racing the rebuild can resolve the OLD
-        // handle — including one from before this table had params at all, which is the fail-open
-        // case slice 5a refused to serve for. Bumping only afterwards would leave that subscribe
-        // holding a generation that is still current when it commits. With both edges, a subscribe
-        // that spans any part of the window sees a different generation at commit than it captured,
-        // whichever side it started on, and is dropped.
-        generation++;   // ODD: the handles are now in flux and nothing may commit against them
-
-        // Teardown in REVERSE dependency order; keep a persisting id's prior Running (its output table + its
-        // schema) so the rebuild can reuse the table when the schema is unchanged.
-        final List<String> teardownOrder = new ArrayList<>(running.keySet());
-        Collections.reverse(teardownOrder);
-        final Map<String, Running> retained = new LinkedHashMap<>();
-        for (final String id : teardownOrder) {
-            final Running current = running.get(id);
-            current.table().close(); // closes its input taps
-            if (desired.containsKey(id)) {
-                retained.put(id, current);
-            } else {
-                unserve(id);
+        // ONE WINDOW, whichever way this goes. The generation is a SEQLOCK over what a subscribe
+        // reads — the served handles AND the contract — and both exits below change one of them:
+        // the rebuild replaces handles, and the "nothing compiled differently" exit can still
+        // replace the contract, because that also reads each target's own declaration and those
+        // live outside `Compiled`. A reader spanning either must be refused, so there is one pair
+        // of edges rather than a pair per path and a rule about which needs them.
+        //
+        // CLOSED IN A FINALLY. A parity invariant with a path that can skip its closing edge is
+        // worse than no invariant: the counter stays odd, `settledAt` is false forever, and every
+        // subscription from then on — to any table, scoped or not — is refused.
+        generation++;
+        try {
+            if (unchanged(desired)) {
+                republishContract(desired, contract);
+                return;
             }
-        }
-        running.clear();
-
-        final VirtualScopeContract previous = contract;
-        // Rebuild in dependency order (an upstream output exists + is seeded before a downstream taps it).
-        desired.forEach((id, compiled) -> {
-            try {
-                instantiate(id, compiled, catalog, desired, retained.get(id));
-            } catch (final RuntimeException e) {
-                // The catalog already validated + compiled this spec, so a build/subscribe failure here is
-                // unexpected — isolate it so one bad virtual table can't abort the whole reconcile and leave a
-                // partial running set. VirtualTable.instantiate rolls back its own partial taps; drop any stale
-                // handle so the table is unserved. A dependent that taps this now-missing output throws here
-                // too and is skipped the same way (its input tap resolves to null).
-                unserve(id);
-                log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
+            // Teardown in REVERSE dependency order; keep a persisting id's prior Running (its output table + its
+            // schema) so the rebuild can reuse the table when the schema is unchanged.
+            final List<String> teardownOrder = new ArrayList<>(running.keySet());
+            Collections.reverse(teardownOrder);
+            final Map<String, Running> retained = new LinkedHashMap<>();
+            for (final String id : teardownOrder) {
+                final Running current = running.get(id);
+                current.table().close(); // closes its input taps
+                if (desired.containsKey(id)) {
+                    retained.put(id, current);
+                } else {
+                    unserve(id);
+                }
             }
-        });
+            running.clear();
+
+            final VirtualScopeContract previous = contract;
+            // Rebuild in dependency order (an upstream output exists + is seeded before a downstream taps it).
+            desired.forEach((id, compiled) -> {
+                try {
+                    instantiate(id, compiled, catalog, desired, retained.get(id));
+                } catch (final RuntimeException e) {
+                    // The catalog already validated + compiled this spec, so a build/subscribe failure here is
+                    // unexpected — isolate it so one bad virtual table can't abort the whole reconcile and leave a
+                    // partial running set. VirtualTable.instantiate rolls back its own partial taps; drop any stale
+                    // handle so the table is unserved. A dependent that taps this now-missing output throws here
+                    // too and is skipped the same way (its input tap resolves to null).
+                    unserve(id);
+                    log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
+                }
+            });
         republishContract(desired, previous);
-        generation++;   // EVEN again: settled, and two higher than any reader that spanned this
+        } finally {
+            generation++;   // EVEN again: settled, and two higher than any reader that spanned this
+        }
     }
 
     /**
