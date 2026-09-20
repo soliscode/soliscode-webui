@@ -209,12 +209,29 @@ final class TableParamsTest {
      */
     @Test
     void aVirtualTablesParamsAreValidatedToo() {
-        rejects(virtual("1.14", "[\"name\"]",
+        rejects(virtual("1.17", "[\"name\"]",
                 "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]"),
                 "must be a KEY column");
-        rejects(virtual("1.14", "[\"dir\", \"name\"]",
+        rejects(virtual("1.17", "[\"dir\", \"name\"]",
                 "[ { \"id\": \"dir\", \"type\": \"nonsense\" } ]"), "unknown param type");
-        accepts(virtual("1.14", "[\"dir\", \"name\"]",
+        accepts(virtual("1.17", "[\"dir\", \"name\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]"));
+    }
+
+    /**
+     * A VIRTUAL table's params are fenced at 1.17, not at a source table's 1.14.
+     *
+     * <p>They are useless without the `paramMap` that carries them, which is 1.17 — so sharing the
+     * source fence would leave 1.14-1.16 a window where a scoped virtual table publishes clean and
+     * cannot be loaded at all, the same asymmetry as a `union` past the head.
+     */
+    @Test
+    void aVirtualTablesParamsAreFencedAtTheirOwnVersion() {
+        rejects(virtual("1.16", "[\"dir\", \"name\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\" } ]"),
+                "require metadataVersion 1.17");
+        // ...while a SOURCE table's stay at 1.14.
+        accepts(doc("1.14", "[\"dir\", \"path\"]",
                 "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]"));
     }
 
@@ -226,7 +243,7 @@ final class TableParamsTest {
      */
     @Test
     void aVirtualParamNamingNoEmittedColumnIsLeftToReconcile() {
-        accepts(virtual("1.14", "[\"dir\", \"name\", \"nowhere\"]",
+        accepts(virtual("1.17", "[\"dir\", \"name\", \"nowhere\"]",
                 "[ { \"id\": \"nowhere\", \"type\": \"string\" } ]"));
     }
 
@@ -239,10 +256,10 @@ final class TableParamsTest {
     void aViewOverAScopedVirtualTableMustSupplyItsRequiredParamToo() {
         final String required =
                 "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]";
-        rejects(virtualWithView("1.15", required,
+        rejects(virtualWithView("1.17", required,
                 "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"big\" }"),
                 "is required, so this view must declare a param scoping its column");
-        accepts(virtualWithView("1.15", required,
+        accepts(virtualWithView("1.17", required,
                 "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"big\","
                         + " \"params\": { \"d\": { \"scopes\": \"dir\" } } }"));
     }

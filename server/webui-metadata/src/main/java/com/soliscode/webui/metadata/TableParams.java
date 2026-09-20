@@ -70,7 +70,16 @@ final class TableParams {
     /** The longest a `pattern` constraint may be; a bounded pattern is a checkable one. */
     private static final int MAX_PATTERN_LENGTH = 200;
 
-    private static final String VERSION = "1.14";
+    /** A SOURCE table's params (ADR-0035 §1). */
+    private static final String SOURCE_VERSION = "1.14";
+
+    /**
+     * A VIRTUAL table's params (ADR-0035 §5) — later, because they are useless without the
+     * `paramMap` that carries them, which is 1.17. Sharing the source fence would leave 1.14-1.16 a
+     * window where a scoped virtual table publishes clean and cannot be loaded at all: the same
+     * asymmetry as `union` past the head, in the gate that is supposed to catch it.
+     */
+    private static final String VIRTUAL_VERSION = "1.17";
 
     private TableParams() {
     }
@@ -94,8 +103,11 @@ final class TableParams {
         if (params.isMissingNode() || params.isNull()) {
             return List.of();
         }
-        if (versionBelow(version)) {
-            err.accept(base + "/params", "table 'params' require metadataVersion " + VERSION
+        // A virtual table is the `columnTypes == null` case, and its fence is later than a source
+        // table's: its params need the `paramMap` that carries them, which arrives at 1.17.
+        final String required = columnTypes == null ? VIRTUAL_VERSION : SOURCE_VERSION;
+        if (MetadataVersions.below(version, 1, Integer.parseInt(required.split("\\.")[1]))) {
+            err.accept(base + "/params", "table 'params' require metadataVersion " + required
                     + " or later (document declares " + version + ")");
             return List.of();
         }
@@ -245,7 +257,5 @@ final class TableParams {
     }
 
     /** Lexical comparison is wrong across a two-digit minor ("1.10" &lt; "1.9"), so compare numerically. */
-    private static boolean versionBelow(final String version) {
-        return MetadataVersions.below(version, 1, 14);
-    }
+
 }

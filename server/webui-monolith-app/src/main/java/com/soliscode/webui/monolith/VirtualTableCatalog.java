@@ -67,6 +67,7 @@ public record VirtualTableCatalog(
             Set<String> scopedInputs) {
 
         public Compiled {
+            scopedInputs = Set.copyOf(scopedInputs);
             // The output schema is ordered (SUBSCRIBED is ordered) — a LinkedHashMap copy, not Map.copyOf.
             outputSchema = Collections.unmodifiableMap(new LinkedHashMap<>(outputSchema));
             key = List.copyOf(key);

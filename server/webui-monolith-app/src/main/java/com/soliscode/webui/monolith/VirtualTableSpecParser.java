@@ -434,7 +434,6 @@ public final class VirtualTableSpecParser {
         return key;
     }
 
-    /** The physical (source) tables reached transitively through {@code inputs} (virtual inputs expand). */
     /**
      * Every table this pipeline reads, transitively, that declares params.
      *
@@ -462,6 +461,7 @@ public final class VirtualTableSpecParser {
         return scoped;
     }
 
+    /** The physical (source) tables reached transitively through {@code inputs} (virtual inputs expand). */
     private static Set<String> physicalClosure(final Set<String> inputs,
             final Map<String, Map<String, FieldType>> sourceSchemas,
             final Map<String, VirtualTableCatalog.Compiled> resolved) {

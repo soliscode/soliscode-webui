@@ -93,20 +93,17 @@ final class VirtualScopeChecks {
                 for (final ScopeParam param : declared) {
                     declaredIds.add(param.id());
                     final Supplied supplied = mapped.get(param.id());
-                    if (supplied == null && param.required()) {
-                        errors.add(id + ": input '" + input + "' requires param '" + param.id()
-                                + "', which nothing supplies");
-                    } else if (supplied == null
-                            && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
-                        // `required` is a property of the DECLARATION, not of the value: for a
-                        // direct subscription the resolver injects a principal param whether or not
-                        // it is required, so "optional" never means "absent" there. Leaving it
-                        // unmapped here would demand the table with NO scope — every principal's
-                        // rows — which is the one thing §6 exists to prevent.
-                        errors.add(id + ": input '" + input + "' param '" + param.id()
-                                + "' takes its value from the session, so it must be supplied even"
-                                + " though it is not required — an unmapped one demands every"
-                                + " principal's rows");
+                    if (supplied == null) {
+                        // EVERY param, not only the required ones. `required` is a property of the
+                        // DECLARATION, not of the value, and nothing implements the default §1
+                        // gestures at — no `default` member is parsed anywhere — so an unmapped
+                        // param does not mean "the source's default", it means the input is
+                        // demanded with NO scope. For a `principal` param that is every principal's
+                        // rows; for any other it is §3's "all files" fabrication. If a default ever
+                        // arrives, this is the rule that relaxes.
+                        errors.add(id + ": input '" + input + "' declares param '" + param.id()
+                                + "', which nothing supplies — an unmapped param demands '" + input
+                                + "' with no scope at all");
                     }
                     if (supplied != null) {
                         checkProvenance(id, input, param, supplied, params, errors);
@@ -131,51 +128,30 @@ final class VirtualScopeChecks {
             }));
         }
 
-        // 4. A join must equate the columns carrying the same param on BOTH sides — over the same
-        //     logical param AFTER TRANSLATION, never over same-named columns.
+        // 4. What the pipeline CARRIES, walked in stage order.
         //
-        //     What the left side IS took four readings. It is not the head's `input` (a `union` head
-        //     has none, and the rule vanished after one); not the head's inputs (an UNSCOPED head
-        //     hides the scope a previous join brought in); and not the accumulated set of input
-        //     TABLES either — because a join TRANSLATES, so after `on: {dir: folder}` the column
-        //     carrying the param is the LEFT's `dir`, and asking a later join to equate `folder`
-        //     refuses a correct document. The left is the pipeline, and what the pipeline carries
-        //     is a COLUMN per param. So that is what is tracked.
-        final Map<String, String> carrier = new LinkedHashMap<>();
-        for (final String head : headInputs(pipeline.path(0))) {
-            mappedFor(head, stages).forEach((paramId, supplied) -> {
-                final String column = columnOf(paramsOf.apply(head), paramId);
-                if (supplied.ref() == null || column == null) {
-                    return;   // a pinned side carries a constant, not a scope the other side differs on
-                }
-                final String existing = carrier.putIfAbsent(supplied.ref(), column);
-                if (existing != null && !existing.equals(column)) {
-                    // Only a union reaches here, and its members are schema-aligned: two of them
-                    // carrying one param in different columns leaves the merged rows with no single
-                    // column a predicate could narrow on.
-                    errors.add(id + ": union inputs carry param '" + supplied.ref()
-                            + "' in different columns ('" + existing + "' and '" + column
-                            + "'), so the merged rows have no one column to scope by");
-                }
-            });
-        }
+        //    The left of a join took four readings to state: not the head's `input` (a `union` head
+        //    has none), not the head's inputs (an UNSCOPED head hides the scope a later join brings
+        //    in), not the accumulated input TABLES (a join TRANSLATES, so after `on: {dir: folder}`
+        //    the carrying column is the left's `dir`) — but a COLUMN per param, updated as the
+        //    pipeline goes.
+        //
+        //    And updated by EVERY stage, not only by joins. A carrier computed once and then read at
+        //    the end is a column NAME, and a name can be dropped and re-created: an `aggregate`
+        //    grouped by `name` drops `dir`, a `derive` makes a new `dir` out of `name`, a second
+        //    `aggregate` keys on that — and the declared column matches a fiction while the demand
+        //    still goes out on the real `dir`. §5 says the aggregate case "needs no separate check,
+        //    because the rule one level up refuses it"; that is only true of a carrier that is
+        //    maintained, so the stages that can break it are checked where they break it.
+        final Map<String, String> carrier = seedCarrier(id, pipeline, stages, paramsOf, errors);
         for (int i = 0; i < stages.size(); i++) {
-            final JsonNode stageNode = pipeline.path(i);
-            if (!"join".equals(stageNode.path("op").asText(""))) {
-                continue;
-            }
-            checkJoin(id, stageNode, stages, carrier, paramsOf, errors);
+            carryThrough(id, pipeline.path(i), i, stages, carrier, paramsOf, errors);
         }
 
-        // 4c. ...and the column the pipeline ends up carrying a param in must be the one the table
-        //     DECLARED. This is the rule §5 states as "the COLUMN is what has to survive, so
-        //     reconcile checks the mapped input's param column reaches it", and rule 1 is not it:
-        //     rule 1 only asks that the declared column be emitted and keyed, which ANY key column
-        //     satisfies. Without this, `param folder → column name` over an input scoped by `dir`
-        //     reconciles, the demand goes out on `dir`, and the subscription predicate narrows on
-        //     `name` — two unrelated columns. An aggregate grouped by `name` then folds two
-        //     directories into one row, which §5 calls out by name and says needs no separate
-        //     check *because this one holds*.
+        // 4c. ...and what it ends up carrying a param in must be the column the table DECLARED.
+        //     Rule 1 is not this: it only asks that the declared column be emitted and keyed, which
+        //     ANY key column satisfies — so `param folder → column name` over an input scoped by
+        //     `dir` would send the demand out on `dir` while the predicate narrows on `name`.
         for (final ScopeParam param : params) {
             final String carried = carrier.get(param.id());
             if (carried == null) {
@@ -195,10 +171,89 @@ final class VirtualScopeChecks {
         return errors;
     }
 
+    /** What the HEAD stage's inputs carry: param → the column each supplies it in. */
+    private static Map<String, String> seedCarrier(final String id, final JsonNode pipeline,
+            final List<VirtualScopes.StageMap> stages,
+            final java.util.function.Function<String, List<ScopeParam>> paramsOf,
+            final List<String> errors) {
+        final Map<String, String> carrier = new LinkedHashMap<>();
+        for (final String head : headInputs(pipeline.path(0))) {
+            mappedFor(head, stages).forEach((paramId, supplied) -> {
+                final String column = columnOf(paramsOf.apply(head), paramId);
+                if (supplied.ref() == null || column == null) {
+                    return;   // a pinned side carries a constant, not a scope the other side differs on
+                }
+                final String existing = carrier.putIfAbsent(supplied.ref(), column);
+                if (existing != null && !existing.equals(column)) {
+                    // Only a union reaches here, and its members are schema-aligned: two of them
+                    // carrying one param in different columns leaves the merged rows with no single
+                    // column a predicate could narrow on.
+                    errors.add(id + ": union inputs carry param '" + supplied.ref()
+                            + "' in different columns ('" + existing + "' and '" + column
+                            + "'), so the merged rows have no one column to scope by");
+                }
+            });
+        }
+        return carrier;
+    }
+
+    /**
+     * One stage, and what it does to the scope the pipeline is carrying.
+     *
+     * <p>Three of the operators can break the link between a param and its column, and each breaks
+     * it differently. A JOIN can equate it to a new column, which is a translation to follow. An
+     * AGGREGATE that does not group by it COLLAPSES two scopes into one row — the failure §5 names
+     * first, and the one that has to be refused at the aggregate rather than inferred from the
+     * output schema, because a later stage can put the NAME back. A DERIVE that writes a carrier
+     * column rebinds the scope to an arbitrary expression, which is how that name gets put back.
+     */
+    private static void carryThrough(final String id, final JsonNode stage, final int index,
+            final List<VirtualScopes.StageMap> stages, final Map<String, String> carrier,
+            final java.util.function.Function<String, List<ScopeParam>> paramsOf,
+            final List<String> errors) {
+        switch (stage.path("op").asText("")) {
+            case "join" -> checkJoin(id, stage, stages, carrier, paramsOf, errors);
+            case "aggregate" -> {
+                final Set<String> groupBy = new LinkedHashSet<>();
+                stage.path("groupBy").forEach(column -> groupBy.add(column.asText("")));
+                carrier.forEach((param, column) -> {
+                    if (!groupBy.contains(column)) {
+                        errors.add(id + ": stage " + index + " aggregates away '" + column
+                                + "', which carries param '" + param + "' — two scopes' rows would"
+                                + " collapse into one group, so a scoped aggregate must group by it");
+                    }
+                });
+            }
+            case "derive" -> stage.path("columns").forEach(column -> {
+                final String declared = column.path("id").asText("");
+                carrier.forEach((param, carried) -> {
+                    if (carried.equals(declared)) {
+                        errors.add(id + ": stage " + index + " derives '" + declared
+                                + "', which carries param '" + param + "' — a derived column is an"
+                                + " expression, not the scope the source was asked for");
+                    }
+                });
+            });
+            default -> { /* filter and project change no binding; project's drop is rule 1's */ }
+        }
+    }
+
+    /** Whether a subscription always carries a value for this own param. */
+    private static boolean alwaysPresent(final ScopeParam param) {
+        if ("literal".equals(param.provenance())) {
+            return false;   // the resolver never fills one, required or not
+        }
+        return param.required() || ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance());
+    }
+
     /** A compiled column type under the name a document declares it by (ScopeParam.type). */
     private static String declaredAs(final FieldType type) {
-        return type == null ? "" : switch (type) {
-            case STRING, ENUM -> "string";
+        // No null branch: the only caller has already established the column is in the schema. And
+        // ENUM is not "string" here even though both carry a String — publish refuses `string` on
+        // an enum column for a source table, and a second opinion about that is two-gate drift.
+        return switch (type) {
+            case STRING -> "string";
+            case ENUM -> "enum";
             case INT64 -> "int64";
             case FLOAT64 -> "float64";
             case DECIMAL -> "decimal";
@@ -376,11 +431,16 @@ final class VirtualScopeChecks {
     /**
      * A `ref` must be at least as REQUIRED as the param it supplies.
      *
-     * <p>An optional own param feeding a required input param is an unscoped demand waiting to
-     * happen: when the subscription does not carry it, the substituted scope is simply absent and
-     * the input is demanded with an EMPTY scope — the "all files" fabrication §3 exists to refuse,
-     * produced by a document that looked like it scoped something. A `literal`-provenance own param
-     * is the same hole by another route: the resolver never fills one, so it is never there.
+     * <p>An own param that a subscription can omit is an unscoped demand waiting to happen: the
+     * substituted scope is simply absent and the input is demanded with an EMPTY scope — the
+     * "all files" fabrication §3 exists to refuse, produced by a document that looked like it
+     * scoped something.
+     *
+     * <p>"Can omit" is not `!required`. A `principal` param is injected from the session whether or
+     * not it is required ({@code ScopeResolver}), so an optional one is always there — refusing it
+     * would deny on the own side the very fact rule 2 asserts on the input side, twelve lines up. A
+     * `literal`-provenance param is the mirror image: the resolver never fills one, so a REQUIRED
+     * one is still never there.
      */
     private static void checkRequired(final String id, final String input, final ScopeParam param,
             final Supplied supplied, final List<ScopeParam> ownParams, final List<String> errors) {
@@ -388,10 +448,13 @@ final class VirtualScopeChecks {
             return;
         }
         ownParams.stream().filter(own -> own.id().equals(supplied.ref())).findFirst()
-                .filter(own -> !own.required())
+                .filter(own -> !alwaysPresent(own))
                 .ifPresent(own -> errors.add(id + ": input '" + input + "' requires param '"
-                        + param.id() + "', but '" + own.id() + "' is optional — a subscription"
-                        + " without it would demand '" + input + "' with no scope at all"));
+                        + param.id() + "', but '" + own.id() + "' is "
+                        + ("literal".equals(own.provenance()) ? "never supplied by a subscription"
+                                : "optional")
+                        + " — a subscription without it would demand '" + input
+                        + "' with no scope at all"));
     }
 
     /**

@@ -144,12 +144,72 @@ class VirtualScopeChecksTest {
         assertTrue(message.contains("is declared int64 but column 'dir' is string"), message);
     }
 
+    /**
+     * A carrier is a column NAME, and a name can be dropped and re-created (Codex/stand-in, round 6).
+     *
+     * <p>An `aggregate` grouped by `name` drops the param's column, a `derive` builds a new column
+     * with the same NAME out of `name`, and a second `aggregate` keys on that. Checking the carrier
+     * only at the end then finds the declared column present and keyed — a fiction — while the
+     * demand still goes out on the real `dir` and the first aggregate has already summed two
+     * directories into one row. Exactly the failure §5 names first, reached by putting the name back.
+     */
+    @Test
+    void aDroppedScopeColumnCannotBeREBUILTUnderTheSameName() {
+        final String rebuilt = refused(app("""
+            { "id": "v", "type": "virtual", "key": ["dir"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
+                { "op": "aggregate", "groupBy": ["name"],
+                  "aggregates": [ {"id":"total","fn":"sum","of":"size"} ] },
+                { "op": "derive", "columns": [ {"id":"dir","type":"string","expr":"name"} ] },
+                { "op": "aggregate", "groupBy": ["dir"],
+                  "aggregates": [ {"id":"t2","fn":"sum","of":"total"} ] } ] }"""));
+        // Refused at the stage that breaks it, not inferred from the output schema.
+        assertTrue(rebuilt.contains("aggregates away 'dir'"), rebuilt);
+
+        // A derive that REBINDS the carrier column, where no existing guard covers it: a carrier
+        // that arrived through a join's `select` is not a KEY column, so the parser's
+        // "derived column overwrites a key column" rule never fires on it.
+        final String extra = """
+            { "id": "dirs", "type": "source", "source": "fs", "key": ["label"],
+              "columns": [ {"id":"label","type":"string"} ] },
+            { "id": "sizes", "type": "source", "source": "fs", "key": ["folder","name"],
+              "params": [ {"id":"d","column":"folder","type":"string","required":true} ],
+              "columns": [ {"id":"folder","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"bytes","type":"int64"} ] }""";
+        final String rebound = refused("{ \"tables\": [ " + SOURCES + ", " + extra + """
+            , { "id": "v", "type": "virtual", "key": ["folder"],
+                "params": [ {"id":"f","column":"folder","type":"string","required":true} ],
+                "pipeline": [
+                  { "op": "filter", "input": "dirs", "expr": "label != ''" },
+                  { "op": "join", "right": "sizes", "on": {"label":"name"},
+                    "select": {"folder":"folder"},
+                    "paramMap": { "sizes": { "d": {"ref": "f"} } } },
+                  { "op": "derive", "columns": [ {"id":"folder","type":"string","expr":"label"} ] },
+                  { "op": "aggregate", "groupBy": ["folder"],
+                    "aggregates": [ {"id":"n","fn":"count"} ] } ] } ] }""");
+        assertTrue(rebound.contains("derives 'folder'"), rebound);
+
+        // ...and an aggregate that DOES group by the carrier is fine, which is the accept direction
+        // the rule has to leave open.
+        parse(app("""
+            { "id": "v", "type": "virtual", "key": ["dir"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
+                { "op": "aggregate", "groupBy": ["dir"],
+                  "aggregates": [ {"id":"total","fn":"sum","of":"size"} ] } ] }"""));
+    }
+
     @Test
     void anInputWhoseREQUIREDParamNothingSuppliesIsRefused() {
         assertTrue(refused(app("""
             { "id": "v", "type": "virtual", "key": ["dir","name"],
               "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 1" } ] }"""))
-                .contains("requires param 'dir', which nothing supplies"),
+                .contains("declares param 'dir', which nothing supplies"),
                 "the whole point: a source that needs a scope must be given one");
     }
 
@@ -172,7 +232,7 @@ class VirtualScopeChecksTest {
         final String unmapped = refused("{ \"tables\": [ " + SOURCES + ", " + principalSource + """
             , { "id": "v", "type": "virtual", "key": ["tenant","id"],
                 "pipeline": [ { "op": "filter", "input": "mine", "expr": "id != ''" } ] } ] }""");
-        assertTrue(unmapped.contains("must be supplied even though it is not required"), unmapped);
+        assertTrue(unmapped.contains("which nothing supplies"), unmapped);
 
         final String optionalRef = refused(app("""
             { "id": "v", "type": "virtual", "key": ["dir","name"],
@@ -181,6 +241,32 @@ class VirtualScopeChecksTest {
                 { "op": "filter", "input": "files", "expr": "size > 0",
                   "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
         assertTrue(optionalRef.contains("but 'folder' is optional"), optionalRef);
+
+        // ...but a PRINCIPAL own param is always filled from the session, so an OPTIONAL one is
+        // always there — feeding a REQUIRED input param, which is the case the rule is about.
+        // Refusing it would deny on the own side the fact rule 2 asserts on the input side.
+        final String requiredPrincipal = """
+            { "id": "ours", "type": "source", "source": "fs", "key": ["tenant","id"],
+              "params": [ {"id":"tenant","column":"tenant","type":"string","required":true,
+                           "provenance":"principal"} ],
+              "columns": [ {"id":"tenant","type":"string"}, {"id":"id","type":"string"} ] }""";
+        parse("{ \"tables\": [ " + SOURCES + ", " + requiredPrincipal + """
+            , { "id": "v2", "type": "virtual", "key": ["tenant","id"],
+                "params": [ {"id":"t","column":"tenant","type":"string",
+                             "provenance":"principal"} ],
+                "pipeline": [ { "op": "filter", "input": "ours", "expr": "id != ''",
+                                "paramMap": { "ours": { "tenant": {"ref": "t"} } } } ] } ] }""");
+
+        // ...and a `literal`-provenance own param is the mirror image: the resolver never fills
+        // one, so even a REQUIRED one is never there.
+        final String neverFilled = refused(app("""
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true,
+                           "provenance":"literal"} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
+        assertTrue(neverFilled.contains("never supplied by a subscription"), neverFilled);
     }
 
     @Test

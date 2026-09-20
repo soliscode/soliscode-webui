@@ -447,12 +447,17 @@ with `$` is both a plausible reference and a plausible value, and being wrong ab
   and a pipeline that does not is a reconcile error naming the param. This is the one place the key
   invariant can be broken by a table that never declared a param itself.
 
-  In the shipped form this rule needs no separate check, and that is worth recording so nobody adds
-  one: an aggregate's output schema is its `groupBy` plus its aggregates, so a `groupBy` that drops a
-  param column drops it from the OUTPUT — and the rule one level up ("this table's param names a
-  column its pipeline emits, and that column is in its key") already refuses that, naming the param.
-  A **literal-pinned** input is the exception and is safe for the reason the rule exists: every row
-  the stage sees is from one scope, so no two scopes can merge in a group.
+  This rule is checked AT THE AGGREGATE, and the tempting shortcut is wrong: "an aggregate's output
+  schema is its `groupBy` plus its aggregates, so dropping a param column drops it from the output,
+  and the rule one level up already refuses that". The output schema is a set of column NAMES, and a
+  name can be dropped and re-created — an aggregate grouped by `name`, then a `derive` that builds a
+  new `dir` out of `name`, then a second aggregate keyed on that, and the declared column is present
+  and keyed while the rows behind it were folded two stages earlier. **A carrier that is computed
+  once and read at the end is a name, not a binding.** So the scope is tracked through every stage,
+  an aggregate that does not group by a carrier column is refused where it happens, and a `derive`
+  that writes one is refused too — a derived column is an expression, not the scope the source was
+  asked for. A **literal-pinned** input is the exception and is safe for the reason the rule exists:
+  every row the stage sees is from one scope, so no two scopes can merge in a group.
 - No operator may **enumerate** scopes. There is no "aggregate over every directory", because there is
   no way to ask a source what scopes exist — that would be the whole-table materialisation this ADR
   exists to avoid, wearing a pipeline.
@@ -1277,9 +1282,16 @@ to re-read.
    an input param that is not `required` and nothing maps, which for a `principal` param is one
    principal's rows reaching another. `required` is a property of the DECLARATION, not of the value:
    the resolver injects a principal param whether or not it is required, so "optional" never means
-   "absent" there. Both are refused, and so is an OPTIONAL own param feeding a REQUIRED input param
-   — a subscription that omits it would demand an empty scope, the "all files" fabrication §3 exists
-   to refuse.
+   "absent" there.
+
+   In fact **every** input param must be supplied, not only the required ones: nothing implements
+   the default §1 gestures at — no `default` member is parsed anywhere — so an unmapped param does
+   not mean "the source's default", it means the input is demanded with NO scope. If a default ever
+   arrives, that is the rule which relaxes. And symmetrically, the own param behind a `ref` must be
+   one a subscription ALWAYS carries, which is again not `required`: a `principal` param is injected
+   from the session whether or not it is required (so an optional one is always there, and refusing
+   it would deny on the own side what the input-side rule asserts), while a `literal`-provenance
+   param is never filled by the resolver at all (so even a required one is never there).
 
    **Slice 3's refusal is NARROWED, not deleted.** What goes is the blanket refusal to demand a
    closure containing a parameterised table. What remains: metadata demands a virtual table's closure

@@ -533,6 +533,9 @@ A table declaring no params is unaffected, and that is every document written be
 
 ### A virtual table's `params` and a stage's `paramMap` (1.17, ADR-0035 §5)
 
+Both are fenced at **1.17** — a virtual table's `params` later than a source table's 1.14,
+because they are useless without the `paramMap` that carries them.
+
 A **virtual** table may declare `params` the same way, and a stage maps them onto its inputs'. The
 map is per INPUT, because the interesting pipelines read more than one table and the two sides need
 not name a param the same way — which is why this is a map and not inheritance:
@@ -568,11 +571,13 @@ load-bearing, because the failure it guards is a scope that quietly does not hap
 - **reconcile** owns everything that needs the compiled pipeline: that a param names a column the
   pipeline emits and keys, **of the declared type, and that the pipeline actually carries the param
   in that column** (a different claim from the first two, and the one an aggregate can break); that
-  every required input param is supplied — plus every `principal` one, required or not — and that no
-  unknown one is mapped; that a `ref` names a declared param **of the same type and at least as
-  required**, and a `literal` is of the target param's type; that a join equates the columns
-  carrying the same param on both sides, a self-join included; that a mapping never weakens
-  `provenance`; and that no table is read twice at two scopes.
+  **every** input param is supplied (not only the required ones — nothing implements a default, so
+  an unmapped param means "demanded with no scope") and no unknown one is mapped; that a `ref` names
+  a declared param of the same type which a subscription ALWAYS carries (`required`, or `principal`
+  — never `literal`); that a `literal` is of the target param's type; that **no stage breaks the
+  binding** — an `aggregate` must group by a column carrying a param, and a `derive` may not write
+  one; that a join equates the columns carrying the same param on both sides, a self-join included;
+  that a mapping never weakens `provenance`; and that no table is read twice at two scopes.
 
 A virtual table that declares params — **or reads anything that does** — is not served at all yet;
 carrying a scope down a live pipeline is the next slice. A pipeline can touch a scope without

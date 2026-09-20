@@ -81,8 +81,21 @@ final class VirtualStagesTest {
     /** ...but only from 1.17: an older document may carry members this list has not heard of. */
     @Test
     void theStageMemberFenceDoesNotReachBackwards() {
-        accepts(doc("1.16", "{ \"op\": \"filter\", \"input\": \"files\", \"expr\": \"true\","
-                + " \"somethingOlder\": 1 }"));
+        // No virtual `params` here: those have their own 1.17 fence, and this is about the STAGE.
+        accepts("""
+                {
+                  "metadataVersion": "1.16",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "fs", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [
+                    { "id": "files", "type": "source", "source": "fs", "key": ["dir", "name"],
+                      "columns": [ { "id": "dir", "type": "string" },
+                                   { "id": "name", "type": "string" } ] },
+                    { "id": "big", "type": "virtual", "key": ["dir", "name"],
+                      "pipeline": [ { "op": "filter", "input": "files", "expr": "true",
+                                      "somethingOlder": 1 } ] } ]
+                }
+                """);
     }
 
     /** A map for a table this stage does not read scopes nothing, with the spelling correct. */
