@@ -43,11 +43,11 @@ final class VirtualStages {
      * @param opName  its declared {@code op}
      * @param base    its json path, for error messages
      * @param version the document's {@code metadataVersion}
-     * @param inputs  the tables this stage reads (its {@code input}/{@code right}/{@code inputs[]})
+     * @param index   its position in the pipeline
      * @param err     the error sink
      */
-    static void check(final JsonNode op, final String opName, final String base,
-            final String version, final Set<String> inputs, final BiConsumer<String, String> err) {
+    static void check(final JsonNode op, final String opName, final String base, final int index,
+            final String version, final BiConsumer<String, String> err) {
         final boolean fenced = !MetadataVersions.below(version, 1, 17);
         final Set<String> known = OP_MEMBERS.get(opName);
         if (fenced && known != null) {
@@ -60,6 +60,14 @@ final class VirtualStages {
                 }
             });
         }
+        if ("union".equals(opName) && index > 0) {
+            // Reconcile has always required this (`union must be the head (first) pipeline stage`)
+            // and publish never said it, so such a document published and then failed to load. It
+            // is purely positional — exactly what a document can decide — and the scope rules now
+            // lean on it: `inputs[]` is read only at the head, so a union anywhere else would have
+            // its members unchecked.
+            err.accept(base + "/op", "a 'union' must be the head (first) pipeline stage");
+        }
         if (op.path("paramMap").isMissingNode() || op.path("paramMap").isNull()) {
             return;
         }
@@ -68,11 +76,8 @@ final class VirtualStages {
                     + " later (document declares " + version + ")");
             return;
         }
-        // The one rule about a map a document can decide alone: it keys an input this stage reads.
-        // A map for a table the stage does not touch scopes nothing, and reads as if it does.
-        ParamMap.parse(op, base, err).keySet().stream()
-                .filter(input -> !inputs.contains(input))
-                .forEach(input -> err.accept(base + "/paramMap/" + input, "this stage does not read '"
-                        + input + "' — a paramMap keys an input of its own stage " + inputs));
+        // Shape and the one rule about a map a document can decide alone — that it keys an input
+        // this stage reads — both from ParamMap, which reconcile calls with the same arguments.
+        ParamMap.parse(op, index, base, err);
     }
 }

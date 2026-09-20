@@ -124,6 +124,27 @@ class VirtualTableGateCoherenceTest {
                 "a scoped virtual table does not RECONCILE");
     }
 
+    /**
+     * A `union` past the head: reconcile has always refused it and publish never said so, which is
+     * the #138 shape in the other direction — a document that publishes clean and fails to load.
+     * Closed because the scope rules now lean on it: `inputs[]` is read only at the head, so a union
+     * anywhere else would have its members unchecked by every rule that looks at a stage's inputs.
+     */
+    @Test
+    void aUnionPastTheHeadIsRefusedByBOTHGates() {
+        final String json = definition("""
+                { "op": "filter", "input": "eu", "expr": "true" },
+                { "op": "union", "inputs": ["eu", "us"] }""")
+                .replace("\"metadataVersion\": \"1.0\"", "\"metadataVersion\": \"1.17\"");
+        assertTrue(new MetadataValidator().validate(json).stream()
+                        .anyMatch(e -> e.message().contains("must be the head")),
+                "publish must refuse what reconcile has always refused");
+        assertTrue(org.junit.jupiter.api.Assertions
+                        .assertThrows(IllegalArgumentException.class, () -> parse(json))
+                        .getMessage().contains("must be the head"),
+                "and reconcile still does");
+    }
+
     private static VirtualTableCatalog parse(final String json) {
         try {
             return VirtualTableSpecParser.parse(MAPPER.readTree(json));

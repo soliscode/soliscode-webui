@@ -1159,15 +1159,26 @@ to re-read.
    to filter on. So the rule generalises — **a scope's param columns survive every stage, and stay in
    the key** — which is §3's invariant applied transitively, checked per stage at reconcile.
 
-   **The left of a join is the PIPELINE SO FAR, and it accumulates.** Three readings of that were
-  tried and two were wrong, each looking right from the shape that exposed the previous one: the
-  head's scalar `input` (which a `union` head does not have, so the rule vanished after one), and
-  the head's inputs alone (which misses the scope a PREVIOUS join brought in). The second only shows
-  with an UNSCOPED head — while the head is scoped it carries the param column and the rule fires
-  anyway, so `filter(dirs) → join(files) → join(tags)` compared `tags` against a table with no
-  params, found nothing to cross, and let a `tags` row from another folder attach on a shared name.
-  So the rule walks the stages: each join is checked against every input accumulated so far, and
-  only then does its own `right` join that set.
+   **The left of a join is the PIPELINE SO FAR, and what the pipeline carries is a COLUMN per param.**
+  That sentence took FOUR readings, each looking right until the shape that exposed it:
+
+  1. the head's scalar `input` — a `union` head has none, so the rule vanished after one;
+  2. the head's inputs — misses the scope a PREVIOUS join brought in, and only shows with an
+     UNSCOPED head, because while the head is scoped it carries the param column and the rule fires
+     anyway. `filter(dirs) → join(files) → join(tags)` compared `tags` against a table with no
+     params, found nothing to cross, and let a `tags` row from another folder attach on a shared
+     name;
+  3. the accumulated set of input TABLES — but a join TRANSLATES. After `on: {dir: folder}` the
+     column carrying the param is the left's `dir`, so asking a later join to equate `folder`
+     refuses a correct document: a spurious refusal, which is as bad as a check that never fires;
+  4. a map from param to the column currently carrying it, updated as the pipeline goes. A param the
+     left already has keeps its column (an equated pair collapses to the left's); a param the left
+     does not have is unconstrained at that join, and enters the pipeline under the left column its
+     `on` equates — or, if `on` does not, under the name `select` exposes it as, which only becomes
+     a scope column once an `aggregate` groups by it.
+
+  The fourth is the one the ADR meant by "the same logical param after translation". The first three
+  all pass every fixture whose head is scoped, which is why each survived a round of review.
 
   **But survival is not enough for a JOIN, and a join is §5's own example.** `JoinOperator` indexes
    the right side by the declared `on` value alone, so carrying scope columns in the key still lets a

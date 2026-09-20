@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.metadata.ParamMap;
 import com.soliscode.webui.metadata.ParamMap.Supplied;
 
 /**
@@ -114,30 +115,40 @@ final class VirtualScopeChecks {
         //    param after translation, never over same-named columns: two sides scoped by DIFFERENT
         //    params have nothing to cross, and one param can reach the two sides under two names —
         //    which is the case a map exists for.
-        // The LEFT of a join is the PIPELINE SO FAR — the head's inputs plus everything earlier joins
-        // brought in — and it ACCUMULATES. Two narrower readings were wrong in turn: reading only
-        // `pipeline[0].input` made the rule vanish after a `union` head (which names `inputs[]`),
-        // and checking every join against the head alone missed the scope a previous join added. An
-        // unscoped head is what exposes the second: `filter(dirs)` then `join(files)` then
-        // `join(tags)` compares `tags` against `dirs`, which carries no param, so nothing is
-        // compared and a `tags` row from another folder attaches on a shared `name`.
-        final Set<String> leftInputs = new LinkedHashSet<>(headInputs(pipeline.path(0)));
+        // 4b. A join must equate the columns carrying the same param on BOTH sides — over the same
+        //     logical param AFTER TRANSLATION, never over same-named columns.
+        //
+        //     What the left side IS took four readings. It is not the head's `input` (a `union` head
+        //     has none, and the rule vanished after one); not the head's inputs (an UNSCOPED head
+        //     hides the scope a previous join brought in); and not the accumulated set of input
+        //     TABLES either — because a join TRANSLATES, so after `on: {dir: folder}` the column
+        //     carrying the param is the LEFT's `dir`, and asking a later join to equate `folder`
+        //     refuses a correct document. The left is the pipeline, and what the pipeline carries
+        //     is a COLUMN per param. So that is what is tracked.
+        final Map<String, String> carrier = new LinkedHashMap<>();
+        for (final String head : headInputs(pipeline.path(0))) {
+            mappedFor(head, stages).forEach((paramId, supplied) -> {
+                final String column = columnOf(paramsOf.apply(head), paramId);
+                if (supplied.ref() == null || column == null) {
+                    return;   // a pinned side carries a constant, not a scope the other side differs on
+                }
+                final String existing = carrier.putIfAbsent(supplied.ref(), column);
+                if (existing != null && !existing.equals(column)) {
+                    // Only a union reaches here, and its members are schema-aligned: two of them
+                    // carrying one param in different columns leaves the merged rows with no single
+                    // column a predicate could narrow on.
+                    errors.add(id + ": union inputs carry param '" + supplied.ref()
+                            + "' in different columns ('" + existing + "' and '" + column
+                            + "'), so the merged rows have no one column to scope by");
+                }
+            });
+        }
         for (int i = 0; i < stages.size(); i++) {
             final JsonNode stageNode = pipeline.path(i);
             if (!"join".equals(stageNode.path("op").asText(""))) {
                 continue;
             }
-            // Each left input must equate independently: a union's members are schema-aligned, and
-            // a right row crossing the join must be constrained against every scope already there.
-            for (final String left : leftInputs) {
-                checkJoin(id, stageNode, stages, left, mappedFor(left, stages), paramsOf, columnsOf,
-                        errors);
-            }
-            // ...and only THEN does this join's right become part of the left for the next one.
-            final String right = stageNode.path("right").asText("");
-            if (!right.isEmpty()) {
-                leftInputs.add(right);
-            }
+            checkJoin(id, stageNode, stages, carrier, paramsOf, errors);
         }
 
         // 5. The same physical table twice at two scopes cannot be expressed: a paramMap keyed by
@@ -146,8 +157,13 @@ final class VirtualScopeChecks {
         return errors;
     }
 
+    /** The tables one stage reads — the ONE derivation, shared with publish (see ParamMap). */
+    private static Set<String> stageInputs(final JsonNode stage, final int index) {
+        return ParamMap.inputsOf(stage, index);
+    }
+
     /**
-     * The tables the head stage contributes to the LEFT of a later join: its `input`, or a union's
+     * What the head stage contributes to the LEFT of a later join: its `input`, or a union's
      * `inputs[]` — never a join's `right`.
      *
      * <p>Deliberately not {@link #stageInputs}, which includes the right because rule 2 must check
@@ -156,38 +172,8 @@ final class VirtualScopeChecks {
      * no defect behind it, which is as bad as a check that never fires.
      */
     private static Set<String> headInputs(final JsonNode head) {
-        final Set<String> inputs = new LinkedHashSet<>();
-        if ("union".equals(head.path("op").asText(""))) {
-            head.path("inputs").forEach(n -> inputs.add(n.asText("")));
-        } else {
-            final String input = head.path("input").asText("");
-            if (!input.isEmpty()) {
-                inputs.add(input);
-            }
-        }
-        inputs.remove("");
-        return inputs;
-    }
-
-    /** The tables one stage reads: the head's input (or union inputs), plus a join's right side. */
-    private static Set<String> stageInputs(final JsonNode stage, final int index) {
-        final Set<String> inputs = new LinkedHashSet<>();
-        if (index == 0) {
-            if ("union".equals(stage.path("op").asText(""))) {
-                stage.path("inputs").forEach(n -> inputs.add(n.asText("")));
-            } else {
-                final String input = stage.path("input").asText("");
-                if (!input.isEmpty()) {
-                    inputs.add(input);
-                }
-            }
-        }
-        if ("join".equals(stage.path("op").asText(""))) {
-            final String right = stage.path("right").asText("");
-            if (!right.isEmpty()) {
-                inputs.add(right);
-            }
-        }
+        final Set<String> inputs = new LinkedHashSet<>(ParamMap.inputsOf(head, 0));
+        inputs.remove(head.path("right").asText(""));
         return inputs;
     }
 
@@ -218,20 +204,23 @@ final class VirtualScopeChecks {
     }
 
     /**
-     * A join must equate the columns carrying the SAME param on both sides.
+     * One join, checked against what the PIPELINE currently carries — and then updating it.
      *
-     * <p>Over the same logical param after translation, never over same-named columns: two sides
-     * scoped by DIFFERENT params have nothing to cross, and one param can reach the two sides under
-     * two names — which is the case a map exists for. The LEFT is the pipeline so far, which carries
-     * the head input's scope; a join at stage 2 has no `input` of its own.
+     * <p>For every param the right side is scoped by, if the left already carries that param the
+     * {@code on} map must equate the two columns; otherwise one scope's left rows enrich from
+     * another scope's right rows, which is no error at all, just wrong data for a user who asked for
+     * neither. A param the left does NOT carry is unconstrained — there is nothing to cross — but it
+     * becomes the pipeline's once the join exposes its column, so a LATER join is constrained by it.
+     *
+     * <p>An equated pair collapses to the left's column, so a param the left already carried keeps
+     * the column it had: that is the translation this whole rule exists to follow.
      */
     private static void checkJoin(final String id, final JsonNode stage,
-            final List<VirtualScopes.StageMap> allStages, final String left,
-            final Map<String, Supplied> leftMapped,
+            final List<VirtualScopes.StageMap> allStages, final Map<String, String> carrier,
             final java.util.function.Function<String, List<ScopeParam>> paramsOf,
-            final java.util.function.Function<String, Set<String>> columnsOf, final List<String> errors) {
+            final List<String> errors) {
         final String right = stage.path("right").asText("");
-        if (left.isEmpty() || right.isEmpty()) {
+        if (right.isEmpty()) {
             return;
         }
         // `on` is an OBJECT of leftColumn -> rightColumn (the parser reads it that way), and it is
@@ -239,34 +228,59 @@ final class VirtualScopeChecks {
         final Set<String> equated = new LinkedHashSet<>();
         stage.path("on").properties().forEach(on ->
                 equated.add(on.getKey() + "=" + on.getValue().asText("")));
-        final Map<String, Supplied> rightMapped = mappedFor(right, allStages);
-        for (final Map.Entry<String, Supplied> leftEntry : leftMapped.entrySet()) {
-            final Supplied leftSupplied = leftEntry.getValue();
-            if (leftSupplied.ref() == null) {
-                continue; // a pinned side carries a constant, not a scope the other side can differ on
+        final Map<String, String> joined = new LinkedHashMap<>();
+        mappedFor(right, allStages).forEach((paramId, supplied) -> {
+            if (supplied.ref() == null) {
+                return;   // a pinned side carries a constant, not a scope the other side differs on
             }
-            for (final Map.Entry<String, Supplied> rightEntry : rightMapped.entrySet()) {
-                if (!leftSupplied.ref().equals(rightEntry.getValue().ref())) {
-                    continue; // a different param of this table: nothing to cross
-                }
-                final String leftColumn = columnOf(paramsOf.apply(left), leftEntry.getKey());
-                final String rightColumn = columnOf(paramsOf.apply(right), rightEntry.getKey());
-                if (leftColumn == null || rightColumn == null) {
-                    continue;
-                }
-                if (!equated.contains(leftColumn + "=" + rightColumn)) {
-                    errors.add(id + ": join on '" + right + "' must equate '" + leftColumn + "' with '"
-                            + rightColumn + "' — both carry param '" + leftSupplied.ref()
-                            + "', and without it one scope's rows would enrich from another's");
-                }
-                if (!columnsOf.apply(left).contains(leftColumn)) {
-                    errors.add(id + ": '" + left + "' does not emit '" + leftColumn + "'");
-                }
+            final String rightColumn = columnOf(paramsOf.apply(right), paramId);
+            if (rightColumn == null) {
+                return;
             }
-        }
+            final String leftColumn = carrier.get(supplied.ref());
+            if (leftColumn == null) {
+                // The left does not carry this param, so nothing crosses HERE — but the join is how
+                // it starts carrying one, and a later join must then be constrained by it. Two ways
+                // in, and `on` is the stronger: an equated left column is constrained to equal the
+                // right's, so it carries the param under its own name. Otherwise the param reaches
+                // the output only if `select` exposes its column, under that output name.
+                equatedWith(stage, rightColumn)
+                        .or(() -> selectedAs(stage, rightColumn))
+                        .ifPresent(column -> joined.put(supplied.ref(), column));
+                return;
+            }
+            if (!equated.contains(leftColumn + "=" + rightColumn)) {
+                errors.add(id + ": join on '" + right + "' must equate '" + leftColumn + "' with '"
+                        + rightColumn + "' — both carry param '" + supplied.ref()
+                        + "', and without it one scope's rows would enrich from another's");
+            }
+        });
+        carrier.putAll(joined);
     }
 
-    /** One input's mapping, wherever in the pipeline it was declared. */
+    /** The LEFT column a join's `on` equates one of the right's columns to, if it equates one. */
+    private static java.util.Optional<String> equatedWith(final JsonNode stage, final String rightColumn) {
+        return stage.path("on").properties().stream()
+                .filter(entry -> rightColumn.equals(entry.getValue().asText("")))
+                .map(Map.Entry::getKey).findFirst();
+    }
+
+    /** The output name a join's `select` exposes one of the right's columns under, if it does. */
+    private static java.util.Optional<String> selectedAs(final JsonNode stage, final String rightColumn) {
+        return stage.path("select").properties().stream()
+                .filter(entry -> rightColumn.equals(entry.getValue().asText("")))
+                .map(Map.Entry::getKey).findFirst();
+    }
+
+    /**
+     * One input's mapping.
+     *
+     * <p>Merged across stages, which is now a formality: a map may only be keyed by an input its own
+     * stage reads (ParamMap, both gates), so an input read once has exactly one map, and an input
+     * read twice with two maps is refused outright by {@link #checkNoDoubleUse}. Before that rule
+     * reached reconcile, this merge was the mechanism by which a stray map keyed by a table another
+     * stage read could silently override the real one.
+     */
     private static Map<String, Supplied> mappedFor(final String input,
             final List<VirtualScopes.StageMap> stages) {
         final Map<String, Supplied> merged = new LinkedHashMap<>();

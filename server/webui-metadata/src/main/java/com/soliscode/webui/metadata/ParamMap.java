@@ -2,6 +2,7 @@ package com.soliscode.webui.metadata;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -42,16 +43,48 @@ public final class ParamMap {
     }
 
     /**
+     * The tables one pipeline stage READS — {@code input} or a union's {@code inputs[]} at the head,
+     * plus a join's {@code right} anywhere.
+     *
+     * <p>Here, and only here, because three rules depend on agreeing about it: what a
+     * {@code paramMap} may be keyed by (both gates), and what the reconcile checks call an input.
+     * When publish and reconcile each derived it their own way they disagreed about a mid-pipeline
+     * stage that names an {@code input} it does not read — which is how a rule enforced in two
+     * places drifts, the way {@code union} did for its whole life (#138).
+     *
+     * <p>A union is only legal as the head, so {@code inputs[]} is read only there; a stage past the
+     * head reads the PIPELINE, not a table, so its {@code input} names nothing it consumes.
+     */
+    public static Set<String> inputsOf(final JsonNode stage, final int index) {
+        final Set<String> inputs = new LinkedHashSet<>();
+        if (index == 0) {
+            if ("union".equals(stage.path("op").asText(""))) {
+                stage.path("inputs").forEach(n -> inputs.add(n.asText("")));
+            } else {
+                inputs.add(stage.path("input").asText(""));
+            }
+        }
+        if ("join".equals(stage.path("op").asText(""))) {
+            inputs.add(stage.path("right").asText(""));
+        }
+        inputs.remove("");
+        return inputs;
+    }
+
+    /**
      * Read and shape-check one stage's {@code paramMap}. Errors go to {@code err} as
      * (path, message); what parsed is returned regardless, so one bad value does not hide the rest.
      *
      * @param stage the pipeline stage node
+     * @param index its position in the pipeline (the head reads a table; a later stage reads the
+     *              pipeline, so what a map may be keyed by depends on it)
      * @param base  the stage's json path, for error messages
      * @param err   the error sink
      * @return input table id → (that input's param id → the value supplied)
      */
-    public static Map<String, Map<String, Supplied>> parse(final JsonNode stage, final String base,
-            final BiConsumer<String, String> err) {
+    public static Map<String, Map<String, Supplied>> parse(final JsonNode stage, final int index,
+            final String base, final BiConsumer<String, String> err) {
+        final Set<String> inputs = inputsOf(stage, index);
         final Map<String, Map<String, Supplied>> byInput = new LinkedHashMap<>();
         final JsonNode map = stage.path("paramMap");
         if (map.isMissingNode() || map.isNull()) {
@@ -74,6 +107,14 @@ public final class ParamMap {
                     params.put(param.getKey(), supplied);
                 }
             });
+            if (!inputs.contains(input.getKey())) {
+                // A map for a table this stage does not read scopes nothing, and reads as if it
+                // does. Refused rather than merged into whichever stage does read that table: a
+                // stray map would then silently override the real one.
+                err.accept(inputBase, "this stage does not read '" + input.getKey()
+                        + "' — a paramMap keys an input of its own stage " + inputs);
+                return;
+            }
             byInput.put(input.getKey(), params);
         });
         return byInput;

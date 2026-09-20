@@ -551,8 +551,8 @@ public final class MetadataValidator {
                 }
                 rejectKeyOutput(op, base + "/pipeline/" + j);
                 validateAggregateFns(op, base + "/pipeline/" + j);
-                VirtualStages.check(op, opName, opBase, root.path("metadataVersion").asText(""),
-                        new LinkedHashSet<>(pipelineRefs(op).values()), this::err);
+                VirtualStages.check(op, opName, opBase, j,
+                        root.path("metadataVersion").asText(""), this::err);
             }
         }
 

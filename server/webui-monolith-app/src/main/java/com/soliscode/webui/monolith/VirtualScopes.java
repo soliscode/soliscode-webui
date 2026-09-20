@@ -64,8 +64,9 @@ final class VirtualScopes {
      * own. What a `paramMap` IS belongs to the document and lives in webui-metadata; what it MEANS
      * needs the compiled pipeline and lives here.
      */
-    static StageMap parse(final JsonNode stage, final String where, final List<String> errors) {
-        return new StageMap(ParamMap.parse(stage, where,
+    static StageMap parse(final JsonNode stage, final int index, final String where,
+            final List<String> errors) {
+        return new StageMap(ParamMap.parse(stage, index, where,
                 (path, message) -> errors.add(path + ": " + message)));
     }
 

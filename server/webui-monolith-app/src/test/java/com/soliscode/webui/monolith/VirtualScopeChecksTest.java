@@ -138,10 +138,10 @@ class VirtualScopeChecksTest {
               "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
               "pipeline": [
                 { "op": "filter", "input": "files", "expr": "size > 0",
-                  "paramMap": { "files": { "dir": {"ref": "folder"} },
-                                "sizes": { "d": {"ref": "folder"} } } },
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
                 { "op": "join", "right": "sizes", "on": {"name":"name"},
-                  "select": {"bytes":"bytes"} } ] }""";
+                  "select": {"bytes":"bytes"},
+                  "paramMap": { "sizes": { "d": {"ref": "folder"} } } } ] }""";
         final String message = refused(
                 "{ \"tables\": [ " + SOURCES + ", " + twoScoped + ", " + pipeline + " ] }");
 
@@ -265,6 +265,112 @@ class VirtualScopeChecksTest {
         assertTrue(message.contains("must equate 'dir' with 'dir'"), message);
     }
 
+    /**
+     * A prior join TRANSLATES, and the rule must follow the translation (Codex, !393 round 4).
+     *
+     * <p>`sizes` is scoped by a param whose column is `folder`; the join equates it to the left's
+     * `dir`, so from there on the column carrying the param is `dir`. Tracking the accumulated
+     * TABLES instead made the next join demand `on` equate `folder` — a name the pipeline no longer
+     * has — refusing a correct document. Same family as the round-3 finding: the left is the
+     * pipeline, and what the pipeline carries is a COLUMN, not a list of tables.
+     */
+    @Test
+    void aPriorJoinsTRANSLATIONIsWhatALaterJoinMustEquate() {
+        final String extra = """
+            { "id": "dirs", "type": "source", "source": "fs", "key": ["dir"],
+              "columns": [ {"id":"dir","type":"string"}, {"id":"label","type":"string"} ] },
+            { "id": "sizes", "type": "source", "source": "fs", "key": ["folder"],
+              "params": [ {"id":"d","column":"folder","type":"string","required":true} ],
+              "columns": [ {"id":"folder","type":"string"}, {"id":"bytes","type":"int64"} ] },
+            { "id": "tags", "type": "source", "source": "fs", "key": ["dir", "name"],
+              "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
+              "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"tag","type":"string"} ] }""";
+        final String pipeline = """
+            { "id": "v", "type": "virtual", "key": ["dir"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "dirs", "expr": "label != ''" },
+                { "op": "join", "right": "sizes", "on": {"dir":"folder"}, "select": {"bytes":"bytes"},
+                  "paramMap": { "sizes": { "d": {"ref": "folder"} } } },
+                { "op": "join", "right": "tags", "on": {"dir":"dir","label":"name"},
+                  "select": {"tag":"tag"},
+                  "paramMap": { "tags": { "dir": {"ref": "folder"} } } } ] }""";
+        // `dir=dir` is the correct equality at the third stage, and this must RECONCILE.
+        parse("{ \"tables\": [ " + SOURCES + ", " + extra + ", " + pipeline + " ] }");
+
+        // ...and dropping it is still refused, naming the column the pipeline actually carries.
+        final String message = refused("{ \"tables\": [ " + SOURCES + ", " + extra + ", "
+                + pipeline.replace("\"on\": {\"dir\":\"dir\",\"label\":\"name\"}",
+                        "\"on\": {\"label\":\"name\"}") + " ] }");
+        assertTrue(message.contains("must equate 'dir' with 'dir'"), message);
+    }
+
+    /**
+     * A scope can also enter the pipeline through a join's `select`, not only through its `on`.
+     *
+     * <p>When the left does not yet carry a param, the join is unconstrained — but the right's
+     * column reaches the output if `select` exposes it, and from there it is what a LATER join must
+     * equate. Missing this leaves the second join comparing against nothing, which is the round-3
+     * failure reached through the other door.
+     */
+    @Test
+    void aScopeSELECTEDInFromAJoinConstrainsTheNextOne() {
+        final String extra = """
+            { "id": "dirs", "type": "source", "source": "fs", "key": ["label"],
+              "columns": [ {"id":"label","type":"string"} ] },
+            { "id": "sizes", "type": "source", "source": "fs", "key": ["folder","name"],
+              "params": [ {"id":"d","column":"folder","type":"string","required":true} ],
+              "columns": [ {"id":"folder","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"bytes","type":"int64"} ] }""";
+        // An AGGREGATE is what makes this shape legal: a join keeps its LEFT's key, so a column
+        // arriving through `select` is not a key column and the table could not declare a param on
+        // it — until a `groupBy` makes it one.
+        final String pipeline = """
+            { "id": "v", "type": "virtual", "key": ["folder"],
+              "params": [ {"id":"f","column":"folder","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "dirs", "expr": "label != ''" },
+                { "op": "join", "right": "sizes", "on": {"label":"name"},
+                  "select": {"folder":"folder"},
+                  "paramMap": { "sizes": { "d": {"ref": "f"} } } },
+                { "op": "aggregate", "groupBy": ["folder"],
+                  "aggregates": [ {"id":"n","fn":"count"} ] },
+                { "op": "join", "right": "files", "on": {"n":"size"}, "select": {"own":"owner"},
+                  "paramMap": { "files": { "dir": {"ref": "f"} } } } ] }""";
+        // The last join's `on` does not equate the selected `folder` with `files`'s `dir`, so one
+        // folder's row would take its owner from another's.
+        final String message = refused(
+                "{ \"tables\": [ " + SOURCES + ", " + extra + ", " + pipeline + " ] }");
+        assertTrue(message.contains("must equate 'folder' with 'dir'"), message);
+    }
+
+    /**
+     * A union's members must carry a param in the SAME column, or the merged rows have none.
+     *
+     * <p>Union output is one schema; if one member puts the scope in `dir` and another in `name`,
+     * there is no single column a subscription's predicate could narrow on, and the two members'
+     * scopes are indistinguishable downstream.
+     */
+    @Test
+    void unionMembersMustCarryAParamInOneColumn() {
+        final String alt = """
+            { "id": "alt", "type": "source", "source": "fs", "key": ["dir", "name"],
+              "params": [ {"id":"d","column":"name","type":"string","required":true} ],
+              "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"owner","type":"string"}, {"id":"size","type":"int64"} ] }""";
+        final String pipeline = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "union", "inputs": ["files", "alt"],
+                  "paramMap": { "files": { "dir": {"ref": "folder"} },
+                                "alt":   { "d":   {"ref": "folder"} } } } ] }""";
+        final String message = refused(
+                "{ \"tables\": [ " + SOURCES + ", " + alt + ", " + pipeline + " ] }");
+        assertTrue(message.contains("in different columns"), message);
+    }
+
     @Test
     void aJoinAgainstAnUNSCOPEDLookupIsFine() {
         final VirtualTableCatalog catalog = parse(app("""
@@ -272,9 +378,9 @@ class VirtualScopeChecksTest {
               "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
               "pipeline": [
                 { "op": "filter", "input": "files", "expr": "size > 0",
-                  "paramMap": { "files": { "dir": {"ref": "folder"} }, "owners": {} } },
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } },
                 { "op": "join", "right": "owners", "on": {"owner":"owner"},
-                  "select": {"team":"team"} } ] }"""));
+                  "select": {"team":"team"}, "paramMap": { "owners": {} } } ] }"""));
 
         // A side that carries no scope is a lookup table: it may enrich every scope, which is the
         // point of joining it.

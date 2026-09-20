@@ -191,7 +191,7 @@ public final class VirtualTableSpecParser {
         final List<VirtualScopes.StageMap> stageMaps = new ArrayList<>();
         final List<String> mapErrors = new ArrayList<>();
         for (int i = 0; i < pipeline.size(); i++) {
-            stageMaps.add(VirtualScopes.parse(pipeline.get(i), id + "/pipeline/" + i, mapErrors));
+            stageMaps.add(VirtualScopes.parse(pipeline.get(i), i, id + "/pipeline/" + i, mapErrors));
         }
         final Function<String, List<ScopeParam>> paramsOf = table -> {
             if (sourceParams.containsKey(table)) {
