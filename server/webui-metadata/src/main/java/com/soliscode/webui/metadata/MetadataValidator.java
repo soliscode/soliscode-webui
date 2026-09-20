@@ -106,7 +106,7 @@ public final class MetadataValidator {
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
-                    "1.11", "1.12", "1.13", "1.14", "1.15", "1.16");
+                    "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -525,6 +525,18 @@ public final class MetadataValidator {
                 return;
             }
             virtualTables.put(node.path("id").asText(""), node);
+            // A virtual table may declare params of its own (ADR-0035 §5) — and until it was
+            // validated here, one published clean and served nothing: `params` was read for a source
+            // table and silently ignored on a virtual one, so the VIEW-side rules below (a view over
+            // a table with a required param must supply one) never learned the table had any. The
+            // schema-dependent half of the contract belongs to reconcile; `null` says so.
+            final List<String> virtualKey = new ArrayList<>();
+            node.path("key").forEach(k -> virtualKey.add(k.asText("")));
+            final List<TableParams.Declared> params = TableParams.check(node, base, null, virtualKey,
+                    root.path("metadataVersion").asText(""), this::err);
+            if (!params.isEmpty()) {
+                tableParams.put(node.path("id").asText(""), params);
+            }
             for (int j = 0; j < pipeline.size(); j++) {
                 final JsonNode op = pipeline.get(j);
                 final String opName = op.path("op").asText("");
@@ -539,6 +551,8 @@ public final class MetadataValidator {
                 }
                 rejectKeyOutput(op, base + "/pipeline/" + j);
                 validateAggregateFns(op, base + "/pipeline/" + j);
+                VirtualStages.check(op, opName, opBase, root.path("metadataVersion").asText(""),
+                        new LinkedHashSet<>(pipelineRefs(op).values()), this::err);
             }
         }
 

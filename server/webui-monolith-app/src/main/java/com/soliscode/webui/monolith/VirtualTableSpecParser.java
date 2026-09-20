@@ -53,6 +53,7 @@ public final class VirtualTableSpecParser {
     public static VirtualTableCatalog parse(final JsonNode root) {
         final Map<String, Map<String, FieldType>> sourceSchemas = new LinkedHashMap<>();
         final Map<String, List<String>> sourceKeys = new LinkedHashMap<>();
+        final Map<String, List<ScopeParam>> sourceParams = new LinkedHashMap<>();
         final Map<String, JsonNode> virtualNodes = new LinkedHashMap<>();
         for (final JsonNode table : root.path("tables")) {
             final String id = table.path("id").asText("");
@@ -63,6 +64,7 @@ public final class VirtualTableSpecParser {
                 case "source" -> {
                     sourceSchemas.put(id, columns(table.path("columns")));
                     sourceKeys.put(id, strings(table.path("key")));
+                    sourceParams.put(id, table.path("params").valueStream().map(ScopeParam::of).toList());
                 }
                 case "virtual" -> virtualNodes.put(id, table);
                 default -> { /* other table kinds are not this parser's concern */ }
@@ -82,7 +84,8 @@ public final class VirtualTableSpecParser {
                 if (!ready) {
                     continue; // an input is not resolved yet — try again on the next pass
                 }
-                resolved.put(id, compile(id, virtualNodes.get(id), sourceSchemas, sourceKeys, resolved));
+                resolved.put(id, compile(id, virtualNodes.get(id), sourceSchemas, sourceKeys,
+                        sourceParams, resolved));
                 it.remove();
                 progressed = true;
             }
@@ -97,6 +100,7 @@ public final class VirtualTableSpecParser {
     private static VirtualTableCatalog.Compiled compile(final String id, final JsonNode node,
             final Map<String, Map<String, FieldType>> sourceSchemas,
             final Map<String, List<String>> sourceKeys,
+            final Map<String, List<ScopeParam>> sourceParams,
             final Map<String, VirtualTableCatalog.Compiled> resolved) {
         final JsonNode pipeline = node.path("pipeline");
         final JsonNode head = pipeline.path(0);
@@ -178,8 +182,42 @@ public final class VirtualTableSpecParser {
                         id + ": key column '" + keyColumn + "' is not in the output schema");
             }
         }
+        // Scope handling (ADR-0035 §5): a virtual table may declare params of its own, and each stage
+        // maps them onto its inputs'. The SHAPE of a map is the document's and is checked at publish,
+        // in the same ParamMap this calls; what it MEANS needs the compiled pipeline — which columns a
+        // stage emits, what key it produces, what an input's params are — and is checked here. A
+        // pipeline that fails any of it is refused entirely, as a structurally broken one already is.
+        final List<ScopeParam> params = node.path("params").valueStream().map(ScopeParam::of).toList();
+        final List<VirtualScopes.StageMap> stageMaps = new ArrayList<>();
+        final List<String> mapErrors = new ArrayList<>();
+        for (int i = 0; i < pipeline.size(); i++) {
+            stageMaps.add(VirtualScopes.parse(pipeline.get(i), id + "/pipeline/" + i, mapErrors));
+        }
+        final Function<String, List<ScopeParam>> paramsOf = table -> {
+            if (sourceParams.containsKey(table)) {
+                return sourceParams.get(table);
+            }
+            final VirtualTableCatalog.Compiled input = resolved.get(table);
+            return input == null ? List.of() : input.params();
+        };
+        final Function<String, Set<String>> columnsOf = table -> {
+            final Map<String, FieldType> schema = schemaOf.apply(table);
+            return schema == null ? Set.of() : schema.keySet();
+        };
+        if (!mapErrors.isEmpty()) {
+            // Stop at the SYNTAX. A value that did not parse was dropped, so every rule below would
+            // then report a param nothing supplies — one typo as a page of unrelated errors.
+            throw new IllegalArgumentException(String.join("; ", mapErrors));
+        }
+        final List<String> errors = VirtualScopeChecks.check(id, node, params, stageMaps, paramsOf,
+                columnsOf, key, outputSchema.keySet());
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("; ", errors));
+        }
         return new VirtualTableCatalog.Compiled(spec, outputSchema, key, inputs,
-                physicalClosure(inputs, sourceSchemas, resolved));
+                physicalClosure(inputs, sourceSchemas, resolved), params,
+                new VirtualScopes.ScopedVirtualTable(id, params,
+                        VirtualScopes.compile(stageMaps, paramsOf)));
     }
 
     /**

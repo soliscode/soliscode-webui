@@ -53,7 +53,11 @@ public record VirtualTableCatalog(
             Map<String, FieldType> outputSchema,
             List<String> key,
             Set<String> immediateInputs,
-            Set<String> physicalSourceClosure) {
+            Set<String> physicalSourceClosure,
+            /** This table's own declared params (ADR-0035 §5) — empty for an unscoped virtual table. */
+            List<ScopeParam> params,
+            /** Its params and the map that carries them into its inputs; the translation demand uses. */
+            VirtualScopes.ScopedVirtualTable scopes) {
 
         public Compiled {
             // The output schema is ordered (SUBSCRIBED is ordered) — a LinkedHashMap copy, not Map.copyOf.

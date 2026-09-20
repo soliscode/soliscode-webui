@@ -531,6 +531,50 @@ view-side check finally asks, and the panel would come up empty instead of the d
 
 A table declaring no params is unaffected, and that is every document written before 1.14.
 
+### A virtual table's `params` and a stage's `paramMap` (1.17, ADR-0035 §5)
+
+A **virtual** table may declare `params` the same way, and a stage maps them onto its inputs'. The
+map is per INPUT, because the interesting pipelines read more than one table and the two sides need
+not name a param the same way — which is why this is a map and not inheritance:
+
+```jsonc
+{ "id": "big-files", "type": "virtual", "key": ["dir", "name"],
+  "params": [ { "id": "folder", "column": "dir", "type": "string", "required": true } ],
+  "pipeline": [
+    { "op": "filter", "input": "files", "expr": "size > 1000",
+      "paramMap": { "files": { "dir": { "ref": "folder" } } } } ] }
+```
+
+A value is `{"ref": "<a param of this table>"}` or `{"literal": <scalar>}`, strictly and with
+nothing else in it. A bare `"$folder"` is refused rather than guessed at — literals are permitted,
+so a string beginning with `$` is both a plausible reference and a plausible value, and being wrong
+about which is silent. A `literal` is a scalar, because a scope is a tuple of them.
+
+The split follows the same line the aggregate functions and `union`'s key alignment already follow —
+**publish decides what a document may SAY, reconcile what it can MEAN** — and here it is unusually
+load-bearing, because the failure it guards is a scope that quietly does not happen:
+
+- **publish** gates `paramMap` on 1.17, checks its shape, and checks that it keys an input the stage
+  actually reads. From 1.17 a stage also carries only the members its op defines — a fence added for
+  this one member, since a stage that meant to scope its input and wrote `paramMaps` would publish
+  clean, reconcile clean, and serve every scope's rows to every subscriber, with nothing else in the
+  document wrong for anything to report. The fence does not reach back before 1.17;
+- **publish** also validates a virtual table's `params`, minus the half that needs a schema: the
+  param's column must be a **key** column (`key[]` is declared on both table kinds), while *which
+  columns a pipeline emits* is reconcile's, as a key column missing from the output schema already
+  is. Until it did, a scoped virtual table published clean and served nothing — the view-side rule
+  ("a view over a table with a required param must supply one") read a collection the virtual path
+  never wrote to;
+- **reconcile** owns everything that needs the compiled pipeline: that a param names a column the
+  pipeline emits and keys, that every required input param is supplied and no unknown one is, that a
+  `ref` names a declared param **of the same type** and a `literal` is of the target param's type,
+  that a join equates the columns carrying the same param on both sides, that a mapping never
+  weakens `provenance`, and that no table is read twice at two scopes.
+
+The shape rule has ONE implementation (`ParamMap`, in `webui-metadata`) called by both gates. A rule
+enforced in two places drifts, and this repo has paid for that: `union` was reconcilable and
+unpublishable for its entire life, each gate well tested on its own (#138).
+
 A `list` param (ADR-0019 §bulk) carries a homogeneous, non-nested list of scalars. It **requires**
 an `items` naming the element scalar type — one of `string`, `enum`, `int64`, `float64`, `decimal`,
 `bool`, `timestamp` (never `list`) — and the element-level facets (`values`, `minimum`, `maximum`) apply
@@ -792,7 +836,8 @@ contrast lint (Q5).
   action names — ADR-0029 §5/§5b/§6/§9b; **1.10** a `row-inline` action must declare an `icon`, #158;
   **1.11** the `record` view type, view `params`, and the `parameter` consume reaction, and **1.12** a
   param's `control` — ADR-0033, #180; **1.13** a column `format` as an ICU decimal pattern — ADR-0034,
-  #182; **1.14** a source table's `params` — ADR-0035, #184 — each extends ADR-0015): the server
+  #182; **1.14** a source table's `params`, and **1.17** a virtual table's `params` plus a stage's
+  `paramMap` — ADR-0035, #184 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

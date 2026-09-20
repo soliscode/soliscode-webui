@@ -425,9 +425,13 @@ The mapping is **per input**, because the interesting pipelines have more than o
   "params": [{ "id": "dir", "type": "string", "required": true }],
   "pipeline": [
     { "op": "join", "input": "files", "right": "owners",
-      "paramMap": { "files": { "dir": "$dir" }, "owners": {} } } ]
+      "paramMap": { "files": { "dir": { "ref": "dir" } }, "owners": {} } } ]
 }
 ```
+
+A map's values are **typed** — `{"ref": "<this table's param>"}` or `{"literal": <scalar>}` — and
+a bare `"$dir"` is refused rather than guessed at: literals are permitted, so a string beginning
+with `$` is both a plausible reference and a plausible value, and being wrong about which is silent.
 
 - A **join** maps each side independently. A side needing no params gets an empty map; a side needing
   one that nothing supplies fails reconcile, naming the input and the param. The two sides need not
@@ -442,6 +446,13 @@ The mapping is **per input**, because the interesting pipelines have more than o
   was safe. The rule is that a scoped aggregate's `groupBy` must include the input's param columns,
   and a pipeline that does not is a reconcile error naming the param. This is the one place the key
   invariant can be broken by a table that never declared a param itself.
+
+  In the shipped form this rule needs no separate check, and that is worth recording so nobody adds
+  one: an aggregate's output schema is its `groupBy` plus its aggregates, so a `groupBy` that drops a
+  param column drops it from the OUTPUT — and the rule one level up ("this table's param names a
+  column its pipeline emits, and that column is in its key") already refuses that, naming the param.
+  A **literal-pinned** input is the exception and is safe for the reason the rule exists: every row
+  the stage sees is from one scope, so no two scopes can merge in a group.
 - No operator may **enumerate** scopes. There is no "aggregate over every directory", because there is
   no way to ask a source what scopes exist — that would be the whole-table materialisation this ADR
   exists to avoid, wearing a pipeline.
@@ -1224,6 +1235,31 @@ to re-read.
    only when every mapped param resolves to a LITERAL — a fixed scope it can name — and otherwise the
    table's demand comes from its subscriptions alone, because metadata still has no scope to ask for.
    A pipeline that fails any check above is refused entirely, as it is today.
+
+   **Cut in three, as slice 4 was.** **5a — the contract**: the metadata shape, the compiled
+   `paramMap`, and every reconcile check above, with the refusal still in force — the rules are
+   decidable from a definition alone, so they are testable before anything is served.
+
+   *5a as shipped, after the design gate.* Three things it added, each closing a way for a scope to
+   quietly not happen. **`paramMap` is gated at metadataVersion 1.17 and shape-checked at publish**,
+   and from 1.17 a stage carries only the members its op defines — because the member whose ABSENCE
+   is meaningful is the one a typo erases: a stage that meant to scope its input and wrote
+   `paramMaps` publishes clean, reconciles clean, and serves every scope's rows to every subscriber,
+   with nothing else in the document wrong for anything to report. Publish also refuses a map keyed
+   by a table its own stage does not read. **The shape rule has one implementation** — `ParamMap`, in
+   `webui-metadata`, called by publish and by reconcile — because a rule enforced in two places
+   drifts, and `union` was reconcilable and unpublishable for its entire life on exactly that (#138).
+   **A mapping carries a value and does not convert one**: a `ref` between params of different
+   declared types is refused, and a `literal` must be of the target param's type and is coerced to
+   its carrier at compile time, not at runtime — the carrier is what a scope compares on, and it is
+   decided by the TARGET's declared type, which is only visible once the pipeline is compiled. That
+   last one surfaced [#186](https://gitlab.com/soliscode/soliscode-webui/-/issues/186): a `decimal`
+   scope is compared with `BigDecimal.equals`, which is scale-sensitive, so `1.50` and `1.5` are two
+   scopes and neither matches a row carrying the other. Pre-existing, fail-closed, and not 5a's to
+   fix; 5a refuses the literal kinds that would walk into it and says to write the string form. **5b — serving
+   and demand**: a virtual table's params on its handle (so the resolver treats it as the trust
+   boundary it is), translated physical demand, the tap filter for a literal-pinned input, and slice
+   3's refusal narrowed to what remains. **5c — `incomplete`**, the OR over mapped scopes.
 
    **Still refused: a refresh of a virtual table** (slice 4d answers `NOT_REFRESHABLE`). The mapping
    to reach its inputs' materialisations exists after this slice, but a refresh that fans out to

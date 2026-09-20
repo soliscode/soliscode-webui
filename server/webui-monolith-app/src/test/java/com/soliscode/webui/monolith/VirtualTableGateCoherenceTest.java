@@ -92,6 +92,38 @@ class VirtualTableGateCoherenceTest {
                 "reconcile is where a union's key alignment is decided");
     }
 
+    /**
+     * A SCOPED virtual table is the newest way the two gates can disagree (ADR-0035 §5): `params` on
+     * a virtual table was read by neither for its whole life, and `paramMap` is a member publish has
+     * never seen. A pipeline that reconciles must still publish — including the view over it, which
+     * is where the §7 obligation ("a required param needs a view param") lands.
+     */
+    @Test
+    void aScopedVirtualTableBothPublishesAndReconciles() {
+        final String json = """
+            { "metadataVersion": "1.17",
+              "app": { "id": "coherence-app", "version": "1.0.0" },
+              "dataSources": [ { "id": "s", "plugin": "p" } ],
+              "contextTypes": [ { "type": "t" } ],
+              "tables": [
+                { "id": "files", "type": "source", "source": "s", "key": ["dir", "name"],
+                  "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
+                  "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                               {"id":"size","type":"int64"} ] },
+                { "id": "derived", "type": "virtual", "key": ["dir", "name"],
+                  "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+                  "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                                  "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] } ],
+              "panels": [ { "id": "p", "title": "P", "view":
+                { "id": "v", "type": "table", "table": "derived",
+                  "params": { "f": { "scopes": "dir" } } } } ] }""";
+
+        final List<MetadataError> errors = new MetadataValidator().validate(json);
+        assertTrue(errors.isEmpty(), () -> "a scoped virtual table does not PUBLISH: " + errors);
+        assertNotNull(parse(json).virtualTables().get("derived"),
+                "a scoped virtual table does not RECONCILE");
+    }
+
     private static VirtualTableCatalog parse(final String json) {
         try {
             return VirtualTableSpecParser.parse(MAPPER.readTree(json));
