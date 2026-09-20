@@ -183,6 +183,55 @@ class VirtualScopeChecksTest {
         assertTrue(message.contains("must equate 'dir' with 'dir'"), message);
     }
 
+    /**
+     * A join at the HEAD of a pipeline must not be compared against itself (Codex, !393 round 2).
+     *
+     * <p>The first fix for the union case read the head's inputs with the helper that also returns a
+     * join's `right` — so for a head-stage join the right table landed on the LEFT side too, and the
+     * rule demanded `on` equate that table's scope column to itself. A refusal with no defect behind
+     * it is as bad as a check that never fires, and it would have made the shape ADR §5 uses as its
+     * own example unpublishable.
+     */
+    @Test
+    void aJoinATTheHeadIsNotComparedAgainstItself() {
+        final String tags = """
+            { "id": "tags", "type": "source", "source": "fs", "key": ["dir", "name"],
+              "params": [ {"id":"dir","column":"dir","type":"string","required":true} ],
+              "columns": [ {"id":"dir","type":"string"}, {"id":"name","type":"string"},
+                           {"id":"tag","type":"string"} ] }""";
+        final String pipeline = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "join", "input": "files", "right": "tags",
+                  "on": {"dir":"dir","name":"name"}, "select": {"tag":"tag"},
+                  "paramMap": { "files": { "dir": {"ref": "folder"} },
+                                "tags":  { "dir": {"ref": "folder"} } } } ] }""";
+        // Both sides carry `folder` and `on` equates their columns: this is the §5 example, and it
+        // must RECONCILE.
+        parse("{ \"tables\": [ " + SOURCES + ", " + tags + ", " + pipeline + " ] }");
+
+        // ...and the rule still fires on the same shape with the scope pair dropped from `on`.
+        final String unequated = refused("{ \"tables\": [ " + SOURCES + ", " + tags + ", "
+                + pipeline.replace("\"on\": {\"dir\":\"dir\",\"name\":\"name\"}",
+                        "\"on\": {\"name\":\"name\"}") + " ] }");
+        assertTrue(unequated.contains("must equate 'dir' with 'dir'"), unequated);
+
+        // The case that actually shows the self-comparison, and it has to satisfy every OTHER rule
+        // to get there: the left is the unscoped `owners` (so the output key is `owner`, which the
+        // table's own param names), and the scoped right takes its `dir` from that same param.
+        // Comparing the right against ITSELF then demands `on` equate `dir` to `dir` — but the left
+        // has no `dir` at all, so there is nothing to equate and nothing wrong. Both assertions
+        // above pass with the bug present; only this one sees it.
+        parse("{ \"tables\": [ " + SOURCES + ", " + """
+            { "id": "v", "type": "virtual", "key": ["owner"],
+              "params": [ {"id":"o","column":"owner","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "join", "input": "owners", "right": "files", "on": {"owner":"owner"},
+                  "select": {"bytes":"size"},
+                  "paramMap": { "files": { "dir": {"ref": "o"} } } } ] }""" + " ] }");
+    }
+
     @Test
     void aJoinAgainstAnUNSCOPEDLookupIsFine() {
         final VirtualTableCatalog catalog = parse(app("""

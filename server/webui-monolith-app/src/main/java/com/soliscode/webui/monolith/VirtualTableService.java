@@ -128,7 +128,7 @@ final class VirtualTableService implements MetadataChangeListener {
             if (desired.containsKey(id)) {
                 retained.put(id, current);
             } else {
-                tables.remove(id);
+                unserve(id);
             }
         }
         running.clear();
@@ -143,10 +143,28 @@ final class VirtualTableService implements MetadataChangeListener {
                 // partial running set. VirtualTable.instantiate rolls back its own partial taps; drop any stale
                 // handle so the table is unserved. A dependent that taps this now-missing output throws here
                 // too and is skipped the same way (its input tap resolves to null).
-                tables.remove(id);
+                unserve(id);
                 log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
             }
         });
+    }
+
+    /**
+     * Stop serving a table id, and DROP the subscriptions attached to it.
+     *
+     * <p>Removing the handle is not enough on its own: a live subscriber holds the detached
+     * {@link MaterializedTable} and keeps the last rows it saw, forever, with no delta and no error
+     * — a panel that looks fine and is frozen on data whose table no longer exists. The
+     * schema-change path has always fenced its subscribers (#45); every other way a table stops
+     * being served had not, and slice 5a's params refusal made that reachable on purpose.
+     *
+     * <p>An EMPTY schema is the terminal form of the same signal: it differs from any schema a
+     * subscriber can have captured, so every one of them is STALE-rejected and re-subscribes — to
+     * an unknown table, which is the honest answer.
+     */
+    private void unserve(final String id) {
+        tables.remove(id);
+        invalidator.schemaChanged(id, Map.of());
     }
 
     private void instantiate(final String id, final VirtualTableCatalog.Compiled compiled,

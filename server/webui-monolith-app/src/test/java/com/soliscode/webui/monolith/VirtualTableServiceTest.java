@@ -61,6 +61,19 @@ class VirtualTableServiceTest {
                              "paramMap":{"book":{"desk":{"ref":"desk"}}}}] }
             ] }""";
 
+    // The SAME id as SCOPED_OVER_PRICES, without params — so a second activation can ADD them and
+    // the id goes from served to refused while a subscriber is attached.
+    private static final String UNSCOPED_OVER_BOOK = """
+            { "tables": [
+              { "id":"book","type":"source","source":"s","key":["desk","symbol"],
+                "params":[{"id":"desk","column":"desk","type":"string","required":true}],
+                "columns":[{"id":"desk","type":"string"},{"id":"symbol","type":"string"},
+                           {"id":"qty","type":"int64"}] },
+              { "id":"scoped","type":"virtual","key":["desk","symbol"],
+                "pipeline":[{"op":"filter","input":"book","expr":"qty > 100",
+                             "paramMap":{"book":{"desk":{"literal":"eq"}}}}] }
+            ] }""";
+
     private static final String BIG_OVER_PRICES = """
             { "tables": [
             %s,
@@ -159,6 +172,36 @@ class VirtualTableServiceTest {
         assertFalse(tables.containsKey("scoped"),
                 "a scoped virtual table must not be served unscoped — every scope would reach"
                         + " every subscriber, and a principal param would never be injected");
+    }
+
+    /**
+     * ...and when a RUNNING table gains params, its subscribers are dropped, not left frozen.
+     *
+     * <p>Removing the handle is not enough on its own: a live subscriber holds the detached
+     * MaterializedTable and keeps the last rows it saw forever, with no delta and no error — a panel
+     * that looks fine and is stale on data whose table no longer exists. The schema-change path has
+     * always fenced its subscribers (#45); this way of ceasing to serve had not, and 5a's refusal
+     * made it reachable on purpose. The empty schema is the terminal form of that signal.
+     */
+    @Test
+    void aTableThatSTOPSBeingServedDropsItsSubscribers() {
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        tables.put("book", new TableHandle(new MaterializedTable("book"), List.of()));
+        final List<Invalidation> fired = new ArrayList<>();
+        final VirtualTableService service = new VirtualTableService(tables,
+                (ref, schema) -> fired.add(new Invalidation(ref, schema)));
+
+        service.onActivated(def(UNSCOPED_OVER_BOOK));
+        assertTrue(tables.containsKey("scoped"), "served while it declares no params");
+        fired.clear();
+
+        service.onActivated(def(SCOPED_OVER_PRICES));   // the same id, now declaring params
+
+        assertFalse(tables.containsKey("scoped"), "it stops being served");
+        assertEquals(1, fired.size(), "ceasing to serve a table must fence its subscribers");
+        assertEquals("scoped", fired.get(0).ref());
+        assertTrue(fired.get(0).schema().isEmpty(),
+                "an EMPTY schema differs from any a subscriber captured, so every one is dropped");
     }
 
     /** ...and an UNSCOPED virtual table over the same kind of source still is. */

@@ -119,7 +119,7 @@ final class VirtualScopeChecks {
         // `input` made this rule vanish after a union (empty left, early return), so a union of
         // scoped inputs joined to a scoped right on `name` alone reconciled and cross-enriched.
         // #138's shape exactly: a rule that never looked at `inputs[]`.
-        final Set<String> leftInputs = stageInputs(pipeline.path(0), 0);
+        final Set<String> leftInputs = headInputs(pipeline.path(0));
         for (int i = 0; i < stages.size(); i++) {
             final JsonNode stageNode = pipeline.path(i);
             if (!"join".equals(stageNode.path("op").asText(""))) {
@@ -137,6 +137,29 @@ final class VirtualScopeChecks {
         //    input name cannot say which use it means. Refused by name rather than resolved by guess.
         checkNoDoubleUse(id, pipeline, stages, errors);
         return errors;
+    }
+
+    /**
+     * The tables the head stage contributes to the LEFT of a later join: its `input`, or a union's
+     * `inputs[]` — never a join's `right`.
+     *
+     * <p>Deliberately not {@link #stageInputs}, which includes the right because rule 2 must check
+     * it. A head stage may itself be a join, and folding its right into the left side made the rule
+     * compare a table with itself and demand {@code on} equate a column to itself — a refusal with
+     * no defect behind it, which is as bad as a check that never fires.
+     */
+    private static Set<String> headInputs(final JsonNode head) {
+        final Set<String> inputs = new LinkedHashSet<>();
+        if ("union".equals(head.path("op").asText(""))) {
+            head.path("inputs").forEach(n -> inputs.add(n.asText("")));
+        } else {
+            final String input = head.path("input").asText("");
+            if (!input.isEmpty()) {
+                inputs.add(input);
+            }
+        }
+        inputs.remove("");
+        return inputs;
     }
 
     /** The tables one stage reads: the head's input (or union inputs), plus a join's right side. */
