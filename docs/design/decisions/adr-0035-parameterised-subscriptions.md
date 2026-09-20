@@ -1133,6 +1133,46 @@ to re-read.
    that a scoped aggregate's `groupBy` includes its input's param columns. Its own slice because §5
    described it and no slice owned it — the gap that let slice 3 defer virtual tables without anywhere
    to defer them *to*. Until this lands, slice 3's reconcile error is what stands in its place.
+
+   **ONE instance serves every demanded scope**, as a scoped source table already does. A virtual
+   table taps its inputs' materialised tables, and those hold the rows of every demanded scope in one
+   keyed store; the pipeline runs once, its output carries the param columns, and each subscription's
+   existing scope predicate narrows it. The alternative — an instance per scope — duplicates a
+   pipeline per user, needs a home for each output, and invents a second lifecycle beside the one
+   demand already drives.
+
+   **Which makes the key invariant the whole of this slice, and §5 states only half of it.** §5 says
+   a scoped aggregate's `groupBy` must include the input's param columns, because a `count` grouped
+   by nothing yields one constant-keyed row per scope and those rows collide. The same is true of a
+   JOIN — and a join is §5's own example. With both sides holding rows for every demanded scope in
+   one store, a join keyed on a business column alone joins one scope's left rows to another's right
+   rows: not an error anyone sees, just wrong data, for the user who asked for neither. And a
+   **project** that drops a param column leaves the subscription predicate downstream with nothing to
+   filter on.
+
+   So the rule generalises, and is worth stating once rather than per operator: **a scope's param
+   columns survive every stage, and stay in the key.** That is §3's invariant — a param is a key
+   column so two scopes' rows cannot merge — applied transitively down a pipeline. Every stage of a
+   scoped pipeline is checked against it at reconcile, naming the stage and the column.
+
+   **`paramMap` is per input and maps by NAME, not by inheritance**: `{"<input>": {"<input's param>":
+   "$<this table's param>"}}`, with a literal permitted where a pipeline pins one side. The two sides
+   of a join need not agree on names, which is the reason it is a map at all.
+
+   **Demand travels with it.** A subscription to a scoped virtual table resolves its scope the way a
+   source subscription does (the same trust boundary, the same resolver — the table's declared params
+   are now carried on its handle), then translates that scope through `paramMap` down the closure and
+   contributes the PHYSICAL scopes to the coordinator. A join contributes two. This replaces slice
+   3's refusal, which exists precisely because metadata had no scope to demand at.
+
+   **Publish must learn that a virtual table may declare params at all.** Today `params` is validated
+   for source tables and silently ignored on a virtual one — so a scoped virtual table publishes
+   clean and serves nothing, which is the failure mode this ADR has now hit three times.
+
+   **Still refused: a refresh of a virtual table** (slice 4d answers `NOT_REFRESHABLE`). The mapping
+   to reach its inputs' materialisations exists after this slice, but a refresh that fans out to
+   several physical scopes needs its own answer for what a partial failure means, and that is a
+   decision rather than a consequence.
 6. **Distributed scoped demand.** The scope **set in the demand value** under today's unchanged
    `(uiServerId)` key (§3 — two earlier drafts of this line were wrong in different ways: one said the
    key gains a scope segment, which is the model §3 rejects, and the next said `(uiServerId, tableId)`,
