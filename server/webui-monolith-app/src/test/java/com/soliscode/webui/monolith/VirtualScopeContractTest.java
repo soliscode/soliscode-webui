@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.transport.spi.TableScope;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -172,6 +173,210 @@ class VirtualScopeContractTest {
                 "a re-pinned literal two levels down must fence v2's subscribers");
     }
 
+
+    /**
+     * A subscription's scope becomes the PHYSICAL scopes it implies (ADR-0035 §5, slice 5b).
+     *
+     * <p>The contract already records, per physical param, either the literal pinned to it or the
+     * virtual param that supplies it after full composition. Demand is that same knowledge with a
+     * subscription's values substituted in — which is why there is no separate translator to keep in
+     * step with the contract it would have to agree with.
+     */
+    @Test
+    void aScopeTranslatesToThePhysicalScopesItImplies() {
+        final VirtualScopeContract contract = contractOf(SCOPED.formatted("folder"));
+
+        assertEquals(Set.of(new TableScope("files",
+                        FieldMap.builder().put("dir", "/home").build())),
+                contract.physicalScopes("v", FieldMap.builder().put("folder", "/home").build()),
+                "the subscription's value reaches the SOURCE under the source's own param name");
+    }
+
+    /**
+     * A physical table one param short is not demanded at all.
+     *
+     * <p>A partial scope is not a narrower demand, it is a different one, and an adapter handed a
+     * scope missing a param reads whatever that absence means to it — the fail-open direction. 5a
+     * makes this unreachable (a `ref` must name a param a subscription always carries), so it is
+     * the belt to those braces, and it fails CLOSED.
+     */
+    @Test
+    void anIncompleteScopeDemandsNothing() {
+        assertEquals(Set.of(), contractOf(SCOPED.formatted("folder"))
+                        .physicalScopes("v", FieldMap.builder().build()),
+                "no value for the param means no demand, not an unscoped one");
+
+        // The case the guard is actually FOR: a table with two params, one of them resolved. A
+        // partial scope is not a narrower demand, it is a different one — and dropping the missing
+        // entry would publish `{tenant: acme}` for a source that also scopes by `dir`, which is
+        // every directory of that tenant.
+        final String twoParams = """
+            { "id": "vault", "type": "source", "source": "fs", "key": ["tenant","dir"],
+              "params": [ {"id":"tenant","column":"tenant","type":"string","required":true},
+                          {"id":"dir","column":"dir","type":"string","required":true} ],
+              "columns": [ {"id":"tenant","type":"string"}, {"id":"dir","type":"string"} ] }""";
+        final String over = """
+            , { "id": "v2", "type": "virtual", "key": ["tenant","dir"],
+                "params": [ {"id":"t","column":"tenant","type":"string","required":true},
+                            {"id":"d","column":"dir","type":"string","required":true} ],
+                "pipeline": [ { "op": "filter", "input": "vault", "expr": "dir != ''",
+                                "paramMap": { "vault": { "tenant": {"ref": "t"},
+                                                         "dir": {"ref": "d"} } } } ] } ] }""";
+        final VirtualTableCatalog catalog =
+                parse("{ \"tables\": [ " + SOURCES + ", " + twoParams + over);
+        final java.util.Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
+        params.put("vault", List.of(
+                new ScopeParam("tenant", "tenant", "string", true, "client", List.of(), null),
+                new ScopeParam("dir", "dir", "string", true, "client", List.of(), null)));
+        final VirtualScopeContract two =
+                VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("vault"));
+
+        assertEquals(Set.of(), two.physicalScopes("v2", FieldMap.builder().put("t", "acme").build()),
+                "one param short demands NOTHING, not the half that resolved");
+        assertEquals(1, two.physicalScopes("v2",
+                        FieldMap.builder().put("t", "acme").put("d", "/home").build()).size(),
+                "...and both present demands the one whole scope");
+    }
+
+
+
+
+    /**
+     * An INTERMEDIATE's own declaration is a boundary too (§6: "at every virtual boundary").
+     *
+     * <p>5b-ii applied `permits` to the physical target and stopped there. But a table that declares
+     * `values: ["/home"]` is saying its rows make no sense for anything else, and a parent mapping an
+     * unconstrained param straight through it would serve exactly that — the constraint would be
+     * live for anyone subscribing to the intermediate directly and dead for everyone reaching it
+     * from above. Found by a test written for something else.
+     */
+    @Test
+    void anIntermediatesOwnConstraintIsEnforcedFromAbove() {
+        final String inner = """
+            { "id": "l", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"f","column":"dir","type":"string","required":true,
+                           "values":["/home"]} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "f"} } } } ] }""";
+        final String outer = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"top","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "l", "expr": "size > 1",
+                              "paramMap": { "l": { "f": {"ref": "top"} } } } ] }""";
+        final VirtualScopeContract contract = contractOf(inner, outer);
+
+        // `/etc` satisfies `v` (unconstrained) and `files` (which permits it) — and NOT `l`.
+        final String refusal = contract.refuse("v", FieldMap.builder().put("top", "/etc").build());
+        assertTrue(refusal != null && refusal.contains("does not permit"), String.valueOf(refusal));
+        assertNull(contract.refuse("v", FieldMap.builder().put("top", "/home").build()),
+                "...and the value every level permits passes");
+
+        // The intermediate is a CHECKPOINT, not a demand: nothing is demanded of `l` itself.
+        assertEquals(Set.of("files"),
+                contract.physicalScopes("v", FieldMap.builder().put("top", "/home").build())
+                        .stream().map(TableScope::tableId)
+                        .collect(java.util.stream.Collectors.toSet()),
+                "demand is expressed in PHYSICAL tables; an intermediate only constrains");
+    }
+
+    /**
+     * Renaming an intermediate is not a contract change (Codex, !396 round 2).
+     *
+     * <p>The route exists so two paths to one physical table stay two scopes — the PARTITION matters
+     * — but the ids it is spelled from do not. After a rename `physicalScopes` and `refuse` return
+     * exactly what they did, so fencing would drop every subscriber of the table above for a
+     * cosmetic edit. The comparison is over the partition with the labels projected out.
+     */
+    @Test
+    void renamingAnIntermediateIsNotAContractChange() {
+        final String inner = """
+            { "id": "%1$s", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"f","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "f"} } } } ] }""";
+        final String outer = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"top","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "%1$s", "expr": "size > 1",
+                              "paramMap": { "%1$s": { "f": {"ref": "top"} } } } ] }""";
+
+        assertEquals(contractOf(inner.formatted("l"), outer.formatted("l")).of("v"),
+                contractOf(inner.formatted("left"), outer.formatted("left")).of("v"),
+                "the same meaning by another name must not fence every subscriber of `v`");
+
+        // ...and a real change to the same shape still is one: re-pinning the leaf's target.
+        final String tightened = inner.formatted("l")
+                .replace("\"required\":true", "\"required\":true,\"values\":[\"/home\"]");
+        assertNotEquals(contractOf(inner.formatted("l"), outer.formatted("l")).of("v"),
+                contractOf(tightened, outer.formatted("l")).of("v"),
+                "a tightened declaration two levels down still fences");
+    }
+
+    /**
+     * A DIAMOND reaches one physical table by two routes, and that is TWO scopes (Codex, !396).
+     *
+     * <p>`v` reads its own scoped view of `files` and joins a FIXED slice of the same source — a
+     * reference set every scope is compared against. Keying the grouping by table id merged the two:
+     * one value won and the other demand vanished, so whichever lost was never fed. And the
+     * "incomplete" mark was table-wide, so one unresolved route could suppress its complete sibling.
+     * The grouping is by ROUTE — what reached this table, by which path.
+     *
+     * <p>Note which diamonds are even expressible: two REF routes to one column are refused by 5a,
+     * because both surface in one output column and a table cannot carry two values there. A ref
+     * route beside a literal-pinned one is the shape that reaches this code.
+     */
+    @Test
+    void aDiamondDemandsOneScopePerROUTE() {
+        final String mine = """
+            { "id": "l", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"lf","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "lf"} } } } ] }""";
+        final String reference = """
+            { "id": "r", "type": "virtual", "key": ["dir","name"],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 1",
+                              "paramMap": { "files": { "dir": {"literal": "/etc"} } } } ] }""";
+        final String top = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"a","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "l", "expr": "size > 0",
+                  "paramMap": { "l": { "lf": {"ref": "a"} } } },
+                { "op": "join", "right": "r", "on": {"name":"name"},
+                  "select": {"other":"size"} } ] }""";
+        final VirtualScopeContract contract = contractOf(mine, reference, top);
+
+        assertEquals(Set.of(
+                        new TableScope("files", FieldMap.builder().put("dir", "/home").build()),
+                        new TableScope("files", FieldMap.builder().put("dir", "/etc").build())),
+                contract.physicalScopes("v", FieldMap.builder().put("a", "/home").build()),
+                "both routes to `files` are demanded; merging them drops one silently");
+    }
+
+    /**
+     * A wholly-literal chain is a scope METADATA can name — and must, because nothing else will.
+     *
+     * <p>A virtual table whose inputs are all pinned declares no params, so no subscription ever
+     * carries a scope for it. Without this bucket its inputs are never fed and its output is
+     * permanently empty: a table that publishes, reconciles, serves, and shows nothing.
+     */
+    @Test
+    void aWhollyLiteralChainIsAFixedScopeMetadataCanName() {
+        final String pinned = """
+            { "id": "v1", "type": "virtual", "key": ["dir","name"],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"literal": "/home"} } } } ] }""";
+
+        assertEquals(Set.of(new TableScope("files", FieldMap.builder().put("dir", "/home").build())),
+                contractOf(pinned).fixedScopes(),
+                "metadata demands the pinned scope outright");
+
+        // ...and a ref-mapped one is NOT fixed: metadata has no value to put in it.
+        assertEquals(Set.of(), contractOf(SCOPED.formatted("folder")).fixedScopes(),
+                "a ref leaves nothing metadata can name");
+    }
+
     /**
      * A chain COMPOSES: what the leaf reaches is reached from the top, with the edge re-pointed at
      * the outer table's param. Checking only the immediate mapping would miss a tightening two
@@ -192,13 +397,14 @@ class VirtualScopeContractTest {
         final VirtualScopeContract contract = contractOf(inner, outer);
 
         assertEquals(Set.of("files"),
-                contract.reached("v2").stream().map(VirtualScopeContract.Reached::table)
+                contract.reached("v2").stream().filter(VirtualScopeContract.Reached::physical)
+                        .map(VirtualScopeContract.Reached::table)
                         .collect(java.util.stream.Collectors.toSet()),
                 "v2 reaches the PHYSICAL table two levels down");
         assertEquals(Set.of("top"),
                 contract.reached("v2").stream().map(VirtualScopeContract.Reached::fromParam)
                         .collect(java.util.stream.Collectors.toSet()),
-                "...and the edge is re-pointed at v2's OWN param");
+                "...and every edge, at every level, is re-pointed at v2's OWN param");
         // ...so the leaf's constraint is enforced from the top, which is the point of composing.
         assertNull(contract.refuse("v2", FieldMap.builder().put("top", "/etc").build()));
         assertTrue(contract.refuse("v2", FieldMap.builder().put("top", "/nope").build())

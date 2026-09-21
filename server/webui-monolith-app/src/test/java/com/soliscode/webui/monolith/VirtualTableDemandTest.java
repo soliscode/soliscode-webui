@@ -1,13 +1,18 @@
 package com.soliscode.webui.monolith;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.TableScope;
+import com.soliscode.webui.view.MaterializedTable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -15,6 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class VirtualTableDemandTest {
 
     /** Records the last (full-set) demand declared. */
+    /** A source scoped by `dir`, and the tables a virtual one can be built over it. */
+    private static final String SCOPED_SOURCE = """
+            {"id":"files","type":"source","source":"s","key":["dir","name"],
+             "params":[{"id":"dir","column":"dir","type":"string","required":true}],
+             "columns":[{"id":"dir","type":"string"},{"id":"name","type":"string"},
+                        {"id":"size","type":"int64"}]}""";
+
     private static final class RecordingDemandPublisher implements DemandPublisher {
         private Set<String> lastDemand;
         private int calls;
@@ -62,6 +74,99 @@ class VirtualTableDemandTest {
      * skipped for want of a materialized input — which is what this test wants: the demand
      * contribution is computed from the CATALOG, and is a statement about what would be needed.
      */
+
+    /**
+     * A session's scope on a VIRTUAL table reaches the wire as the PHYSICAL scope it implies.
+     *
+     * <p>The session holds the scope it subscribed with — the membership predicate and the
+     * per-session cap both need that one — but a virtual table's id means nothing to an adapter. So
+     * the translation happens at the demand boundary, which also means a virtual id can never leak
+     * into a published set.
+     */
+    @Test
+    void aSessionsVirtualScopeIsPublishedAsThePhysicalOneItImplies() {
+        final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
+        final DemandCoordinator coordinator = inlineCoordinator(publisher);
+        final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();
+        tables.put("files", new TableHandle(new MaterializedTable("files"), List.of(),
+                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null))));
+        new VirtualTableService(tables, (ref, schema) -> { }, coordinator, Set.of(), Set.of("files"))
+                .onActivated(def("{ \"tables\": [ " + SCOPED_SOURCE + """
+                    , {"id":"big","type":"virtual","key":["dir","name"],
+                       "params":[{"id":"folder","column":"dir","type":"string","required":true}],
+                       "pipeline":[{"op":"filter","input":"files","expr":"size > 0",
+                                    "paramMap":{"files":{"dir":{"ref":"folder"}}}}]} ] }"""));
+
+        coordinator.sessionScopes("s1", Set.of(new TableScope("big",
+                FieldMap.builder().put("folder", "/home").build())));
+
+        assertEquals(Set.of(new TableScope("files", FieldMap.builder().put("dir", "/home").build())),
+                coordinator.currentDemand(),
+                "the published demand names the SOURCE at the source's scope — never `big`");
+    }
+
+    /**
+     * ...and slice 3's blanket refusal is narrowed to exactly what still cannot be resolved.
+     *
+     * <p>It used to drop a virtual table's whole closure whenever it contained any parameterised
+     * table. That was right while no scope could travel. Now a wholly-literal chain is demanded at
+     * its fixed scope, and only a `ref` that nothing has supplied yet waits for a subscription.
+     */
+    @Test
+    void aWhollyLiteralChainIsDemandedFromMetadata() {
+        final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
+        final DemandCoordinator coordinator = inlineCoordinator(publisher);
+        final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();
+        tables.put("files", new TableHandle(new MaterializedTable("files"), List.of(),
+                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null))));
+        new VirtualTableService(tables, (ref, schema) -> { }, coordinator, Set.of(), Set.of("files"))
+                .onActivated(def("{ \"tables\": [ " + SCOPED_SOURCE + """
+                    , {"id":"pinned","type":"virtual","key":["dir","name"],
+                       "pipeline":[{"op":"filter","input":"files","expr":"size > 0",
+                                    "paramMap":{"files":{"dir":{"literal":"/home"}}}}]} ] }"""));
+
+        assertEquals(Set.of(new TableScope("files", FieldMap.builder().put("dir", "/home").build())),
+                coordinator.currentDemand(),
+                "nothing else would ever demand it: the table declares no params, so no"
+                        + " subscription carries a scope for it");
+    }
+
+
+    /**
+     * A scope held for a virtual table that is no longer served RETRACTS (Codex, !396).
+     *
+     * <p>The translator returned identity for any id it did not recognise as virtual — right for a
+     * source subscription, wrong for a session still holding a scope for a table the activation just
+     * unserved. Until the async fence reaches that session, identity REPUBLISHES a virtual table id
+     * no adapter has heard of, and keeps demanding it. Expanding to nothing is what unserving meant.
+     */
+    @Test
+    void aScopeForAnUnservedVirtualTableRetracts() {
+        final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
+        final DemandCoordinator coordinator = inlineCoordinator(publisher);
+        final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();
+        tables.put("files", new TableHandle(new MaterializedTable("files"), List.of(),
+                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null))));
+        final VirtualTableService service = new VirtualTableService(tables, (ref, schema) -> { },
+                coordinator, Set.of(), Set.of("files"));
+        final String withBig = "{ \"tables\": [ " + SCOPED_SOURCE + """
+            , {"id":"big","type":"virtual","key":["dir","name"],
+               "params":[{"id":"folder","column":"dir","type":"string","required":true}],
+               "pipeline":[{"op":"filter","input":"files","expr":"size > 0",
+                            "paramMap":{"files":{"dir":{"ref":"folder"}}}}]} ] }""";
+
+        service.onActivated(def(withBig));
+        coordinator.sessionScopes("s1", Set.of(new TableScope("big",
+                FieldMap.builder().put("folder", "/home").build())));
+        assertEquals(1, coordinator.currentDemand().size(), "served: the source is demanded");
+
+        // `big` is gone from the definition; the session still holds its scope.
+        service.onActivated(def("{ \"tables\": [ " + SCOPED_SOURCE + " ] }"));
+
+        assertEquals(Set.of(), coordinator.currentDemand(),
+                "the demand retracts rather than republishing a table id no adapter knows");
+    }
+
     private static VirtualTableService demandOnly(final DemandCoordinator coordinator,
             final Set<String> base, final Set<String> withParams) {
         return new VirtualTableService(new java.util.concurrent.ConcurrentHashMap<>(),

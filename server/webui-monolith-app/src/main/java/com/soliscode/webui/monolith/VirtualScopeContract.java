@@ -5,10 +5,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.transport.spi.TableScope;
 
 /**
  * What a scope on a served virtual table MEANS, as one value per activation (ADR-0035 §5, slice 5b).
@@ -52,6 +54,41 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             own = List.copyOf(own);
             reached = Set.copyOf(reached);
         }
+
+        /**
+         * Equality over what a scope MEANS, which is not the same as what the records hold.
+         *
+         * <p>A route's LABEL is not part of the meaning. The path exists so two routes to one
+         * physical table stay two scopes — the partition matters — but the ids it is spelled from do
+         * not: renaming an intermediate from `l` to `left` leaves `physicalScopes` and `refuse`
+         * returning exactly what they did. Comparing the raw records would fence every subscriber of
+         * the table above for a rename, and a fence drops them all. So the comparison is over the
+         * PARTITION into routes, with the labels projected out.
+         */
+        @Override
+        public boolean equals(final Object other) {
+            return other instanceof final Table that
+                    && own.equals(that.own) && routes().equals(that.routes());
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(own, routes());
+        }
+
+        /** The reached set as a set of GROUPS — one per route — each stripped of its label. */
+        private Set<Set<Reached>> routes() {
+            final Map<String, Set<Reached>> byRoute = new LinkedHashMap<>();
+            reached.forEach(one -> byRoute
+                    .computeIfAbsent(one.scopeKey(), r -> new LinkedHashSet<>())
+                    // A PHYSICAL target's id is meaning — it is what gets demanded. An
+                    // INTERMEDIATE's is a label like the path: what it contributes is the
+                    // declaration it imposes, not which table imposed it, so two intermediates
+                    // declaring the same constraint mean the same thing to a subscriber.
+                    .add(new Reached(one.physical() ? one.table() : "", one.param(), one.literal(),
+                            one.fromParam(), one.declared(), "", one.physical())));
+            return Set.copyOf(byRoute.values());
+        }
     }
 
     /**
@@ -63,7 +100,13 @@ record VirtualScopeContract(Map<String, Table> byTable) {
      * @param fromParam the virtual param supplying it after full composition, or null for a literal
      * @param declared the target's own declaration — a constraint here can tighten on its own
      */
-    record Reached(String table, String param, Object literal, String fromParam, ScopeParam declared) {
+    record Reached(String table, String param, Object literal, String fromParam, ScopeParam declared,
+            String path, boolean physical) {
+
+        /** Two entries belong to the same SCOPE when they arrived by the same route. */
+        String scopeKey() {
+            return table + " via " + path;
+        }
     }
 
     VirtualScopeContract {
@@ -101,6 +144,85 @@ record VirtualScopeContract(Map<String, Table> byTable) {
     }
 
     /**
+     * The PHYSICAL scopes a scope on {@code tableId} implies (ADR-0035 §5, slice 5b).
+     *
+     * <p>The contract already knows this: it records, per physical param reached, either the literal
+     * pinned to it or the id of the virtual param that supplies it after full composition. Demand is
+     * that same knowledge read with a subscription's values substituted in — which is why there is
+     * no separate translator to keep in step with it.
+     *
+     * <p>A physical table is demanded only when EVERY param it reached has a value. A partial scope
+     * is not a narrower demand, it is a different one — and an adapter handed a scope missing a
+     * param would read whatever that absence means to it, which is the fail-open direction. 5a
+     * makes the case unreachable (a `ref` must name a param a subscription always carries), so this
+     * is the belt to those braces and it fails CLOSED.
+     */
+    Set<TableScope> physicalScopes(final String tableId, final FieldMap scope) {
+        return scopesOf(physicalOf(reached(tableId)),
+                param -> scope.has(param) ? scope.get(param) : null);
+    }
+
+    /**
+     * The physical scopes that resolve ENTIRELY to literals, across every served table.
+     *
+     * <p>Metadata can name these, and must: nothing else will. A virtual table whose inputs are all
+     * pinned declares no params, so no subscription ever carries a scope for it, and without this
+     * its inputs are never fed and its output is permanently empty. The virtual table service is the
+     * subscriber here, by metadata lifecycle — which is why this is computed over the tables
+     * actually SERVED and retracts when serving does.
+     */
+    Set<TableScope> fixedScopes() {
+        final Set<TableScope> fixed = new LinkedHashSet<>();
+        byTable.values().forEach(table ->
+                fixed.addAll(scopesOf(physicalOf(table.reached()), param -> null)));
+        return fixed;
+    }
+
+    /**
+     * Group what was reached by physical table, resolving each param through {@code valueOf}.
+     *
+     * @param valueOf the value a `ref` edge supplies, or null when this caller has none
+     */
+    /** Only a PHYSICAL target is something demand can be expressed in. */
+    private static Set<Reached> physicalOf(final Set<Reached> reached) {
+        final Set<Reached> physical = new LinkedHashSet<>();
+        reached.stream().filter(Reached::physical).forEach(physical::add);
+        return physical;
+    }
+
+    private static Set<TableScope> scopesOf(final Set<Reached> reached,
+            final Function<String, Object> valueOf) {
+        // Grouped by ROUTE, not by table. A diamond reaches one physical table by two paths — say
+        // `files.dir` from a left branch scoped by `leftFolder` and from a right branch scoped by
+        // `rightFolder` — and those are TWO scopes of `files`, not one. Keying by table id merged
+        // them, so one value won and the other demand was silently dropped; and a table-wide
+        // "incomplete" mark let one broken path suppress its complete sibling.
+        final Map<String, String> tableOf = new LinkedHashMap<>();
+        final Map<String, Map<String, Object>> byRoute = new LinkedHashMap<>();
+        final Set<String> incomplete = new LinkedHashSet<>();
+        for (final Reached one : reached) {
+            final Object value = one.literal() != null ? one.literal() : valueOf.apply(one.fromParam());
+            tableOf.put(one.scopeKey(), one.table());
+            if (value == null) {
+                incomplete.add(one.scopeKey());
+                continue;
+            }
+            byRoute.computeIfAbsent(one.scopeKey(), r -> new LinkedHashMap<>())
+                    .put(one.param(), value);
+        }
+        final Set<TableScope> scopes = new LinkedHashSet<>();
+        byRoute.forEach((route, params) -> {
+            if (incomplete.contains(route)) {
+                return;   // one param short is not a narrower demand, it is a different one
+            }
+            final FieldMap.Builder builder = FieldMap.builder();
+            params.forEach(builder::put);
+            scopes.add(new TableScope(tableOf.get(route), builder.build()));
+        });
+        return scopes;
+    }
+
+    /**
      * Compose the contract of every SERVED virtual table.
      *
      * @param served    the served virtual tables' compiled mappings, by id
@@ -111,12 +233,12 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical) {
         final Map<String, Table> byTable = new LinkedHashMap<>();
         served.forEach((id, compiled) -> byTable.put(id, new Table(compiled.params(),
-                reach(id, served, paramsOf, physical, new LinkedHashSet<>()))));
+                reach(id, id, served, paramsOf, physical, new LinkedHashSet<>()))));
         return new VirtualScopeContract(byTable);
     }
 
     /** Everything {@code table} reaches, with each virtual param id carried through the chain. */
-    private static Set<Reached> reach(final String table,
+    private static Set<Reached> reach(final String table, final String path,
             final Map<String, VirtualTableCatalog.Compiled> served,
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical,
             final Set<String> visiting) {
@@ -133,19 +255,28 @@ record VirtualScopeContract(Map<String, Table> byTable) {
         // entirely, and a change to its pin then fences nobody.
         compiled.immediateInputs().stream()
                 .filter(input -> !mapping.byInput().containsKey(input))
-                .forEach(input -> reached.addAll(reach(input, served, paramsOf, physical, visiting)));
+                .forEach(input -> reached.addAll(
+                        reach(input, path + "/" + input, served, paramsOf, physical, visiting)));
         mapping.byInput().forEach((input, supplied) -> supplied.forEach((paramId, value) -> {
             final ScopeParam declared = declaredParam(paramsOf.apply(input), paramId);
             if (declared == null) {
                 return;   // reconcile already refused a map naming a param the input does not have
             }
             if (physical.contains(input)) {
-                reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared));
+                reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared,
+                        path + "/" + input, true));
             } else {
+                // The INTERMEDIATE's own declaration is a boundary too. §6 says `permits` is
+                // re-applied at EVERY virtual boundary, and only the physical target's was: a table
+                // that declares `values: ["/home"]` says its rows make no sense for anything else,
+                // and a parent mapping an unconstrained param into it would serve exactly that.
+                // Recorded as a non-physical entry: `refuse` checks it, demand skips it.
+                reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared,
+                        path + "/" + input, false));
                 // A virtual input COMPOSES: everything it reaches is reached from here too, with the
                 // ref edges re-pointed at THIS table's params. A literal ends that chain.
-                reach(input, served, paramsOf, physical, visiting).forEach(deeper ->
-                        reached.add(compose(deeper, paramId, value)));
+                reach(input, path + "/" + input, served, paramsOf, physical, visiting)
+                        .forEach(deeper -> reached.add(compose(deeper, paramId, value)));
             }
         }));
         visiting.remove(table);
@@ -159,8 +290,10 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             return inner;   // the inner edge is fed by a different param of the intermediate table
         }
         return outerValue.literal() != null
-                ? new Reached(inner.table(), inner.param(), outerValue.literal(), null, inner.declared())
-                : new Reached(inner.table(), inner.param(), null, outerValue.ref(), inner.declared());
+                ? new Reached(inner.table(), inner.param(), outerValue.literal(), null,
+                        inner.declared(), inner.path(), inner.physical())
+                : new Reached(inner.table(), inner.param(), null, outerValue.ref(),
+                        inner.declared(), inner.path(), inner.physical());
     }
 
     private static ScopeParam declaredParam(final List<ScopeParam> params, final String id) {
