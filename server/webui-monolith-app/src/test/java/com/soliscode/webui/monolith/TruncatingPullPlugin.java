@@ -49,6 +49,18 @@ public final class TruncatingPullPlugin implements DataSourcePlugin {
      * first answer landing, which is not a window a test can stand in.
      */
     static volatile java.util.concurrent.CountDownLatch hold;
+    /**
+     * Reads ENTERED, per scope — which is what a test that waits for "this scope has been read"
+     * actually needs.
+     *
+     * <p>{@link #SNAPSHOTS} is JVM-wide and so is this plugin: `@DirtiesContext(BEFORE_CLASS)` does
+     * not close a class's context when the class ENDS, so a previous class's cadence keeps ticking
+     * reads for ITS scope while the next class runs. A wait on the global counter is satisfied by
+     * that foreign read in milliseconds, and the test proceeds against a scope that has not opened
+     * yet. Keyed by the scope's own param, the two cannot be confused.
+     */
+    static final java.util.concurrent.ConcurrentHashMap<String, Integer> ENTERED =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     public TruncatingPullPlugin() {
     }
@@ -62,10 +74,16 @@ public final class TruncatingPullPlugin implements DataSourcePlugin {
     @Override
     public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
         SNAPSHOTS.incrementAndGet();
-        final boolean cut = TRUNCATE.get();
         // Decided on ENTRY, before any blocking, as a real source does: the answer describes what it
-        // read. Held AFTER the counter moves, so a test can tell that a read has STARTED while the
-        // scope's state is still UNREAD.
+        // read. The SCOPE is read here too — it is not blocking, and both counters have to move when
+        // the read STARTS, so a test can tell that THIS scope's read is in flight while its state is
+        // still UNREAD.
+        final boolean cut = TRUNCATE.get();
+        // Rows for the SCOPE that was asked for. A source that answers with rows outside it is not
+        // just unhelpful: every scope of a table shares one keyed store, so the subscription's own
+        // membership predicate drops them and the panel shows nothing (ADR-0035 §3).
+        final String id = request.params().has("id") ? request.params().getString("id") : "a";
+        ENTERED.merge(id, 1, Integer::sum);
         final java.util.concurrent.CountDownLatch held = hold;
         if (held != null) {
             try {
@@ -74,10 +92,6 @@ public final class TruncatingPullPlugin implements DataSourcePlugin {
                 Thread.currentThread().interrupt();
             }
         }
-        // Rows for the SCOPE that was asked for. A source that answers with rows outside it is not
-        // just unhelpful: every scope of a table shares one keyed store, so the subscription's own
-        // membership predicate drops them and the panel shows nothing (ADR-0035 §3).
-        final String id = request.params().has("id") ? request.params().getString("id") : "a";
         final Iterator<Map.Entry<RecordKey, FieldMap>> rows = List.of(
                 Map.entry(RecordKey.of(id), FieldMap.builder().put("id", id).build())).iterator();
         return new SnapshotResult() {

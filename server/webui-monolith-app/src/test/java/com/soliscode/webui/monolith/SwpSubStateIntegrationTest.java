@@ -75,6 +75,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 // path, which no other class sets, so nothing can inherit it; and ClassMode has no
 // BEFORE_AND_AFTER_CLASS while @DirtiesContext is not repeatable, so asking for both is not
 // expressible anyway. If a second class ever bundles this same path, this needs revisiting.
+// Containment is of the context CACHE, not total: the static MetadataService.instance outlives this
+// class and is re-pointed only by the next context to START, which every dev class here forces.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_CLASS)
 class SwpSubStateIntegrationTest {
 
@@ -83,6 +85,9 @@ class SwpSubStateIntegrationTest {
     private static final int WHOLE_SUB = 43;
     private static final int PUSH_SUB = 44;
     private static final int REOPEN_SUB = 45;
+
+    /** This class's `cut` table declares no params, so its reads carry the source's default. */
+    private static final String UNSCOPED = "a";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -152,9 +157,27 @@ class SwpSubStateIntegrationTest {
      */
     @AfterEach
     void disarmTheSharedFixture() {
-        TruncatingPullPlugin.hold = null;
+        releaseAnyHeldRead();
         TruncatingPullPlugin.TRUNCATE.set(true);
     }
+
+    /**
+     * Disarm the shared fixture AND release whatever is already parked on it.
+     *
+     * <p>Nulling the field is only half of it, for the reason the MR review established: `snapshot`
+     * captures the latch BEFORE it blocks, so clearing the static wakes nothing already waiting. A
+     * failure between arming and the test's own countDown would otherwise leave a read parked for
+     * its full timeout — with the scope's `running` flag set, so its cadence ticks skip — straight
+     * into the next test, in a JVM these classes share.
+     */
+    private static void releaseAnyHeldRead() {
+        final CountDownLatch armed = TruncatingPullPlugin.hold;
+        TruncatingPullPlugin.hold = null;
+        if (armed != null) {
+            armed.countDown();
+        }
+    }
+
 
     private final class Client extends Endpoint {
         private final BlockingQueue<SwpFrame> inbox = new LinkedBlockingQueue<>();
@@ -355,9 +378,9 @@ class SwpSubStateIntegrationTest {
             // observed open-and-unread rather than in whatever gap the scheduler happens to leave.
             TruncatingPullPlugin.TRUNCATE.set(false);
             TruncatingPullPlugin.hold = looking;
-            final int before = TruncatingPullPlugin.SNAPSHOTS.get();
+            final int before = TruncatingPullPlugin.ENTERED.getOrDefault(UNSCOPED, 0);
             republish("9.5.2", true);
-            assertTrue(awaitSnapshotStarted(before), "the re-opened scope was never read");
+            assertTrue(awaitReadStarted(before), "the re-opened scope was never read");
         } finally {
             opening.close();
         }
@@ -391,11 +414,19 @@ class SwpSubStateIntegrationTest {
         }
     }
 
-    /** Wait until the source has ENTERED a read it had not entered before. */
-    private boolean awaitSnapshotStarted(final int before) {
+    /**
+     * Wait until the source has ENTERED a read of THIS class's scope that it had not entered before.
+     *
+     * <p>Per SCOPE, not the global count, because this plugin is shared with
+     * {@code SwpRefreshIntegrationTest} and `@DirtiesContext(BEFORE_CLASS)` does not close a class's
+     * context when the class ends — a sibling's cadence would otherwise satisfy this wait with a
+     * read of a scope this test knows nothing about. This class's `cut` table declares no params, so
+     * every read of it carries the source's default scope.
+     */
+    private boolean awaitReadStarted(final int before) {
         final long deadline = System.nanoTime() + 20_000_000_000L;
         while (System.nanoTime() < deadline) {
-            if (TruncatingPullPlugin.SNAPSHOTS.get() > before) {
+            if (TruncatingPullPlugin.ENTERED.getOrDefault(UNSCOPED, 0) > before) {
                 return true;
             }
             LockSupport.parkNanos(10_000_000L);

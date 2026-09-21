@@ -1532,7 +1532,7 @@ to re-read.
    the source is failing. And `onRefresh`'s readiness test is UNTOUCHED: it answers `NOT_READY` on an
    EMPTY scope state, which asks whether the scope has a materialisation entry at all, and `UNREAD`
    does not change that because the entry is registered before the first read is even scheduled. An
-   open scope is precisely the one a manual read should JOIN rather than refuse — and before 5c-i
+   open scope is precisely the one a manual read should QUEUE behind rather than be refused for — and before 5c-i
    `isEmpty()` and `!known()` were the same test, so this is a distinction the slice creates and has
    to pin.
 

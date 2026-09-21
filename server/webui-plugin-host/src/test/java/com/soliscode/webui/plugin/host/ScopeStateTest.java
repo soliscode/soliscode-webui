@@ -321,8 +321,9 @@ final class ScopeStateTest {
      * The whole truth table of the two accessors, in the module that owns them.
      *
      * <p>Not padding. Both are called exactly once elsewhere in this module, each on {@code UNREAD},
-     * so each had one outcome covered and one missed — and {@code incomplete()} returning a constant
-     * survived the entire plugin-host suite, caught only by an integration test two modules away.
+     * so each had one outcome covered and one missed — and {@code incomplete()} returning the constant
+     * {@code false} survived the entire plugin-host suite, caught only by an integration test two
+     * modules away. ({@code true} was already killed, by the UNREAD assertion above.)
      * The central accessor of this enum should be pinned where the enum lives.
      */
     @Test

@@ -234,11 +234,12 @@ class SwpRefreshIntegrationTest {
         final Client client = new Client();
         final Session session = hello(client);
         try {
-            final int before = TruncatingPullPlugin.SNAPSHOTS.get();
             TruncatingPullPlugin.hold = looking;
+            final int before = TruncatingPullPlugin.ENTERED.getOrDefault("not-ready-pin", 0);
             subscribe(session, CUT_SUB, TruncatingPullPlugin.TABLE_ID, "id", "not-ready-pin");
             assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, CUT_SUB, 15_000), "no SUBSCRIBED");
-            assertTrue(awaitSnapshotStarted(before), "the scope's first read never started");
+            assertTrue(awaitReadStarted("not-ready-pin", before),
+                    "this scope's first read never started");
 
             // Asked while that read is still in flight. The scope is open and UNREAD.
             send(session, new SwpFrame(9, MsgType.MSG_TYPE_REFRESH, CUT_SUB, 31,
@@ -258,11 +259,18 @@ class SwpRefreshIntegrationTest {
         }
     }
 
-    /** Wait until the source has ENTERED a read it had not entered before. */
-    private boolean awaitSnapshotStarted(final int before) {
+    /**
+     * Wait until the source has ENTERED a read of {@code scope} that it had not entered before.
+     *
+     * <p>Per SCOPE, not the global count. `@DirtiesContext(BEFORE_CLASS)` does not close a class's
+     * context when the class ends, so a sibling's cadence keeps ticking reads of ITS scope while
+     * this class runs — a wait on the JVM-wide counter is satisfied by that foreign read in
+     * milliseconds and the test then acts on a scope that has not opened yet.
+     */
+    private boolean awaitReadStarted(final String scope, final int before) {
         final long deadline = System.nanoTime() + 20_000_000_000L;
         while (System.nanoTime() < deadline) {
-            if (TruncatingPullPlugin.SNAPSHOTS.get() > before) {
+            if (TruncatingPullPlugin.ENTERED.getOrDefault(scope, 0) > before) {
                 return true;
             }
             LockSupport.parkNanos(10_000_000L);
@@ -273,8 +281,26 @@ class SwpRefreshIntegrationTest {
     /** Disarm the shared fixture, whatever the test did (see SwpSubStateIntegrationTest). */
     @AfterEach
     void disarmTheSharedFixture() {
-        TruncatingPullPlugin.hold = null;
+        releaseAnyHeldRead();
     }
+
+    /**
+     * Disarm the shared fixture AND release whatever is already parked on it.
+     *
+     * <p>Nulling the field is only half of it, for the reason the MR review established: `snapshot`
+     * captures the latch BEFORE it blocks, so clearing the static wakes nothing already waiting. A
+     * failure between arming and the test's own countDown would otherwise leave a read parked for
+     * its full timeout — with the scope's `running` flag set, so its cadence ticks skip — straight
+     * into the next test, in a JVM these classes share.
+     */
+    private static void releaseAnyHeldRead() {
+        final CountDownLatch armed = TruncatingPullPlugin.hold;
+        TruncatingPullPlugin.hold = null;
+        if (armed != null) {
+            armed.countDown();
+        }
+    }
+
 
     @Test
     void aRefreshReadsTheSourceAgainAndSaysSo() throws Exception {
