@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -84,6 +85,36 @@ class VirtualScopeContractTest {
           "pipeline": [ { "op": "filter", "input": "mid", "expr": "name != \\"\\"",
                           "paramMap": { "mid": { "mt": {"literal":"acme"}, "md": {"ref":"d"} } } } ] }""";
 
+    /** A THIRD level, so composition has to survive being applied twice over. */
+    private static final String LOW = """
+        { "id": "low", "type": "virtual", "key": ["tenant","dir","name"],
+          "params": [ {"id":"lt","column":"tenant","type":"string","required":true},
+                      {"id":"ld","column":"dir","type":"string","required":true} ],
+          "pipeline": [ { "op": "filter", "input": "files2", "expr": "name != \\"\\"",
+                          "paramMap": { "files2": { "tenant": {"ref":"lt"}, "dir": {"ref":"ld"} } } } ] }""";
+
+    /** Compose a contract for the two-level fixtures plus {@code top}. */
+    private static final String MID_OVER_LOW = """
+        { "id": "mid2", "type": "virtual", "key": ["tenant","dir","name"],
+          "params": [ {"id":"mt","column":"tenant","type":"string","required":true},
+                      {"id":"md","column":"dir","type":"string","required":true} ],
+          "pipeline": [ { "op": "filter", "input": "low", "expr": "name != \\"\\"",
+                          "paramMap": { "low": { "lt": {"ref":"mt"}, "ld": {"ref":"md"} } } } ] }""";
+
+    private static final String TOP_OVER_MID2 = """
+        { "id": "top3", "type": "virtual", "key": ["tenant","dir","name"],
+          "params": [ {"id":"t","column":"tenant","type":"string","required":true},
+                      {"id":"d","column":"dir","type":"string","required":true} ],
+          "pipeline": [ { "op": "filter", "input": "mid2", "expr": "name != \\"\\"",
+                          "paramMap": { "mid2": { "mt": {"ref":"t"}, "md": {"ref":"d"} } } } ] }""";
+
+    /** ONE outer param feeding TWO inner ones — two edges that resolve to the same value. */
+    private static final String TOP_ONE_PARAM = """
+        { "id": "top1", "type": "virtual", "key": ["tenant","dir","name"],
+          "params": [ {"id":"both","column":"tenant","type":"string","required":true} ],
+          "pipeline": [ { "op": "filter", "input": "mid", "expr": "name != \\"\\"",
+                          "paramMap": { "mid": { "mt": {"ref":"both"}, "md": {"ref":"both"} } } } ] }""";
+
     /**
      * A two-level chain of TWO params carries BOTH of them down (#192).
      *
@@ -139,15 +170,62 @@ class VirtualScopeContractTest {
                 "nothing was dropped, so the data state is not unknown: " + reads.unresolved());
     }
 
-    /** Compose a contract for the two-level fixtures plus {@code top}. */
+    /**
+     * Composition applied TWICE over: a three-level chain, two params wide at every level.
+     *
+     * <p>Depth is where a map-lookup rewrite could go wrong in a way two levels cannot show: each
+     * level re-points an edge to the PARENT's param, so the level above has to find it under that
+     * new name. If composition left any edge under its original name, the chain would break at the
+     * second application rather than the first.
+     */
+    @Test
+    void aTHREELevelChainComposesAtEveryLevel() {
+        final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + TWO_PARAM_SOURCE + ", "
+                + LOW + ", " + MID_OVER_LOW + ", " + TOP_OVER_MID2 + " ] }");
+        final Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
+        params.put("files2", twoParamSourceParams());
+        final VirtualScopeContract contract =
+                VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("files2"));
+
+        assertEquals(Set.of(new TableScope("files2", FieldMap.builder()
+                        .put("tenant", "acme").put("dir", "/home").build())),
+                contract.physicalScopes("top3",
+                        FieldMap.builder().put("t", "acme").put("d", "/home").build()),
+                "three levels of composition must carry both params all the way down");
+    }
+
+    /**
+     * One outer param CANNOT feed two inner params in different columns — and that is 5a's rule.
+     *
+     * <p>Worth pinning because it is the shape a review proposed as a composition test, and the
+     * composition never sees it: a param is carried in ONE column, so an own param feeding both
+     * `tenant` and `dir` has no single column to scope the merged rows by, and the pipeline is
+     * refused before a contract is ever composed. The test that would have exercised two inner
+     * edges sharing a {@code fromParam} is therefore a test of the REFUSAL, and recording that is
+     * more useful than leaving the next reader to rediscover why the coverage gap is not one.
+     */
+    @Test
+    void oneOuterParamCannotFeedTwoInnerParamsInDifferentColumns() {
+        final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                () -> twoLevel(TOP_ONE_PARAM));
+
+        assertTrue(refused.getMessage().contains("different columns"),
+                "the refusal must name the reason: " + refused.getMessage());
+    }
+
+    private static List<ScopeParam> twoParamSourceParams() {
+        return List.of(
+                new ScopeParam("tenant", "tenant", "string", true, "client", List.of(), null),
+                new ScopeParam("dir", "dir", "string", true, "client", List.of(), null));
+    }
+
     private static VirtualScopeContract twoLevel(final String topTable) {
         final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + TWO_PARAM_SOURCE + ", "
                 + MID + ", " + topTable + " ] }");
         final Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
         catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
-        params.put("files2", List.of(
-                new ScopeParam("tenant", "tenant", "string", true, "client", List.of(), null),
-                new ScopeParam("dir", "dir", "string", true, "client", List.of(), null)));
+        params.put("files2", twoParamSourceParams());
         return VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("files2"));
     }
 
