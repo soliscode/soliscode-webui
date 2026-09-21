@@ -11,6 +11,7 @@ import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.transport.spi.TableScope;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,6 +43,19 @@ class VirtualScopeContractTest {
           "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
                           "paramMap": { "files": { "dir": {"ref": "%s"} } } } ] }""";
 
+    /** An UNPARAMETERISED physical input appears in no route, and is read by every subscription. */
+    private static final String OVER_BOTH = """
+        { "id": "w", "type": "virtual", "key": ["dir","name"],
+          "params": [ {"id":"folder","column":"dir","type":"string","required":true} ],
+          "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                          "paramMap": { "files": { "dir": {"ref": "folder"} } } },
+                        { "op": "join", "right": "notes", "on": {"name":"name"},
+                          "select": {"note":"note"} } ] }""";
+
+    private static final String NOTES = """
+        { "id": "notes", "type": "source", "source": "fs", "key": ["name"],
+          "columns": [ {"id":"name","type":"string"}, {"id":"note","type":"string"} ] }""";
+
     private static VirtualScopeContract contractOf(final String... virtualTables) {
         final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + SOURCES + ", "
                 + String.join(", ", virtualTables) + " ] }");
@@ -62,6 +76,95 @@ class VirtualScopeContractTest {
         } catch (final com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * The read set is the CLOSURE, not the routes — so an unparameterised input is in it.
+     *
+     * <p>The likeliest shape of the whole slice, and the one a routes-only read set misses entirely:
+     * a pull source with no params has exactly one scope, it maps to every subscription of every
+     * table above it, and it truncates like any other. Reading only the routes would leave a virtual
+     * table over such a source silently whole forever.
+     */
+    @Test
+    void anUnparameterisedInputIsREADEvenThoughNoRouteNamesIt() {
+        final VirtualScopeContract contract = contractOf(NOTES, OVER_BOTH);
+        final VirtualScopeContract.Reads reads =
+                contract.readsOf("w", FieldMap.builder().put("folder", "/home").build());
+
+        assertTrue(reads.scopes().contains(TableScope.unscoped("notes")),
+                "an input that supplies no values is still READ: " + reads.scopes());
+        assertTrue(reads.scopes().contains(new TableScope("files",
+                        FieldMap.builder().put("dir", "/home").build())),
+                "...and so is the routed one, at the subscription's own value: " + reads.scopes());
+        assertFalse(reads.unresolved(), "everything resolved");
+    }
+
+    /**
+     * A closure member that declares params and is reached by NO route is UNKNOWN, not absent.
+     *
+     * <p>M6's fail-open, and the reason the closure is the authority rather than one of two
+     * contributors. Built as "the routes plus the unparameterised tables", such a member falls out
+     * of BOTH halves and is silently never read — the subscription then reports itself whole while
+     * a table it depends on is materialised at a scope nothing here can name.
+     */
+    @Test
+    void aParameterisedClosureMemberWithNoRouteIsUNKNOWN() {
+        final VirtualScopeContract contract = contractOf(NOTES, OVER_BOTH);
+        // `notes` declares params after all — the #190 drift, where the UI server's frozen view and
+        // the document disagree. It is in the closure, it is reached by no route, and it must not
+        // quietly become an unscoped read.
+        final VirtualScopeContract drifted = new VirtualScopeContract(contract.byTable(),
+                Set.of("files", "notes"));
+        final VirtualScopeContract.Reads reads =
+                drifted.readsOf("w", FieldMap.builder().put("folder", "/home").build());
+
+        assertFalse(reads.scopes().contains(TableScope.unscoped("notes")),
+                "a params-declaring table must not be read UNSCOPED: " + reads.scopes());
+        assertTrue(reads.unresolved(),
+                "...it is UNKNOWN, which is what stops the subscription reporting itself whole");
+    }
+
+    /**
+     * A route the subscription cannot fill is UNRESOLVED, and the read set has to SAY so.
+     *
+     * <p>The resolver DROPS such a route, because a partial scope is a different demand rather than
+     * a narrower one — right for demand, and the fail-open direction here: a dropped route is a
+     * truncated input that quietly stops participating in the aggregation, so the subscription
+     * reports itself whole while a branch of its pipeline is unfed.
+     *
+     * <p>5a keeps this unreachable through publish — a `ref` must name a param a subscription always
+     * carries — which makes that rule load-bearing for this one rather than merely adjacent. This is
+     * the belt to those braces, and it is pinned because a flag nothing sets is a flag nothing
+     * protects: reporting every route as resolved passed the entire suite until this existed.
+     */
+    @Test
+    void aRouteTheSubscriptionCannotFILLIsReportedUnresolved() {
+        final VirtualScopeContract contract = contractOf(NOTES, OVER_BOTH);
+
+        final VirtualScopeContract.Reads supplied =
+                contract.readsOf("w", FieldMap.builder().put("folder", "/home").build());
+        assertFalse(supplied.unresolved(), "the value is there, so nothing was dropped");
+
+        // The same table, subscribed with no value for `folder`: `files` is reached by a `ref` that
+        // resolves to nothing, so its route is dropped.
+        final VirtualScopeContract.Reads missing = contract.readsOf("w", FieldMap.empty());
+        assertTrue(missing.unresolved(),
+                "a dropped route must be reported, not silently removed from the read set");
+        assertFalse(missing.scopes().stream().anyMatch(scope -> "files".equals(scope.tableId())),
+                "...and it really was dropped: " + missing.scopes());
+        assertTrue(missing.scopes().contains(TableScope.unscoped("notes")),
+                "the unparameterised member is unaffected — it needed no value");
+    }
+
+    /** A table that is not served reaches nothing, so a scope on it names no physical read. */
+    @Test
+    void aTableTheContractDoesNotServeReadsNothing() {
+        final VirtualScopeContract contract = contractOf(NOTES, OVER_BOTH);
+        final VirtualScopeContract.Reads reads = contract.readsOf("ghost", FieldMap.empty());
+
+        assertTrue(reads.scopes().isEmpty(), "nothing is reached");
+        assertFalse(reads.unresolved(), "and nothing was DROPPED either — it simply reaches nothing");
     }
 
     /**

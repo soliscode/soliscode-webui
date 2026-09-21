@@ -26,14 +26,14 @@ final class ScopeResolver {
     private ScopeResolver() {
     }
 
-    record ScopeResult(FieldMap scope, ResumableSession.Rejection rejection) {
+    record ScopeResult(FieldMap scope, ActionParamsRules.Rejection rejection) {
 
         static ScopeResult of(final FieldMap resolved) {
             return new ScopeResult(resolved, null);
         }
 
         static ScopeResult refused(final String message) {
-            return new ScopeResult(null, new ResumableSession.Rejection("INVALID_PARAMS", message));
+            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message));
         }
     }
 

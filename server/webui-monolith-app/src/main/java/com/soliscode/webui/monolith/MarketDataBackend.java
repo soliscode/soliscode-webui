@@ -29,6 +29,7 @@ import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.system.SystemInfoPlugin;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.metadata.DeclaredFeed;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
 import com.soliscode.webui.plugin.host.RefreshOutcome;
 import com.soliscode.webui.plugin.host.ScopeState;
@@ -205,6 +206,15 @@ public final class MarketDataBackend {
                 sessions.invalidateTableSchema(ref, schema);
             }
         }, demandCoordinator, served.tables().keySet(), parameterised);
+        // Wired BETWEEN construction and subscribe, so no activation can land without it. Null-
+        // guarded for the same reason the invalidator is: `subscribe` reconciles this listener
+        // synchronously, and at boot that happens before any session exists.
+        virtualTableService.onActivationComplete(() -> {
+            final SessionManager sessions = SessionManager.instance();
+            if (sessions != null) {
+                sessions.publishAllSubStates();
+            }
+        });
         metadataService.subscribe(virtualTableService);
 
         // Adapter side: run the bundled sources under the plugin host (supervision + demand-driven ingest +
@@ -292,7 +302,56 @@ public final class MarketDataBackend {
      */
     VirtualScopeContract scopeContract() {
         return virtualTableService == null
-                ? new VirtualScopeContract(Map.of()) : virtualTableService.contract();
+                ? VirtualScopeContract.EMPTY : virtualTableService.contract();
+    }
+
+    /**
+     * Every physical scope this subscription READS, or null when it reads nothing NAMEABLE.
+     *
+     * <p>Three answers, not two (ADR-0035 slice 5c-ii). A PHYSICAL table's subscription scope IS the
+     * physical scope. A virtual table this activation SERVES translates. And NEITHER — a virtual id
+     * no adapter has ever heard of, held by a session whose fence has not landed yet — reads nothing
+     * nameable, which is not the same as reading NOTHING: an empty read set is vacuously whole, and
+     * telling such a subscription its rows are complete is the fail-open direction.
+     *
+     * <p>"Served" is decided on the HANDLE as well as the contract, because a virtual table whose
+     * instantiate threw is unserved while staying in the desired set — so the contract alone would
+     * call it served and hand back routes to a table nothing is publishing.
+     *
+     * <p>Null is also the answer while an activation is MID-FLIGHT. The generation is a seqlock, and
+     * an ODD value means handles are half-replaced and the contract is not yet swapped: a read set
+     * derived then describes nothing. Saying nothing is the safe direction, and the re-assert at the
+     * end of the activation is what makes the silence temporary. Only the PARITY is consulted — the
+     * counter moves on every activation and says nothing about whether any contract changed (#191).
+     */
+    VirtualScopeContract.Reads readsOf(final String tableRef, final TableScope scope) {
+        if (scopeGeneration() % 2 != 0) {
+            return null;
+        }
+        final VirtualScopeContract current = scopeContract();
+        if (!current.byTable().containsKey(tableRef)) {
+            // A source table — its subscription scope is already the adapter's. A table with no
+            // handle at all cannot be subscribed, so this is not the NEITHER case.
+            return tables.containsKey(tableRef)
+                    ? new VirtualScopeContract.Reads(Set.of(scope), false) : null;
+        }
+        if (!tables.containsKey(tableRef)) {
+            return null;   // in the contract, unserved: NEITHER
+        }
+        return current.readsOf(tableRef, scope.params());
+    }
+
+    /**
+     * What {@code subscription} should say about its rows, or empty to say NOTHING.
+     *
+     * <p>The read set is derived ONCE and both the membership test and the value are taken from it,
+     * so a contract republished mid-pass cannot match under one and compute under another.
+     */
+    Optional<Boolean> subscriptionState(final VirtualScopeContract.Reads reads) {
+        final Map<String, DeclaredFeed> declared = virtualTableService == null
+                ? Map.of() : virtualTableService.activation().feeds();
+        return SubscriptionDataState.of(reads,
+                table -> Optional.ofNullable(declared.get(table)), this::scopeState);
     }
 
     /**

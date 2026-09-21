@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.soliscode.webui.common.field.FieldType;
+import com.soliscode.webui.metadata.DeclaredFeed;
 import com.soliscode.webui.view.vtable.VirtualTableSpec;
 
 /**
@@ -17,13 +18,21 @@ import com.soliscode.webui.view.vtable.VirtualTableSpec;
  * to subscribe inputs and to count demand transitively down to physical sources.
  *
  * @param sourceSchemas physical (source) table id → its {@code column → type} schema (in declaration order)
+ * @param sourceFeeds   physical table id → what it declares about HOW its rows arrive (ADR-0035 §4)
  * @param virtualTables virtual table id → its compiled form, in dependency order (inputs before dependents)
  */
 public record VirtualTableCatalog(
         Map<String, Map<String, FieldType>> sourceSchemas,
+        Map<String, DeclaredFeed> sourceFeeds,
         Map<String, VirtualTableCatalog.Compiled> virtualTables) {
 
     public VirtualTableCatalog {
+        // Collected in the SAME walk as the schemas and params (slice 5c-ii). The data-state path
+        // needs to know which physical tables materialise — a push table has nothing to say about
+        // truncation, so it is ignorable in a read set rather than unknown — and the alternative was
+        // a second walk of the document inside the same listener, which is the two-parse drift
+        // 5b-i existed to remove.
+        sourceFeeds = Map.copyOf(sourceFeeds);
         // LinkedHashMap copies (not Map.copyOf): source column order and the virtual-table dependency
         // order both matter — SUBSCRIBED schemas are ordered, and the runtime instantiates in this order.
         sourceSchemas = orderedCopy(sourceSchemas);

@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -35,6 +36,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.FieldValue;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.ProtocolVersion;
@@ -89,6 +91,14 @@ class SwpSubStateIntegrationTest {
     /** This class's `cut` table declares no params, so its reads carry the source's default. */
     private static final String UNSCOPED = "a";
 
+    /** A virtual table over the UNPARAMETERISED pull table — in no route, only in the closure. */
+    private static final String VIRTUAL_OVER_CUT = "cut-view";
+    /** A virtual table over a PARAMETERISED one, so its truncation travels a translated scope. */
+    private static final String VIRTUAL_SCOPED_OVER_CUT = "cut-scoped";
+    private static final String SCOPED_TABLE_ID = "cut-by-id";
+    private static final int VIRTUAL_SUB = 46;
+    private static final int SCOPED_SUB = 47;
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @LocalServerPort
@@ -113,15 +123,77 @@ class SwpSubStateIntegrationTest {
                 .getResourceAsStream("/metadata/dev-harness.json")) {
             root = MAPPER.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
         }
-        // 1.16 is what `mode`/`refreshMs` require; the dev-harness definition predates it.
-        ((ObjectNode) root).put("metadataVersion", "1.16");
+        // 1.17, not the 1.16 that `mode`/`refreshMs` alone require: the SCOPED virtual table below
+        // declares a `paramMap`, which is fenced at 1.17. The dev-harness definition predates both.
+        ((ObjectNode) root).put("metadataVersion", "1.17");
         addCutSource((ObjectNode) root);
+        addVirtualTablesOverCut((ObjectNode) root);
         final Path dir = Path.of(SwpSubStateIntegrationTest.class.getResource("/").toURI())
                 .resolve("metadata");
         Files.createDirectories(dir);
         Files.writeString(dir.resolve("cut.json"), MAPPER.writeValueAsString(root),
                 StandardCharsets.UTF_8);
         registry.add("webui.metadata.bundled", () -> "/metadata/cut.json");
+    }
+
+
+    /**
+     * Two virtual tables over the truncating source — the acceptance fixtures of slice 5c-ii.
+     *
+     * <p>No bundled app declares a virtual table over a scoped or pull source (#189), so the slice's
+     * headline case has no exerciser unless the test builds one. Both halves of the read set need
+     * one, and they are different shapes:
+     *
+     * <ul>
+     *   <li>{@code cut-view} reads the UNPARAMETERISED {@code cut} table. It supplies no values, so
+     *       it appears in no route — it is in the read set only because the CLOSURE is the
+     *       authority. This is the likeliest real shape, and a routes-only read set misses it
+     *       entirely;</li>
+     *   <li>{@code cut-scoped} reads the parameterised {@code cut-by-id} table through a
+     *       {@code paramMap}, so its truncation has to travel back up a translated scope.</li>
+     * </ul>
+     */
+    private static void addVirtualTablesOverCut(final ObjectNode root) {
+        final ArrayNode tables = (ArrayNode) root.path("tables");
+
+        final ObjectNode unscoped = tables.addObject();
+        unscoped.put("id", VIRTUAL_OVER_CUT);
+        unscoped.put("type", "virtual");
+        unscoped.putArray("key").add("id");
+        final ObjectNode filter = unscoped.putArray("pipeline").addObject();
+        filter.put("op", "filter");
+        filter.put("input", TruncatingPullPlugin.TABLE_ID);
+        filter.put("expr", "id != \"\"");
+
+        final ObjectNode scopedSource = ((ArrayNode) root.path("tables")).addObject();
+        scopedSource.put("id", SCOPED_TABLE_ID);
+        scopedSource.put("type", "source");
+        scopedSource.put("source", TruncatingPullPlugin.SOURCE_ID);
+        scopedSource.putArray("key").add("id");
+        scopedSource.putArray("columns").addObject().put("id", "id").put("type", "string");
+        scopedSource.put("mode", "snapshot");
+        scopedSource.put("refreshMs", 200);
+        final ObjectNode param = scopedSource.putArray("params").addObject();
+        param.put("id", "id");
+        param.put("column", "id");
+        param.put("type", "string");
+        param.put("required", true);
+
+        final ObjectNode scoped = tables.addObject();
+        scoped.put("id", VIRTUAL_SCOPED_OVER_CUT);
+        scoped.put("type", "virtual");
+        scoped.putArray("key").add("id");
+        final ObjectNode ownParam = scoped.putArray("params").addObject();
+        ownParam.put("id", "which");
+        ownParam.put("column", "id");
+        ownParam.put("type", "string");
+        ownParam.put("required", true);
+        final ObjectNode scopedFilter = scoped.putArray("pipeline").addObject();
+        scopedFilter.put("op", "filter");
+        scopedFilter.put("input", SCOPED_TABLE_ID);
+        scopedFilter.put("expr", "id != \"\"");
+        scopedFilter.putObject("paramMap").putObject(SCOPED_TABLE_ID)
+                .putObject("id").put("ref", "which");
     }
 
     /**
@@ -337,6 +409,82 @@ class SwpSubStateIntegrationTest {
     }
 
     /**
+     * A virtual table over an UNPARAMETERISED truncating source reports the truncation.
+     *
+     * <p>The headline case of slice 5c-ii, and the one a routes-only read set cannot see: {@code cut}
+     * supplies no values, so it appears in no route and is in the read set only because the CLOSURE
+     * is the authority. Before this slice a subscription here received no {@code SUB_STATE} at all —
+     * the wake carries a PHYSICAL scope and this subscription's is the virtual table's own, so the
+     * read missed and the wake never matched.
+     */
+    @Test
+    void aVirtualTableOverATruncatingSourceSaysSo() throws Exception {
+        TruncatingPullPlugin.TRUNCATE.set(true);
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session);
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            subscribe(session, VIRTUAL_SUB, VIRTUAL_OVER_CUT, "id");
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, VIRTUAL_SUB, 15_000),
+                    "the virtual table was never served");
+
+            final SwpFrame cut = await(client, MsgType.MSG_TYPE_SUB_STATE, VIRTUAL_SUB, 15_000);
+            assertNotNull(cut, "a virtual table over a truncated scope never told its subscription");
+            assertTrue(((SubState) cut.payload()).getIncomplete(),
+                    "its rows are a prefix, because an input's are");
+
+            // ...and it clears, which is the half that proves the value is recomputed rather than
+            // latched: nothing about the VIRTUAL table changed, only what its input reported.
+            TruncatingPullPlugin.TRUNCATE.set(false);
+            final SwpFrame whole = await(client, MsgType.MSG_TYPE_SUB_STATE, VIRTUAL_SUB, 15_000);
+            assertNotNull(whole, "the input became whole and nothing said so");
+            assertFalse(((SubState) whole.payload()).getIncomplete());
+        } finally {
+            session.close();
+        }
+    }
+
+    /**
+     * A SCOPED virtual table reports the truncation of the physical scope its own scope maps to.
+     *
+     * <p>The other half of the read set: here the input IS parameterised, so the subscription's own
+     * param value has to be substituted through the {@code paramMap} to name the physical scope
+     * whose state is read. A read set that stopped at the virtual table's own scope would find
+     * nothing, and one that read the input UNSCOPED would report another subscription's rows.
+     */
+    @Test
+    void aScopedVirtualTableReportsITSOwnScopesTruncation() throws Exception {
+        TruncatingPullPlugin.TRUNCATE.set(true);
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session);
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            subscribeScoped(session, SCOPED_SUB, VIRTUAL_SCOPED_OVER_CUT, "which", "alpha");
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, SCOPED_SUB, 15_000),
+                    "the scoped virtual table was never served");
+
+            final SwpFrame cut = await(client, MsgType.MSG_TYPE_SUB_STATE, SCOPED_SUB, 15_000);
+            assertNotNull(cut, "the translated scope's truncation never reached the subscription");
+            assertTrue(((SubState) cut.payload()).getIncomplete());
+        } finally {
+            session.close();
+        }
+    }
+
+    /** SUBSCRIBE with one scope param — what a scoped virtual table requires. */
+    private void subscribeScoped(final Session session, final int subId, final String tableRef,
+            final String param, final String value) throws Exception {
+        send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
+                Subscribe.newBuilder().setTableRef(tableRef)
+                        .putParams(param, FieldValue.newBuilder().setStringValue(value).build())
+                        .addSort(SortKey.newBuilder().setColumn("id").setDir(SortDir.SORT_DIR_ASC))
+                        .setViewport(Viewport.newBuilder().setFirst(0).setLast(9))
+                        .setCadenceMs(100).build()));
+    }
+
+    /**
      * A truncation survives its scope being RELEASED, and is cleared only once something LOOKS.
      *
      * <p>The acceptance criterion of slice 5c-i, and the case where the seed was a lie rather than
@@ -441,9 +589,16 @@ class SwpSubStateIntegrationTest {
                 metadata.active(metadata.activeAppId()).orElseThrow().json());
         ((ObjectNode) root.get("app")).put("version", version);
         removeById((ArrayNode) root.get("dataSources"), TruncatingPullPlugin.SOURCE_ID);
-        removeById((ArrayNode) root.get("tables"), TruncatingPullPlugin.TABLE_ID);
+        // The VIRTUAL tables go with their inputs. A document keeping a pipeline whose source table
+        // has gone is refused — correctly — so removing only the source would be testing the
+        // validator rather than the release.
+        for (final String table : List.of(TruncatingPullPlugin.TABLE_ID, SCOPED_TABLE_ID,
+                VIRTUAL_OVER_CUT, VIRTUAL_SCOPED_OVER_CUT)) {
+            removeById((ArrayNode) root.get("tables"), table);
+        }
         if (withCutSource) {
             addCutSource(root);
+            addVirtualTablesOverCut(root);
         }
         metadata.publishAndNotify(MAPPER.writeValueAsString(root));
     }

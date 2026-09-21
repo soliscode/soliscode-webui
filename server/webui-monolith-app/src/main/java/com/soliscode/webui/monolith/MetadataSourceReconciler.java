@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.metadata.DeclaredFeed;
 import com.soliscode.webui.metadata.MetadataChangeListener;
 import com.soliscode.webui.plugin.host.PluginHost;
 import com.soliscode.webui.plugin.host.ReconcileResult;
@@ -128,12 +129,18 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
      * <p>Defaults to pushed, which is every table that predates this — and the default matters more
      * than the parse: a document that says nothing must keep behaving exactly as it did, or a slice
      * that adds a mode quietly changes every table that never asked for one.
+     *
+     * <p>The READING of it is {@link DeclaredFeed}, shared with the UI-server side, which asks the
+     * same document the same question to decide whether a scope of this table can report a
+     * truncation at all (slice 5c-ii). This used to be an inline copy, and two spellings of "what
+     * makes a table pull" disagreeing would classify a truncating table as ignorable and report it
+     * whole. Only the SPI translation stays here, because {@code TableSpec} is an adapter-side type.
      */
     private static TableSpec.Feed feedOf(final JsonNode table) {
-        if (!"snapshot".equals(table.path("mode").asText("subscribe"))) {
-            return TableSpec.Feed.pushed();
-        }
-        return TableSpec.Feed.polled(Duration.ofMillis(table.path("refreshMs").asLong(0)));
+        final DeclaredFeed declared = DeclaredFeed.of(table);
+        return declared.isPull()
+                ? TableSpec.Feed.polled(Duration.ofMillis(declared.refreshMs()))
+                : TableSpec.Feed.pushed();
     }
 
     /**

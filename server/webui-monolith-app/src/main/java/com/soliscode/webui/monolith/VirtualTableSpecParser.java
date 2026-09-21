@@ -11,6 +11,7 @@ import java.util.function.Function;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.FieldType;
+import com.soliscode.webui.metadata.DeclaredFeed;
 import com.soliscode.webui.view.vtable.AggregateFn;
 import com.soliscode.webui.view.vtable.AggregateSpec;
 import com.soliscode.webui.view.vtable.AggregateType;
@@ -54,6 +55,7 @@ public final class VirtualTableSpecParser {
         final Map<String, Map<String, FieldType>> sourceSchemas = new LinkedHashMap<>();
         final Map<String, List<String>> sourceKeys = new LinkedHashMap<>();
         final Map<String, List<ScopeParam>> sourceParams = new LinkedHashMap<>();
+        final Map<String, DeclaredFeed> sourceFeeds = new LinkedHashMap<>();
         final Map<String, JsonNode> virtualNodes = new LinkedHashMap<>();
         for (final JsonNode table : root.path("tables")) {
             final String id = table.path("id").asText("");
@@ -65,6 +67,8 @@ public final class VirtualTableSpecParser {
                     sourceSchemas.put(id, columns(table.path("columns")));
                     sourceKeys.put(id, strings(table.path("key")));
                     sourceParams.put(id, table.path("params").valueStream().map(ScopeParam::of).toList());
+                    // Same walk, same node: see VirtualTableCatalog#sourceFeeds.
+                    sourceFeeds.put(id, DeclaredFeed.of(table));
                 }
                 case "virtual" -> virtualNodes.put(id, table);
                 default -> { /* other table kinds are not this parser's concern */ }
@@ -94,7 +98,7 @@ public final class VirtualTableSpecParser {
             throw new IllegalArgumentException(
                     "virtual tables cannot be resolved (a cycle or an unknown input): " + pending);
         }
-        return new VirtualTableCatalog(sourceSchemas, resolved);
+        return new VirtualTableCatalog(sourceSchemas, sourceFeeds, resolved);
     }
 
     private static VirtualTableCatalog.Compiled compile(final String id, final JsonNode node,

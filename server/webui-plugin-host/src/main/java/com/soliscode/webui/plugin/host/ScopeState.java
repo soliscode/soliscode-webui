@@ -25,7 +25,10 @@ package com.soliscode.webui.plugin.host;
  * is expressed by sending no frame and leaving the client holding what it holds.
  *
  * <p>Scope-derived and subscription-addressed: this is the state of a SCOPE, and every subscription
- * reading that scope is told the same thing.
+ * reading that scope is told the same thing. A subscription may read SEVERAL — a virtual table has
+ * no materialisation of its own, so what it shows is the OR over the scopes its pipeline reads
+ * (ADR-0035 slice 5c-ii) — but the state here is always one scope's, and the aggregation happens a
+ * tier up where the reading is known.
  *
  * <p>A {@code refreshing} flag lived here for one round and was removed: on a table with a cadence it
  * changes twice a tick, and an indicator that appears and disappears in a toolbar reflows the grid

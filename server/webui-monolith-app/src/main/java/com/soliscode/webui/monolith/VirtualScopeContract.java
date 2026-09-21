@@ -37,7 +37,7 @@ import com.soliscode.webui.transport.spi.TableScope;
  * existence — together with every target declaration met on the way, because a source constraint can
  * tighten while all else compares equal.
  */
-record VirtualScopeContract(Map<String, Table> byTable) {
+record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclared) {
 
     /**
      * One served table's whole contract: what it reaches, AND what it declares.
@@ -48,11 +48,12 @@ record VirtualScopeContract(Map<String, Table> byTable) {
      * may hold while leaving the output schema and every reached target identical, so a contract
      * that recorded only what it reaches would fence nobody for a change in what it accepts.
      */
-    record Table(List<ScopeParam> own, Set<Reached> reached) {
+    record Table(List<ScopeParam> own, Set<Reached> reached, Set<String> closure) {
 
         Table {
             own = List.copyOf(own);
             reached = Set.copyOf(reached);
+            closure = Set.copyOf(closure);
         }
 
         /**
@@ -64,6 +65,15 @@ record VirtualScopeContract(Map<String, Table> byTable) {
          * returning exactly what they did. Comparing the raw records would fence every subscriber of
          * the table above for a rename, and a fence drops them all. So the comparison is over the
          * PARTITION into routes, with the labels projected out.
+         */
+        /**
+         * The CLOSURE is projected out too, for the same reason the labels are.
+         *
+         * <p>It is here because the read set needs it (slice 5c-ii) and it must come from the same
+         * value as the routes, not a second volatile field. But swapping one unscoped source for
+         * another does not change what a SCOPE means, and this comparison decides whether to fence —
+         * which drops every subscriber of the table. A pipeline that reads different sources is a
+         * pipeline change, and the schema path already owns that.
          */
         @Override
         public boolean equals(final Object other) {
@@ -109,13 +119,21 @@ record VirtualScopeContract(Map<String, Table> byTable) {
         }
     }
 
+    /** Serves nothing and reaches nothing — what a deployment with no virtual tables has. */
+    static final VirtualScopeContract EMPTY = new VirtualScopeContract(Map.of(), Set.of());
+
     VirtualScopeContract {
         byTable = Map.copyOf(byTable);
+        // From the SAME (handle-first, boot-frozen) oracle the routes were composed with, because
+        // the read set has to agree with DEMAND rather than with the document: a source that gained
+        // `params` in a republish is still being materialised UNSCOPED, and disagreeing here would
+        // drop it out of the read set with no symptom anywhere (#190).
+        paramsDeclared = Set.copyOf(paramsDeclared);
     }
 
     /** One served table's whole contract — what it reaches AND what it declares. */
     Table of(final String tableId) {
-        return byTable.getOrDefault(tableId, new Table(List.of(), Set.of()));
+        return byTable.getOrDefault(tableId, new Table(List.of(), Set.of(), Set.of()));
     }
 
     /** What one served table reaches, or empty when it reaches no scope at all. */
@@ -162,6 +180,65 @@ record VirtualScopeContract(Map<String, Table> byTable) {
                 param -> scope.has(param) ? scope.get(param) : null);
     }
 
+
+    /**
+     * Every physical scope a subscription to {@code tableId} READS, and whether anything went
+     * unresolved (ADR-0035 slice 5c-ii).
+     *
+     * <p><strong>The closure is the AUTHORITY, not one of two contributors.</strong> Building this
+     * as "the routes, plus the unparameterised tables" leaves a third possibility nobody writes
+     * down: a physical table in the closure that declares params and yet produces no route — which
+     * happens when a mapped param's target declaration has gone — falls out of BOTH halves and is
+     * silently never read. Walking the closure instead makes every member account for itself.
+     *
+     * <p>This rests on an invariant that spans three methods and is therefore stated here: every
+     * member of a SERVED table's closure has a registered handle, because a table is served only
+     * when every input is {@code tappable}, and for a source input that means registered. It is what
+     * makes the frozen {@code paramsOf} able to answer for every member, and one edit to the
+     * tappability rule would falsify this whole argument in silence.
+     *
+     * @param tableId the SERVED virtual table being subscribed
+     * @param scope   the subscription's own param values
+     */
+    Reads readsOf(final String tableId, final FieldMap scope) {
+        final Table table = of(tableId);
+        final Set<Reached> physical = physicalOf(table.reached());
+        final Resolution resolved = resolve(physical, param -> scope.has(param) ? scope.get(param) : null);
+        final Set<TableScope> scopes = new LinkedHashSet<>(resolved.scopes());
+        final Set<String> routed = new LinkedHashSet<>();
+        physical.forEach(one -> routed.add(one.table()));
+        boolean unknown = resolved.unresolved();
+        for (final String member : table.closure()) {
+            if (routed.contains(member)) {
+                continue;   // accounted for by its route(s), resolved or not
+            }
+            if (paramsDeclared.contains(member)) {
+                // In the closure, declares params, and reached by nothing. Not "no scope" — an
+                // UNKNOWN one: it is materialised at some scope this contract cannot name.
+                unknown = true;
+                continue;
+            }
+            scopes.add(TableScope.unscoped(member));
+        }
+        return new Reads(scopes, unknown);
+    }
+
+    /**
+     * What a subscription reads.
+     *
+     * @param scopes     the physical scopes, which may be empty
+     * @param unresolved true when at least one route or closure member could not be named, which is
+     *                   NOT the same as reading nothing — it is the difference between "this reads
+     *                   no pull scope, so nothing can be cut" and "something is read that cannot be
+     *                   asked about"
+     */
+    record Reads(Set<TableScope> scopes, boolean unresolved) {
+
+        Reads {
+            scopes = Set.copyOf(scopes);
+        }
+    }
+
     /**
      * The physical scopes that resolve ENTIRELY to literals, across every served table.
      *
@@ -192,6 +269,22 @@ record VirtualScopeContract(Map<String, Table> byTable) {
 
     private static Set<TableScope> scopesOf(final Set<Reached> reached,
             final Function<String, Object> valueOf) {
+        return resolve(reached, valueOf).scopes();
+    }
+
+    /**
+     * A route that could not be resolved, reported rather than dropped.
+     *
+     * <p>{@link #resolve} discards an incomplete route because a partial scope is not a narrower
+     * demand but a different one — which fails CLOSED for demand and OPEN for a data state, where a
+     * dropped route is a truncated input that quietly stops participating. A check written per TABLE
+     * cannot see it either: the two-routes-to-one-table case leaves the table resolved while one of
+     * its branches is unfed. So the count travels with the answer.
+     */
+    private record Resolution(Set<TableScope> scopes, boolean unresolved) { }
+
+    private static Resolution resolve(final Set<Reached> reached,
+            final Function<String, Object> valueOf) {
         // Grouped by ROUTE, not by table. A diamond reaches one physical table by two paths — say
         // `files.dir` from a left branch scoped by `leftFolder` and from a right branch scoped by
         // `rightFolder` — and those are TWO scopes of `files`, not one. Keying by table id merged
@@ -219,7 +312,7 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             params.forEach(builder::put);
             scopes.add(new TableScope(tableOf.get(route), builder.build()));
         });
-        return scopes;
+        return new Resolution(scopes, !incomplete.isEmpty());
     }
 
     /**
@@ -233,8 +326,11 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical) {
         final Map<String, Table> byTable = new LinkedHashMap<>();
         served.forEach((id, compiled) -> byTable.put(id, new Table(compiled.params(),
-                reach(id, id, served, paramsOf, physical, new LinkedHashSet<>()))));
-        return new VirtualScopeContract(byTable);
+                reach(id, id, served, paramsOf, physical, new LinkedHashSet<>()),
+                compiled.physicalSourceClosure())));
+        final Set<String> declaring = new LinkedHashSet<>();
+        physical.stream().filter(id -> !paramsOf.apply(id).isEmpty()).forEach(declaring::add);
+        return new VirtualScopeContract(byTable, declaring);
     }
 
     /** Everything {@code table} reaches, with each virtual param id carried through the chain. */

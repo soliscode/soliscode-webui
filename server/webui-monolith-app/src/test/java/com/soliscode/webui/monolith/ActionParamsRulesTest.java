@@ -32,9 +32,9 @@ class ActionParamsRulesTest {
                 .setMetadataEtag("e");
     }
 
-    private static ResumableSession.Rejection classify(final ActionParamsGet get,
+    private static ActionParamsRules.Rejection classify(final ActionParamsGet get,
             final boolean serviceable) {
-        return ResumableSession.classifyActionParams(get, INDEX, "3", "e", serviceable, true, 0L);
+        return ActionParamsRules.classify(get, INDEX, "3", "e", serviceable, true, 0L);
     }
 
     @Test
@@ -106,7 +106,7 @@ class ActionParamsRulesTest {
         final ActionParamsGet get = request().setTableRef("t").setDeadlineMs(1).build();
 
         assertEquals("ACTION_PARAMS_UNAVAILABLE",
-                ResumableSession.classifyActionParams(get, INDEX, "3", "e", false, true, 5_000L).code());
+                ActionParamsRules.classify(get, INDEX, "3", "e", false, true, 5_000L).code());
     }
 
     @Test
@@ -120,7 +120,7 @@ class ActionParamsRulesTest {
         final ActionParamsGet get = ActionParamsGet.newBuilder().setAction("global:#g")
                 .setTableRef("anything").setMetadataVersion("3").setMetadataEtag("e").build();
 
-        assertNull(ResumableSession.classifyActionParams(get, global, "3", "e", true, true, 0L));
+        assertNull(ActionParamsRules.classify(get, global, "3", "e", true, true, 0L));
     }
 
     @Test
@@ -128,7 +128,7 @@ class ActionParamsRulesTest {
         final ActionParamsGet get = request().setTableRef("t").setDeadlineMs(500).build();
 
         assertEquals("ACTION_PARAMS_DEADLINE_EXCEEDED",
-                ResumableSession.classifyActionParams(get, INDEX, "3", "e", true, true, 500L).code());
+                ActionParamsRules.classify(get, INDEX, "3", "e", true, true, 500L).code());
     }
 
     @Test
@@ -136,7 +136,7 @@ class ActionParamsRulesTest {
         // The ACCEPT direction, and the boundary: the deadline is exceeded AT it, not before it.
         final ActionParamsGet get = request().setTableRef("t").setDeadlineMs(500).build();
 
-        assertNull(ResumableSession.classifyActionParams(get, INDEX, "3", "e", true, true, 499L));
+        assertNull(ActionParamsRules.classify(get, INDEX, "3", "e", true, true, 499L));
     }
 
     @Test
@@ -147,8 +147,8 @@ class ActionParamsRulesTest {
         final ActionParamsGet get =
                 request().setTableRef("t").setDeadlineMs(Integer.MIN_VALUE).build();
 
-        assertEquals("ACTION_PARAMS_DEADLINE_EXCEEDED", ResumableSession
-                .classifyActionParams(get, INDEX, "3", "e", true, true, 3_000_000_000L).code());
+        assertEquals("ACTION_PARAMS_DEADLINE_EXCEEDED", ActionParamsRules
+                .classify(get, INDEX, "3", "e", true, true, 3_000_000_000L).code());
     }
 
     @Test
@@ -157,7 +157,7 @@ class ActionParamsRulesTest {
         // omitting a field it has never heard of.
         final ActionParamsGet get = request().setTableRef("t").build();
 
-        assertNull(ResumableSession.classifyActionParams(get, INDEX, "3", "e", true, true, 999_999L));
+        assertNull(ActionParamsRules.classify(get, INDEX, "3", "e", true, true, 999_999L));
     }
 
     @Test
@@ -169,7 +169,7 @@ class ActionParamsRulesTest {
                 request().setTableRef("t").setMetadataVersion("999").setDeadlineMs(1).build();
 
         assertEquals("ACTION_PARAMS_STALE_METADATA",
-                ResumableSession.classifyActionParams(get, INDEX, "3", "e", true, true, 5_000L).code());
+                ActionParamsRules.classify(get, INDEX, "3", "e", true, true, 5_000L).code());
     }
 
     @Test
@@ -191,7 +191,7 @@ class ActionParamsRulesTest {
         // longer has. Reporting that as "no such action" tells the user their action vanished, when
         // metadata simply moved under them — so staleness is checked FIRST.
         final ActionParamsGet get = request().setAction("view:p/v#gone").setMetadataVersion("2").build();
-        final ResumableSession.Rejection rejection = classify(get, true);
+        final ActionParamsRules.Rejection rejection = classify(get, true);
         assertEquals("ACTION_PARAMS_STALE_METADATA", rejection.code());
     }
 
@@ -233,7 +233,7 @@ class ActionParamsRulesTest {
         final ActionIndex hidden = ActionIndex.of("""
                 { "app": { "id": "a" }, "panels": [ { "id": "p", "view": { "id": "v" } } ] }
                 """);
-        final ResumableSession.Rejection rejection = ResumableSession.classifyActionParams(
+        final ActionParamsRules.Rejection rejection = ActionParamsRules.classify(
                 request().build(), hidden, "3", "e", true, true, 0L);
         assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", rejection.code());
     }
@@ -247,14 +247,14 @@ class ActionParamsRulesTest {
         // Tested here rather than through the endpoint because `canSubscribe` allows any table with
         // no `requiredRoles` — including one that does not exist — and no BUNDLED table declares any,
         // so the deny path is unreachable in the dev profile the integration test runs under.
-        final ResumableSession.Rejection rejection = ResumableSession.classifyActionParams(
+        final ActionParamsRules.Rejection rejection = ActionParamsRules.classify(
                 request().build(), INDEX, "3", "e", true, false, 0L);
         assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", rejection.code());
     }
 
     @Test
     void anAllowedTablePassesTheSameRequestThrough() {
-        assertNull(ResumableSession.classifyActionParams(
+        assertNull(ActionParamsRules.classify(
                 request().setTableRef("t").build(), INDEX, "3", "e", true, true, 0L));
     }
 
@@ -276,7 +276,7 @@ class ActionParamsRulesTest {
         // The slice-6 production state. A well-behaved client never reaches it — the capability was
         // never advertised — but answering beats ignoring: an unanswered request is indistinguishable
         // from a lost one, and the client would sit on it until its own deadline.
-        final ResumableSession.Rejection rejection = classify(request().build(), false);
+        final ActionParamsRules.Rejection rejection = classify(request().build(), false);
         assertNotNull(rejection);
         assertEquals("ACTION_PARAMS_UNAVAILABLE", rejection.code());
     }
