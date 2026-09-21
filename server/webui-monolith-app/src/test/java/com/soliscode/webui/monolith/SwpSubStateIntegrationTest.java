@@ -45,6 +45,7 @@ import com.soliscode.webui.protocol.v1.SortDir;
 import com.soliscode.webui.protocol.v1.SortKey;
 import com.soliscode.webui.protocol.v1.SubState;
 import com.soliscode.webui.protocol.v1.Subscribe;
+import com.soliscode.webui.protocol.v1.SubscribeUpdate;
 import com.soliscode.webui.protocol.v1.Viewport;
 import com.soliscode.webui.protocol.v1.Welcome;
 
@@ -99,6 +100,8 @@ class SwpSubStateIntegrationTest {
     private static final int VIRTUAL_SUB = 46;
     private static final int SCOPED_SUB = 47;
     private static final int REASSERT_SUB = 48;
+    private static final int UPDATE_SUB = 49;
+    private static final int TIGHTEN_SUB = 50;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -585,6 +588,120 @@ class SwpSubStateIntegrationTest {
             if (TruncatingPullPlugin.TABLE_ID.equals(table.path("id").asText())) {
                 ((ObjectNode) table).put("mode", "subscribe");
                 ((ObjectNode) table).remove("refreshMs");
+            }
+        }
+        metadata.publishAndNotify(MAPPER.writeValueAsString(root));
+    }
+
+    /**
+     * An UNRELATED activation must not drop a scoped subscription on its next update (#191).
+     *
+     * <p>The guard on {@code SUBSCRIBE_UPDATE} asks whether what this subscription agreed to still
+     * holds. It used to ask a seqlock whether anything had HAPPENED — and that counter is bumped
+     * unconditionally on every activation, including the exit where nothing compiled differently,
+     * while the stamp is taken once at subscribe and never re-taken. So after any republish at all
+     * it was permanently stale, and every scroll, sort or filter change on a scoped virtual table
+     * was answered with a terminal drop. Meanwhile the fence that exists for real contract changes
+     * deliberately spares tables whose contract did not change, which is the whole purpose of
+     * comparing route partitions with the labels projected out.
+     *
+     * <p>Fail-CLOSED, so a disruption rather than a leak — which is exactly why nothing caught it.
+     */
+    @Test
+    void anUnrelatedActivationDoesNotDropAScopedSubscription() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session);
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            subscribeScoped(session, UPDATE_SUB, VIRTUAL_SCOPED_OVER_CUT, "which", "alpha");
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, UPDATE_SUB, 15_000),
+                    "no SUBSCRIBED");
+
+            // Anything at all, touching nothing this subscription reads.
+            bumpVersionOnly("9.8.1");
+
+            send(session, new SwpFrame(5, MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, UPDATE_SUB, 0,
+                    SubscribeUpdate.newBuilder()
+                            .addSort(SortKey.newBuilder().setColumn("id").setDir(SortDir.SORT_DIR_DESC))
+                            .build()));
+
+            // An ABSENCE, and meaningful because its sibling below proves the same mechanism fires
+            // on a real change. A positive signal is not available here: re-sorting a one-row view
+            // moves nothing, so no DELTA is owed.
+            assertNull(await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, UPDATE_SUB, 3_000),
+                    "an activation that changed nothing this subscription agreed to must not drop it");
+        } finally {
+            session.close();
+        }
+    }
+
+    /**
+     * ...and a REAL contract change still terminates it, which is the half that must not be lost.
+     *
+     * <p><strong>This pins the FENCE, not the guard beneath it.</strong> Deleting the
+     * {@code SUBSCRIBE_UPDATE} guard entirely leaves this test — and the whole suite — green,
+     * because {@code republishContract} drops these subscribers on its own. The guard exists only
+     * for the window between that fence being submitted per session on a pool and landing, and no
+     * test can stand in that window: it is closed by the same activation that opens it. Written
+     * down rather than dressed up, because an assertion that survives mutation of the line it is
+     * supposed to protect is exactly the shape this issue keeps paying for. What this test does
+     * prove is the property a user sees — a contract change under a live subscription terminates
+     * it — and that is worth pinning whichever mechanism delivers it.
+     *
+     * <p>Widening the guard to "never drop" would pass the test above and re-open the hole it is a
+     * backstop for: an update that rebuilt the predicate from a new contract the subscription never
+     * agreed to. Here the VIRTUAL table's own param is constrained — the pipeline, the route, the
+     * literals and the output schema are all untouched, so nothing else in the document notices.
+     *
+     * <p>A first version tightened the SOURCE's declaration instead and nothing fenced, which is
+     * #190 demonstrating itself: a physical table's params come from a handle frozen at boot, so a
+     * republish that changes them never reaches the contract at all.
+     */
+    @Test
+    void aRealContractChangeSTILLTerminatesTheSubscription() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session);
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            subscribeScoped(session, TIGHTEN_SUB, VIRTUAL_SCOPED_OVER_CUT, "which", "alpha");
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, TIGHTEN_SUB, 15_000),
+                    "no SUBSCRIBED");
+
+            tightenTheScopedSourcesValues("9.8.2");
+
+            send(session, new SwpFrame(5, MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, TIGHTEN_SUB, 0,
+                    SubscribeUpdate.newBuilder()
+                            .addSort(SortKey.newBuilder().setColumn("id").setDir(SortDir.SORT_DIR_DESC))
+                            .build()));
+
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, TIGHTEN_SUB, 10_000),
+                    "the target's declaration changed under a live subscription and it was not told");
+        } finally {
+            session.close();
+        }
+    }
+
+    /** Republish with nothing changed but the version. */
+    private void bumpVersionOnly(final String version) throws Exception {
+        final MetadataService metadata = MetadataService.instance();
+        final ObjectNode root = (ObjectNode) MAPPER.readTree(
+                metadata.active(metadata.activeAppId()).orElseThrow().json());
+        ((ObjectNode) root.get("app")).put("version", version);
+        metadata.publishAndNotify(MAPPER.writeValueAsString(root));
+    }
+
+    /** Republish with the scoped VIRTUAL table's own param constrained — a real contract change. */
+    private void tightenTheScopedSourcesValues(final String version) throws Exception {
+        final MetadataService metadata = MetadataService.instance();
+        final ObjectNode root = (ObjectNode) MAPPER.readTree(
+                metadata.active(metadata.activeAppId()).orElseThrow().json());
+        ((ObjectNode) root.get("app")).put("version", version);
+        for (final JsonNode table : root.path("tables")) {
+            if (VIRTUAL_SCOPED_OVER_CUT.equals(table.path("id").asText())) {
+                final ObjectNode param = (ObjectNode) table.path("params").get(0);
+                param.putArray("values").add("alpha").add("beta");
             }
         }
         metadata.publishAndNotify(MAPPER.writeValueAsString(root));
