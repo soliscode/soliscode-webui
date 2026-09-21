@@ -23,6 +23,7 @@ import com.soliscode.webui.metadata.MetadataChangeListener;
 import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.view.MaterializedTable;
 import com.soliscode.webui.view.vtable.FilterOperator;
 import com.soliscode.webui.view.vtable.VirtualTable;
@@ -167,23 +168,68 @@ final class VirtualTableService implements MetadataChangeListener {
             catalog.virtualTables().values()
                     .forEach(compiled -> demand.addAll(compiled.physicalSourceClosure()));
         }
-        // A virtual table whose physical-source closure contains a PARAMETERISED table is refused
-        // (ADR-0035 slice 3, until 5b makes a scope travel through §5's paramMap). It cannot be
-        // served: metadata has no scope to demand it at, so the vtable would either be fed nothing
-        // or be fed whatever scope another session happened to demand — one user's directory
-        // appearing in another's aggregate. A log line would be the only evidence, which is why this
-        // is an error rather than the silent skip the adapter applies to unscoped demand.
-        final Set<String> scopedInputs = new LinkedHashSet<>(demand);
-        scopedInputs.retainAll(parameterised);
-        scopedInputs.removeAll(baseDemand);
-        if (!scopedInputs.isEmpty()) {
-            log.error("virtual tables in {} {} read parameterised table(s) {}, which cannot be scoped"
-                    + " from metadata — refusing to demand them until a scope can travel through",
-                    definition.appId(), definition.version(), scopedInputs);
-            demand.removeAll(scopedInputs);
+        // THREE BUCKETS (ADR-0035 §5, slice 5b), cut by one question: is anything still a `ref`
+        // after composing the whole chain?
+        //
+        //  1. an UNSCOPED physical table in a served table's closure — demanded unscoped, as always;
+        //  2. a physical scope that resolves ENTIRELY to literals — demanded at that fixed scope.
+        //     Nothing else ever will: a table whose inputs are all pinned declares no params, so no
+        //     subscription carries a scope for it, and without this its inputs are never fed;
+        //  3. anything with a `ref` left — subscription demand only, because metadata has no value
+        //     to put in it.
+        //
+        // Slice 3 dropped the WHOLE closure when it contained any parameterised table. That was
+        // right while no scope could travel; now it narrows to exactly bucket 3, and the reason it
+        // was an error rather than a silent skip still holds for what remains — a table demanded
+        // unscoped would be fed whatever scope another session happened to ask for.
+        final VirtualScopeContract current = contract;
+        final Set<TableScope> fixed = current.fixedScopes();
+        final Set<String> fixedTables = new LinkedHashSet<>();
+        fixed.forEach(scope -> fixedTables.add(scope.tableId()));
+        // A parameterised table is never demanded UNSCOPED — and that rule is the COORDINATOR's,
+        // which already skips one when it builds the published set. Enforcing it a second time here
+        // would be two implementations of one rule, and this issue has paid for that shape more than
+        // once; whichever bucket such a table lands in, it reaches the wire as a scoped entry or not
+        // at all.
+        //
+        // What is computed here is for the LOG, which is the one place the buckets differ usefully:
+        // "waiting for a subscription" and "demanded at a fixed scope" read very differently to
+        // someone wondering why a table is empty.
+        final Set<String> awaitingSubscription = new LinkedHashSet<>(demand);
+        awaitingSubscription.retainAll(parameterised);
+        awaitingSubscription.removeAll(baseDemand);
+        awaitingSubscription.removeAll(fixedTables);
+        if (!awaitingSubscription.isEmpty()) {
+            log.info("virtual tables in {} {} read parameterised table(s) {} through a param a"
+                    + " subscription supplies — demanded from subscriptions, not from metadata",
+                    definition.appId(), definition.version(), awaitingSubscription);
         }
-        coordinator.metadataDemand(demand, parameterised);
-        log.info("contributed demand for {} source table(s): {}", demand.size(), demand);
+        // The served set is captured as an IMMUTABLE SNAPSHOT here, not read from `running` when
+        // the translator runs. `running` is a plain map mutated under this service's monitor, while
+        // the translator runs on the coordinator's thread — a session's scope change publishes
+        // demand without touching this class's lock at all. Reading it there is a data race, and on
+        // a LinkedHashMap a race is not a stale answer, it is an arbitrary one.
+        final Set<String> servedVirtual = Set.copyOf(current.byTable().keySet());
+        coordinator.metadataDemand(demand, parameterised, fixed,
+                scope -> translated(current, servedVirtual, scope));
+        log.info("contributed demand for {} unscoped source table(s) {} and {} fixed scope(s): {}",
+                demand.size(), demand, fixed.size(), fixed);
+    }
+
+    /**
+     * A session's held scope, as the PHYSICAL scopes it implies.
+     *
+     * <p>Identity for a physical table — a subscription to one already holds the scope an adapter
+     * understands. For a VIRTUAL table it is the composed mapping, so a virtual table's id never
+     * reaches a published demand set; and a scope on a table this activation no longer serves
+     * expands to NOTHING, which retracts its demand rather than leaving it standing.
+     */
+    private static Set<TableScope> translated(final VirtualScopeContract current,
+            final Set<String> servedVirtual, final TableScope scope) {
+        if (!servedVirtual.contains(scope.tableId())) {
+            return Set.of(scope);   // a physical table, or one this server does not serve
+        }
+        return current.physicalScopes(scope.tableId(), scope.params());
     }
 
     private void reconcile(final VirtualTableCatalog catalog) {

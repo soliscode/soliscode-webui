@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.transport.spi.TableScope;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -170,6 +171,95 @@ class VirtualScopeContractTest {
         final String repinned = pinned.replace("/home", "/etc");
         assertNotEquals(contract.of("v2"), contractOf(repinned, above).of("v2"),
                 "a re-pinned literal two levels down must fence v2's subscribers");
+    }
+
+
+    /**
+     * A subscription's scope becomes the PHYSICAL scopes it implies (ADR-0035 §5, slice 5b).
+     *
+     * <p>The contract already records, per physical param, either the literal pinned to it or the
+     * virtual param that supplies it after full composition. Demand is that same knowledge with a
+     * subscription's values substituted in — which is why there is no separate translator to keep in
+     * step with the contract it would have to agree with.
+     */
+    @Test
+    void aScopeTranslatesToThePhysicalScopesItImplies() {
+        final VirtualScopeContract contract = contractOf(SCOPED.formatted("folder"));
+
+        assertEquals(Set.of(new TableScope("files",
+                        FieldMap.builder().put("dir", "/home").build())),
+                contract.physicalScopes("v", FieldMap.builder().put("folder", "/home").build()),
+                "the subscription's value reaches the SOURCE under the source's own param name");
+    }
+
+    /**
+     * A physical table one param short is not demanded at all.
+     *
+     * <p>A partial scope is not a narrower demand, it is a different one, and an adapter handed a
+     * scope missing a param reads whatever that absence means to it — the fail-open direction. 5a
+     * makes this unreachable (a `ref` must name a param a subscription always carries), so it is
+     * the belt to those braces, and it fails CLOSED.
+     */
+    @Test
+    void anIncompleteScopeDemandsNothing() {
+        assertEquals(Set.of(), contractOf(SCOPED.formatted("folder"))
+                        .physicalScopes("v", FieldMap.builder().build()),
+                "no value for the param means no demand, not an unscoped one");
+
+        // The case the guard is actually FOR: a table with two params, one of them resolved. A
+        // partial scope is not a narrower demand, it is a different one — and dropping the missing
+        // entry would publish `{tenant: acme}` for a source that also scopes by `dir`, which is
+        // every directory of that tenant.
+        final String twoParams = """
+            { "id": "vault", "type": "source", "source": "fs", "key": ["tenant","dir"],
+              "params": [ {"id":"tenant","column":"tenant","type":"string","required":true},
+                          {"id":"dir","column":"dir","type":"string","required":true} ],
+              "columns": [ {"id":"tenant","type":"string"}, {"id":"dir","type":"string"} ] }""";
+        final String over = """
+            , { "id": "v2", "type": "virtual", "key": ["tenant","dir"],
+                "params": [ {"id":"t","column":"tenant","type":"string","required":true},
+                            {"id":"d","column":"dir","type":"string","required":true} ],
+                "pipeline": [ { "op": "filter", "input": "vault", "expr": "dir != ''",
+                                "paramMap": { "vault": { "tenant": {"ref": "t"},
+                                                         "dir": {"ref": "d"} } } } ] } ] }""";
+        final VirtualTableCatalog catalog =
+                parse("{ \"tables\": [ " + SOURCES + ", " + twoParams + over);
+        final java.util.Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
+        params.put("vault", List.of(
+                new ScopeParam("tenant", "tenant", "string", true, "client", List.of(), null),
+                new ScopeParam("dir", "dir", "string", true, "client", List.of(), null)));
+        final VirtualScopeContract two =
+                VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("vault"));
+
+        assertEquals(Set.of(), two.physicalScopes("v2", FieldMap.builder().put("t", "acme").build()),
+                "one param short demands NOTHING, not the half that resolved");
+        assertEquals(1, two.physicalScopes("v2",
+                        FieldMap.builder().put("t", "acme").put("d", "/home").build()).size(),
+                "...and both present demands the one whole scope");
+    }
+
+    /**
+     * A wholly-literal chain is a scope METADATA can name — and must, because nothing else will.
+     *
+     * <p>A virtual table whose inputs are all pinned declares no params, so no subscription ever
+     * carries a scope for it. Without this bucket its inputs are never fed and its output is
+     * permanently empty: a table that publishes, reconciles, serves, and shows nothing.
+     */
+    @Test
+    void aWhollyLiteralChainIsAFixedScopeMetadataCanName() {
+        final String pinned = """
+            { "id": "v1", "type": "virtual", "key": ["dir","name"],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"literal": "/home"} } } } ] }""";
+
+        assertEquals(Set.of(new TableScope("files", FieldMap.builder().put("dir", "/home").build())),
+                contractOf(pinned).fixedScopes(),
+                "metadata demands the pinned scope outright");
+
+        // ...and a ref-mapped one is NOT fixed: metadata has no value to put in it.
+        assertEquals(Set.of(), contractOf(SCOPED.formatted("folder")).fixedScopes(),
+                "a ref leaves nothing metadata can name");
     }
 
     /**

@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.transport.spi.TableScope;
 
 /**
  * What a scope on a served virtual table MEANS, as one value per activation (ADR-0035 §5, slice 5b).
@@ -98,6 +99,68 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             }
         }
         return null;
+    }
+
+    /**
+     * The PHYSICAL scopes a scope on {@code tableId} implies (ADR-0035 §5, slice 5b).
+     *
+     * <p>The contract already knows this: it records, per physical param reached, either the literal
+     * pinned to it or the id of the virtual param that supplies it after full composition. Demand is
+     * that same knowledge read with a subscription's values substituted in — which is why there is
+     * no separate translator to keep in step with it.
+     *
+     * <p>A physical table is demanded only when EVERY param it reached has a value. A partial scope
+     * is not a narrower demand, it is a different one — and an adapter handed a scope missing a
+     * param would read whatever that absence means to it, which is the fail-open direction. 5a
+     * makes the case unreachable (a `ref` must name a param a subscription always carries), so this
+     * is the belt to those braces and it fails CLOSED.
+     */
+    Set<TableScope> physicalScopes(final String tableId, final FieldMap scope) {
+        return scopesOf(reached(tableId), param -> scope.has(param) ? scope.get(param) : null);
+    }
+
+    /**
+     * The physical scopes that resolve ENTIRELY to literals, across every served table.
+     *
+     * <p>Metadata can name these, and must: nothing else will. A virtual table whose inputs are all
+     * pinned declares no params, so no subscription ever carries a scope for it, and without this
+     * its inputs are never fed and its output is permanently empty. The virtual table service is the
+     * subscriber here, by metadata lifecycle — which is why this is computed over the tables
+     * actually SERVED and retracts when serving does.
+     */
+    Set<TableScope> fixedScopes() {
+        final Set<TableScope> fixed = new LinkedHashSet<>();
+        byTable.values().forEach(table -> fixed.addAll(scopesOf(table.reached(), param -> null)));
+        return fixed;
+    }
+
+    /**
+     * Group what was reached by physical table, resolving each param through {@code valueOf}.
+     *
+     * @param valueOf the value a `ref` edge supplies, or null when this caller has none
+     */
+    private static Set<TableScope> scopesOf(final Set<Reached> reached,
+            final Function<String, Object> valueOf) {
+        final Map<String, Map<String, Object>> byPhysical = new LinkedHashMap<>();
+        final Set<String> incomplete = new LinkedHashSet<>();
+        for (final Reached one : reached) {
+            final Object value = one.literal() != null ? one.literal() : valueOf.apply(one.fromParam());
+            if (value == null) {
+                incomplete.add(one.table());
+                continue;
+            }
+            byPhysical.computeIfAbsent(one.table(), t -> new LinkedHashMap<>()).put(one.param(), value);
+        }
+        final Set<TableScope> scopes = new LinkedHashSet<>();
+        byPhysical.forEach((table, params) -> {
+            if (incomplete.contains(table)) {
+                return;   // one param short is not a narrower demand, it is a different one
+            }
+            final FieldMap.Builder builder = FieldMap.builder();
+            params.forEach(builder::put);
+            scopes.add(new TableScope(table, builder.build()));
+        });
+        return scopes;
     }
 
     /**

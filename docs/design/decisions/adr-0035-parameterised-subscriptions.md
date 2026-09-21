@@ -1419,8 +1419,29 @@ to re-read.
    reached once; the fan-out is a property of the document, which an author controls and a client
    cannot.
 
-   **Cut in two for review.** *5b-i* is the activation snapshot alone — a refactor collapsing the two
-   listeners into one, with no behaviour change. *5b-ii* is the feature on top of it.
+   **Cut in three for review.** *5b-i* is the activation snapshot alone — a refactor collapsing the
+   two listeners into one, with no behaviour change. *5b-ii* is SERVING: the handle's params, the
+   port prefilter, the scope contract and its generation, and 5a's refusal lifted. *5b-iii* is
+   DEMAND: the translation at the boundary, the three buckets, and slice 3's refusal narrowed.
+
+   *5b-iii as shipped.* **The contract IS the translator**, which is the thing worth recording: it
+   already stores, per physical param reached, either the literal pinned to it or the id of the
+   virtual param that supplies it after full composition, so demand is that same structure read with
+   a subscription's values substituted in. A separate translator would have been a second
+   implementation of the composition, to be kept in step with the one the fences compare.
+
+   Two properties fall out of reading it that way. A physical table is demanded only when EVERY
+   param it reached has a value — **a partial scope is not a narrower demand, it is a different
+   one**, and an adapter handed one reads whatever the absence means to it. And a virtual table's id
+   never reaches a published demand set at all, because the expansion happens at the boundary rather
+   than where the scope is held: the session keeps the scope it subscribed with, which is what the
+   membership predicate and the per-session cap both need.
+
+   **A parameterised table is never demanded unscoped, and that rule stays the COORDINATOR's.** The
+   service computes the buckets and hands them over; it does not also enforce the rule, because two
+   implementations of one rule is the shape this issue has paid for repeatedly. What the service
+   computes beyond the buckets is for the LOG — "waiting for a subscription" and "demanded at a
+   fixed scope" read very differently to someone wondering why a table is empty.
 
       **Still refused: a refresh of a virtual table** (slice 4d answers `NOT_REFRESHABLE`). The mapping
    to reach its inputs' materialisations exists after this slice, but a refresh that fans out to

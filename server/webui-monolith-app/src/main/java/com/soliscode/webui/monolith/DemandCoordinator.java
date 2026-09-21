@@ -10,6 +10,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,6 +70,10 @@ final class DemandCoordinator implements AutoCloseable {
     private volatile Set<String> fromMetadata = Set.of();
     /** Which of those tables declare params, and so must NOT be demanded unscoped. */
     private volatile Set<String> parameterised = Set.of();
+    /** Physical scopes metadata can name outright (ADR-0035 §5): every param pinned to a literal. */
+    private volatile Set<TableScope> fixedScopes = Set.of();
+    /** A held scope as the PHYSICAL scopes it implies; identity until an activation supplies one. */
+    private volatile Function<TableScope, Set<TableScope>> translate = scope -> Set.of(scope);
     private final AtomicBoolean dirty = new AtomicBoolean();
     private volatile ScheduledFuture<?> pending;
     private volatile boolean closed;
@@ -101,8 +106,23 @@ final class DemandCoordinator implements AutoCloseable {
      * change — which is the only contributor that actually arrives in bursts.
      */
     void metadataDemand(final Set<String> tableIds, final Set<String> withParams) {
+        metadataDemand(tableIds, withParams, Set.of(), scope -> Set.of(scope));
+    }
+
+    /**
+     * @param fixed      physical scopes that resolve entirely to LITERALS — metadata can name these,
+     *                   and must, because nothing else will: a virtual table whose inputs are all
+     *                   pinned declares no params, so no subscription ever carries a scope for it
+     * @param translator a session's held scope, as the PHYSICAL scopes it implies. Identity for a
+     *                   physical table; for a virtual one it is the composed mapping, so a virtual
+     *                   table's id never reaches a published demand set at all
+     */
+    void metadataDemand(final Set<String> tableIds, final Set<String> withParams,
+            final Set<TableScope> fixed, final Function<TableScope, Set<TableScope>> translator) {
         this.fromMetadata = Set.copyOf(tableIds);
         this.parameterised = Set.copyOf(withParams);
+        this.fixedScopes = Set.copyOf(fixed);
+        this.translate = translator;
         publish();
     }
 
@@ -131,7 +151,7 @@ final class DemandCoordinator implements AutoCloseable {
      * eventually received tests the scheduler as much as the union.
      */
     Set<TableScope> currentDemand() {
-        final Set<TableScope> demand = new LinkedHashSet<>();
+        final Set<TableScope> demand = new LinkedHashSet<>(fixedScopes);
         for (final String tableId : fromMetadata) {
             // A parameterised table is never demanded unscoped: "all files" is a scope nobody asked
             // for, and the adapter refuses it. Its demand comes from subscriptions or not at all.
@@ -140,7 +160,11 @@ final class DemandCoordinator implements AutoCloseable {
             }
         }
         for (final Set<TableScope> held : bySession.values()) {
-            demand.addAll(held);
+            // TRANSLATED here, not where it is held. A session holds the scope it subscribed with —
+            // the membership predicate and the per-session cap both need that one — but a virtual
+            // table's id means nothing to an adapter, so what is PUBLISHED is the physical scopes it
+            // implies. Doing it here also means a virtual id can never leak into a demand set.
+            held.forEach(scope -> demand.addAll(translate.apply(scope)));
         }
         return demand;
     }
