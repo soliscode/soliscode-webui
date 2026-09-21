@@ -356,42 +356,68 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
                 .filter(input -> !mapping.byInput().containsKey(input))
                 .forEach(input -> reached.addAll(
                         reach(input, path + "/" + input, served, paramsOf, physical, visiting)));
-        mapping.byInput().forEach((input, supplied) -> supplied.forEach((paramId, value) -> {
-            final ScopeParam declared = declaredParam(paramsOf.apply(input), paramId);
-            if (declared == null) {
-                return;   // reconcile already refused a map naming a param the input does not have
-            }
+        mapping.byInput().forEach((input, supplied) -> {
+            supplied.forEach((paramId, value) -> {
+                final ScopeParam declared = declaredParam(paramsOf.apply(input), paramId);
+                if (declared == null) {
+                    return;   // reconcile already refused a map naming a param the input lacks
+                }
+                if (physical.contains(input)) {
+                    reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared,
+                            path + "/" + input, true));
+                } else {
+                    // The INTERMEDIATE's own declaration is a boundary too. §6 says `permits` is
+                    // re-applied at EVERY virtual boundary, and only the physical target's was: a
+                    // table that declares `values: ["/home"]` says its rows make no sense for
+                    // anything else, and a parent mapping an unconstrained param into it would serve
+                    // exactly that. Recorded as a non-physical entry: `refuse` checks it, demand
+                    // skips it.
+                    reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared,
+                            path + "/" + input, false));
+                }
+            });
             if (physical.contains(input)) {
-                reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared,
-                        path + "/" + input, true));
-            } else {
-                // The INTERMEDIATE's own declaration is a boundary too. §6 says `permits` is
-                // re-applied at EVERY virtual boundary, and only the physical target's was: a table
-                // that declares `values: ["/home"]` says its rows make no sense for anything else,
-                // and a parent mapping an unconstrained param into it would serve exactly that.
-                // Recorded as a non-physical entry: `refuse` checks it, demand skips it.
-                reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared,
-                        path + "/" + input, false));
-                // A virtual input COMPOSES: everything it reaches is reached from here too, with the
-                // ref edges re-pointed at THIS table's params. A literal ends that chain.
-                reach(input, path + "/" + input, served, paramsOf, physical, visiting)
-                        .forEach(deeper -> reached.add(compose(deeper, paramId, value)));
+                return;
             }
-        }));
+            // A virtual input COMPOSES: everything it reaches is reached from here too, with the ref
+            // edges re-pointed at THIS table's params. A literal ends that chain.
+            //
+            // ONCE PER INPUT, with the WHOLE map (#192). Descending once per mapped PARAM ran the
+            // inner walk N times and rewrote one edge per pass, so with two params the `a` pass left
+            // every `b` edge still naming the INTERMEDIATE's param and vice versa. Both sets landed
+            // in the same route, the uncomposed edges resolved to nothing against a top-level scope,
+            // and the route was discarded as incomplete — correctly, by its own rule, on input that
+            // should never have reached it. The result was an EMPTY physical scope set: a two-level
+            // chain of two params demanded nothing at all and its table stayed permanently empty. A
+            // single param worked by coincidence, there being no second pass to pass anything
+            // through.
+            reach(input, path + "/" + input, served, paramsOf, physical, visiting)
+                    .forEach(deeper -> reached.add(compose(deeper, supplied)));
+        });
         visiting.remove(table);
         return reached;
     }
 
-    /** One level of composition: an inner edge re-pointed at the outer table's param, or pinned. */
-    private static Reached compose(final Reached inner, final String outerParam,
-            final VirtualScopes.Supplied outerValue) {
-        if (!outerParam.equals(inner.fromParam())) {
-            return inner;   // the inner edge is fed by a different param of the intermediate table
+    /**
+     * One level of composition: every inner edge re-pointed at the outer table's params, or pinned.
+     *
+     * <p>Takes the WHOLE mapping, not one param of it. Each inner edge is re-pointed by looking up
+     * ITS OWN {@code fromParam} — so a mapping of any width composes in one pass, and an edge fed by
+     * a param the outer table does not map is left naming the intermediate's, which resolves to
+     * nothing and drops the route. That last case is unreachable in a document that reconciled: 5a
+     * refuses a map that leaves any param of an input unsupplied.
+     */
+    private static Reached compose(final Reached inner,
+            final Map<String, VirtualScopes.Supplied> outer) {
+        final VirtualScopes.Supplied value =
+                inner.fromParam() == null ? null : outer.get(inner.fromParam());
+        if (value == null) {
+            return inner;   // a literal ends the chain, or the outer table does not feed this edge
         }
-        return outerValue.literal() != null
-                ? new Reached(inner.table(), inner.param(), outerValue.literal(), null,
+        return value.literal() != null
+                ? new Reached(inner.table(), inner.param(), value.literal(), null,
                         inner.declared(), inner.path(), inner.physical())
-                : new Reached(inner.table(), inner.param(), null, outerValue.ref(),
+                : new Reached(inner.table(), inner.param(), null, value.ref(),
                         inner.declared(), inner.path(), inner.physical());
     }
 
