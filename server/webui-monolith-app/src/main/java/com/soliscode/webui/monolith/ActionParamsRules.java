@@ -27,15 +27,6 @@ import com.soliscode.webui.protocol.v1.ListValue;
  */
 final class ActionParamsRules {
 
-    /**
-     * Manual re-reads of a subscription's scope (ADR-0035 slice 4d).
-     *
-     * <p>Gated because the CONTROL must not be offered where the frame would go unanswered: a client
-     * against an older server would render a button, send a REFRESH nothing decodes, and wait for an
-     * answer that cannot come — which is the pending-with-no-answer failure this slice is shaped
-     * around, arriving by way of the version skew rather than the design.
-     */
-    private static final String CAPABILITY_REFRESH = "refresh";
     // A selection larger than this cannot usefully drive one set of defaults, and bounding it here
     // keeps one reply well inside the frame budget — the same reasoning as MAX_RANGE_KEYS beside it.
     private static final int MAX_ACTION_PARAM_KEYS = 1_000;

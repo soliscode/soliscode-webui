@@ -97,7 +97,7 @@ class VirtualScopeContractTest {
         assertTrue(reads.scopes().contains(new TableScope("files",
                         FieldMap.builder().put("dir", "/home").build())),
                 "...and so is the routed one, at the subscription's own value: " + reads.scopes());
-        assertFalse(reads.unresolved(), "everything resolved");
+        assertTrue(reads.unresolved().isEmpty(), "everything resolved");
     }
 
     /**
@@ -121,7 +121,7 @@ class VirtualScopeContractTest {
 
         assertFalse(reads.scopes().contains(TableScope.unscoped("notes")),
                 "a params-declaring table must not be read UNSCOPED: " + reads.scopes());
-        assertTrue(reads.unresolved(),
+        assertTrue(reads.unresolved().contains("notes"),
                 "...it is UNKNOWN, which is what stops the subscription reporting itself whole");
     }
 
@@ -144,12 +144,12 @@ class VirtualScopeContractTest {
 
         final VirtualScopeContract.Reads supplied =
                 contract.readsOf("w", FieldMap.builder().put("folder", "/home").build());
-        assertFalse(supplied.unresolved(), "the value is there, so nothing was dropped");
+        assertTrue(supplied.unresolved().isEmpty(), "the value is there, so nothing was dropped");
 
         // The same table, subscribed with no value for `folder`: `files` is reached by a `ref` that
         // resolves to nothing, so its route is dropped.
         final VirtualScopeContract.Reads missing = contract.readsOf("w", FieldMap.empty());
-        assertTrue(missing.unresolved(),
+        assertFalse(missing.unresolved().isEmpty(),
                 "a dropped route must be reported, not silently removed from the read set");
         assertFalse(missing.scopes().stream().anyMatch(scope -> "files".equals(scope.tableId())),
                 "...and it really was dropped: " + missing.scopes());
@@ -164,7 +164,8 @@ class VirtualScopeContractTest {
         final VirtualScopeContract.Reads reads = contract.readsOf("ghost", FieldMap.empty());
 
         assertTrue(reads.scopes().isEmpty(), "nothing is reached");
-        assertFalse(reads.unresolved(), "and nothing was DROPPED either — it simply reaches nothing");
+        assertTrue(reads.unresolved().isEmpty(),
+                "and nothing was DROPPED either — it simply reaches nothing");
     }
 
     /**

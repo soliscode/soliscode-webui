@@ -183,7 +183,14 @@ final class ResumableSession {
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
     // Per-subscription table ref, so a role downgrade can re-run canSubscribe against each active sub (#100).
     private final Map<Integer, String> subTableRefs = new ConcurrentHashMap<>();
-    /** The last `SUB_STATE` each subscription was sent — the suppression's memory (guarded by sendLock). */
+    /**
+     * The last `SUB_STATE` each subscription was sent — the suppression's memory.
+     *
+     * <p>WRITTEN under `sendLock`, which is what makes the compare-and-send atomic. It is also
+     * REMOVED from on the teardown paths without it, deliberately: an entry for a sub id nobody
+     * holds can only be stale, and taking the send lock to forget one would order a teardown
+     * behind whatever is currently writing to a socket.
+     */
     private final Map<Integer, SubState> lastSubState = new ConcurrentHashMap<>();
     /**
      * Which OCCUPANT of each sub id is current (ADR-0035 slice 4d).
@@ -712,32 +719,48 @@ final class ResumableSession {
                 final VirtualScopeContract.Reads reads =
                         backend.readsOf(entry.getValue(), scopeOf(entry.getKey(), entry.getValue()));
                 if (reads != null && reads.scopes().contains(scope)) {
-                    sendCurrentSubState(entry.getKey(), reads);
+                    sendCurrentSubState(entry.getKey(), entry.getValue());
                 }
             }
         }
     }
 
-    /** Re-send every live subscription's data state (the activation re-assert, slice 5c-ii). */
+    /**
+     * Re-send every live subscription's data state (the activation re-assert, slice 5c-ii).
+     *
+     * <p>HELD ACROSS THE SENDS, not copied out of. A snapshot-then-send would read `subTableRefs`
+     * and `scopes` at different moments from the re-SUBSCRIBE that writes both under this lock: the
+     * pair torn between them names neither subscription, the frame lands on a sub id that now
+     * renders a different table, and the value overwrites the suppression memory the re-subscribe
+     * had just cleared. {@link #resendTableStatuses} looks like it copies out of the lock and does
+     * not — its only caller holds `subsLock` across it. This one runs on the broadcast pool with no
+     * outer lock, so it takes its own.
+     */
     void resendSubStates() {
         if (!attached()) {
             return;
         }
-        final Map<Integer, String> held;
         requireSubsBeforeSend();
         synchronized (subsLock) {
-            held = new LinkedHashMap<>(subTableRefs);
+            subTableRefs.forEach((subId, tableRef) -> sendCurrentSubState(subId, tableRef));
         }
-        held.forEach((subId, tableRef) ->
-                sendCurrentSubState(subId, backend.readsOf(tableRef, scopeOf(subId, tableRef))));
     }
 
     /** Tell ONE subscription its data state, if anything it reads has one to give. */
-    private void sendCurrentSubState(final int subId, final VirtualScopeContract.Reads reads) {
+    private void sendCurrentSubState(final int subId, final String tableRef) {
         synchronized (sendLock) {
             if (!attached()) {
                 return;
             }
+            // DERIVED INSIDE THE LOCK, not passed in. A read set derived outside it is an input
+            // sampled before the send is ordered, so two pooled tasks — two activations landing
+            // close together — can derive from contracts A and B, and whichever wins the lock
+            // second writes the value it computed first. That is 4b's out-of-order defect moved one
+            // level up from where the state reads closed it. Re-deriving here cannot make the frame
+            // wrong: it always yields what is true at the moment of the write. The caller's read
+            // set, where there is one, is only a membership FILTER.
+            final VirtualScopeContract.Reads reads =
+                    backend.readsOf(tableRef, scopeOf(subId, tableRef));
             // THE WHOLE AGGREGATION is under the lock that orders sends, not just one lookup. 4b's
             // rule is "read at send time", and a SET-VALUED read is not a read: two concurrent wakes
             // can interleave their per-scope lookups so the one that writes last did not read last
@@ -944,8 +967,7 @@ final class ResumableSession {
         // `refreshing`, which 4c built and removed — the re-assert outlived it, because `incomplete`
         // is persistent and a returning client is entitled to the fact that is true now.)
         for (final Map.Entry<Integer, TableScope> entry : subScopes.entrySet()) {
-            sendCurrentSubState(entry.getKey(), backend.readsOf(
-                    entry.getValue().tableId(), entry.getValue()));
+            sendCurrentSubState(entry.getKey(), entry.getValue().tableId());
         }
     }
 
@@ -1144,7 +1166,7 @@ final class ResumableSession {
             // no further change, so a transitions-only path would leave this client believing it
             // holds the whole thing.
             lastSubState.remove(subId);   // a re-SUBSCRIBE is a different subscription on this id
-            sendCurrentSubState(subId, backend.readsOf(tableRef, scopeOf(subId, tableRef)));
+            sendCurrentSubState(subId, tableRef);
             }
         }
         if (contractRaced) {
@@ -1316,10 +1338,6 @@ final class ResumableSession {
             return true;
         }
     }
-
-
-
-
 
     void replyActionParamsError(final Session src, final long correlation, final long tenure,
             final String code, final String message) {

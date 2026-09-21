@@ -65,15 +65,12 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
          * returning exactly what they did. Comparing the raw records would fence every subscriber of
          * the table above for a rename, and a fence drops them all. So the comparison is over the
          * PARTITION into routes, with the labels projected out.
-         */
-        /**
-         * The CLOSURE is projected out too, for the same reason the labels are.
          *
-         * <p>It is here because the read set needs it (slice 5c-ii) and it must come from the same
-         * value as the routes, not a second volatile field. But swapping one unscoped source for
-         * another does not change what a SCOPE means, and this comparison decides whether to fence —
-         * which drops every subscriber of the table. A pipeline that reads different sources is a
-         * pipeline change, and the schema path already owns that.
+         * <p><strong>The CLOSURE is projected out for the same reason</strong> (slice 5c-ii). It is
+         * on this record because the read set needs it and it must come from the same value as the
+         * routes rather than a second volatile field — but swapping one unscoped source for another
+         * does not change what a SCOPE means, and a pipeline that reads different sources is a
+         * pipeline change the schema path already owns.
          */
         @Override
         public boolean equals(final Object other) {
@@ -207,7 +204,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
         final Set<TableScope> scopes = new LinkedHashSet<>(resolved.scopes());
         final Set<String> routed = new LinkedHashSet<>();
         physical.forEach(one -> routed.add(one.table()));
-        boolean unknown = resolved.unresolved();
+        final Set<String> unknown = new LinkedHashSet<>(resolved.unresolved());
         for (final String member : table.closure()) {
             if (routed.contains(member)) {
                 continue;   // accounted for by its route(s), resolved or not
@@ -215,7 +212,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
             if (paramsDeclared.contains(member)) {
                 // In the closure, declares params, and reached by nothing. Not "no scope" — an
                 // UNKNOWN one: it is materialised at some scope this contract cannot name.
-                unknown = true;
+                unknown.add(member);
                 continue;
             }
             scopes.add(TableScope.unscoped(member));
@@ -227,15 +224,19 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * What a subscription reads.
      *
      * @param scopes     the physical scopes, which may be empty
-     * @param unresolved true when at least one route or closure member could not be named, which is
-     *                   NOT the same as reading nothing — it is the difference between "this reads
-     *                   no pull scope, so nothing can be cut" and "something is read that cannot be
-     *                   asked about"
+     * @param unresolved the TABLES that are read and could not be named — a route whose params are
+     *                   not all supplied, or a closure member reached by nothing. Not a boolean,
+     *                   because whether an unnameable table MATTERS depends on its feed: a push
+     *                   table has nothing to report however it is reached, and counting it as
+     *                   unknown would mean a subscription that reaches one could never return
+     *                   "whole" again — so it could never CLEAR a truncation a client already
+     *                   holds. That is a permanent latch, not the transient one this design accepts
      */
-    record Reads(Set<TableScope> scopes, boolean unresolved) {
+    record Reads(Set<TableScope> scopes, Set<String> unresolved) {
 
         Reads {
             scopes = Set.copyOf(scopes);
+            unresolved = Set.copyOf(unresolved);
         }
     }
 
@@ -281,7 +282,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * cannot see it either: the two-routes-to-one-table case leaves the table resolved while one of
      * its branches is unfed. So the count travels with the answer.
      */
-    private record Resolution(Set<TableScope> scopes, boolean unresolved) { }
+    private record Resolution(Set<TableScope> scopes, Set<String> unresolved) { }
 
     private static Resolution resolve(final Set<Reached> reached,
             final Function<String, Object> valueOf) {
@@ -312,7 +313,9 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
             params.forEach(builder::put);
             scopes.add(new TableScope(tableOf.get(route), builder.build()));
         });
-        return new Resolution(scopes, !incomplete.isEmpty());
+        final Set<String> unresolvedTables = new LinkedHashSet<>();
+        incomplete.forEach(route -> unresolvedTables.add(tableOf.get(route)));
+        return new Resolution(scopes, unresolvedTables);
     }
 
     /**

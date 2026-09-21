@@ -98,6 +98,7 @@ class SwpSubStateIntegrationTest {
     private static final String SCOPED_TABLE_ID = "cut-by-id";
     private static final int VIRTUAL_SUB = 46;
     private static final int SCOPED_SUB = 47;
+    private static final int REASSERT_SUB = 48;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -228,9 +229,41 @@ class SwpSubStateIntegrationTest {
      * two-class cascade of unrelated ones.
      */
     @AfterEach
-    void disarmTheSharedFixture() {
+    void disarmTheSharedFixture() throws Exception {
         releaseAnyHeldRead();
         TruncatingPullPlugin.TRUNCATE.set(true);
+        restoreCutAsAPullTable();
+    }
+
+    /**
+     * Put the ACTIVE definition back if a test left {@code cut} declared as a push table.
+     *
+     * <p>In {@code @AfterEach} and not in a test's own {@code finally}, deliberately: a failure
+     * before the restore would otherwise hand every later test in this class a `cut` that cannot
+     * truncate, and they would fail for a reason that has nothing to do with them. The metadata
+     * service is a process-wide singleton, so this state outlives the test exactly the way the
+     * plugin's statics do. It acts only when something actually drifted.
+     */
+    private void restoreCutAsAPullTable() throws Exception {
+        final MetadataService metadata = MetadataService.instance();
+        if (metadata == null || metadata.activeAppId() == null) {
+            return;
+        }
+        final ObjectNode root = (ObjectNode) MAPPER.readTree(
+                metadata.active(metadata.activeAppId()).orElseThrow().json());
+        boolean drifted = false;
+        for (final JsonNode table : root.path("tables")) {
+            if (TruncatingPullPlugin.TABLE_ID.equals(table.path("id").asText())
+                    && !"snapshot".equals(table.path("mode").asText())) {
+                ((ObjectNode) table).put("mode", "snapshot");
+                ((ObjectNode) table).put("refreshMs", 200);
+                drifted = true;
+            }
+        }
+        if (drifted) {
+            ((ObjectNode) root.get("app")).put("version", "9.9.9");
+            metadata.publishAndNotify(MAPPER.writeValueAsString(root));
+        }
     }
 
     /**
@@ -373,7 +406,15 @@ class SwpSubStateIntegrationTest {
         // The same PULL table, with nothing cut. A frame saying "not truncated" is a frame that says
         // nothing: the client already believes that, having never been told otherwise. "Never told"
         // is therefore the default the suppression compares against, not a separate state.
+        // WAIT for the source to have actually reported whole before subscribing. Switching the flag
+        // only decides what the NEXT read answers; the scope keeps whatever a previous test left on
+        // it until then, and a greeting that lands first is told that — which is a truthful frame
+        // about a stale fact, and not what this test is about. It asserts that a subscription
+        // joining an UNTRUNCATED scope is told nothing, so the scope has to be untruncated first.
         TruncatingPullPlugin.TRUNCATE.set(false);
+        final int before = TruncatingPullPlugin.ENTERED.getOrDefault(UNSCOPED, 0);
+        assertTrue(awaitReadStarted(before + 1),
+                "the source never re-read after the truncation was switched off");
         final Client client = new Client();
         final Session session = connect(client);
         try {
@@ -482,6 +523,71 @@ class SwpSubStateIntegrationTest {
                         .addSort(SortKey.newBuilder().setColumn("id").setDir(SortDir.SORT_DIR_ASC))
                         .setViewport(Viewport.newBuilder().setFirst(0).setLast(9))
                         .setCadenceMs(100).build()));
+    }
+
+    /**
+     * An ACTIVATION alone can move a subscription's data state, with no materialisation moving.
+     *
+     * <p>The tenth rule, and until this existed it was a check that could not fail: deleting the
+     * whole re-assert path left the suite green, because every other test gets its value from the
+     * greeting or from a wake. Neither fires here — nothing about any scope changes, only what the
+     * subscription READS.
+     *
+     * <p>The client is holding a truncation from {@code cut}. The republished document flips
+     * {@code cut} from {@code snapshot} to {@code subscribe} — the PIPELINE is byte-identical, so
+     * the output schema is unchanged and nothing is fenced; only the feed CLASSIFICATION moves. The
+     * read set then contains no pull scope at all, which is vacuously "nothing unknown", which is
+     * why case 2 sends {@code false} rather than saying nothing — and the per-sub suppression turns
+     * that into the CLEAR this asserts. A client left holding the badge would have nothing able to
+     * take it back, because the wake that would have corrected it is exactly what stopped existing.
+     *
+     * <p>It pins a second unfalsifiable rule on the way past: the compiled pipeline does not carry
+     * the feed, so an activation whose virtual tables compile IDENTICALLY still has to republish the
+     * classification. Reusing the previous one on that path leaves a table that has just become pull
+     * reported as vacuously whole, silently.
+     */
+    @Test
+    void anACTIVATIONAloneCanClearATruncationWhenTheTableStopsReadingAPullSource() throws Exception {
+        TruncatingPullPlugin.TRUNCATE.set(true);
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session);
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            subscribe(session, REASSERT_SUB, VIRTUAL_OVER_CUT, "id");
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, REASSERT_SUB, 15_000),
+                    "no SUBSCRIBED");
+            final SwpFrame cut = await(client, MsgType.MSG_TYPE_SUB_STATE, REASSERT_SUB, 15_000);
+            assertNotNull(cut, "the virtual table never reported its input's truncation");
+            assertTrue(((SubState) cut.payload()).getIncomplete());
+
+            // The pipeline does not change at all; `cut` stops being a pull table. Nothing wakes,
+            // and only the re-assert can speak.
+            flipCutToPush("9.7.1");
+
+            final SwpFrame cleared = await(client, MsgType.MSG_TYPE_SUB_STATE, REASSERT_SUB, 15_000);
+            assertNotNull(cleared,
+                    "an activation changed what this subscription reads and nothing re-asserted it");
+            assertFalse(((SubState) cleared.payload()).getIncomplete(),
+                    "reading no pull scope at all is WHOLE, and it must clear the held truncation");
+        } finally {
+            session.close();
+        }
+    }
+
+    /** Republish with `cut` declared as a PUSH table; every pipeline over it is untouched. */
+    private void flipCutToPush(final String version) throws Exception {
+        final MetadataService metadata = MetadataService.instance();
+        final ObjectNode root = (ObjectNode) MAPPER.readTree(
+                metadata.active(metadata.activeAppId()).orElseThrow().json());
+        ((ObjectNode) root.get("app")).put("version", version);
+        for (final JsonNode table : root.path("tables")) {
+            if (TruncatingPullPlugin.TABLE_ID.equals(table.path("id").asText())) {
+                ((ObjectNode) table).put("mode", "subscribe");
+                ((ObjectNode) table).remove("refreshMs");
+            }
+        }
+        metadata.publishAndNotify(MAPPER.writeValueAsString(root));
     }
 
     /**

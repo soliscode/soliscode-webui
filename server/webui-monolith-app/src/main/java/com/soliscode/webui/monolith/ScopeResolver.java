@@ -40,7 +40,7 @@ final class ScopeResolver {
     /**
      * The SCOPE a subscription is for, resolved from its wire params (ADR-0035 §6, §7).
      *
-     * <p>Pure and package-private for the reason {@link #classifyActionParams} is: this is where a
+     * <p>Pure and package-private for the reason {@link ActionParamsRules#classify} is: this is where a
      * user-supplied value first reaches this system, and rules that can only be reached over a real
      * socket tend to be tested once, at the happy path, and then trusted. Publish constrained the
      * DECLARATION; nothing before this looked at a VALUE.

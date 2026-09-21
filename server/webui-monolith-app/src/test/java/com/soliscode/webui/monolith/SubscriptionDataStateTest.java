@@ -49,7 +49,7 @@ class SubscriptionDataStateTest {
         for (final String table : tables) {
             scopes.add(TableScope.unscoped(table));
         }
-        return new VirtualScopeContract.Reads(scopes, unresolved);
+        return new VirtualScopeContract.Reads(scopes, unresolved ? Set.of(PULL) : Set.of());
     }
 
     @Test
@@ -72,13 +72,13 @@ class SubscriptionDataStateTest {
         // The second scope is read and has never answered. Saying `false` here would clear a
         // truncation on the authority of a source that has not spoken.
         assertEquals(Optional.empty(), SubscriptionDataState.of(
-                new VirtualScopeContract.Reads(Set.of(TableScope.unscoped(PULL), second), false),
+                new VirtualScopeContract.Reads(Set.of(TableScope.unscoped(PULL), second), Set.of()),
                 table -> Optional.ofNullable(feeds.get(table)),
                 scope -> Optional.ofNullable(states.get(scope))));
 
         states.put(second, ScopeState.COMPLETE);
         assertEquals(Optional.of(false), SubscriptionDataState.of(
-                new VirtualScopeContract.Reads(Set.of(TableScope.unscoped(PULL), second), false),
+                new VirtualScopeContract.Reads(Set.of(TableScope.unscoped(PULL), second), Set.of()),
                 table -> Optional.ofNullable(feeds.get(table)),
                 scope -> Optional.ofNullable(states.get(scope))));
     }

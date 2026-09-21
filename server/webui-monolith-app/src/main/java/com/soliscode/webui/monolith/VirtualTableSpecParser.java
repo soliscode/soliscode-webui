@@ -50,12 +50,33 @@ public final class VirtualTableSpecParser {
     private VirtualTableSpecParser() {
     }
 
+    /**
+     * What every {@code type: source} table declares about how its rows arrive (ADR-0035 §4).
+     *
+     * <p>Reachable WITHOUT compiling any pipeline, deliberately. It describes PHYSICAL tables, whose
+     * reconciliation into the plugin host does not depend on whether some virtual table compiled —
+     * so a catalog that refuses must not take the classification down with it, or a subscription to
+     * an ordinary pull table stops being told its rows are a prefix because an unrelated pipeline is
+     * broken. That is the same walk {@link #parse} does, made reachable on its own rather than
+     * duplicated: reading a declared mode cannot fail, and there is nothing here to keep in step.
+     */
+    public static Map<String, DeclaredFeed> sourceFeeds(final JsonNode root) {
+        final Map<String, DeclaredFeed> feeds = new LinkedHashMap<>();
+        for (final JsonNode table : root.path("tables")) {
+            final String id = table.path("id").asText("");
+            if (!id.isEmpty() && "source".equals(table.path("type").asText(""))) {
+                feeds.put(id, DeclaredFeed.of(table));
+            }
+        }
+        return feeds;
+    }
+
     /** Compile every {@code type: virtual} table under {@code root.tables[]} into a resolved catalog. */
     public static VirtualTableCatalog parse(final JsonNode root) {
         final Map<String, Map<String, FieldType>> sourceSchemas = new LinkedHashMap<>();
         final Map<String, List<String>> sourceKeys = new LinkedHashMap<>();
         final Map<String, List<ScopeParam>> sourceParams = new LinkedHashMap<>();
-        final Map<String, DeclaredFeed> sourceFeeds = new LinkedHashMap<>();
+
         final Map<String, JsonNode> virtualNodes = new LinkedHashMap<>();
         for (final JsonNode table : root.path("tables")) {
             final String id = table.path("id").asText("");
@@ -67,8 +88,6 @@ public final class VirtualTableSpecParser {
                     sourceSchemas.put(id, columns(table.path("columns")));
                     sourceKeys.put(id, strings(table.path("key")));
                     sourceParams.put(id, table.path("params").valueStream().map(ScopeParam::of).toList());
-                    // Same walk, same node: see VirtualTableCatalog#sourceFeeds.
-                    sourceFeeds.put(id, DeclaredFeed.of(table));
                 }
                 case "virtual" -> virtualNodes.put(id, table);
                 default -> { /* other table kinds are not this parser's concern */ }
@@ -98,7 +117,7 @@ public final class VirtualTableSpecParser {
             throw new IllegalArgumentException(
                     "virtual tables cannot be resolved (a cycle or an unknown input): " + pending);
         }
-        return new VirtualTableCatalog(sourceSchemas, sourceFeeds, resolved);
+        return new VirtualTableCatalog(sourceSchemas, sourceFeeds(root), resolved);
     }
 
     private static VirtualTableCatalog.Compiled compile(final String id, final JsonNode node,

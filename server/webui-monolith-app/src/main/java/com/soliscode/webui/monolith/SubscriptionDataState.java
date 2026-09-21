@@ -54,7 +54,12 @@ final class SubscriptionDataState {
         if (reads == null) {
             return Optional.empty();
         }
-        boolean unknown = reads.unresolved();
+        // An unnameable table matters only if it could have reported anything. A PUSH one never
+        // can, so counting it would mean this subscription could never return "whole" again — and
+        // therefore could never CLEAR a truncation a client already holds. Permanent, not the
+        // transient latch this design accepts.
+        boolean unknown = reads.unresolved().stream()
+                .anyMatch(table -> feedOf.apply(table).map(DeclaredFeed::isPull).orElse(true));
         for (final TableScope scope : reads.scopes()) {
             final Optional<DeclaredFeed> feed = feedOf.apply(scope.tableId());
             if (feed.isEmpty()) {

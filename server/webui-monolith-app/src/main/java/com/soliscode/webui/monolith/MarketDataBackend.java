@@ -325,20 +325,30 @@ public final class MarketDataBackend {
      * counter moves on every activation and says nothing about whether any contract changed (#191).
      */
     VirtualScopeContract.Reads readsOf(final String tableRef, final TableScope scope) {
-        if (scopeGeneration() % 2 != 0) {
+        // CAPTURE, READ, RE-CHECK — the seqlock idiom this class already uses for the subscribe
+        // path, not a one-sided sample. Sampling the parity and then reading the contract leaves
+        // exactly the window the check exists to close: an activation starting between the two is
+        // invisible, and the answer describes a half-replaced set of handles. The re-check below
+        // compares the captured value with the current one, which is the LOCAL seqlock use — not
+        // the misreading in #191, where a generation stamped at SUBSCRIBE is compared against now
+        // and every activation makes it stale.
+        final long captured = scopeGeneration();
+        if (captured % 2 != 0) {
             return null;
         }
         final VirtualScopeContract current = scopeContract();
         if (!current.byTable().containsKey(tableRef)) {
             // A source table — its subscription scope is already the adapter's. A table with no
             // handle at all cannot be subscribed, so this is not the NEITHER case.
-            return tables.containsKey(tableRef)
-                    ? new VirtualScopeContract.Reads(Set.of(scope), false) : null;
+            final VirtualScopeContract.Reads own = tables.containsKey(tableRef)
+                    ? new VirtualScopeContract.Reads(Set.of(scope), Set.of()) : null;
+            return settledAt(captured) ? own : null;
         }
         if (!tables.containsKey(tableRef)) {
             return null;   // in the contract, unserved: NEITHER
         }
-        return current.readsOf(tableRef, scope.params());
+        final VirtualScopeContract.Reads reads = current.readsOf(tableRef, scope.params());
+        return settledAt(captured) ? reads : null;
     }
 
     /**
