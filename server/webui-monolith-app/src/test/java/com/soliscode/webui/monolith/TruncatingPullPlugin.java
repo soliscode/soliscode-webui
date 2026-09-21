@@ -41,6 +41,14 @@ public final class TruncatingPullPlugin implements DataSourcePlugin {
     /** Reads asked for — how a test tells a refresh that hit the SOURCE from one that did not. */
     static final java.util.concurrent.atomic.AtomicInteger SNAPSHOTS =
             new java.util.concurrent.atomic.AtomicInteger();
+    /**
+     * Non-null holds every read open until it is counted down.
+     *
+     * <p>The seam a test needs to look at a scope that is OPEN and UNREAD (ADR-0035 slice 5c-i).
+     * Without it that window is whatever the scheduler leaves between registering the scope and the
+     * first answer landing, which is not a window a test can stand in.
+     */
+    static volatile java.util.concurrent.CountDownLatch hold;
 
     public TruncatingPullPlugin() {
     }
@@ -54,13 +62,25 @@ public final class TruncatingPullPlugin implements DataSourcePlugin {
     @Override
     public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
         SNAPSHOTS.incrementAndGet();
+        final boolean cutOnEntry = TRUNCATE.get();
+        // Decided on ENTRY, before any blocking, as a real source does: the answer describes what it
+        // read. Held AFTER the counter moves, so a test can tell that a read has STARTED while the
+        // scope's state is still UNREAD.
+        final java.util.concurrent.CountDownLatch held = hold;
+        if (held != null) {
+            try {
+                held.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         // Rows for the SCOPE that was asked for. A source that answers with rows outside it is not
         // just unhelpful: every scope of a table shares one keyed store, so the subscription's own
         // membership predicate drops them and the panel shows nothing (ADR-0035 §3).
         final String id = request.params().has("id") ? request.params().getString("id") : "a";
         final Iterator<Map.Entry<RecordKey, FieldMap>> rows = List.of(
                 Map.entry(RecordKey.of(id), FieldMap.builder().put("id", id).build())).iterator();
-        final boolean cut = TRUNCATE.get();
+        final boolean cut = cutOnEntry;
         return new SnapshotResult() {
             @Override
             public Iterator<Map.Entry<RecordKey, FieldMap>> rows() {

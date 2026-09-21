@@ -175,8 +175,9 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     /**
      * What {@code scope} is currently showing, or empty when this source does not materialise it.
      *
-     * <p>Empty and {@link ScopeState#IDLE} are different answers: empty means "not mine / never
-     * materialised", idle means "mine, and nothing is in flight or cut".
+     * <p>Empty and {@link ScopeState#UNREAD} are different answers: empty means "not mine / never
+     * materialised", UNREAD means "mine, and nothing has looked yet". Both say nothing to a client;
+     * they differ to anyone asking whether this runtime holds the scope at all.
      */
     Optional<ScopeState> scopeState(final TableScope scope) {
         return Optional.ofNullable(scopeStates.get(scope)).map(Owned::state);
@@ -533,17 +534,25 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         // Registered BEFORE the first refresh can run, because the entry is what says this scope is
         // ours (see `record`): the scheduler can fire `materialise` on another thread the moment it
         // is handed the task, and a first answer that arrived before this would be dropped as
-        // belonging to a scope nobody holds. Empty and COMPLETE are different answers to a reader —
-        // empty means "not mine", COMPLETE means "mine, and you have all of it".
+        // belonging to a scope nobody holds. Empty and UNREAD are different answers to a reader —
+        // empty means "not mine", UNREAD means "mine, and nothing has looked yet".
+        //
+        // SEEDED UNREAD, not COMPLETE (slice 5c-i). The paragraph below already refuses to assert
+        // wholeness on no authority when re-opening; seeding COMPLETE on a FIRST open made exactly
+        // that assertion, and it was invisible only because `{incomplete:false}` is suppressed
+        // against the client's default. It stops being invisible twice over: a reader ABOVE this
+        // scope aggregates it, and a first read that finds the scope whole is COMPLETE -> COMPLETE,
+        // which is not a transition, so `record` wakes nobody and a client still holding a
+        // truncation from before a release keeps holding it. From UNREAD that read IS a transition.
         //
         // KEEPS what is already known. A scope can be re-opened while it is still materialised — a
         // deactivate clears `open` without releasing anything, because eviction follows demand — and
         // its rows are still in the cache, so a claim that they are a truncated prefix is still true.
-        // Seeding COMPLETE over it would tell every client the rows are whole on no authority at all.
+        // Seeding over it would tell every client the rows are whole on no authority at all.
         final AtomicBoolean created = new AtomicBoolean();
         scopeStates.compute(scope, (key, owned) -> {
             created.set(owned == null);
-            return new Owned(driver, owned == null ? ScopeState.COMPLETE : owned.state());
+            return new Owned(driver, owned == null ? ScopeState.UNREAD : owned.state());
         });
         try {
             // On the SCHEDULER, never inline: `snapshot` is plugin code that reads a filesystem or a
