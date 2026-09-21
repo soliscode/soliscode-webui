@@ -202,13 +202,25 @@ final class ResumableSession {
      */
     private final Map<Integer, Long> subTenure = new ConcurrentHashMap<>();
     /**
-     * The scope-contract generation each live subscription was validated against (ADR-0035 §5).
+     * What each live subscription's table MEANT when it was validated (ADR-0035 §5).
      *
      * <p>A SUBSCRIBE_UPDATE re-resolves the live handle and rebuilds the scoped predicate, so a
      * contract change whose fence has not yet reached this session would let an update apply a
      * new-contract predicate to a subscription that agreed to the old one.
+     *
+     * <p><strong>The CONTRACT, not the generation</strong> (#191). This held the scope generation,
+     * and compared it with {@code settledAt} — which asks "is this value still current", not "does
+     * what I agreed to still hold". The generation is a SEQLOCK: it is bumped unconditionally on
+     * every activation, including the exit where nothing compiled differently, and a stamp taken at
+     * subscribe is never re-taken. So after ANY republish it was permanently stale and every scoped
+     * subscription was dropped on its next update — while {@code republishContract} deliberately
+     * fences only the tables whose contract actually changed, which is the whole point of comparing
+     * route partitions with labels projected out. A counter that moved is not a contract that
+     * changed. Comparing the {@link VirtualScopeContract.Table} itself asks the real question, with
+     * the same equality the fence uses, so the two cannot drift.
      */
-    private final Map<Integer, Long> subScopeGenerations = new ConcurrentHashMap<>();
+    private final Map<Integer, VirtualScopeContract.Table> subScopeContracts =
+            new ConcurrentHashMap<>();
     private final AtomicLong tenureSeq = new AtomicLong();
     // Terminal STALE rejects for subscriptions dropped by a schema change while DETACHED (#45): a detached
     // send would buffer-and-lose them, so they are queued and flushed on the next rebind. Guarded by
@@ -1127,12 +1139,17 @@ final class ResumableSession {
                 contractRaced = true;
             } else if (scope.size() > 0) {
                 scopes.put(subId, new TableScope(tableRef, scope));
-                subScopeGenerations.put(subId, generation);
-            } else if (!backend.scopeContract().reached(tableRef).isEmpty()) {
+                // The contract READ WITH THE GENERATION, not a fresh one. `settledAt` above proves
+                // nothing intervened since that read, so this is the contract the validation above
+                // actually used. Re-reading here would stamp a subscription validated against A as
+                // having agreed to B, and it could then never self-fence: every later comparison
+                // against B says "unchanged".
+                subScopeContracts.put(subId, read.contract());
+            } else if (!read.contract().reached().isEmpty()) {
                 // No scope of its own, but it READS one — a literal-pinned pipeline. It still has a
                 // contract, so it still has to notice when that contract changes.
                 scopes.remove(subId);
-                subScopeGenerations.put(subId, generation);
+                subScopeContracts.put(subId, read.contract());
             } else {
                 scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
                 // ...and so must the generation, or the false positive survives a REUSED sub id: a
@@ -1140,9 +1157,8 @@ final class ResumableSession {
                 // through `dropSubLocked`, so a stale entry left here would drop the new, untracked
                 // subscription on the next activation it happened to race. Every branch of this
                 // commit now either puts or removes — the stale-entry class is gone by exhaustion
-                // rather than by remembering. Unpinned by a test for want of a bundled app that
-                // declares a scoped virtual table (#189).
-                subScopeGenerations.remove(subId);
+                // rather than by remembering.
+                subScopeContracts.remove(subId);
             }
             if (contractRaced) {
                 // Nothing further is installed: this sub id points at nothing now.
@@ -1561,7 +1577,26 @@ final class ResumableSession {
             // The ADR says a param says WHICH DATA EXISTS; a filter update cannot be allowed to
             // withdraw that, any more than a sort can.
             final FieldMap held = scopeFilterFor(subId);
-            final MarketDataBackend.TableHandle handle = scopeHandleFor(subId);
+            // ONE SNAPSHOT for both, because this method uses them for two different decisions that
+            // must agree: the handle rebuilds the scoped predicate, and the contract decides whether
+            // this subscription's agreement still holds. Read independently, an activation landing
+            // between them rebuilds from a NEW handle while comparing against an OLD contract — the
+            // exact thing the comparison below exists to prevent.
+            final String liveRef = subTableRefs.getOrDefault(subId, "");
+            final MarketDataBackend.ScopedLookup read = backend.lookupForUpdate(liveRef);
+            if (read == null && subScopeContracts.containsKey(subId)) {
+                // An activation is mid-flight or landed across the reads, and this subscription is
+                // one whose meaning could have moved. Terminal, exactly as the same race is on the
+                // subscribe path: re-subscribe against what the table means now. Unlike the defect
+                // this replaced, it fires only while an activation is actually in flight, not
+                // forever afterwards.
+                final String dropped = liveRef;
+                dropSub(subId);
+                rejectStale(List.of(new DroppedSub(subId, dropped)));
+                return;
+            }
+            final MarketDataBackend.TableHandle handle =
+                    read == null ? scopeHandleFor(subId) : read.handle().orElse(null);
             if (held.size() > 0 && handle == null) {
                 // The table is gone (a republish removed it) while this subscription still holds a
                 // scope. There is no way to rebuild the predicate, and serving the update without one
@@ -1575,22 +1610,32 @@ final class ResumableSession {
             // its subscriptions hold nothing, and its contract still changes when the pin moves.
             // A BACKSTOP, said plainly rather than implying coverage it lacks: the contract change
             // already fences these subscribers, so this closes only the window between that fence
-            // being submitted (per session, on a pool) and landing. No test distinguishes the two.
-            // Only a subscription that RECORDED a generation is guarded by one. The default used
-            // to be "whatever is current", which fabricates a value the subscription never
-            // captured — and once the counter had a parity, that fabricated value could be ODD, so
-            // an update to a table with no contract at all was terminally dropped for racing an
-            // activation it had nothing to do with. Absent means untracked, not stale.
-            final Long agreedGeneration = subScopeGenerations.get(subId);
-            if (agreedGeneration != null && !backend.settledAt(agreedGeneration)) {
+            // being submitted (per session, on a pool) and landing. DELETING THIS WHOLE BLOCK LEAVES
+            // THE SUITE GREEN — verified, not assumed — because the fence does the work in every
+            // case THIS harness can construct. Not "no test could": a gated fake backend could hold
+            // an activation open across the read and would pin it. It stays because the window is
+            // real; it is recorded as uncovered so nobody later mistakes green for coverage.
+            //
+            // Only a subscription that RECORDED a contract is guarded by one, and that is the rule
+            // both halves of this have needed. Defaulting to "whatever is current" fabricates an
+            // agreement the subscription never made; and reading a SEQLOCK here asked whether
+            // anything had happened rather than whether THIS table's meaning had changed, which
+            // made every scoped subscription stale after any republish (#191). Absent means
+            // untracked, not stale — and unchanged means unchanged, however many activations have
+            // been and gone.
+            final VirtualScopeContract.Table agreed = subScopeContracts.get(subId);
+            if (agreed != null && !agreed.equals(read.contract())) {
                 // The scope contract changed under a LIVE subscription and this session's fence has
                 // not arrived yet. Rebuilding the predicate from the new handle would apply the new
                 // contract to a subscription that agreed to the old one — so this is terminal, not a
                 // params reject: the sub is dropped and the client re-subscribes against what the
                 // table means now. The fence is still coming; arriving twice is harmless, and
                 // arriving too late is not.
+                // Captured BEFORE the drop: `dropSub` removes the mapping, so reading it afterwards
+                // named an empty table in the reject the client is meant to act on.
+                final String dropped = liveRef;
                 dropSub(subId);
-                rejectStale(List.of(new DroppedSub(subId, subTableRefs.getOrDefault(subId, ""))));
+                rejectStale(List.of(new DroppedSub(subId, dropped)));
                 return;
             }
             filter = scopedFilter(update.getFilter(), fieldTypes, held, handle);
@@ -1627,7 +1672,7 @@ final class ResumableSession {
         subTableRefs.remove(subId);
         lastSubState.remove(subId);
         subTenure.remove(subId);
-        subScopeGenerations.remove(subId);
+        subScopeContracts.remove(subId);
         if (scopes.remove(subId) != null) {
             onScopesChanged.run();
         }
@@ -1821,7 +1866,7 @@ final class ResumableSession {
         subFieldTypes.clear();
         subTableRefs.clear();
         subTenure.clear();
-        subScopeGenerations.clear();
+        subScopeContracts.clear();
         lastSubState.clear();
         // The OTHER teardown path. `closeResources` clears `views` without going through `dropSub`, so
         // releasing scopes only there would leak every scope of every session that ends — and a source
