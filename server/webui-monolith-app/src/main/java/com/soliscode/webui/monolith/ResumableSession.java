@@ -724,7 +724,12 @@ final class ResumableSession {
             }
             // Read under the lock that orders sends, so whoever writes last read last (4b).
             final Optional<ScopeState> current = backend.scopeState(scope);
-            if (current.isEmpty()) {
+            // UNREAD is read exactly as ABSENT (5c-i): both mean nobody can say anything yet, and
+            // the wire has no room to say so — `SUB_STATE` carries a boolean, so "unknown" is a frame
+            // that is NOT sent, leaving the client holding what it holds. Mapping UNREAD to `false`
+            // is the bug the third value exists to remove: it clears a truncation on behalf of a
+            // source that has not spoken.
+            if (current.isEmpty() || !current.get().known()) {
                 return;
             }
             final SubState frame = SubState.newBuilder()
@@ -916,10 +921,10 @@ final class ResumableSession {
         for (final String tableId : tables) {
             sendCurrentTableStatus(tableId);
         }
-        // `refreshing` is TRANSIENT, and the client clears it when the connection drops — so the
-        // re-assert is not a tidy-up here, it is the only thing that puts a returning client back in
-        // step. Sent per SUB because that is the address the state is delivered on; the suppression
-        // memory was not cleared by the disconnect, so a state that did not move sends nothing.
+        // Sent per SUB because that is the address the state is delivered on; the suppression memory
+        // survived the disconnect, so a state that did not move sends nothing. (This once explained
+        // `refreshing`, which 4c built and removed — the re-assert outlived it, because `incomplete`
+        // is persistent and a returning client is entitled to the fact that is true now.)
         for (final Map.Entry<Integer, TableScope> entry : subScopes.entrySet()) {
             sendCurrentSubState(entry.getKey(), entry.getValue());
         }
@@ -1539,10 +1544,12 @@ final class ResumableSession {
             return;
         }
         if (backend.scopeState(scope).isEmpty()) {
-            // The table IS re-readable; this SCOPE just has not been read yet — the subscription is
-            // moments old and its materialisation is still opening. Telling a user "not re-readable"
-            // here would be a lie about the table, when the truth is about the timing: what they
-            // asked for is already on its way.
+            // The table IS re-readable; this SCOPE has no materialisation at all — the subscription
+            // is moments old and its materialisation is still opening. "Not re-readable" here would
+            // be a lie about the table when the truth is about the timing. EMPTY, not `!known()`:
+            // 5c-i's UNREAD means the entry EXISTS and nothing has read it, and a manual read is
+            // exactly what such a scope wants — the entry is registered before the first read is
+            // scheduled, so this test asks what it always asked.
             replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_NOT_READY);
             return;
         }

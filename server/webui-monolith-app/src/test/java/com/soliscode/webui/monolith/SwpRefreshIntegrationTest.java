@@ -7,8 +7,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import jakarta.websocket.ClientEndpointConfig;
 import jakarta.websocket.ContainerProvider;
@@ -17,6 +19,7 @@ import jakarta.websocket.EndpointConfig;
 import jakarta.websocket.MessageHandler;
 import jakarta.websocket.Session;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -48,6 +51,7 @@ import com.soliscode.webui.protocol.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -211,6 +215,92 @@ class SwpRefreshIntegrationTest {
         assertEquals(correlation, reply.correlation(), "the answer must carry its question's id");
         return ((Refreshed) reply.payload()).getOutcome();
     }
+
+    /**
+     * A scope whose entry EXISTS but whose first read has not landed is re-readable, not NOT_READY.
+     *
+     * <p>The rule slice 5c-i newly owns. NOT_READY is keyed on the scope state being EMPTY — no
+     * materialisation at all — and that is deliberately NOT {@code !known()}: since 5c-i an open
+     * scope reads UNREAD until something answers for it, and an open scope is exactly the one a
+     * manual read should join rather than refuse. Before 5c-i the two spellings were identical, so
+     * nothing distinguished them; this is the test that does.
+     *
+     * <p>Deterministic without a sleep: the first read is HELD, so under the correct rule no answer
+     * can arrive at all until the test releases it, while the wrong rule refuses immediately.
+     */
+    @Test
+    void aREADThatHasNotLandedYetIsNotTheSameAsNoMaterialisation() throws Exception {
+        final CountDownLatch looking = new CountDownLatch(1);
+        final Client client = new Client();
+        final Session session = hello(client);
+        try {
+            TruncatingPullPlugin.hold = looking;
+            final int before = TruncatingPullPlugin.ENTERED.getOrDefault("not-ready-pin", 0);
+            subscribe(session, CUT_SUB, TruncatingPullPlugin.TABLE_ID, "id", "not-ready-pin");
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, CUT_SUB, 15_000), "no SUBSCRIBED");
+            assertTrue(awaitReadStarted("not-ready-pin", before),
+                    "this scope's first read never started");
+
+            // Asked while that read is still in flight. The scope is open and UNREAD.
+            send(session, new SwpFrame(9, MsgType.MSG_TYPE_REFRESH, CUT_SUB, 31,
+                    Refresh.newBuilder().build()));
+            assertNull(await(client, MsgType.MSG_TYPE_REFRESHED, CUT_SUB, 2_000),
+                    "an open scope's refresh must QUEUE behind the read in flight, not be refused as"
+                            + " NOT_READY — that answer belongs to a scope with no materialisation");
+
+            looking.countDown();
+            final SwpFrame reply = await(client, MsgType.MSG_TYPE_REFRESHED, CUT_SUB, 15_000);
+            assertNotNull(reply, "every refresh is answered");
+            assertEquals(RefreshOutcome.REFRESH_OUTCOME_APPLIED,
+                    ((Refreshed) reply.payload()).getOutcome());
+        } finally {
+            looking.countDown();
+            session.close();
+        }
+    }
+
+    /**
+     * Wait until the source has ENTERED a read of {@code scope} that it had not entered before.
+     *
+     * <p>Per SCOPE, not the global count. `@DirtiesContext(BEFORE_CLASS)` does not close a class's
+     * context when the class ends, so a sibling's cadence keeps ticking reads of ITS scope while
+     * this class runs — a wait on the JVM-wide counter is satisfied by that foreign read in
+     * milliseconds and the test then acts on a scope that has not opened yet.
+     */
+    private boolean awaitReadStarted(final String scope, final int before) {
+        final long deadline = System.nanoTime() + 20_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            if (TruncatingPullPlugin.ENTERED.getOrDefault(scope, 0) > before) {
+                return true;
+            }
+            LockSupport.parkNanos(10_000_000L);
+        }
+        return false;
+    }
+
+    /** Disarm the shared fixture, whatever the test did (see SwpSubStateIntegrationTest). */
+    @AfterEach
+    void disarmTheSharedFixture() {
+        releaseAnyHeldRead();
+    }
+
+    /**
+     * Disarm the shared fixture AND release whatever is already parked on it.
+     *
+     * <p>Nulling the field is only half of it, for the reason the MR review established: `snapshot`
+     * captures the latch BEFORE it blocks, so clearing the static wakes nothing already waiting. A
+     * failure between arming and the test's own countDown would otherwise leave a read parked for
+     * its full timeout — with the scope's `running` flag set, so its cadence ticks skip — straight
+     * into the next test, in a JVM these classes share.
+     */
+    private static void releaseAnyHeldRead() {
+        final CountDownLatch armed = TruncatingPullPlugin.hold;
+        TruncatingPullPlugin.hold = null;
+        if (armed != null) {
+            armed.countDown();
+        }
+    }
+
 
     @Test
     void aRefreshReadsTheSourceAgainAndSaysSo() throws Exception {

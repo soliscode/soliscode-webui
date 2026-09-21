@@ -4,9 +4,25 @@ package com.soliscode.webui.plugin.host;
  * What one materialised scope is currently showing (ADR-0035 §4) — as distinct from the SOURCE's
  * health, which belongs to the whole table.
  *
- * <p>{@code incomplete} is persistent: the last materialisation was truncated, so the rows held for
- * this scope are a prefix of it rather than all of it, and that stays true until an untruncated one
+ * <p>{@link #TRUNCATED} is persistent: the last materialisation was cut, so the rows held for this
+ * scope are a prefix of it rather than all of it, and that stays true until an untruncated one
  * clears it. It is not source health — a truncating source is working exactly as it was asked to.
+ *
+ * <p><strong>{@link #UNREAD} is why this is three values and not a boolean</strong> (slice 5c-i). A
+ * scope is registered the moment it is opened, before any snapshot has been taken, and seeding
+ * {@code COMPLETE} there asserts that the rows are whole on no authority at all — the very thing
+ * {@code SourceRuntime} refuses to do four lines earlier when RE-opening a scope whose rows are
+ * still cached. "Nothing is cut" and "nothing has looked" are different answers, and a reader that
+ * cannot tell them apart will clear a truncation on behalf of a source that has not spoken.
+ *
+ * <p>It is not merely tidier: it is the difference between a stale badge that clears and one that
+ * does not. A re-opened scope seeded {@code COMPLETE} whose first read finds it whole produces
+ * {@code COMPLETE → COMPLETE}, which is not a transition, so nothing wakes and a client still
+ * holding {@code incomplete} keeps holding it. From {@code UNREAD} that same read IS a transition.
+ *
+ * <p>Every reader treats {@code UNREAD} the way it treats an ABSENT state — it says nothing —
+ * because the wire has no room for a third value: {@code SUB_STATE} carries a boolean, so "unknown"
+ * is expressed by sending no frame and leaving the client holding what it holds.
  *
  * <p>Scope-derived and subscription-addressed: this is the state of a SCOPE, and every subscription
  * reading that scope is told the same thing.
@@ -16,13 +32,26 @@ package com.soliscode.webui.plugin.host;
  * under the pointer. What is left is the state that HOLDS between refreshes, which is the only kind a
  * panel can usefully render.
  */
-public record ScopeState(boolean incomplete) {
+public enum ScopeState {
+
+    /** Registered, but no snapshot has landed yet — nothing has LOOKED, so nothing is claimed. */
+    UNREAD,
 
     /** The whole scope is held — what an untruncated materialisation reports. */
-    public static final ScopeState COMPLETE = new ScopeState(false);
+    COMPLETE,
 
     /** The rows held are a prefix of the scope. */
-    public static final ScopeState TRUNCATED = new ScopeState(true);
+    TRUNCATED;
+
+    /** Whether the rows held are a PREFIX of the scope. Only a read that was cut says yes. */
+    public boolean incomplete() {
+        return this == TRUNCATED;
+    }
+
+    /** Whether a materialisation has actually answered for this scope. */
+    public boolean known() {
+        return this != UNREAD;
+    }
 
     static ScopeState of(final boolean truncated) {
         return truncated ? TRUNCATED : COMPLETE;

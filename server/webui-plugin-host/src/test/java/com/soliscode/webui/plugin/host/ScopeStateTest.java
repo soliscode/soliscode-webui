@@ -223,12 +223,14 @@ final class ScopeStateTest {
         runtime.demandScopes(Set.of());
         plugin.truncate.set(false);
         runtime.demandScopes(Set.of(HOME));
-        // Waited on the SOURCE being asked, not on the state reading COMPLETE: the re-open seeds
-        // COMPLETE, so waiting for that waits for nothing and the two answers then land in whichever
-        // order the machine feels like — which is how this test passed against the bug in one run and
-        // failed in the next.
-        assertTrue(awaitCalls(plugin, 2), "the re-opened scope was never asked for a snapshot");
-        assertEquals(ScopeState.COMPLETE, runtime.scopeState(HOME).orElseThrow());
+        // Waiting on the STATE is a real wait since 5c-i: a re-open after a release is a FIRST open,
+        // so it seeds UNREAD and only the second answer landing moves it to COMPLETE. It used to
+        // wait for nothing — the seed was COMPLETE — so the two answers then landed in whichever
+        // order the machine felt like, which is how this test passed against the bug in one run and
+        // failed in the next. Waiting on the CALL is not enough either: the counter is incremented
+        // on entry, before the answer is built, drained and applied.
+        assertTrue(waitForState(ScopeState.COMPLETE),
+                "the re-opened scope never recorded its own answer");
 
         // ...and now the FIRST answer comes back, truncated, about rows that were evicted. An entry
         // exists again, so "is there an entry" is not the question — "is this still the
@@ -268,23 +270,81 @@ final class ScopeStateTest {
     }
 
     @Test
+    void aFreshlyOpenedScopeHasLookedAtNothingAndSaysSo() throws Exception {
+        final PullPlugin plugin = new PullPlugin();
+        plugin.truncate.set(true);
+        plugin.blockFirst.set(true);
+        startWith(plugin, Duration.ZERO);
+        runtime.demandScopes(Set.of(HOME));
+        assertTrue(plugin.entered.await(5, TimeUnit.SECONDS), "the snapshot was never asked for");
+
+        // The entry exists — the scope IS ours, which is what `record` tests for — and yet nobody
+        // has answered for it. Seeding COMPLETE here asserted the rows were whole on the authority
+        // of nothing having looked, four lines below a comment refusing to make that exact claim.
+        final ScopeState opened = runtime.scopeState(HOME).orElseThrow();
+        assertEquals(ScopeState.UNREAD, opened, "a scope nothing has read must not claim to be whole");
+        assertFalse(opened.incomplete(), "UNREAD is not a truncation either — it is an absence");
+        assertFalse(opened.known(),
+                "a reader has to be able to tell 'nothing is cut' from 'nothing has looked'");
+
+        // ...and it stops being UNREAD the moment something does look.
+        plugin.release.countDown();
+        assertTrue(waitForState(ScopeState.TRUNCATED), "the first answer never landed");
+    }
+
+    @Test
+    void theFirstWholeReadOfAReOpenedScopeWAKES() throws Exception {
+        final PullPlugin plugin = new PullPlugin();
+        plugin.truncate.set(true);
+        final LinkedBlockingQueue<TableScope> wakes = new LinkedBlockingQueue<>();
+        startWith(plugin, Duration.ZERO);
+        runtime.demandScopes(Set.of(HOME));
+        assertTrue(waitForState(ScopeState.TRUNCATED), "never became truncated");
+        runtime.scopeStateSink(wakes::add);
+
+        // Released and re-opened with the source no longer cutting — the shape a dataSource removed
+        // and re-added produces, and one a SUBSCRIPTION survives: the served set is frozen at boot,
+        // so the client above this scope is still there holding `incomplete` from before.
+        runtime.demandScopes(Set.of());
+        plugin.truncate.set(false);
+        runtime.demandScopes(Set.of(HOME));
+
+        // THE reason UNREAD exists. Seeded COMPLETE, the first whole read is COMPLETE -> COMPLETE,
+        // which is not a transition, so `record` wakes nobody, no frame is sent, and that client
+        // holds a truncation that nothing can ever take back. From UNREAD the same read MOVES.
+        assertNotNull(wakes.poll(5, TimeUnit.SECONDS),
+                "the first read of a re-opened scope must wake, or a stale truncation never clears");
+        assertEquals(ScopeState.COMPLETE, runtime.scopeState(HOME).orElseThrow());
+    }
+
+    /**
+     * The whole truth table of the two accessors, in the module that owns them.
+     *
+     * <p>Not padding. Both are called exactly once elsewhere in this module, each on {@code UNREAD},
+     * so each had one outcome covered and one missed — and {@code incomplete()} returning the constant
+     * {@code false} survived the entire plugin-host suite, caught only by an integration test two
+     * modules away. ({@code true} was already killed, by the UNREAD assertion above.)
+     * The central accessor of this enum should be pinned where the enum lives.
+     */
+    @Test
+    void theAccessorsSayExactlyWhichStatesAreTruncatedAndWhichAreKnown() {
+        assertTrue(ScopeState.TRUNCATED.incomplete(), "a cut read is the ONLY incomplete state");
+        assertFalse(ScopeState.COMPLETE.incomplete(), "a whole read is not a prefix");
+        assertFalse(ScopeState.UNREAD.incomplete(),
+                "nothing having LOOKED is not a truncation — it is an absence of an answer");
+
+        assertTrue(ScopeState.TRUNCATED.known(), "a cut read is an answer");
+        assertTrue(ScopeState.COMPLETE.known(), "a whole read is an answer");
+        assertFalse(ScopeState.UNREAD.known(),
+                "UNREAD is the one state a sender must treat as ABSENT rather than as `false`");
+    }
+
+    @Test
     void aScopeWithNoMaterialisationHasNoState() {
         startWith(new PullPlugin(), Duration.ofMillis(30));
         assertTrue(runtime.scopeState(HOME).isEmpty(), "nothing is materialised yet");
         assertFalse(runtime.serves("other"), "the table routing is by served table");
         assertTrue(runtime.serves("files"));
-    }
-
-    /** Wait until the source has been asked for {@code n} snapshots. */
-    private static boolean awaitCalls(final PullPlugin plugin, final int n) {
-        final long deadline = System.nanoTime() + 5_000_000_000L;
-        while (System.nanoTime() < deadline) {
-            if (plugin.calls.get() >= n) {
-                return true;
-            }
-            LockSupport.parkNanos(5_000_000L);
-        }
-        return false;
     }
 
     private boolean waitForState(final ScopeState expected) {
@@ -342,8 +402,9 @@ final class ScopeStateTest {
         final CountDownLatch release = new CountDownLatch(1);
         final AtomicBoolean truncate = new AtomicBoolean();
         final AtomicBoolean blockFirst = new AtomicBoolean();
-        /** Snapshots ASKED FOR. A test orders its steps on this, never on the state map — the seed
-         *  makes COMPLETE appear before any answer, so waiting for COMPLETE waits for nothing. */
+        /** Snapshots ASKED FOR — incremented on ENTRY, so it says a read STARTED and never that its
+         *  answer landed. Ordering a step on this alone races the apply; since 5c-i the state map
+         *  seeds UNREAD, so waiting for a real value is the stronger wait. */
         final AtomicInteger calls = new AtomicInteger();
         /** Arm before a RE-open, so the fresh materialisation is still reading while a test looks. */
         final AtomicBoolean blockNext = new AtomicBoolean();
