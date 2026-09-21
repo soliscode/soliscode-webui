@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -53,6 +54,41 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             own = List.copyOf(own);
             reached = Set.copyOf(reached);
         }
+
+        /**
+         * Equality over what a scope MEANS, which is not the same as what the records hold.
+         *
+         * <p>A route's LABEL is not part of the meaning. The path exists so two routes to one
+         * physical table stay two scopes — the partition matters — but the ids it is spelled from do
+         * not: renaming an intermediate from `l` to `left` leaves `physicalScopes` and `refuse`
+         * returning exactly what they did. Comparing the raw records would fence every subscriber of
+         * the table above for a rename, and a fence drops them all. So the comparison is over the
+         * PARTITION into routes, with the labels projected out.
+         */
+        @Override
+        public boolean equals(final Object other) {
+            return other instanceof final Table that
+                    && own.equals(that.own) && routes().equals(that.routes());
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(own, routes());
+        }
+
+        /** The reached set as a set of GROUPS — one per route — each stripped of its label. */
+        private Set<Set<Reached>> routes() {
+            final Map<String, Set<Reached>> byRoute = new LinkedHashMap<>();
+            reached.forEach(one -> byRoute
+                    .computeIfAbsent(one.scopeKey(), r -> new LinkedHashSet<>())
+                    // A PHYSICAL target's id is meaning — it is what gets demanded. An
+                    // INTERMEDIATE's is a label like the path: what it contributes is the
+                    // declaration it imposes, not which table imposed it, so two intermediates
+                    // declaring the same constraint mean the same thing to a subscriber.
+                    .add(new Reached(one.physical() ? one.table() : "", one.param(), one.literal(),
+                            one.fromParam(), one.declared(), "", one.physical())));
+            return Set.copyOf(byRoute.values());
+        }
     }
 
     /**
@@ -65,7 +101,7 @@ record VirtualScopeContract(Map<String, Table> byTable) {
      * @param declared the target's own declaration — a constraint here can tighten on its own
      */
     record Reached(String table, String param, Object literal, String fromParam, ScopeParam declared,
-            String path) {
+            String path, boolean physical) {
 
         /** Two entries belong to the same SCOPE when they arrived by the same route. */
         String scopeKey() {
@@ -122,7 +158,8 @@ record VirtualScopeContract(Map<String, Table> byTable) {
      * is the belt to those braces and it fails CLOSED.
      */
     Set<TableScope> physicalScopes(final String tableId, final FieldMap scope) {
-        return scopesOf(reached(tableId), param -> scope.has(param) ? scope.get(param) : null);
+        return scopesOf(physicalOf(reached(tableId)),
+                param -> scope.has(param) ? scope.get(param) : null);
     }
 
     /**
@@ -136,7 +173,8 @@ record VirtualScopeContract(Map<String, Table> byTable) {
      */
     Set<TableScope> fixedScopes() {
         final Set<TableScope> fixed = new LinkedHashSet<>();
-        byTable.values().forEach(table -> fixed.addAll(scopesOf(table.reached(), param -> null)));
+        byTable.values().forEach(table ->
+                fixed.addAll(scopesOf(physicalOf(table.reached()), param -> null)));
         return fixed;
     }
 
@@ -145,6 +183,13 @@ record VirtualScopeContract(Map<String, Table> byTable) {
      *
      * @param valueOf the value a `ref` edge supplies, or null when this caller has none
      */
+    /** Only a PHYSICAL target is something demand can be expressed in. */
+    private static Set<Reached> physicalOf(final Set<Reached> reached) {
+        final Set<Reached> physical = new LinkedHashSet<>();
+        reached.stream().filter(Reached::physical).forEach(physical::add);
+        return physical;
+    }
+
     private static Set<TableScope> scopesOf(final Set<Reached> reached,
             final Function<String, Object> valueOf) {
         // Grouped by ROUTE, not by table. A diamond reaches one physical table by two paths — say
@@ -219,8 +264,15 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             }
             if (physical.contains(input)) {
                 reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared,
-                        path + "/" + input));
+                        path + "/" + input, true));
             } else {
+                // The INTERMEDIATE's own declaration is a boundary too. §6 says `permits` is
+                // re-applied at EVERY virtual boundary, and only the physical target's was: a table
+                // that declares `values: ["/home"]` says its rows make no sense for anything else,
+                // and a parent mapping an unconstrained param into it would serve exactly that.
+                // Recorded as a non-physical entry: `refuse` checks it, demand skips it.
+                reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared,
+                        path + "/" + input, false));
                 // A virtual input COMPOSES: everything it reaches is reached from here too, with the
                 // ref edges re-pointed at THIS table's params. A literal ends that chain.
                 reach(input, path + "/" + input, served, paramsOf, physical, visiting)
@@ -239,9 +291,9 @@ record VirtualScopeContract(Map<String, Table> byTable) {
         }
         return outerValue.literal() != null
                 ? new Reached(inner.table(), inner.param(), outerValue.literal(), null,
-                        inner.declared(), inner.path())
+                        inner.declared(), inner.path(), inner.physical())
                 : new Reached(inner.table(), inner.param(), null, outerValue.ref(),
-                        inner.declared(), inner.path());
+                        inner.declared(), inner.path(), inner.physical());
     }
 
     private static ScopeParam declaredParam(final List<ScopeParam> params, final String id) {

@@ -240,6 +240,79 @@ class VirtualScopeContractTest {
     }
 
 
+
+
+    /**
+     * An INTERMEDIATE's own declaration is a boundary too (§6: "at every virtual boundary").
+     *
+     * <p>5b-ii applied `permits` to the physical target and stopped there. But a table that declares
+     * `values: ["/home"]` is saying its rows make no sense for anything else, and a parent mapping an
+     * unconstrained param straight through it would serve exactly that — the constraint would be
+     * live for anyone subscribing to the intermediate directly and dead for everyone reaching it
+     * from above. Found by a test written for something else.
+     */
+    @Test
+    void anIntermediatesOwnConstraintIsEnforcedFromAbove() {
+        final String inner = """
+            { "id": "l", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"f","column":"dir","type":"string","required":true,
+                           "values":["/home"]} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "f"} } } } ] }""";
+        final String outer = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"top","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "l", "expr": "size > 1",
+                              "paramMap": { "l": { "f": {"ref": "top"} } } } ] }""";
+        final VirtualScopeContract contract = contractOf(inner, outer);
+
+        // `/etc` satisfies `v` (unconstrained) and `files` (which permits it) — and NOT `l`.
+        final String refusal = contract.refuse("v", FieldMap.builder().put("top", "/etc").build());
+        assertTrue(refusal != null && refusal.contains("does not permit"), String.valueOf(refusal));
+        assertNull(contract.refuse("v", FieldMap.builder().put("top", "/home").build()),
+                "...and the value every level permits passes");
+
+        // The intermediate is a CHECKPOINT, not a demand: nothing is demanded of `l` itself.
+        assertEquals(Set.of("files"),
+                contract.physicalScopes("v", FieldMap.builder().put("top", "/home").build())
+                        .stream().map(TableScope::tableId)
+                        .collect(java.util.stream.Collectors.toSet()),
+                "demand is expressed in PHYSICAL tables; an intermediate only constrains");
+    }
+
+    /**
+     * Renaming an intermediate is not a contract change (Codex, !396 round 2).
+     *
+     * <p>The route exists so two paths to one physical table stay two scopes — the PARTITION matters
+     * — but the ids it is spelled from do not. After a rename `physicalScopes` and `refuse` return
+     * exactly what they did, so fencing would drop every subscriber of the table above for a
+     * cosmetic edit. The comparison is over the partition with the labels projected out.
+     */
+    @Test
+    void renamingAnIntermediateIsNotAContractChange() {
+        final String inner = """
+            { "id": "%1$s", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"f","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "f"} } } } ] }""";
+        final String outer = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"top","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "%1$s", "expr": "size > 1",
+                              "paramMap": { "%1$s": { "f": {"ref": "top"} } } } ] }""";
+
+        assertEquals(contractOf(inner.formatted("l"), outer.formatted("l")).of("v"),
+                contractOf(inner.formatted("left"), outer.formatted("left")).of("v"),
+                "the same meaning by another name must not fence every subscriber of `v`");
+
+        // ...and a real change to the same shape still is one: re-pinning the leaf's target.
+        final String tightened = inner.formatted("l")
+                .replace("\"required\":true", "\"required\":true,\"values\":[\"/home\"]");
+        assertNotEquals(contractOf(inner.formatted("l"), outer.formatted("l")).of("v"),
+                contractOf(tightened, outer.formatted("l")).of("v"),
+                "a tightened declaration two levels down still fences");
+    }
+
     /**
      * A DIAMOND reaches one physical table by two routes, and that is TWO scopes (Codex, !396).
      *
@@ -324,13 +397,14 @@ class VirtualScopeContractTest {
         final VirtualScopeContract contract = contractOf(inner, outer);
 
         assertEquals(Set.of("files"),
-                contract.reached("v2").stream().map(VirtualScopeContract.Reached::table)
+                contract.reached("v2").stream().filter(VirtualScopeContract.Reached::physical)
+                        .map(VirtualScopeContract.Reached::table)
                         .collect(java.util.stream.Collectors.toSet()),
                 "v2 reaches the PHYSICAL table two levels down");
         assertEquals(Set.of("top"),
                 contract.reached("v2").stream().map(VirtualScopeContract.Reached::fromParam)
                         .collect(java.util.stream.Collectors.toSet()),
-                "...and the edge is re-pointed at v2's OWN param");
+                "...and every edge, at every level, is re-pointed at v2's OWN param");
         // ...so the leaf's constraint is enforced from the top, which is the point of composing.
         assertNull(contract.refuse("v2", FieldMap.builder().put("top", "/etc").build()));
         assertTrue(contract.refuse("v2", FieldMap.builder().put("top", "/nope").build())

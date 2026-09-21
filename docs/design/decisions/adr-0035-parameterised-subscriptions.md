@@ -1437,6 +1437,25 @@ to re-read.
    than where the scope is held: the session keeps the scope it subscribed with, which is what the
    membership predicate and the per-session cap both need.
 
+   **One physical table, two routes, two scopes.** A table can reach one source by two paths — its
+   own scoped view of it, joined against a fixed reference slice of the same source — and those are
+   two demands, not one. So what is recorded per reached param includes the ROUTE it arrived by, and
+   grouping is by route. (Two `ref` routes to one column are refused a level up, because both
+   surface in one output column and a table cannot carry two values there; a ref route beside a
+   literal-pinned one is the shape that reaches this.)
+
+   **But a route's LABEL is not part of what a scope means.** The contract is also what an activation
+   compares to decide whether to fence a table's subscribers, and a fence drops all of them — so
+   renaming an intermediate must not count. The comparison is over the route PARTITION with the
+   labels projected out, which keeps a diamond distinct from a merge while leaving a rename silent.
+
+   **`permits` applies at EVERY boundary, and an intermediate is one.** A table declaring
+   `values: ["/home"]` is saying its rows make no sense for anything else; a parent mapping an
+   unconstrained param straight through it would serve exactly that, with the constraint live for
+   anyone subscribing to the intermediate and dead for everyone reaching it from above. So the
+   contract records an intermediate's declaration as a CHECKPOINT — checked by the refusal, skipped
+   by demand, because demand is only ever expressed in physical tables.
+
    **A parameterised table is never demanded unscoped, and that rule stays the COORDINATOR's.** The
    service computes the buckets and hands them over; it does not also enforce the rule, because two
    implementations of one rule is the shape this issue has paid for repeatedly. What the service
