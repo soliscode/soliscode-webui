@@ -29,7 +29,6 @@ import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.conflation.ConflationScheduler;
 import com.soliscode.webui.monolith.ResumeBuffer.SentFrame;
-import com.soliscode.webui.plugin.host.ScopeState;
 import com.soliscode.webui.protocol.ActionId;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
@@ -40,7 +39,6 @@ import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.FieldValue;
-import com.soliscode.webui.protocol.v1.ListValue;
 import com.soliscode.webui.protocol.v1.Locate;
 import com.soliscode.webui.protocol.v1.Located;
 import com.soliscode.webui.protocol.v1.MsgType;
@@ -124,9 +122,6 @@ final class ResumableSession {
      * around, arriving by way of the version skew rather than the design.
      */
     private static final String CAPABILITY_REFRESH = "refresh";
-    // A selection larger than this cannot usefully drive one set of defaults, and bounding it here
-    // keeps one reply well inside the frame budget — the same reasoning as MAX_RANGE_KEYS beside it.
-    private static final int MAX_ACTION_PARAM_KEYS = 1_000;
 
     /**
      * ACTION_PARAMS_GET per second, per session. A form or a dropdown OPENS on a user gesture, so this
@@ -188,7 +183,14 @@ final class ResumableSession {
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
     // Per-subscription table ref, so a role downgrade can re-run canSubscribe against each active sub (#100).
     private final Map<Integer, String> subTableRefs = new ConcurrentHashMap<>();
-    /** The last `SUB_STATE` each subscription was sent — the suppression's memory (guarded by sendLock). */
+    /**
+     * The last `SUB_STATE` each subscription was sent — the suppression's memory.
+     *
+     * <p>WRITTEN under `sendLock`, which is what makes the compare-and-send atomic. It is also
+     * REMOVED from on the teardown paths without it, deliberately: an entry for a sub id nobody
+     * holds can only be stale, and taking the send lock to forget one would order a teardown
+     * behind whatever is currently writing to a socket.
+     */
     private final Map<Integer, SubState> lastSubState = new ConcurrentHashMap<>();
     /**
      * Which OCCUPANT of each sub id is current (ADR-0035 slice 4d).
@@ -709,31 +711,70 @@ final class ResumableSession {
         requireSubsBeforeSend();
         synchronized (subsLock) {
             for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
-                if (scope.equals(scopeOf(entry.getKey(), entry.getValue()))) {
-                    sendCurrentSubState(entry.getKey(), scope);
+                // FORWARDS. A wake announces a PHYSICAL scope, and the subscriptions that care are
+                // found by asking each what it reads. The reverse — an index from physical scope
+                // back to the virtual subscriptions above it — cannot be built, because a `ref` edge
+                // carries a VALUE, so inverting it means enumerating every value any subscription
+                // might hold.
+                final VirtualScopeContract.Reads reads =
+                        backend.readsOf(entry.getValue(), scopeOf(entry.getKey(), entry.getValue()));
+                if (reads != null && reads.scopes().contains(scope)) {
+                    sendCurrentSubState(entry.getKey(), entry.getValue());
                 }
             }
         }
     }
 
-    /** Tell ONE subscription its data state, if its table has one (a push table never does). */
-    private void sendCurrentSubState(final int subId, final TableScope scope) {
+    /**
+     * Re-send every live subscription's data state (the activation re-assert, slice 5c-ii).
+     *
+     * <p>HELD ACROSS THE SENDS, not copied out of. A snapshot-then-send would read `subTableRefs`
+     * and `scopes` at different moments from the re-SUBSCRIBE that writes both under this lock: the
+     * pair torn between them names neither subscription, the frame lands on a sub id that now
+     * renders a different table, and the value overwrites the suppression memory the re-subscribe
+     * had just cleared. {@link #resendTableStatuses} looks like it copies out of the lock and does
+     * not — its only caller holds `subsLock` across it. This one runs on the broadcast pool with no
+     * outer lock, so it takes its own.
+     */
+    void resendSubStates() {
+        if (!attached()) {
+            return;
+        }
+        requireSubsBeforeSend();
+        synchronized (subsLock) {
+            subTableRefs.forEach((subId, tableRef) -> sendCurrentSubState(subId, tableRef));
+        }
+    }
+
+    /** Tell ONE subscription its data state, if anything it reads has one to give. */
+    private void sendCurrentSubState(final int subId, final String tableRef) {
         synchronized (sendLock) {
             if (!attached()) {
                 return;
             }
-            // Read under the lock that orders sends, so whoever writes last read last (4b).
-            final Optional<ScopeState> current = backend.scopeState(scope);
-            // UNREAD is read exactly as ABSENT (5c-i): both mean nobody can say anything yet, and
-            // the wire has no room to say so — `SUB_STATE` carries a boolean, so "unknown" is a frame
-            // that is NOT sent, leaving the client holding what it holds. Mapping UNREAD to `false`
-            // is the bug the third value exists to remove: it clears a truncation on behalf of a
-            // source that has not spoken.
-            if (current.isEmpty() || !current.get().known()) {
+            // DERIVED INSIDE THE LOCK, not passed in. A read set derived outside it is an input
+            // sampled before the send is ordered, so two pooled tasks — two activations landing
+            // close together — can derive from contracts A and B, and whichever wins the lock
+            // second writes the value it computed first. That is 4b's out-of-order defect moved one
+            // level up from where the state reads closed it. Re-deriving here cannot make the frame
+            // wrong: it always yields what is true at the moment of the write. The caller's read
+            // set, where there is one, is only a membership FILTER.
+            final VirtualScopeContract.Reads reads =
+                    backend.readsOf(tableRef, scopeOf(subId, tableRef));
+            // THE WHOLE AGGREGATION is under the lock that orders sends, not just one lookup. 4b's
+            // rule is "read at send time", and a SET-VALUED read is not a read: two concurrent wakes
+            // can interleave their per-scope lookups so the one that writes last did not read last
+            // for every scope — 4b's out-of-order defect rebuilt inside a single frame. Deriving the
+            // read set may sit outside this lock; reading the scopes' states may not.
+            //
+            // Empty means SAY NOTHING: unknown has nowhere to go on a wire that carries a boolean,
+            // so the client is left holding what it holds (slice 5c-ii).
+            final Optional<Boolean> current = backend.subscriptionState(reads);
+            if (current.isEmpty()) {
                 return;
             }
             final SubState frame = SubState.newBuilder()
-                    .setIncomplete(current.get().incomplete())
+                    .setIncomplete(current.get())
                     .build();
             // Do not re-send a state the client already holds — and treat "never told" as the
             // default, so a subscription that opens on a whole scope is sent NOTHING rather than a
@@ -926,7 +967,7 @@ final class ResumableSession {
         // `refreshing`, which 4c built and removed — the re-assert outlived it, because `incomplete`
         // is persistent and a returning client is entitled to the fact that is true now.)
         for (final Map.Entry<Integer, TableScope> entry : subScopes.entrySet()) {
-            sendCurrentSubState(entry.getKey(), entry.getValue());
+            sendCurrentSubState(entry.getKey(), entry.getValue().tableId());
         }
     }
 
@@ -1125,7 +1166,7 @@ final class ResumableSession {
             // no further change, so a transitions-only path would leave this client believing it
             // holds the whole thing.
             lastSubState.remove(subId);   // a re-SUBSCRIBE is a different subscription on this id
-            sendCurrentSubState(subId, scopeOf(subId, tableRef));
+            sendCurrentSubState(subId, tableRef);
             }
         }
         if (contractRaced) {
@@ -1195,7 +1236,8 @@ final class ResumableSession {
         // same reason the action check does: a distinct code proves the table exists.
         final boolean tableAllowed = request.getTableRef().isEmpty()
                 || authorizer.canSubscribe(roles, request.getTableRef());
-        final Rejection rejection = classifyActionParams(request, index, activeVersion, activeEtag,
+        final ActionParamsRules.Rejection rejection = ActionParamsRules.classify(
+                request, index, activeVersion, activeEtag,
                 service != null, tableAllowed, (System.nanoTime() - admittedNanos) / 1_000_000L);
         // ADMISSION AND REPLY MUST BE THE SAME TENURE. Everything above — the index, the ETag, the
         // roles, the table check — was computed outside the lifecycle lock, on purpose (it is a full
@@ -1241,7 +1283,7 @@ final class ResumableSession {
         }
         final ActionParams built;
         try {
-            built = buildActionParams(answer);
+            built = ActionParamsRules.build(answer);
         } catch (final RuntimeException e) {
             // The BUILD is inside the containment too. A servicer answering a null map, or an option
             // list holding a null string, would otherwise NPE past `runIfCurrent`, land in @OnError,
@@ -1295,167 +1337,6 @@ final class ResumableSession {
             action.run();
             return true;
         }
-    }
-
-    /** Encode a servicer's answer, or throw — the caller contains it. */
-    private static ActionParams buildActionParams(final ActionParamsService.Answer answer) {
-        if (answer == null || answer.error() != null) {
-            final ActionParamsService.Error error = answer == null ? null : answer.error();
-            return ActionParams.newBuilder()
-                    .setError(ActionParamsError.newBuilder()
-                            .setCode(error == null ? "ACTION_PARAMS_FAILED" : error.code())
-                            .setMessage(error == null
-                                    ? "the servicer answered nothing" : error.message())
-                            .build())
-                    .build();
-        }
-        final ActionParams.Builder reply = ActionParams.newBuilder();
-        for (final Map.Entry<String, Object> entry : answer.defaults().entrySet()) {
-            // `FieldValues`, not this class's own private twin. There are two encoders in this
-            // package already — pre-existing drift — and the shared one covers strictly more (lists,
-            // and now every Number). Adding a third for defaults would have been the same mistake a
-            // third time.
-            reply.putDefaults(entry.getKey(), FieldValues.toFieldValue(entry.getValue()));
-        }
-        for (final Map.Entry<String, List<String>> entry : answer.options().entrySet()) {
-            final ListValue.Builder values = ListValue.newBuilder();
-            for (final String value : entry.getValue()) {
-                values.addValues(FieldValue.newBuilder().setStringValue(value).build());
-            }
-            reply.putOptions(entry.getKey(), values.build());
-        }
-        return reply.build();
-    }
-
-    /** A refusal to service a request: a stable code plus a human message. */
-    record Rejection(String code, String message) { }
-
-    /**
-     * Decide whether an ACTION_PARAMS_GET can be serviced, and why not when it cannot.
-     *
-     * <p>Pure and package-private so the rules can be tested without a socket: the session's own tests
-     * are integration tests over a real WebSocket, and rules that can only be reached that way tend to
-     * be tested for the one case someone thought of.
-     *
-     * <p><strong>The order is the design.</strong>
-     *
-     * <ul>
-     *   <li><b>Bounds first</b>, because an oversized request should not cost a metadata filter.</li>
-     *   <li><b>Staleness before existence</b>: a client that resolved against an older document may
-     *       legitimately name an action this one no longer has, and calling that "no such action"
-     *       tells the user their action vanished when metadata simply moved under them.</li>
-     *   <li><b>Existence before availability</b>: an id that names nothing is the client's error
-     *       whether or not this deployment could have serviced it, and reporting UNAVAILABLE for it
-     *       would send a client hunting for a missing plugin over its own typo.</li>
-     *   <li><b>UNKNOWN_ACTION covers "hidden by entitlement" too</b>, because the index is built from
-     *       the FILTERED definition, and it covers a TABLE the session cannot subscribe to for the
-     *       same reason. Neither is "forbidden" — that distinction is exactly what would prove the
-     *       thing exists.</li>
-     * </ul>
-     */
-    static Rejection classifyActionParams(final ActionParamsGet request, final ActionIndex index,
-            final String activeVersion, final String activeEtag, final boolean serviceable,
-            final boolean tableAllowed, final long elapsedMs) {
-        if (request.getSelectionKeysCount() > MAX_ACTION_PARAM_KEYS) {
-            return new Rejection("ACTION_PARAMS_TOO_MANY_KEYS",
-                    "at most " + MAX_ACTION_PARAM_KEYS + " selection keys");
-        }
-        if (!request.getMetadataVersion().isEmpty()
-                && !request.getMetadataVersion().equals(activeVersion)) {
-            return new Rejection("ACTION_PARAMS_STALE_METADATA",
-                    "the client resolved against metadata version " + request.getMetadataVersion()
-                            + "; the active version is " + activeVersion);
-        }
-        if (!request.getMetadataEtag().isEmpty() && !request.getMetadataEtag().equals(activeEtag)) {
-            // Same version, different ETAG: the client sees a different ENTITLEMENT-filtered view of
-            // it than this session does, so an id resolved there may not mean the same thing here.
-            return new Rejection("ACTION_PARAMS_STALE_METADATA",
-                    "the client resolved against a different filtered view of this version");
-        }
-        // ONE lookup, used by every check below it. Two — a `contains` here and an `entry` later —
-        // would make the later one's non-nullness an invariant held by the ORDER of the checks, and
-        // this method's whole subject is that the order is free to change.
-        final ActionIndex.Entry entry = index.entry(request.getAction());
-        if (ActionId.parse(request.getAction()) == null || entry == null
-                || !tableAllowed || !tableBelongsToAction(request, entry)) {
-            // `tableAllowed` folds in with existence, and answers with the SAME code, because a
-            // distinct one would prove the table is real and merely forbidden. The table is
-            // client-supplied and reaches the servicer, which will read rows under it — the action
-            // being checked says nothing about the table, and a plugin author would reasonably assume
-            // otherwise.
-            return new Rejection("ACTION_PARAMS_UNKNOWN_ACTION",
-                    "no such action in the active metadata");
-        }
-        if (entry.kind() != ActionIndex.TargetKind.COMMAND) {
-            // The action is real; it simply has no server-side parameters, because only a command has
-            // a parameter schema for a servicer to answer about. Its own code, not UNKNOWN_ACTION:
-            // the client knows the target kind at interpret time and should not have asked, and
-            // overloading UNKNOWN_ACTION here would make one code mean "absent", "hidden" AND "not
-            // this kind of thing" — three different bugs behind one message.
-            return new Rejection("ACTION_PARAMS_NOT_PARAMETERIZED",
-                    "action '" + request.getAction() + "' does not target a command");
-        }
-        if (!serviceable) {
-            // BEFORE the deadline, though it costs nothing and the deadline guards the expensive part.
-            // UNAVAILABLE is a DEPLOYMENT FACT the client acts on permanently — it stops asking and
-            // falls back to what its document declares. DEADLINE_EXCEEDED is transient and invites a
-            // retry. Reporting the transient one for the permanent condition would have every client
-            // on a slow server retry forever against a feature that is not there.
-            //
-            // The client should never reach this at all: the capability was not advertised, so it
-            // should not have asked. Answering rather than ignoring is deliberate — a request that
-            // gets no reply is indistinguishable from a lost one.
-            return new Rejection("ACTION_PARAMS_UNAVAILABLE",
-                    "this deployment services no action parameters");
-        }
-        // UNSIGNED. The field is a proto `uint32` and Java's accessor returns a signed int, so a
-        // deadline above 2^31-1 arrives negative and `> 0` would read it as "no deadline" — the check
-        // turning itself off for exactly the values that most want bounding.
-        final long deadlineMs = Integer.toUnsignedLong(request.getDeadlineMs());
-        if (deadlineMs > 0 && elapsedMs >= deadlineMs) {
-            // The CALLER'S deadline (1.17), checked last of all: every check above is a map lookup or
-            // a string compare, and what this actually guards is the servicer below — plugin code of
-            // unbounded duration. A client past its deadline has closed the form it was opening, so
-            // running a plugin for it buys nothing and can cost a query.
-            //
-            // Measured from when this SERVER started work, which is the only clock either end can read.
-            // The client's deadline started earlier, so this is conservative in the safe direction: it
-            // never gives up on a caller that is still waiting.
-            return new Rejection("ACTION_PARAMS_DEADLINE_EXCEEDED",
-                    "the caller's " + deadlineMs + "ms deadline passed before a servicer ran");
-        }
-        return null;
-    }
-
-    /**
-     * Does the request's {@code table_ref} belong to the action it names?
-     *
-     * <p>The table is CLIENT-SUPPLIED and reaches a servicer that will read rows under it. Checking
-     * only that the session may subscribe to it proves the caller is entitled to the table — not that
-     * the table has anything to do with the action, so a row action on one grid could be asked about a
-     * selection in another. A view- or row-scoped action is declared inside a view, and that view's
-     * own table is the answer; the document knows it, and the request does not get to.
-     *
-     * <p>A global or panel action is declared against no view, so there is nothing to match and the
-     * RBAC check stands alone — that is the honest limit of what this can prove, not an oversight.
-     * A request that carries no table is asking about no selection.
-     */
-    private static boolean tableBelongsToAction(final ActionParamsGet request,
-            final ActionIndex.Entry entry) {
-        if (entry.viewTable().isEmpty()) {
-            return true;
-        }
-        if (request.getTableRef().isEmpty()) {
-            // An absent table is only a hole when there is a SELECTION to read under it. `tableAllowed`
-            // short-circuits on empty too, so keys-without-a-table would otherwise slip past both
-            // checks and reach a servicer with rows to look up and nothing saying where — and a plugin
-            // holding one symbol-keyed table and one order-keyed one has nothing left to tell them
-            // apart. With no keys there is nothing to read, and a view action opening a dropdown over
-            // no selection is an ordinary shape; refusing it would break the request the ADR's own
-            // `optionsFromServer` describes.
-            return request.getSelectionKeysCount() == 0;
-        }
-        return entry.viewTable().equals(request.getTableRef());
     }
 
     void replyActionParamsError(final Session src, final long correlation, final long tenure,

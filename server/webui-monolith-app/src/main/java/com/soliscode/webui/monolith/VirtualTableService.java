@@ -15,10 +15,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.metadata.DeclaredFeed;
 import com.soliscode.webui.metadata.MetadataChangeListener;
 import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
@@ -61,7 +63,7 @@ final class VirtualTableService implements MetadataChangeListener {
      * thread replaces it; the generation is what makes a read that lost the race detectable rather
      * than merely unlucky (ADR-0035 §5, slice 5b).
      */
-    private volatile VirtualScopeContract contract = new VirtualScopeContract(Map.of());
+    private volatile Activation activation = Activation.EMPTY;
     /**
      * A SEQLOCK over the served handles: EVEN when they are settled, ODD while they are being
      * mutated (ADR-0035 §5, slice 5b).
@@ -79,6 +81,8 @@ final class VirtualTableService implements MetadataChangeListener {
     /** The served tables that declare params (ADR-0035) — never demanded unscoped. */
     private final Set<String> parameterised;
     private final SchemaChangeInvalidator invalidator;
+    /** Told when an activation has finished, so live subscriptions can re-read what they now mean. */
+    private volatile Runnable dataStateReassert = () -> { };
     /** Running virtual tables in dependency order (upstream before downstream); teardown reverses it. */
     private final Map<String, Running> running = new LinkedHashMap<>();
 
@@ -91,8 +95,33 @@ final class VirtualTableService implements MetadataChangeListener {
      * now-stale subscriptions and prompt a re-subscribe (#45).
      */
     @FunctionalInterface
+
+
     interface SchemaChangeInvalidator {
         void schemaChanged(String tableRef, Map<String, FieldType> newSchema);
+    }
+
+    /**
+     * Everything the send path needs from ONE activation, published as ONE reference.
+     *
+     * <p>Two facts computed from one document — what a scope MEANS, and which physical tables
+     * MATERIALISE — and the compiled catalog they come from is discarded once {@code onActivated}
+     * returns. Published as two volatile fields they are not a snapshot: a send landing between two
+     * activations can pair route set A with classification B, and a torn read here is not a stale
+     * answer but a wrong one that stands until something else moves. That is the defect
+     * {@code DemandCoordinator.Contribution} was introduced to refuse, and this is the same shape.
+     *
+     * @param contract what a scope on each served virtual table means
+     * @param feeds    physical table id → its declared feed; absent means "not a source table in
+     *                 this document", which is UNKNOWN to a reader and not "push"
+     */
+    record Activation(VirtualScopeContract contract, Map<String, DeclaredFeed> feeds) {
+
+        static final Activation EMPTY = new Activation(VirtualScopeContract.EMPTY, Map.of());
+
+        Activation {
+            feeds = Map.copyOf(feeds);
+        }
     }
 
     VirtualTableService(final Map<String, TableHandle> servedTables) {
@@ -125,9 +154,20 @@ final class VirtualTableService implements MetadataChangeListener {
     @Override
     public synchronized void onActivated(final AppDefinition definition) {
         final VirtualTableCatalog catalog;
+        final Map<String, DeclaredFeed> feeds;
         try {
-            catalog = VirtualTableSpecParser.parse(MAPPER.readTree(definition.json()));
+            final JsonNode root = MAPPER.readTree(definition.json());
+            // BEFORE the compile, and published even if it refuses. The classification describes
+            // PHYSICAL tables, which `MetadataSourceReconciler` adopts on every activation whatever
+            // this catalog does — so tying it to a successful compile means one broken pipeline
+            // silences `SUB_STATE` for every ordinary pull table in the app, and a client that was
+            // never told renders the default, which is "complete", over truncated rows.
+            feeds = VirtualTableSpecParser.sourceFeeds(root);
+            catalog = VirtualTableSpecParser.parse(root);
         } catch (final JsonProcessingException | RuntimeException e) {
+            // The document did not even read as JSON, or the catalog refused. Keep the contract that
+            // is running; take the classification from the document if we got that far.
+            activation = new Activation(activation.contract(), feedsOrKeep(definition));
             contributeDemand(definition, null);
             // The definition already passed the publish gate; leave running virtual tables as-is rather than
             // tearing them down over an unexpected parse failure. ERROR, not warn: the parser refuses the
@@ -136,6 +176,7 @@ final class VirtualTableService implements MetadataChangeListener {
             // reading it has no `paramMap`. Per-table isolation is tracked separately (#188).
             log.error("could not compile virtual tables for {} {} — NO virtual table is served: {}",
                     definition.appId(), definition.version(), e.getMessage());
+            dataStateReassert.run();
             return;
         }
         // ONE activation snapshot (ADR-0035 §5, slice 5b): serving and demand come from the SAME
@@ -144,8 +185,17 @@ final class VirtualTableService implements MetadataChangeListener {
         // demand contribution described a different set of tables. Serve first, then contribute:
         // demand is a statement about what the served set needs, so it cannot be computed before
         // the served set is known.
-        reconcile(catalog);
+        reconcile(catalog, feeds);
         contributeDemand(definition, catalog);
+        // LAST STATEMENT OF THE SUCCESS PATH. What this placement buys is exact: a fresh contract
+        // and a fresh served set, with the seqlock closed. It does NOT buy fresh scope STATES — the
+        // host adopts demand on its router's next poll — and it does not need to: an absent or
+        // UNREAD scope says nothing, and the first read of every newly-opened scope moves the state
+        // and wakes (slice 5c-i). The parse-failure exit above owes no re-assert, because it leaves
+        // the previous contract AND the previous classification standing, so nothing a subscription
+        // reads has changed — except the feed classification, which is published on BOTH paths and
+        // is why that exit re-asserts too.
+        dataStateReassert.run();
     }
 
     /**
@@ -182,7 +232,7 @@ final class VirtualTableService implements MetadataChangeListener {
         // right while no scope could travel; now it narrows to exactly bucket 3, and the reason it
         // was an error rather than a silent skip still holds for what remains — a table demanded
         // unscoped would be fed whatever scope another session happened to ask for.
-        final VirtualScopeContract current = contract;
+        final VirtualScopeContract current = activation.contract();
         final Set<TableScope> fixed = current.fixedScopes();
         final Set<String> fixedTables = new LinkedHashSet<>();
         fixed.forEach(scope -> fixedTables.add(scope.tableId()));
@@ -244,7 +294,8 @@ final class VirtualTableService implements MetadataChangeListener {
         return current.physicalScopes(scope.tableId(), scope.params());
     }
 
-    private void reconcile(final VirtualTableCatalog catalog) {
+    private void reconcile(final VirtualTableCatalog catalog,
+            final Map<String, DeclaredFeed> feeds) {
         // The virtual tables that can run, in dependency order: every input is either a registered source
         // table (has a materialized table to tap) or an already-desired upstream virtual table.
         final Map<String, VirtualTableCatalog.Compiled> desired = new LinkedHashMap<>();
@@ -271,7 +322,7 @@ final class VirtualTableService implements MetadataChangeListener {
         generation++;
         try {
             if (unchanged(desired)) {
-                republishContract(desired, contract);
+                republishContract(feeds, desired, activation.contract());
                 return;
             }
             // Teardown in REVERSE dependency order; keep a persisting id's prior Running (its output table + its
@@ -290,7 +341,7 @@ final class VirtualTableService implements MetadataChangeListener {
             }
             running.clear();
 
-            final VirtualScopeContract previous = contract;
+            final VirtualScopeContract previous = activation.contract();
             // Rebuild in dependency order (an upstream output exists + is seeded before a downstream taps it).
             desired.forEach((id, compiled) -> {
                 try {
@@ -305,7 +356,7 @@ final class VirtualTableService implements MetadataChangeListener {
                     log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
                 }
             });
-        republishContract(desired, previous);
+        republishContract(feeds, desired, previous);
         } finally {
             generation++;   // EVEN again: settled, and two higher than any reader that spanned this
         }
@@ -325,7 +376,8 @@ final class VirtualTableService implements MetadataChangeListener {
      * describes. A subscribe that read the OLD one and commits after this is caught by the
      * generation, which is the half this cannot do alone.
      */
-    private void republishContract(final Map<String, VirtualTableCatalog.Compiled> desired,
+    private void republishContract(final Map<String, DeclaredFeed> feeds,
+            final Map<String, VirtualTableCatalog.Compiled> desired,
             final VirtualScopeContract previous) {
         final Set<String> physical = new LinkedHashSet<>(tables.keySet());
         physical.removeAll(desired.keySet());
@@ -334,7 +386,8 @@ final class VirtualTableService implements MetadataChangeListener {
         final Set<String> changed = new LinkedHashSet<>(fresh.byTable().keySet());
         changed.addAll(previous.byTable().keySet());
         changed.removeIf(id -> fresh.of(id).equals(previous.of(id)));
-        contract = fresh;
+        // ONE assignment, so the contract and the classification can never be read out of step.
+        activation = new Activation(fresh, feeds);
         if (!changed.isEmpty()) {
             // NOT a bump: the parity is the invariant, and a lone increment here would leave the
             // counter odd — permanently un-committable — or, on the unchanged path, flip it odd
@@ -350,9 +403,26 @@ final class VirtualTableService implements MetadataChangeListener {
         }
     }
 
+    /**
+     * Set the activation re-assert (ADR-0035 slice 5c-ii).
+     *
+     * <p>A SETTER rather than a constructor argument, and it costs nothing: this listener is
+     * reconciled synchronously at registration, before the session manager exists, so an activation
+     * that ran at boot has no session to re-assert to. Wired between construction and
+     * {@code subscribe}, there is no window in which an activation could miss it.
+     */
+    void onActivationComplete(final Runnable reassert) {
+        this.dataStateReassert = reassert;
+    }
+
     /** What a scope on {@code tableId} means right now, for the subscribe path to validate against. */
     VirtualScopeContract contract() {
-        return contract;
+        return activation.contract();
+    }
+
+    /** This activation's whole published value — the contract AND the feed classification. */
+    Activation activation() {
+        return activation;
     }
 
     /** Changes whenever any served table's scope contract does; captured and re-checked at commit. */
@@ -394,6 +464,15 @@ final class VirtualTableService implements MetadataChangeListener {
         }
         return row -> byColumn.entrySet().stream()
                 .allMatch(pin -> Objects.equals(row.get(pin.getKey()), pin.getValue()));
+    }
+
+    /** The document's declared feeds, or the ones already published when it will not even parse. */
+    private Map<String, DeclaredFeed> feedsOrKeep(final AppDefinition definition) {
+        try {
+            return VirtualTableSpecParser.sourceFeeds(MAPPER.readTree(definition.json()));
+        } catch (final JsonProcessingException | RuntimeException e) {
+            return activation.feeds();
+        }
     }
 
     /**

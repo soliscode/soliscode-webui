@@ -200,6 +200,32 @@ public final class SessionManager {
         });
     }
 
+    /**
+     * Re-assert every live subscription's data state, after an activation (ADR-0035 slice 5c-ii).
+     *
+     * <p>A subscription's {@code incomplete} can move with no materialisation moving, because the
+     * MAPPING moved — and nothing wakes for that. The per-sub suppression makes this silent wherever
+     * nothing actually changed, which is what makes a blanket re-assert cheaper to reason about than
+     * a list of the cases that need one.
+     *
+     * <p>On the POOL, like every other per-session push: running it inline would hold the metadata
+     * activation thread across every session's send lock.
+     */
+    void publishAllSubStates() {
+        byToken.values().forEach(session -> {
+            if (!session.attached()) {
+                return;
+            }
+            broadcastPool.execute(() -> {
+                try {
+                    session.resendSubStates();
+                } catch (final RuntimeException e) {
+                    log.warn("sub state re-assert to session {} failed", session.sessionId(), e);
+                }
+            });
+        });
+    }
+
     /** The currently-registered sessions (the notification fan-out resolves audiences over these). */
     Collection<ResumableSession> liveSessions() {
         return byToken.values();

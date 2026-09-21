@@ -20,9 +20,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 final class TableFeed {
 
     /** The default, and what every table was before this: the plugin pushes. */
-    static final String MODE_SUBSCRIBE = "subscribe";
+    static final String MODE_SUBSCRIBE = DeclaredFeed.MODE_SUBSCRIBE;
     /** The plugin answers {@code snapshot}; the framework re-materialises and diffs. */
-    static final String MODE_SNAPSHOT = "snapshot";
+    static final String MODE_SNAPSHOT = DeclaredFeed.MODE_SNAPSHOT;
 
     private static final Set<String> MODES = Set.of(MODE_SUBSCRIBE, MODE_SNAPSHOT);
 

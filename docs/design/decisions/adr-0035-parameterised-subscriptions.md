@@ -1543,7 +1543,20 @@ to re-read.
    amended in 5c-i. The other half of doc 08's staleness — "sent only for a table that materialises",
    which a virtual table is not — belongs to 5c-ii.
 
-   **5c-ii — the read set, and what it means.**
+   **5c-ii — the read set, and what it means.** Gate round 5 rejected the first version of this on
+   two Criticals, both inside round 4's own answers, and recommended cutting it again. It ships
+   whole by decision; what follows is the design with those findings fixed, and the size is stated
+   as a known review cost rather than argued away.
+
+   **ONE ACTIVATION VALUE, not a second volatile beside the contract.** The send path needs three
+   things that are computed from one document — what a scope MEANS, which tables are PULL, and what
+   each served table READS — and the compiled catalog they come from is discarded once
+   `onActivated` returns. Publishing them as separate fields recreates the defect
+   `DemandCoordinator.Contribution` was introduced to refuse: four volatile fields are not a
+   snapshot, and a send between two activations can pair route set A with classification B. So they
+   ride on ONE immutable reference, replaced in the single assignment that already publishes the
+   contract. A torn read is not a stale answer, it is a wrong one that stands until something else
+   moves.
 
    **"The mapped scopes" is not the same set as the demand.** Demand is expressed in scopes a
    subscription supplies values for — §5's routed physical scopes. What a subscription READS also
@@ -1552,38 +1565,38 @@ to re-read.
    source with no params has exactly one scope, it maps to every subscription of every table above
    it, and it truncates like any other.
 
-   **So the CLOSURE is the authority, not one of two contributors.** Building the read set as a union
-   of two positively-constructed halves — the routes, plus the unparameterised tables — leaves a
-   third possibility nobody writes down: a physical table in the closure that is parameterised
-   according to the frozen oracle and yet produces no route, which falls out of BOTH halves and is
-   silently never read. That is reachable exactly where this slice is already careful, since a mapped
-   param whose target declaration has gone is dropped without comment. So the pipeline's transitive
-   physical closure — which already exists, and is already transitive — is walked, and EVERY member
-   resolves to one of three things: a resolved route (its scope), an unparameterised table (its
-   unscoped scope), or UNKNOWN. The miss becomes impossible by construction rather than by two
-   constructions happening to agree.
+   **So the CLOSURE is the authority, not one of two contributors.** Building the read set as a
+   union of two positively-constructed halves leaves a third possibility nobody writes down: a
+   physical table in the closure that is parameterised according to the frozen oracle and yet
+   produces no route falls out of BOTH and is silently never read. So the pipeline's transitive
+   physical closure is walked, and EVERY member resolves to one of three things: a resolved route
+   (its scope), an unparameterised table (its unscoped scope), or UNKNOWN.
 
-   **Derived from the SAME `paramsOf` the contract is**, which is the handle-first one, not the
-   document. Several oracles for "does this table declare params" exist and they diverge under #190:
-   the served handle's (frozen at boot), the activation document's, and the parser's own. Demand uses
-   the frozen one, and the read set has to agree with DEMAND rather than with the document — a source
-   table that gained `params` in a republish is still being materialised UNSCOPED, and a read set
+   **The invariant that argument rests on, written down because it spans three methods.** Every
+   member of a SERVED table's closure necessarily has a registered handle, because a table is served
+   only when every input is tappable, and for a source input tappable means registered. That is what
+   makes "the frozen `paramsOf` can answer for every member" true, and one edit to the tappability
+   rule would falsify the whole closure-as-authority argument silently. It is stated and pinned.
+
+   **Derived from the SAME `paramsOf` the contract is** — the handle-first one, not the document.
+   Several oracles for "does this table declare params" exist and they diverge under #190. Demand
+   uses the frozen one, and the read set has to agree with DEMAND rather than with the document: a
+   source table that gained `params` in a republish is still materialised UNSCOPED, and a read set
    derived from a fresh oracle would stop reading it with no symptom anywhere.
 
    **But the closure stays OUT of the contract's equality.** The contract is also what an activation
-   compares to decide whether to fence a table's subscribers, and a fence drops all of them. Swapping
-   one unscoped source for another cannot change what a scope MEANS — it is the same kind of
-   not-part-of-the-meaning as the route LABELS §5 already projects out — and the service deliberately
-   reseeds a same-schema output rather than dropping its subscribers.
+   compares to decide whether to fence a table's subscribers, and a fence drops all of them.
+   Swapping one unscoped source for another cannot change what a scope MEANS — the same kind of
+   not-part-of-the-meaning as the route LABELS §5 already projects out.
 
-   **Three answers, not two, and NO READ SET is not an EMPTY one.** 5b-iii already had to learn this
+   **Three answers, not two, decided on the HANDLE.** 5b-iii already had to learn this
    discrimination: a PHYSICAL table (whose subscription scope IS the physical scope), a virtual table
-   this activation SERVES (translate it), and NEITHER — a virtual id no adapter has ever heard of,
-   held by a session whose fence has not landed yet. NEITHER yields **no read set at all**, which is
-   a distinct outcome from a read set that is empty, and it feeds case 3. Collapsing the two is the
-   trap: an empty read set is vacuously "nothing unknown", so it would assert that the rows are
-   WHOLE to a subscription on a table this server no longer serves. It is reachable, because the
-   fence goes through a pool and the re-assert does not.
+   this activation SERVES, and NEITHER — a virtual id no adapter has ever heard of, held by a session
+   whose fence has not landed yet. NEITHER yields **no read set at all**, distinct from an EMPTY one,
+   and feeds case 3. Collapsing them is the trap: an empty read set is vacuously "nothing unknown",
+   so it would assert the rows are WHOLE to a subscription on a table this server no longer serves.
+   And "served" is decided on the HANDLE as well as the contract, because a table whose instantiate
+   threw is unserved while staying in the desired set — so the contract alone would call it served.
 
    **Truncation WINS; only then does unknown.** Three values, and the precedence is the part a first
    draft left ambiguous:
@@ -1593,114 +1606,151 @@ to re-read.
    2. otherwise, if nothing is unknown → `incomplete = false`;
    3. otherwise → say NOTHING, leaving the client holding what it holds.
 
-   "Nothing is unknown" means: every read scope on a pull table has reported, no closure member went
-   unresolved, and every read scope's table could be classified at all. Case 3 is the deliberate
-   choice about a state the wire cannot express — `SUB_STATE` carries a boolean, and the third value
-   is therefore SILENCE.
+   Case 3 is the deliberate choice about a state the wire cannot express — `SUB_STATE` carries a
+   boolean, so the third value is SILENCE.
 
-   **And silence is not neutral at the client, which is worth saying out loud.** A subscription that
-   holds nothing renders `incomplete: false`, so case 3 and case 2 are indistinguishable on a first
-   paint: "nothing has looked" reaches no screen. That is the cost of not encoding the third value,
-   and it is the same gap §3b is left with. What silence DOES buy is the case that matters — a client
-   already holding `incomplete` is left holding it rather than having it cleared by an input that has
-   not spoken.
+   **And the asymmetry that buys is a stuck `true`, named rather than discovered.** Case 1 lets a
+   known truncation beat an unknown; case 2 does not let known wholeness beat one. So a single read
+   scope that is permanently UNREAD or absent — a source whose plugin failed to start, or one that is
+   simply down — latches the subscription at `incomplete` even after the truncated member goes whole.
+   5c-i's "keeps whatever it last held" was honest for ONE scope and stops being the whole story once
+   the read is set-valued. It is accepted, because the alternative is clearing a truncation on the
+   authority of a source that has not spoken, and `TABLE_STATUS: ERROR` is the signal that explains
+   the wait. It is tested rather than assumed.
 
-   **And a subscription that reads no pull scope at all takes case 2.** It is vacuously "nothing
-   unknown", so it sends `false` — which the per-sub suppression turns into silence for a client that
-   was never told anything (4c's rule about push tables, preserved without a special case) and into a
-   CLEAR for one still holding `true` from before an activation left it reading no pull scope.
+   **Unknown is per ROUTE, and the resolver has to SAY so.** §5 drops a route whose params are not
+   all supplied and returns only the resolved ones, so a completeness check written per TABLE cannot
+   tell "no route" from "one route resolved and one dropped" — and the two-routes-to-one-table case
+   is one the design explicitly supports. In that case the member resolves, a per-member check
+   passes, and the subscription reports whole while a whole branch of its pipeline is unfed: the same
+   fail-open one level down. So the resolver returns its unresolved routes explicitly and the check
+   is per ROUTE. 5a's rule that a `ref` must name a param a subscription always carries is what keeps
+   it unreachable — which makes that rule load-bearing for this one, so it is named and pinned
+   rather than cited in passing.
 
-   **`isPullTable` is the wrong classifier, because it is a boolean.** The host's answer is `false`
-   for a push table, for a table it does not serve, for a virtual table id, and for a source it has
-   not reconciled yet — and only the first is ignorable. So the classification is three-way:
-   `Optional<Feed>`, absent meaning "not a source table in this document", and only PUSH is
-   ignorable. It is derived from the ACTIVATION DOCUMENT rather than from the host, which removes a
-   dependency on the host having adopted demand.
+   **And a subscription that reads no pull scope at all takes case 2.** Vacuously "nothing unknown",
+   so it sends `false` — which the per-sub suppression turns into silence for a client never told
+   anything (4c's push-table rule, preserved without a special case) and into a CLEAR for one still
+   holding `true` from before an activation left it reading no pull scope.
 
-   **And "the one predicate" has to be MADE one, not merely cited.** There is no shared reader of
-   `mode` today: the reconciler has a private inline copy and publish has its own on the validated
-   form. So the predicate is extracted, the reconciler's copy is DELETED and re-pointed at it in this
-   same slice — otherwise the slice adds a third reader and leaves the drift live in exactly the pair
-   it claims to be fixing — and the extracted form carries no metadataVersion gate, which correctly
-   stays on the publish-side check.
+   **`isPullTable` is the wrong classifier, because it is a boolean.** The host answers `false` for a
+   push table, a table it does not serve, a virtual id, and a source it has not reconciled yet — and
+   only the first is ignorable. So the classification is three-way: absent means "not a source table
+   in this document", and only PUSH is ignorable. It is derived from the ACTIVATION DOCUMENT rather
+   than the host, which removes a dependency on the host having adopted demand.
 
-   **The classification needs a named carrier, or 5b-i is quietly reopened.** The virtual-table parser
-   reads `type`, `columns`, `key` and `params` from a source node and never `mode`, so publishing this
-   map "alongside the contract" is either a field on the compiled catalog or a SECOND walk of the
-   document inside the same listener — and the second is exactly the two-parse drift 5b-i existed to
-   remove. It is a field on the catalog, built in the same loop that collects a source's params, and
-   it follows the catalog's early-return: a parse failure leaves the previous contract AND the
-   previous classification standing.
+   **And "the one predicate" has to be MADE one, whole.** There is no shared reader of `mode` today:
+   the reconciler has a private inline copy and publish has its own on the validated form. So the
+   declared feed is extracted, the reconciler's copy DELETED and re-pointed at it in this slice, and
+   the extracted form carries no metadataVersion gate — that stays on the publish-side check, which
+   is what makes a pre-1.16 document's `snapshot` read as push at PUBLISH and nowhere else. It moves
+   WHOLE, `refreshMs` included: extracting only the mode leaves the reconciler a second spelling of
+   half the rule, which is a drift half-closed.
 
-   **The two oracles are deliberately split, and here is which way it can be wrong.** Params come
-   from the frozen handle; `mode` from the fresh document. In the window before the host adopts the
-   activation, a table the document calls PUSH while the host materialises it as PULL is treated as
-   ignorable and reports `false` over a scope that may be cut — the fail-OPEN direction. The reverse
-   yields silence. It is accepted rather than fixed because the alternative is classifying from the
-   host, which cannot answer until a poll that this path does not wait for; the window closes on the
-   next wake, and #190 is where the two tiers are actually reconciled.
+   **The window the two oracles leave, and which way it fails.** Params come from the frozen handle;
+   `mode` from the fresh document. Before the host adopts an activation, a table the document calls
+   PUSH while the host materialises it as PULL is treated as ignorable and reports `false` over a
+   scope that may be cut — the fail-OPEN direction. The reverse yields silence. Accepted rather than
+   fixed, because classifying from the host cannot answer until a poll this path does not wait for;
+   the window closes on the next wake, and #190 is where the two tiers are actually reconciled.
 
-   **The wake is evaluated FORWARDS, from one snapshot, inside the send lock.** A scope state change
-   announces a PHYSICAL scope, and the sessions that care are found by asking each live subscription
-   what it reads; the reverse index cannot be built, because a `ref` edge carries a VALUE. The read
-   set is computed ONCE per subscription and both the membership test and the value are taken from
-   it. But 4b's rule is "read at send time" and **a set-valued read is not a read**: two concurrent
-   wakes can interleave their per-scope lookups so that the one which writes last did not read last
-   for every scope, which is 4b's out-of-order defect rebuilt inside a single frame. So the whole
-   AGGREGATION happens inside the send lock. Deriving the read set from the contract may sit outside
-   it; reading the scopes' states may not. The cost is bounded by the wake being transition-only, and
-   the read set is memoised per subscription against the scope generation, because the walk allocates
-   and the multiplier is sessions × subscriptions × read-set size.
+   **The whole AGGREGATION happens inside the send lock, and the PARITY gates it.** 4b's rule is
+   "read at send time", and **a set-valued read is not a read**: two concurrent wakes can interleave
+   their per-scope lookups so the one that writes last did not read last for every scope, which is
+   4b's out-of-order defect rebuilt inside one frame. So deriving the read set may sit outside the
+   send lock; reading the scopes' states may not. Safe as well as sufficient — the state lookup takes
+   no monitor at any level, so the session's `lifecycleLock → subsLock → sendLock` order is not
+   inverted. And an ODD generation means an activation is mid-teardown, with handles half-replaced
+   and the contract not yet swapped: a read set derived then describes nothing. **Odd ⇒ case 3**,
+   which is the same answer the subscribe path already gives, in the safe direction, and the
+   end-of-activation re-assert is what makes the silence temporary.
 
-   **An unresolved route is unknown, not absent.** §5 drops a route whose params are not all
-   supplied, because a partial scope is not a narrower demand but a different one. That fails CLOSED
-   for demand and OPEN here. So it feeds case 3; 5a's rule that a `ref` must name a param a
-   subscription always carries is what keeps it unreachable.
+   **NO MEMO.** An earlier version cached the read set per subscription against the scope generation.
+   That is wrong twice over: the generation does not move when a `sub_id` RE-POINTS to a new scope —
+   the ordinary operation — so the memo would serve the previous scope's read set to the new
+   subscription, giving both wrong membership and a wrong value; and a memo filled at an ODD
+   generation would be used for the whole mutation window. Keying it on `(tenure, generation)` and
+   dropping it in every teardown path would fix both, and the cost it saves is speculative: wakes are
+   transition-only, so the walk runs when something actually moved. A cache is not added to this
+   slice. If measurement later demands one, it is keyed on the tenure and dropped beside
+   `lastSubState`, for the reason 4d already paid for: **a sub id is not a durable address.**
+
+   **The seqlock is NOT a contract identity, and this slice must not read it as one.** The generation
+   is bumped unconditionally on every activation, including the exit where nothing compiled
+   differently — it exists to refuse a reader that SPANNED a mutation, and it says nothing about
+   whether any contract changed. So the send paths use its PARITY only. An earlier draft had them
+   skip a subscription whose agreed generation was stale, which would have made every scoped
+   subscription permanently deaf, because a stamped generation is never re-stamped and every
+   activation moves the counter. The same misreading is already live in `SUBSCRIBE_UPDATE`, where it
+   terminally drops a scoped subscription after any republish — filed as
+   [#191](https://gitlab.com/soliscode/soliscode-webui/-/issues/191) and fixed there, not here. **A
+   counter that moved is not a contract that changed**; where a fence is owed, the contract
+   comparison already sends one.
+
+   **The wake is evaluated FORWARDS.** A scope state change announces a PHYSICAL scope, and the
+   sessions that care are found by asking each live subscription what it reads; the reverse index
+   cannot be built, because a `ref` edge carries a VALUE. Membership and value are taken from ONE
+   read set, so a contract republished mid-pass cannot match under one and compute under another.
 
    **The re-assert, and the narrower thing it is.** A subscription's `incomplete` can move with no
    materialisation moving, because the MAPPING moved, and nothing wakes for that — so an activation
-   recomputes and re-sends every live subscription's data state. It is the LAST STATEMENT of the
-   listener that serves the virtual tables, through a callback injected the way the schema
-   invalidator already is, and not a listener of its own registered last. "Registered last" is not a
-   rule anyone can hold — `subscribe` is public and nothing fails if a fourth listener registers
-   ahead — and it buys nothing anyway: running after the source reconciler means the host has the new
-   SPECS, not that the new scopes are OPEN, because the host adopts demand on its router's next poll.
-   What this placement buys is exact: a fresh contract and a fresh served set, guaranteed after the
-   seqlock closes, with nothing able to interpose. Freshness of the STATES is not bought at all; it
-   is repaired by 5c-i — an absent or `UNREAD` scope takes case 3 and says nothing, and the first
-   read of every newly-opened scope moves the state and wakes. That is why 5c-i lands first.
+   recomputes and re-sends every live subscription's data state. It is the last statement of the
+   SUCCESS PATH of the listener that serves the virtual tables, through a callback injected the way
+   the schema invalidator already is. The parse-failure exit owes no re-assert: it leaves the
+   previous contract AND the previous classification standing, so nothing a subscription reads has
+   changed. "Registered last" was the alternative and is not a rule anyone can hold — `subscribe` is
+   public, nothing fails if a fourth listener registers ahead, and exceptions are swallowed — and it
+   buys nothing anyway, because running after the source reconciler means the host has the new SPECS,
+   not that the new scopes are OPEN. What this placement buys is exact: a fresh contract and a fresh
+   served set. Freshness of the STATES is not bought at all; it is repaired by 5c-i — an absent or
+   `UNREAD` scope takes case 3 and says nothing, and the first read of every newly-opened scope moves
+   the state and wakes.
 
    It is dispatched over the same broadcast pool the other per-session pushes use rather than inline
-   on the metadata thread, which would hold that thread across every session's send lock. And it
-   skips a subscription whose agreed generation is already stale — as does every other path that
-   computes a read set, not just this one — carrying the rule that cost a round to learn: **absent
-   means untracked, not stale**, so a subscription with no recorded generation is left alone rather
-   than dropped.
+   on the metadata thread, which would hold that thread across every session's send lock — and it is
+   null-guarded, because the listener is reconciled synchronously at registration, before the session
+   manager exists. That the fence and the re-assert are both pooled is why a NEITHER read set is
+   reachable at all: pool tasks are mutually unordered, so a re-assert can run before the fence it
+   was queued alongside lands. (An earlier draft argued this from "the fence goes through a pool and
+   the re-assert does not", which is no longer true of either.)
 
-   **Doc 08's remaining falsehood.** `SUB_STATE` is documented as "sent only for a table that
-   materialises", and a virtual table has no materialisation of its own. (The silence enumeration,
-   the other half, was already corrected by 5c-i.) "No wire change" is true of the bytes and false of
-   the documented contract.
+   **`ResumableSession` is at its file-length cap, so the slice says what it extracts.** Not the
+   delivery tier: moving `lastSubState` and the two monitors out would carry the locks by reference
+   and orphan the runtime lock-order check that guards them, which is the "a check that cannot fail"
+   shape this issue has paid for repeatedly. What comes out is the NEW logic — a pure collaborator
+   that takes the activation value and a state lookup and returns the three-valued answer, testable
+   without a session at all — leaving the send method a call. That is a net REDUCTION in the file and
+   it touches no lock. (The `lastSubState` javadoc claiming it is guarded by the send lock is already
+   half true, since two teardown paths mutate it outside; corrected in passing.)
 
-   **What can still strand a client, beyond what 5c-i already records.** A read scope whose state
-   DISAPPEARS strands its readers until the next activation's re-assert, for the reason 5c-i gives.
+   **Doc edits this slice owes.** `SUB_STATE` is documented as "sent only for a table that
+   materialises", and a virtual table has no materialisation of its own. Its "scope-derived,
+   subscription-addressed, so two subscriptions on one scope always carry the same value" — and
+   `ScopeState`'s own javadoc saying the same — stop being the whole truth once a virtual
+   subscription aggregates a SET: two subscriptions on one VIRTUAL scope still agree, but the value
+   is no longer one scope's. And `NOT_READY`'s gloss ("a pull table whose first read has not landed")
+   is stale after 5c-i: it means "no materialisation holds this scope", and an open-but-unread scope
+   is deliberately refreshable.
+
+   **A deferral this makes visible.** A virtual subscription can now render `incomplete`, while
+   `REFRESH` still answers `NOT_REFRESHABLE` for any virtual table — so the slice gives a user a
+   state with no affordance to clear it. The read set is exactly what a virtual refresh would need to
+   fan out; what it still lacks is an answer for partial failure, which is a decision rather than a
+   consequence. Recorded, not fixed.
 
    **An acceptance fixture, named.** No bundled app declares a virtual table over a scoped or pull
    source (#189), so the headline case has no exerciser unless the slice builds one: a virtual table
-   over the truncating pull fixture, patched into the dev-harness document at test time the way the
-   4c integration test already patches in the source itself, plus a scoped one over a parameterised
-   variant so both halves of the read set are pinned end to end. The scoped half needs the document
-   at metadataVersion **1.17**, not the 1.16 that `mode`/`refreshMs` alone require, because that is
-   where `paramMap` is fenced.
+   over the truncating pull fixture, patched into the dev-harness document at test time, plus a
+   scoped one over a parameterised variant so both halves of the read set are pinned end to end. The
+   scoped half needs the document at metadataVersion **1.17**, where `paramMap` is fenced.
 
    **Known, and NOT fixed here: a source table's declarations are frozen at boot on the UI server.**
    `ServedSourceTables` derives the served set once (the recorded ADR-0021/O4 residual) while
    `MetadataSourceReconciler` feeds changed source params to the plugin host on every activation. So
    a source that gains or loses `params` leaves the UI server composing scopes from declarations the
    adapter no longer uses — which mis-keys demand and the cross-boundary refusal as well, not only
-   this signal. The re-assert re-reads a contract that is itself stale, so it does not help, and
-   pretending otherwise would be the third time in this issue that a rule looked live and was not.
-   Tracked as [#190](https://gitlab.com/soliscode/soliscode-webui/-/issues/190).
+   this signal. The re-assert re-reads a contract that is itself stale, so it does not help. Tracked
+   as [#190](https://gitlab.com/soliscode/soliscode-webui/-/issues/190).
 
    Unchanged in BEHAVIOUR, re-pointed in code: 4c's five delivery rules — the greeting, the resume
    re-assert, read-at-send-time, the per-sub suppression and never-retained-for-replay — apply to a
