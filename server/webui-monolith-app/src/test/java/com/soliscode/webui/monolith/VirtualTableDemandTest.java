@@ -131,6 +131,42 @@ class VirtualTableDemandTest {
                         + " subscription carries a scope for it");
     }
 
+
+    /**
+     * A scope held for a virtual table that is no longer served RETRACTS (Codex, !396).
+     *
+     * <p>The translator returned identity for any id it did not recognise as virtual — right for a
+     * source subscription, wrong for a session still holding a scope for a table the activation just
+     * unserved. Until the async fence reaches that session, identity REPUBLISHES a virtual table id
+     * no adapter has heard of, and keeps demanding it. Expanding to nothing is what unserving meant.
+     */
+    @Test
+    void aScopeForAnUnservedVirtualTableRetracts() {
+        final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
+        final DemandCoordinator coordinator = inlineCoordinator(publisher);
+        final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();
+        tables.put("files", new TableHandle(new MaterializedTable("files"), List.of(),
+                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null))));
+        final VirtualTableService service = new VirtualTableService(tables, (ref, schema) -> { },
+                coordinator, Set.of(), Set.of("files"));
+        final String withBig = "{ \"tables\": [ " + SCOPED_SOURCE + """
+            , {"id":"big","type":"virtual","key":["dir","name"],
+               "params":[{"id":"folder","column":"dir","type":"string","required":true}],
+               "pipeline":[{"op":"filter","input":"files","expr":"size > 0",
+                            "paramMap":{"files":{"dir":{"ref":"folder"}}}}]} ] }""";
+
+        service.onActivated(def(withBig));
+        coordinator.sessionScopes("s1", Set.of(new TableScope("big",
+                FieldMap.builder().put("folder", "/home").build())));
+        assertEquals(1, coordinator.currentDemand().size(), "served: the source is demanded");
+
+        // `big` is gone from the definition; the session still holds its scope.
+        service.onActivated(def("{ \"tables\": [ " + SCOPED_SOURCE + " ] }"));
+
+        assertEquals(Set.of(), coordinator.currentDemand(),
+                "the demand retracts rather than republishing a table id no adapter knows");
+    }
+
     private static VirtualTableService demandOnly(final DemandCoordinator coordinator,
             final Set<String> base, final Set<String> withParams) {
         return new VirtualTableService(new java.util.concurrent.ConcurrentHashMap<>(),

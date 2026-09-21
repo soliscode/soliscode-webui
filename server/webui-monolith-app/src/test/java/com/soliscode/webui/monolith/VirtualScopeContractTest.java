@@ -239,6 +239,48 @@ class VirtualScopeContractTest {
                 "...and both present demands the one whole scope");
     }
 
+
+    /**
+     * A DIAMOND reaches one physical table by two routes, and that is TWO scopes (Codex, !396).
+     *
+     * <p>`v` reads its own scoped view of `files` and joins a FIXED slice of the same source — a
+     * reference set every scope is compared against. Keying the grouping by table id merged the two:
+     * one value won and the other demand vanished, so whichever lost was never fed. And the
+     * "incomplete" mark was table-wide, so one unresolved route could suppress its complete sibling.
+     * The grouping is by ROUTE — what reached this table, by which path.
+     *
+     * <p>Note which diamonds are even expressible: two REF routes to one column are refused by 5a,
+     * because both surface in one output column and a table cannot carry two values there. A ref
+     * route beside a literal-pinned one is the shape that reaches this code.
+     */
+    @Test
+    void aDiamondDemandsOneScopePerROUTE() {
+        final String mine = """
+            { "id": "l", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"lf","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "lf"} } } } ] }""";
+        final String reference = """
+            { "id": "r", "type": "virtual", "key": ["dir","name"],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 1",
+                              "paramMap": { "files": { "dir": {"literal": "/etc"} } } } ] }""";
+        final String top = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"a","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "l", "expr": "size > 0",
+                  "paramMap": { "l": { "lf": {"ref": "a"} } } },
+                { "op": "join", "right": "r", "on": {"name":"name"},
+                  "select": {"other":"size"} } ] }""";
+        final VirtualScopeContract contract = contractOf(mine, reference, top);
+
+        assertEquals(Set.of(
+                        new TableScope("files", FieldMap.builder().put("dir", "/home").build()),
+                        new TableScope("files", FieldMap.builder().put("dir", "/etc").build())),
+                contract.physicalScopes("v", FieldMap.builder().put("a", "/home").build()),
+                "both routes to `files` are demanded; merging them drops one silently");
+    }
+
     /**
      * A wholly-literal chain is a scope METADATA can name — and must, because nothing else will.
      *

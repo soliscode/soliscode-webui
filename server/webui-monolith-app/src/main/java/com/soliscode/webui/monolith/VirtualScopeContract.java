@@ -64,7 +64,13 @@ record VirtualScopeContract(Map<String, Table> byTable) {
      * @param fromParam the virtual param supplying it after full composition, or null for a literal
      * @param declared the target's own declaration — a constraint here can tighten on its own
      */
-    record Reached(String table, String param, Object literal, String fromParam, ScopeParam declared) {
+    record Reached(String table, String param, Object literal, String fromParam, ScopeParam declared,
+            String path) {
+
+        /** Two entries belong to the same SCOPE when they arrived by the same route. */
+        String scopeKey() {
+            return table + " via " + path;
+        }
     }
 
     VirtualScopeContract {
@@ -141,24 +147,32 @@ record VirtualScopeContract(Map<String, Table> byTable) {
      */
     private static Set<TableScope> scopesOf(final Set<Reached> reached,
             final Function<String, Object> valueOf) {
-        final Map<String, Map<String, Object>> byPhysical = new LinkedHashMap<>();
+        // Grouped by ROUTE, not by table. A diamond reaches one physical table by two paths — say
+        // `files.dir` from a left branch scoped by `leftFolder` and from a right branch scoped by
+        // `rightFolder` — and those are TWO scopes of `files`, not one. Keying by table id merged
+        // them, so one value won and the other demand was silently dropped; and a table-wide
+        // "incomplete" mark let one broken path suppress its complete sibling.
+        final Map<String, String> tableOf = new LinkedHashMap<>();
+        final Map<String, Map<String, Object>> byRoute = new LinkedHashMap<>();
         final Set<String> incomplete = new LinkedHashSet<>();
         for (final Reached one : reached) {
             final Object value = one.literal() != null ? one.literal() : valueOf.apply(one.fromParam());
+            tableOf.put(one.scopeKey(), one.table());
             if (value == null) {
-                incomplete.add(one.table());
+                incomplete.add(one.scopeKey());
                 continue;
             }
-            byPhysical.computeIfAbsent(one.table(), t -> new LinkedHashMap<>()).put(one.param(), value);
+            byRoute.computeIfAbsent(one.scopeKey(), r -> new LinkedHashMap<>())
+                    .put(one.param(), value);
         }
         final Set<TableScope> scopes = new LinkedHashSet<>();
-        byPhysical.forEach((table, params) -> {
-            if (incomplete.contains(table)) {
+        byRoute.forEach((route, params) -> {
+            if (incomplete.contains(route)) {
                 return;   // one param short is not a narrower demand, it is a different one
             }
             final FieldMap.Builder builder = FieldMap.builder();
             params.forEach(builder::put);
-            scopes.add(new TableScope(table, builder.build()));
+            scopes.add(new TableScope(tableOf.get(route), builder.build()));
         });
         return scopes;
     }
@@ -174,12 +188,12 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical) {
         final Map<String, Table> byTable = new LinkedHashMap<>();
         served.forEach((id, compiled) -> byTable.put(id, new Table(compiled.params(),
-                reach(id, served, paramsOf, physical, new LinkedHashSet<>()))));
+                reach(id, id, served, paramsOf, physical, new LinkedHashSet<>()))));
         return new VirtualScopeContract(byTable);
     }
 
     /** Everything {@code table} reaches, with each virtual param id carried through the chain. */
-    private static Set<Reached> reach(final String table,
+    private static Set<Reached> reach(final String table, final String path,
             final Map<String, VirtualTableCatalog.Compiled> served,
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical,
             final Set<String> visiting) {
@@ -196,19 +210,21 @@ record VirtualScopeContract(Map<String, Table> byTable) {
         // entirely, and a change to its pin then fences nobody.
         compiled.immediateInputs().stream()
                 .filter(input -> !mapping.byInput().containsKey(input))
-                .forEach(input -> reached.addAll(reach(input, served, paramsOf, physical, visiting)));
+                .forEach(input -> reached.addAll(
+                        reach(input, path + "/" + input, served, paramsOf, physical, visiting)));
         mapping.byInput().forEach((input, supplied) -> supplied.forEach((paramId, value) -> {
             final ScopeParam declared = declaredParam(paramsOf.apply(input), paramId);
             if (declared == null) {
                 return;   // reconcile already refused a map naming a param the input does not have
             }
             if (physical.contains(input)) {
-                reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared));
+                reached.add(new Reached(input, paramId, value.literal(), value.ref(), declared,
+                        path + "/" + input));
             } else {
                 // A virtual input COMPOSES: everything it reaches is reached from here too, with the
                 // ref edges re-pointed at THIS table's params. A literal ends that chain.
-                reach(input, served, paramsOf, physical, visiting).forEach(deeper ->
-                        reached.add(compose(deeper, paramId, value)));
+                reach(input, path + "/" + input, served, paramsOf, physical, visiting)
+                        .forEach(deeper -> reached.add(compose(deeper, paramId, value)));
             }
         }));
         visiting.remove(table);
@@ -222,8 +238,10 @@ record VirtualScopeContract(Map<String, Table> byTable) {
             return inner;   // the inner edge is fed by a different param of the intermediate table
         }
         return outerValue.literal() != null
-                ? new Reached(inner.table(), inner.param(), outerValue.literal(), null, inner.declared())
-                : new Reached(inner.table(), inner.param(), null, outerValue.ref(), inner.declared());
+                ? new Reached(inner.table(), inner.param(), outerValue.literal(), null,
+                        inner.declared(), inner.path())
+                : new Reached(inner.table(), inner.param(), null, outerValue.ref(),
+                        inner.declared(), inner.path());
     }
 
     private static ScopeParam declaredParam(final List<ScopeParam> params, final String id) {

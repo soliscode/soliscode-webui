@@ -210,8 +210,12 @@ final class VirtualTableService implements MetadataChangeListener {
         // demand without touching this class's lock at all. Reading it there is a data race, and on
         // a LinkedHashMap a race is not a stale answer, it is an arbitrary one.
         final Set<String> servedVirtual = Set.copyOf(current.byTable().keySet());
+        // Everything served that is NOT one of this activation's virtual tables — i.e. the source
+        // tables. A subscription to one of those already holds a scope the adapter understands.
+        final Set<String> physicalTables = new LinkedHashSet<>(tables.keySet());
+        physicalTables.removeAll(servedVirtual);
         coordinator.metadataDemand(demand, parameterised, fixed,
-                scope -> translated(current, servedVirtual, scope));
+                scope -> translated(current, servedVirtual, Set.copyOf(physicalTables), scope));
         log.info("contributed demand for {} unscoped source table(s) {} and {} fixed scope(s): {}",
                 demand.size(), demand, fixed.size(), fixed);
     }
@@ -225,9 +229,17 @@ final class VirtualTableService implements MetadataChangeListener {
      * expands to NOTHING, which retracts its demand rather than leaving it standing.
      */
     private static Set<TableScope> translated(final VirtualScopeContract current,
-            final Set<String> servedVirtual, final TableScope scope) {
+            final Set<String> servedVirtual, final Set<String> physicalTables,
+            final TableScope scope) {
+        if (physicalTables.contains(scope.tableId())) {
+            return Set.of(scope);   // a subscription to a source already holds the adapter's scope
+        }
         if (!servedVirtual.contains(scope.tableId())) {
-            return Set.of(scope);   // a physical table, or one this server does not serve
+            // Neither a source nor a virtual table this activation serves: a session still holding a
+            // scope for one that was just unserved, whose fence has not reached it yet. Identity
+            // here would REPUBLISH a virtual table id no adapter has heard of, and keep demanding
+            // it. Expanding to nothing retracts it, which is what unserving it meant.
+            return Set.of();
         }
         return current.physicalScopes(scope.tableId(), scope.params());
     }
