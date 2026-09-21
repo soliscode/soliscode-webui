@@ -317,6 +317,27 @@ final class ScopeStateTest {
         assertEquals(ScopeState.COMPLETE, runtime.scopeState(HOME).orElseThrow());
     }
 
+    /**
+     * The whole truth table of the two accessors, in the module that owns them.
+     *
+     * <p>Not padding. Both are called exactly once elsewhere in this module, each on {@code UNREAD},
+     * so each had one outcome covered and one missed — and {@code incomplete()} returning a constant
+     * survived the entire plugin-host suite, caught only by an integration test two modules away.
+     * The central accessor of this enum should be pinned where the enum lives.
+     */
+    @Test
+    void theAccessorsSayExactlyWhichStatesAreTruncatedAndWhichAreKnown() {
+        assertTrue(ScopeState.TRUNCATED.incomplete(), "a cut read is the ONLY incomplete state");
+        assertFalse(ScopeState.COMPLETE.incomplete(), "a whole read is not a prefix");
+        assertFalse(ScopeState.UNREAD.incomplete(),
+                "nothing having LOOKED is not a truncation — it is an absence of an answer");
+
+        assertTrue(ScopeState.TRUNCATED.known(), "a cut read is an answer");
+        assertTrue(ScopeState.COMPLETE.known(), "a whole read is an answer");
+        assertFalse(ScopeState.UNREAD.known(),
+                "UNREAD is the one state a sender must treat as ABSENT rather than as `false`");
+    }
+
     @Test
     void aScopeWithNoMaterialisationHasNoState() {
         startWith(new PullPlugin(), Duration.ofMillis(30));

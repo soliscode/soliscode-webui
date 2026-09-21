@@ -1525,6 +1525,24 @@ to re-read.
    wire fine. What is missing is a WIRE ENCODING: `SUB_STATE` carries a boolean and the third value
    is silence, so §3b still needs somewhere to put it.
 
+   **Two consequences that are live with 5c-i ALONE, so they are recorded here rather than with the
+   read set.** A pull scope that is demanded, open and never answers — a source that is down — stays
+   `UNREAD`, so every subscription on it keeps whatever it last held; that is the honest outcome,
+   since the truncation is neither confirmed nor refuted, and `TABLE_STATUS` is the signal that says
+   the source is failing. And `onRefresh`'s readiness test is UNTOUCHED: it answers `NOT_READY` on an
+   EMPTY scope state, which asks whether the scope has a materialisation entry at all, and `UNREAD`
+   does not change that because the entry is registered before the first read is even scheduled. An
+   open scope is precisely the one a manual read should JOIN rather than refuse — and before 5c-i
+   `isEmpty()` and `!known()` were the same test, so this is a distinction the slice creates and has
+   to pin.
+
+   **And one doc that 5c-i alone makes wrong.** `SUB_STATE` is documented as silent for two reasons,
+   both meaning "nothing is wrong". There is now a third — the scope has not been read — and it means
+   the OPPOSITE: keep what you hold. A client implementer reading the old row would infer "whole"
+   from the silence a re-opened truncated scope produces, which is backwards, so that sentence is
+   amended in 5c-i. The other half of doc 08's staleness — "sent only for a table that materialises",
+   which a virtual table is not — belongs to 5c-ii.
+
    **5c-ii — the read set, and what it means.**
 
    **"The mapped scopes" is not the same set as the demand.** Demand is expressed in scopes a
@@ -1659,22 +1677,13 @@ to re-read.
    means untracked, not stale**, so a subscription with no recorded generation is left alone rather
    than dropped.
 
-   **Doc 08 says two things this makes false.** `SUB_STATE` is documented as "sent only for a table
-   that materialises", and a virtual table has no materialisation of its own; and it gives two
-   reasons for silence — a push stream, and a whole scope — where there are now three. The third,
-   UNKNOWN, means "keep what you hold" rather than "nothing is wrong", and a client implementer has
-   to be able to tell them apart. "No wire change" is true of the bytes and false of the documented
-   contract.
+   **Doc 08's remaining falsehood.** `SUB_STATE` is documented as "sent only for a table that
+   materialises", and a virtual table has no materialisation of its own. (The silence enumeration,
+   the other half, was already corrected by 5c-i.) "No wire change" is true of the bytes and false of
+   the documented contract.
 
-   **What can still strand a client, stated rather than discovered later.** A pull scope that is
-   demanded, open, and never answers — a source that is down — stays `UNREAD`, so its subscription
-   keeps whatever it last held; `TABLE_STATUS` is the signal that says the source is failing. And a
-   read scope whose state DISAPPEARS strands it the same way until the next activation, for the
-   reason 5c-i records.
-
-   **Untouched: `onRefresh`'s readiness test.** It answers `NOT_READY` on an EMPTY scope state, which
-   asks whether the scope has a materialisation entry at all — and `UNREAD` does not change that,
-   because the entry is registered before the first read is even scheduled.
+   **What can still strand a client, beyond what 5c-i already records.** A read scope whose state
+   DISAPPEARS strands its readers until the next activation's re-assert, for the reason 5c-i gives.
 
    **An acceptance fixture, named.** No bundled app declares a virtual table over a scoped or pull
    source (#189), so the headline case has no exerciser unless the slice builds one: a virtual table

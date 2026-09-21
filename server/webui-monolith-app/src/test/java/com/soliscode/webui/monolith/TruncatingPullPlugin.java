@@ -62,7 +62,7 @@ public final class TruncatingPullPlugin implements DataSourcePlugin {
     @Override
     public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
         SNAPSHOTS.incrementAndGet();
-        final boolean cutOnEntry = TRUNCATE.get();
+        final boolean cut = TRUNCATE.get();
         // Decided on ENTRY, before any blocking, as a real source does: the answer describes what it
         // read. Held AFTER the counter moves, so a test can tell that a read has STARTED while the
         // scope's state is still UNREAD.
@@ -80,7 +80,6 @@ public final class TruncatingPullPlugin implements DataSourcePlugin {
         final String id = request.params().has("id") ? request.params().getString("id") : "a";
         final Iterator<Map.Entry<RecordKey, FieldMap>> rows = List.of(
                 Map.entry(RecordKey.of(id), FieldMap.builder().put("id", id).build())).iterator();
-        final boolean cut = cutOnEntry;
         return new SnapshotResult() {
             @Override
             public Iterator<Map.Entry<RecordKey, FieldMap>> rows() {

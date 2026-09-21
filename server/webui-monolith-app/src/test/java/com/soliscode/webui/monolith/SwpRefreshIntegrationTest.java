@@ -7,8 +7,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import jakarta.websocket.ClientEndpointConfig;
 import jakarta.websocket.ContainerProvider;
@@ -17,6 +19,7 @@ import jakarta.websocket.EndpointConfig;
 import jakarta.websocket.MessageHandler;
 import jakarta.websocket.Session;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -48,6 +51,7 @@ import com.soliscode.webui.protocol.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -210,6 +214,66 @@ class SwpRefreshIntegrationTest {
         assertNotNull(reply, "every refresh is answered — that is the whole point of the round trip");
         assertEquals(correlation, reply.correlation(), "the answer must carry its question's id");
         return ((Refreshed) reply.payload()).getOutcome();
+    }
+
+    /**
+     * A scope whose entry EXISTS but whose first read has not landed is re-readable, not NOT_READY.
+     *
+     * <p>The rule slice 5c-i newly owns. NOT_READY is keyed on the scope state being EMPTY — no
+     * materialisation at all — and that is deliberately NOT {@code !known()}: since 5c-i an open
+     * scope reads UNREAD until something answers for it, and an open scope is exactly the one a
+     * manual read should join rather than refuse. Before 5c-i the two spellings were identical, so
+     * nothing distinguished them; this is the test that does.
+     *
+     * <p>Deterministic without a sleep: the first read is HELD, so under the correct rule no answer
+     * can arrive at all until the test releases it, while the wrong rule refuses immediately.
+     */
+    @Test
+    void aREADThatHasNotLandedYetIsNotTheSameAsNoMaterialisation() throws Exception {
+        final CountDownLatch looking = new CountDownLatch(1);
+        final Client client = new Client();
+        final Session session = hello(client);
+        try {
+            final int before = TruncatingPullPlugin.SNAPSHOTS.get();
+            TruncatingPullPlugin.hold = looking;
+            subscribe(session, CUT_SUB, TruncatingPullPlugin.TABLE_ID, "id", "not-ready-pin");
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, CUT_SUB, 15_000), "no SUBSCRIBED");
+            assertTrue(awaitSnapshotStarted(before), "the scope's first read never started");
+
+            // Asked while that read is still in flight. The scope is open and UNREAD.
+            send(session, new SwpFrame(9, MsgType.MSG_TYPE_REFRESH, CUT_SUB, 31,
+                    Refresh.newBuilder().build()));
+            assertNull(await(client, MsgType.MSG_TYPE_REFRESHED, CUT_SUB, 2_000),
+                    "an open scope's refresh must QUEUE behind the read in flight, not be refused as"
+                            + " NOT_READY — that answer belongs to a scope with no materialisation");
+
+            looking.countDown();
+            final SwpFrame reply = await(client, MsgType.MSG_TYPE_REFRESHED, CUT_SUB, 15_000);
+            assertNotNull(reply, "every refresh is answered");
+            assertEquals(RefreshOutcome.REFRESH_OUTCOME_APPLIED,
+                    ((Refreshed) reply.payload()).getOutcome());
+        } finally {
+            looking.countDown();
+            session.close();
+        }
+    }
+
+    /** Wait until the source has ENTERED a read it had not entered before. */
+    private boolean awaitSnapshotStarted(final int before) {
+        final long deadline = System.nanoTime() + 20_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            if (TruncatingPullPlugin.SNAPSHOTS.get() > before) {
+                return true;
+            }
+            LockSupport.parkNanos(10_000_000L);
+        }
+        return false;
+    }
+
+    /** Disarm the shared fixture, whatever the test did (see SwpSubStateIntegrationTest). */
+    @AfterEach
+    void disarmTheSharedFixture() {
+        TruncatingPullPlugin.hold = null;
     }
 
     @Test

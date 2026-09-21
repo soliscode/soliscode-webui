@@ -19,6 +19,7 @@ import jakarta.websocket.EndpointConfig;
 import jakarta.websocket.MessageHandler;
 import jakarta.websocket.Session;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -45,6 +46,7 @@ import com.soliscode.webui.protocol.v1.Subscribe;
 import com.soliscode.webui.protocol.v1.Viewport;
 import com.soliscode.webui.protocol.v1.Welcome;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -65,6 +67,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("dev")
+// BEFORE_CLASS only, and deliberately. This class preloads a plugin and bundles its own definition,
+// so it needs a fresh context to start in. Since 5c-i it also calls publishAndNotify, which mutates
+// the process-wide MetadataService singleton — the reason SwpVirtualTableIntegrationTest carries
+// AFTER_CLASS — but that sibling mutates the SHARED default context, where a later class would
+// inherit the spliced definition. This one's context key includes its own `webui.metadata.bundled`
+// path, which no other class sets, so nothing can inherit it; and ClassMode has no
+// BEFORE_AND_AFTER_CLASS while @DirtiesContext is not repeatable, so asking for both is not
+// expressible anyway. If a second class ever bundles this same path, this needs revisiting.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_CLASS)
 class SwpSubStateIntegrationTest {
 
@@ -109,7 +119,6 @@ class SwpSubStateIntegrationTest {
         registry.add("webui.metadata.bundled", () -> "/metadata/cut.json");
     }
 
-
     /**
      * Append the truncating source and its table to {@code root}.
      *
@@ -130,6 +139,21 @@ class SwpSubStateIntegrationTest {
         table.put("mode", "snapshot");
         // A cadence, so the SECOND materialisation (with truncation switched off) happens on its own.
         table.put("refreshMs", 200);
+    }
+
+    /**
+     * Disarm the shared fixture, whatever the test did.
+     *
+     * <p>{@code hold} and {@code TRUNCATE} are statics on a plugin this JVM shares with
+     * {@code SwpRefreshIntegrationTest}, and Surefire reuses the fork. A failure before a test's own
+     * cleanup would otherwise leave a latch armed that nothing will ever count down, so every
+     * subsequent read of this source blocks for its full timeout — one real failure turning into a
+     * two-class cascade of unrelated ones.
+     */
+    @AfterEach
+    void disarmTheSharedFixture() {
+        TruncatingPullPlugin.hold = null;
+        TruncatingPullPlugin.TRUNCATE.set(true);
     }
 
     private final class Client extends Endpoint {
@@ -211,11 +235,10 @@ class SwpSubStateIntegrationTest {
             TruncatingPullPlugin.TRUNCATE.set(false);
             final SwpFrame whole = await(client, MsgType.MSG_TYPE_SUB_STATE, CUT_SUB, 15_000);
             assertNotNull(whole, "the scope became whole and nothing said so");
-            assertTrue(!((SubState) whole.payload()).getIncomplete(),
+            assertFalse(((SubState) whole.payload()).getIncomplete(),
                     "an untruncated materialisation must clear it");
         } finally {
             session.close();
-            TruncatingPullPlugin.TRUNCATE.set(true);
         }
     }
 
@@ -268,7 +291,6 @@ class SwpSubStateIntegrationTest {
                     "a whole scope must not send a frame that says nothing is wrong");
         } finally {
             session.close();
-            TruncatingPullPlugin.TRUNCATE.set(true);
         }
     }
 
@@ -294,11 +316,13 @@ class SwpSubStateIntegrationTest {
     /**
      * A truncation survives its scope being RELEASED, and is cleared only once something LOOKS.
      *
-     * <p>The acceptance criterion of slice 5c-i, and the one case where the seed was a lie rather
-     * than merely an over-claim. A scope is released out from under a LIVE subscription exactly
-     * once: its dataSource goes away on a republish, the runtime closes and forgets every scope
-     * state, and the served set — frozen at boot — keeps the table subscribable throughout. When the
-     * source comes back the scope is opened again, and that is a FIRST open.
+     * <p>The acceptance criterion of slice 5c-i, and the case where the seed was a lie rather than
+     * merely an over-claim. A scope is released out from under a LIVE subscription in at least two
+     * ways, of which this is the starkest: its dataSource goes away on a republish. The other is any
+     * non-patchable change to a source, which reconciles as a RESTART — stop then start — and closes
+     * the runtime just the same. Either way the runtime forgets every scope state while the served
+     * set, frozen at boot, keeps the table subscribable throughout; when the source comes back the
+     * scope is opened again, and that is a FIRST open.
      *
      * <p>Seeded {@code COMPLETE}, two things went wrong there and neither was visible in 4c. A
      * re-assert while nothing had yet read the scope would tell this client the rows were whole, on
@@ -312,6 +336,7 @@ class SwpSubStateIntegrationTest {
         TruncatingPullPlugin.hold = null;
         final Client first = new Client();
         final Session opening = connect(first);
+        final CountDownLatch looking = new CountDownLatch(1);
         final String token;
         try {
             hello(opening);
@@ -328,7 +353,6 @@ class SwpSubStateIntegrationTest {
             republish("9.5.1", false);
             // ...and comes back, no longer cutting, with its first read HELD so the scope can be
             // observed open-and-unread rather than in whatever gap the scheduler happens to leave.
-            final CountDownLatch looking = new CountDownLatch(1);
             TruncatingPullPlugin.TRUNCATE.set(false);
             TruncatingPullPlugin.hold = looking;
             final int before = TruncatingPullPlugin.SNAPSHOTS.get();
@@ -351,15 +375,19 @@ class SwpSubStateIntegrationTest {
 
             // ...and now something looks, and finds it whole. THAT is what clears it — and under the
             // old seed it was not a transition at all, so nothing would ever have been sent.
+            //
+            // COUNTED DOWN, not just disarmed. `snapshot` captures the latch BEFORE it blocks, so
+            // clearing the field releases nothing already parked on it — the read would finish on
+            // the latch's own 10s timeout, and the assertion below would be measuring that timeout
+            // rather than the transition. Disarm as well, so the next read is not held.
             TruncatingPullPlugin.hold = null;
+            looking.countDown();
             final SwpFrame whole = await(back, MsgType.MSG_TYPE_SUB_STATE, REOPEN_SUB, 15_000);
             assertNotNull(whole, "the first read found the scope whole and nothing said so");
-            assertTrue(!((SubState) whole.payload()).getIncomplete(),
+            assertFalse(((SubState) whole.payload()).getIncomplete(),
                     "a read that finds the scope whole clears the truncation");
         } finally {
             resumed.close();
-            TruncatingPullPlugin.hold = null;
-            TruncatingPullPlugin.TRUNCATE.set(true);
         }
     }
 
