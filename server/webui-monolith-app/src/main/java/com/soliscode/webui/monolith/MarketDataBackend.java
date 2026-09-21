@@ -284,13 +284,45 @@ public final class MarketDataBackend {
      * a convention — it is one method that returns both, and reversing it is not something a later
      * edit can do by accident.
      */
-    record ScopedLookup(long generation, Optional<TableHandle> handle) {
+    record ScopedLookup(long generation, Optional<TableHandle> handle,
+            VirtualScopeContract.Table contract) {
     }
 
-    /** The handle for {@code tableRef}, and the scope generation it was read under. */
+    /**
+     * The handle for {@code tableRef}, what a scope on it MEANS, and the generation both were read
+     * under.
+     *
+     * <p>All three together for the reason the pair was together already: a caller that reads them
+     * separately can be overtaken between the reads, and the check that is supposed to catch that
+     * then compares a generation captured before one of them. The contract joined this record
+     * rather than being re-read at commit because stamping a FRESH contract on a subscription
+     * validated against an older one produces a subscription that can never self-fence — it agreed
+     * to A, is recorded as having agreed to B, and every later comparison says "unchanged".
+     */
     ScopedLookup lookupForSubscribe(final String tableRef) {
         final long generation = scopeGeneration();
-        return new ScopedLookup(generation, tableHandle(tableRef));
+        final VirtualScopeContract current = scopeContract();
+        return new ScopedLookup(generation, tableHandle(tableRef), current.of(tableRef));
+    }
+
+    /**
+     * The handle and contract for a LIVE subscription's table, from ONE stable generation.
+     *
+     * <p>Null when an activation is in flight or landed across the reads. A SUBSCRIBE_UPDATE
+     * rebuilds a scoped predicate from the handle and decides whether the subscription's agreement
+     * still holds from the contract — so reading them independently can rebuild from a NEW handle
+     * while comparing against an OLD contract, which is precisely the "new-contract predicate on an
+     * old-contract subscription" the comparison exists to prevent.
+     */
+    ScopedLookup lookupForUpdate(final String tableRef) {
+        final long captured = scopeGeneration();
+        if (captured % 2 != 0) {
+            return null;
+        }
+        final VirtualScopeContract current = scopeContract();
+        final ScopedLookup read =
+                new ScopedLookup(captured, tableHandle(tableRef), current.of(tableRef));
+        return settledAt(captured) ? read : null;
     }
 
     /**

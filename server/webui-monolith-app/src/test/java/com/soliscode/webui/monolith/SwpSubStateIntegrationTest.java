@@ -235,19 +235,20 @@ class SwpSubStateIntegrationTest {
     void disarmTheSharedFixture() throws Exception {
         releaseAnyHeldRead();
         TruncatingPullPlugin.TRUNCATE.set(true);
-        restoreCutAsAPullTable();
+        restoreTheBundledFixture();
     }
 
     /**
-     * Put the ACTIVE definition back if a test left {@code cut} declared as a push table.
+     * Put the ACTIVE definition back if a test left the fixture drifted.
      *
      * <p>In {@code @AfterEach} and not in a test's own {@code finally}, deliberately: a failure
      * before the restore would otherwise hand every later test in this class a `cut` that cannot
-     * truncate, and they would fail for a reason that has nothing to do with them. The metadata
+     * truncate, or a scope constraint from a test that already finished, and they would fail for a
+     * reason that has nothing to do with them. The metadata
      * service is a process-wide singleton, so this state outlives the test exactly the way the
      * plugin's statics do. It acts only when something actually drifted.
      */
-    private void restoreCutAsAPullTable() throws Exception {
+    private void restoreTheBundledFixture() throws Exception {
         final MetadataService metadata = MetadataService.instance();
         if (metadata == null || metadata.activeAppId() == null) {
             return;
@@ -260,6 +261,15 @@ class SwpSubStateIntegrationTest {
                     && !"snapshot".equals(table.path("mode").asText())) {
                 ((ObjectNode) table).put("mode", "snapshot");
                 ((ObjectNode) table).put("refreshMs", 200);
+                drifted = true;
+            }
+            // ...and the constrained param a contract-change test leaves behind. Harmless to the
+            // tests as they stand (they all scope to "alpha", which it permits) and still drift:
+            // the next test to use a different value would be refused for a reason belonging to a
+            // test that already finished.
+            if (VIRTUAL_SCOPED_OVER_CUT.equals(table.path("id").asText())
+                    && table.path("params").path(0).has("values")) {
+                ((ObjectNode) table.path("params").get(0)).remove("values");
                 drifted = true;
             }
         }

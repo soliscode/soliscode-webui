@@ -1139,12 +1139,17 @@ final class ResumableSession {
                 contractRaced = true;
             } else if (scope.size() > 0) {
                 scopes.put(subId, new TableScope(tableRef, scope));
-                subScopeContracts.put(subId, backend.scopeContract().of(tableRef));
-            } else if (!backend.scopeContract().reached(tableRef).isEmpty()) {
+                // The contract READ WITH THE GENERATION, not a fresh one. `settledAt` above proves
+                // nothing intervened since that read, so this is the contract the validation above
+                // actually used. Re-reading here would stamp a subscription validated against A as
+                // having agreed to B, and it could then never self-fence: every later comparison
+                // against B says "unchanged".
+                subScopeContracts.put(subId, read.contract());
+            } else if (!read.contract().reached().isEmpty()) {
                 // No scope of its own, but it READS one — a literal-pinned pipeline. It still has a
                 // contract, so it still has to notice when that contract changes.
                 scopes.remove(subId);
-                subScopeContracts.put(subId, backend.scopeContract().of(tableRef));
+                subScopeContracts.put(subId, read.contract());
             } else {
                 scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
                 // ...and so must the generation, or the false positive survives a REUSED sub id: a
@@ -1572,7 +1577,26 @@ final class ResumableSession {
             // The ADR says a param says WHICH DATA EXISTS; a filter update cannot be allowed to
             // withdraw that, any more than a sort can.
             final FieldMap held = scopeFilterFor(subId);
-            final MarketDataBackend.TableHandle handle = scopeHandleFor(subId);
+            // ONE SNAPSHOT for both, because this method uses them for two different decisions that
+            // must agree: the handle rebuilds the scoped predicate, and the contract decides whether
+            // this subscription's agreement still holds. Read independently, an activation landing
+            // between them rebuilds from a NEW handle while comparing against an OLD contract — the
+            // exact thing the comparison below exists to prevent.
+            final String liveRef = subTableRefs.getOrDefault(subId, "");
+            final MarketDataBackend.ScopedLookup read = backend.lookupForUpdate(liveRef);
+            if (read == null && subScopeContracts.containsKey(subId)) {
+                // An activation is mid-flight or landed across the reads, and this subscription is
+                // one whose meaning could have moved. Terminal, exactly as the same race is on the
+                // subscribe path: re-subscribe against what the table means now. Unlike the defect
+                // this replaced, it fires only while an activation is actually in flight, not
+                // forever afterwards.
+                final String dropped = liveRef;
+                dropSub(subId);
+                rejectStale(List.of(new DroppedSub(subId, dropped)));
+                return;
+            }
+            final MarketDataBackend.TableHandle handle =
+                    read == null ? scopeHandleFor(subId) : read.handle().orElse(null);
             if (held.size() > 0 && handle == null) {
                 // The table is gone (a republish removed it) while this subscription still holds a
                 // scope. There is no way to rebuild the predicate, and serving the update without one
@@ -1588,9 +1612,9 @@ final class ResumableSession {
             // already fences these subscribers, so this closes only the window between that fence
             // being submitted (per session, on a pool) and landing. DELETING THIS WHOLE BLOCK LEAVES
             // THE SUITE GREEN — verified, not assumed — because the fence does the work in every
-            // case a test can construct, and the window this covers is closed by the activation
-            // that opens it. It stays because the window is real; it is recorded as unfalsifiable
-            // so nobody later mistakes green for coverage.
+            // case THIS harness can construct. Not "no test could": a gated fake backend could hold
+            // an activation open across the read and would pin it. It stays because the window is
+            // real; it is recorded as uncovered so nobody later mistakes green for coverage.
             //
             // Only a subscription that RECORDED a contract is guarded by one, and that is the rule
             // both halves of this have needed. Defaulting to "whatever is current" fabricates an
@@ -1600,16 +1624,18 @@ final class ResumableSession {
             // untracked, not stale — and unchanged means unchanged, however many activations have
             // been and gone.
             final VirtualScopeContract.Table agreed = subScopeContracts.get(subId);
-            if (agreed != null && !agreed.equals(
-                    backend.scopeContract().of(subTableRefs.getOrDefault(subId, "")))) {
+            if (agreed != null && !agreed.equals(read.contract())) {
                 // The scope contract changed under a LIVE subscription and this session's fence has
                 // not arrived yet. Rebuilding the predicate from the new handle would apply the new
                 // contract to a subscription that agreed to the old one — so this is terminal, not a
                 // params reject: the sub is dropped and the client re-subscribes against what the
                 // table means now. The fence is still coming; arriving twice is harmless, and
                 // arriving too late is not.
+                // Captured BEFORE the drop: `dropSub` removes the mapping, so reading it afterwards
+                // named an empty table in the reject the client is meant to act on.
+                final String dropped = liveRef;
                 dropSub(subId);
-                rejectStale(List.of(new DroppedSub(subId, subTableRefs.getOrDefault(subId, ""))));
+                rejectStale(List.of(new DroppedSub(subId, dropped)));
                 return;
             }
             filter = scopedFilter(update.getFilter(), fieldTypes, held, handle);
