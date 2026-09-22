@@ -468,24 +468,33 @@ final class TableParamsTest {
      *
      * <p>An entry that cannot is a silently DEAD enumeration member — it matches nothing under any
      * rendering, so the constraint quietly admits less than the author wrote and no one is told.
-     *
-     * <p>The two halves catch different things, so each is pinned separately. The KIND half refuses a
-     * shape the type cannot wear at all...
      */
     @Test
-    void rejectsAValuesEntryWhoseJsonKindTheTypeCannotWear() {
+    void rejectsAValuesEntryThatIsNotAValueOfTheDeclaredType() {
         rejects(doc("1.14", "[\"dir\", \"sizeBytes\"]",
                 "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"values\": [1, \"not-a-number\"] } ]"),
-                "a 'int64' value cannot be written like");
-    }
-
-    /** ...and the COERCION half refuses one whose shape is right and whose value is not. */
-    @Test
-    void rejectsAValuesEntryThatIsTheRightKindButNotAValidValue() {
+                "is not a valid int64");
         rejects(doc("1.14", "[\"dir\", \"sizeBytes\"]",
                 "[ { \"id\": \"sizeBytes\", \"type\": \"int64\","
                         + " \"values\": [1, 99999999999999999999] } ]"),
                 "is not a valid int64");
+    }
+
+    /**
+     * An entry's JSON KIND is only constrained where the kind destroys information.
+     *
+     * <p>An entry enumerates permissible values where a literal substitutes one, so the two rules are
+     * not the same rule. Pinned because the natural move is to reuse the literal's kind switch whole,
+     * and that would be an unversioned tightening: `values: [7]` on a string param published cleanly
+     * before, since the entry was read with `asText()` — and for a BUNDLED document a publish refusal
+     * is not an error, it is a server that will not boot.
+     */
+    @Test
+    void aScalarOfAnotherJsonKindIsStillAcceptedWhereNothingIsLost() {
+        accepts(doc("1.14", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"values\": [7, \"x\"] } ]"));
+        accepts(doc("1.14", "[\"dir\", \"sizeBytes\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"values\": [\"4821\"] } ]"));
     }
 
     /**

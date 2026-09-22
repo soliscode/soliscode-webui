@@ -777,8 +777,15 @@ site, not a list:
   to the session model, which the validator did not; it does not have a model to ask, so the first
   implementation is still the literal `string`, one module over. What makes it mechanical is naming
   the seam: the check asks one session-model capability — *can the session supply this claim, and as
-  what type* — which is the single place that changes when claims arrive. Both reconciles ask that one
-  question.
+  what type* — which is the single place that changes when claims arrive.
+
+  **An unrecognised claim is answered EMPTY, not with a permissive default**, and that is the half that
+  makes the gate worth having. A capability answering "string" for every name would green-light a
+  `desk` param whose type matches and whose claim the session cannot supply — after which the runtime
+  scopes it by user id against a column of desk names, which is the silent case the gate exists to
+  refuse. The subject's own claim NAME is a deployment's fact rather than something to guess, so it is
+  configured; a deployment whose principal param genuinely is the subject under another name says so
+  instead of having its document refused for a spelling.
 
   The first half of that question is not padding, and leaving it out would have made the seam ratify a
   bug rather than catch it: the resolver injects the session **subject** for every principal param
@@ -944,6 +951,16 @@ reachable — `1e400` parses to a JSON number whose double is `Infinity`, which 
 **non-null**, so a `values: [1e400]` entry would have been admitted as an `Infinity` enumeration member
 while `{"literal": 1e400}` on the same param was refused. So both callers delegate to the one switch,
 which keeps the stricter finiteness clause.
+
+**A `values` entry takes a NARROWER kind rule than a literal**, though, because the two are not quite
+the same question: an entry *enumerates* permissible values where a literal *substitutes* one, so the
+kind only has to be pinned where it destroys information the entry cannot recover. It does for
+`decimal`, whose scale is gone the moment JSON parses a number, and for `float64`, where a JSON number
+can be non-finite. It does not for the rest — a JSON `7` on a `string` param is unambiguously `"7"`, and
+a JSON `"4821"` on an int64 param coerces exactly. Reusing the literal's switch whole would therefore be
+an **unversioned tightening** of documents that publish cleanly today, and for a bundled document that
+is not a publish error but a server that will not boot. The coercion still runs for every type, which
+is what decides whether an entry can match anything at all.
 
 Publish rejecting an entry does not by itself make the runtime safe, and saying so would be the exact
 sentence shape this block corrects further down. Reconcile does not assume publish ran — it falls to

@@ -237,7 +237,7 @@ final class TableParams {
      */
     private static boolean checkEntry(final JsonNode entry, final String type, final String base,
             final BiConsumer<String, String> err) {
-        if (!ParamValues.kindMatches(type, entry)) {
+        if (!ParamValues.entryKindMatches(type, entry)) {
             err.accept(base + "/values", "a '" + type + "' value cannot be written like " + entry
                     + ("decimal".equals(type)
                             ? " — a decimal takes the STRING form, e.g. \"1.50\", because JSON parses"
@@ -245,7 +245,7 @@ final class TableParams {
                             : ""));
             return false;
         }
-        if (ParamValues.fromLiteral(type, entry) == null) {
+        if (ParamValues.fromEntry(type, entry) == null) {
             err.accept(base + "/values", "'" + entry.asText() + "' is not a valid " + type);
             return false;
         }

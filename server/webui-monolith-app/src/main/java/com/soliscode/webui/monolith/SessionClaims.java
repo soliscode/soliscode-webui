@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -27,25 +28,48 @@ public interface SessionClaims {
     Optional<String> typeFor(String claim);
 
     /**
-     * The only implementation today: every claim resolves to the session SUBJECT, as a string.
+     * The only implementation today: the session supplies exactly ONE claim — its subject — as a
+     * string, and nothing else at all.
      *
      * <p>That is not a design, it is #197 written down. {@code ScopeResolver} injects the subject for
      * every `principal` param whatever claim its id names, so of ADR-0035 §6's three examples only
-     * `tenant_id` can work — and only where the tenant id happens to BE the subject. Until the session
-     * can answer a claim by name, the honest reading of "can the session supply this claim" is "as the
-     * subject, which is a string", and the check this backs therefore reduces to refusing a
-     * `principal` param that is not a string. That is the interim #197 proposes: it stops the broken
-     * case being declared, rather than letting it publish clean and render empty forever.
+     * `tenant_id` can work, and only where the tenant id happens to BE the subject.
      *
-     * <p>When #197 lands this is the one class that changes, and the rule above starts refusing `desk`
-     * and `region` for the right reason instead of accepting them for the wrong one.
+     * <p><strong>Answering "string" for every claim name would make this gate vacuous</strong>, which
+     * an earlier version did: it green-lit {@code {"id": "desk", "provenance": "principal"}} and the
+     * runtime then scoped that param by user id against a column of desk names — precisely the silent
+     * wrong-claim case the check exists to fail closed on. So an unrecognised claim is answered with
+     * EMPTY, and the declaration is refused. Refusing is the fail-closed direction and the only one
+     * that tells the author anything: the alternative is a panel that renders empty forever with
+     * nothing logged.
+     *
+     * <p>Which name the subject travels under is a deployment's own fact, so it is configurable rather
+     * than guessed — a deployment whose principal param is genuinely the subject under another name
+     * (`owner`, `userId`) says so, instead of having its document refused for a spelling. When #197
+     * lands this is the one class that changes, and every other claim starts being answered properly
+     * rather than refused.
      */
     @Component
     final class SubjectOnly implements SessionClaims {
 
+        /** The claim the session's subject travels under; every other claim is unsupplied. */
+        public static final String DEFAULT_SUBJECT_CLAIM = "subject";
+
+        private final String subjectClaim;
+
+        SubjectOnly(@Value("${webui.session.subject-claim:" + DEFAULT_SUBJECT_CLAIM + "}")
+                final String claim) {
+            this.subjectClaim = claim;
+        }
+
+        /** The default binding, for callers that construct this directly. */
+        public SubjectOnly() {
+            this(DEFAULT_SUBJECT_CLAIM);
+        }
+
         @Override
         public Optional<String> typeFor(final String claim) {
-            return Optional.of("string");
+            return subjectClaim.equals(claim) ? Optional.of("string") : Optional.empty();
         }
     }
 }

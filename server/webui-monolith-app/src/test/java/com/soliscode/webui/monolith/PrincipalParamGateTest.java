@@ -66,11 +66,45 @@ final class PrincipalParamGateTest {
         assertTrue(refused.getMessage().contains("tenant"), "the param is named: " + refused.getMessage());
     }
 
-    /** A string principal param is fine today, because that is what the session supplies. */
+    /** The one claim the shipped capability supplies: the subject, as a string. */
     @Test
-    void acceptsAPrincipalParamTheSessionCanSupply() {
+    void acceptsThePrincipalParamTheSessionActuallySupplies() {
         assertDoesNotThrow(() -> service(new SessionClaims.SubjectOnly()).publishAndNotify(
-                doc("{ \"id\": \"desk\", \"column\": \"desk\", \"type\": \"string\","
+                doc("{ \"id\": \"subject\", \"column\": \"desk\", \"type\": \"string\","
+                        + " \"provenance\": \"principal\" }")));
+    }
+
+    /**
+     * ...and a string claim the session does NOT supply is refused by the SHIPPED capability.
+     *
+     * <p>This is the assertion that stops the gate being vacuous, and it is the one that was missing:
+     * an earlier version answered "string" for every claim name, so it green-lit `desk` and the runtime
+     * then scoped that param by user id against a column of desk names. The type matched, so a
+     * type-only check saw nothing wrong — which is exactly the silent wrong-claim case (#197) this is
+     * supposed to fail closed on. Tested against `SubjectOnly` and not the claim-aware stand-in
+     * precisely because it is the shipped one whose permissiveness was the defect.
+     */
+    @Test
+    void refusesAStringClaimTheShippedCapabilityDoesNotSupply() {
+        final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
+                () -> service(new SessionClaims.SubjectOnly()).publishAndNotify(
+                        doc("{ \"id\": \"desk\", \"column\": \"desk\", \"type\": \"string\","
+                                + " \"provenance\": \"principal\" }")),
+                "a matching TYPE is not enough — the session must supply that CLAIM");
+
+        assertTrue(refused.getMessage().contains("desk"), refused.getMessage());
+    }
+
+    /**
+     * The subject's claim NAME is a deployment's fact, not a guess.
+     *
+     * <p>A deployment whose principal param is genuinely the subject under another name says so,
+     * rather than having its document refused for a spelling.
+     */
+    @Test
+    void theSubjectClaimNameIsConfigurable() {
+        assertDoesNotThrow(() -> service(new SessionClaims.SubjectOnly("owner")).publishAndNotify(
+                doc("{ \"id\": \"owner\", \"column\": \"desk\", \"type\": \"string\","
                         + " \"provenance\": \"principal\" }")));
     }
 

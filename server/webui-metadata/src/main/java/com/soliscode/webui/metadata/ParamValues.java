@@ -92,6 +92,31 @@ public final class ParamValues {
         }
     }
 
+    /**
+     * Whether a `values` ENTRY's JSON kind is admissible.
+     *
+     * <p>Narrower than {@link #kindMatches}, and deliberately: an entry enumerates permissible values
+     * where a literal SUBSTITUTES one, so the kind only has to be pinned where it destroys information
+     * the entry cannot get back. It does for `decimal`, whose scale is gone the moment JSON parses a
+     * number, and for `float64`, where a JSON number can be non-finite. It does not for the rest — a
+     * JSON `7` on a `string` param is unambiguously {@code "7"}, and a JSON {@code "4821"} on an int64
+     * param coerces exactly.
+     *
+     * <p>Applying the full literal rule here was an unversioned tightening: `values: [7]` on a string
+     * param published cleanly before this change, because the entry was read with {@code asText()}.
+     * Refusing it now would break documents outside this repo for no defect — and for a BUNDLED
+     * document a publish refusal is not an error, it is a server that will not boot.
+     */
+    public static boolean entryKindMatches(final String type, final JsonNode entry) {
+        if (entry == null || !entry.isValueNode()) {
+            return false;
+        }
+        return switch (type) {
+            case "decimal", "float64" -> kindMatches(type, entry);
+            default -> true;
+        };
+    }
+
     /** Kind check and coercion together, for a declared literal or enumeration entry. */
     public static Object fromLiteral(final String type, final JsonNode literal) {
         if (!kindMatches(type, literal)) {
@@ -158,5 +183,14 @@ public final class ParamValues {
             return Boolean.FALSE;
         }
         return null;
+    }
+
+    /** An enumeration entry's value, by its own (narrower) kind rule and the shared coercion. */
+    public static Object fromEntry(final String type, final JsonNode entry) {
+        if (!entryKindMatches(type, entry)) {
+            return null;
+        }
+        return coerce(type, entry.isTextual() ? entry.asText() : entry.numberValue() != null
+                ? entry.numberValue() : entry.asText());
     }
 }
