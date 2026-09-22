@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -28,6 +29,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
@@ -778,9 +780,16 @@ public final class KafkaTransport implements Transport {
         return String.join("\n", new TreeSet<>(tableIds)).getBytes(StandardCharsets.UTF_8);
     }
 
-    private static Set<String> decodeDemand(final byte[] value) {
+    /** Package-private so {@code KafkaDemandCodecTest} can pin the duplicate tolerance directly (#195). */
+    static Set<String> decodeDemand(final byte[] value) {
         final String joined = new String(value, StandardCharsets.UTF_8);
-        return joined.isEmpty() ? Set.of() : Set.of(joined.split("\n"));
+        // NOT Set.of(...), which throws IllegalArgumentException on a duplicate element. Today's
+        // encodeDemand builds from a TreeSet and cannot emit one, but this is a compacted topic any
+        // producer version can write to, and a decoder that throws on a value it merely dislikes is
+        // how one record took the whole demand plane down (#195).
+        return joined.isEmpty()
+                ? Set.of()
+                : Arrays.stream(joined.split("\n")).collect(Collectors.toUnmodifiableSet());
     }
 
     private void createCompactedTopic(final String topic) {
@@ -1077,7 +1086,15 @@ public final class KafkaTransport implements Transport {
                 while (running) {
                     final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
                     for (final ConsumerRecord<byte[], byte[]> record : records) {
-                        deliver(record);
+                        try {
+                            deliver(record);
+                        } catch (final RuntimeException e) {
+                            // Same containment the snapshot consumers already have, and for the same
+                            // reason (#195): without it one undeliverable record ends this table's
+                            // data plane for the life of the process.
+                            LOG.log(System.Logger.Level.WARNING,
+                                    () -> "dropping a bad record for " + tableId, e);
+                        }
                     }
                 }
             } catch (final WakeupException expected) {
@@ -1594,13 +1611,29 @@ public final class KafkaTransport implements Transport {
                     final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
                     boolean changed = false;
                     for (final ConsumerRecord<byte[], byte[]> record : records) {
-                        final String uiServerId = new String(record.key(), StandardCharsets.UTF_8);
-                        if (record.value() == null) {
-                            demandByServer.remove(uiServerId);
-                        } else {
-                            demandByServer.put(uiServerId, decodeDemand(record.value()));
+                        // The key decode is INSIDE the guard too: a record with a null key throws an
+                        // NPE here, and a guard that starts one line later would let exactly that
+                        // record through to kill the loop it was written to protect.
+                        try {
+                            final String uiServerId = new String(record.key(), StandardCharsets.UTF_8);
+                            if (record.value() == null) {
+                                demandByServer.remove(uiServerId);
+                            } else {
+                                demandByServer.put(uiServerId, decodeDemand(record.value()));
+                            }
+                            changed = true;
+                        } catch (final RuntimeException e) {
+                            // Isolate a poisoned demand record (#195). The entry is LEFT AS IT WAS
+                            // rather than removed: a stale demand keeps that server's sources open,
+                            // whereas dropping it retracts demand and takes the data out from under
+                            // live subscriptions. Stale-and-loud is the recoverable direction, and
+                            // the two are not symmetric. The topic is compacted and read from the
+                            // beginning, so a bad record is re-read on every restart — which is why
+                            // this must survive it rather than be fixed by bouncing the process.
+                            LOG.log(System.Logger.Level.WARNING,
+                                    () -> "dropping a bad demand record at offset " + record.offset()
+                                            + "; any previous demand for its server stands", e);
                         }
-                        changed = true;
                     }
                     if (changed) {
                         fireDemandChanged(); // hint after applying the batch — a listener failure can't kill the loop
