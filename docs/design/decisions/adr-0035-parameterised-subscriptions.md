@@ -223,7 +223,10 @@ would have been found in slice 6, in Kafka, at the worst possible altitude.
 
 The cost is that every scope change republishes the whole set for that table, and the value grows with
 **concurrently demanded** scopes — bounded by live subscriptions, not by navigation history. That is
-the right thing to bound by. Key-per-scope would have accumulated a key for every directory ever
+the right thing to bound by. (**Slice 3b-ii would change this** and is PARKED: a release
+grace makes the bound live subscriptions plus at most N recently released scopes. Recorded here so
+that whoever resumes it knows the sentence it has to amend, and so that nobody reads this bound as
+still holding once it does.) Key-per-scope would have accumulated a key for every directory ever
 visited, and compaction only reclaims a tombstoned key after its retention.
 
 **The union an adapter observes becomes a set of scopes**, not a boolean; an adapter producing for a
@@ -288,10 +291,16 @@ maximum canonicalised param byte length, a maximum materialised row count per sc
 accounting, now per scope), and — because the whole set is one Kafka message — a maximum **serialized
 demand value size**, which the first three bound but do not cap. Exceeding any of them is a
 `SUBSCRIBE_REJECT`, not a silent truncation: a demand message that will not publish must fail where a
-user can be told, not on a broker. The
+user can be told, not on a broker. (**Slice 3b-ii, when it lands**, inherits a decided rule: once a
+payload limit exists the publish path trims release graces earliest-deadline-first until the payload
+fits, and only then may a subscribe be refused — speculation yields before a user does. Note for
+whoever builds those limits: only the per-session count is built today, and a graced scope can never
+occupy a slot under it, because it belongs to no session and is post-translation.) The
 liveness TTL is **not** an eviction policy for scopes — it expires a dead server's demand, which is a
 different problem — so eviction is explicit: demand releases on last unsubscribe, and a materialisation
-with no demand is dropped.
+with no demand is dropped. (**Slice 3b-ii would defer** a release caused by a NAVIGATION by a
+configured grace, while a session end and an entitlement revocation still release at once. Parked;
+this sentence holds today.)
 
 ### 4. Freshness: a pull source stays stateless
 
@@ -1011,6 +1020,144 @@ to re-read.
    a re-subscribe inside the grace finds the scope materialised ONLY if demand never actually dropped
    and a read had already landed — a scope released and re-opened, or one whose runtime closed, is a
    FIRST open again and reports pending.
+
+   *3b-ii — PARKED after three gate rounds, design recorded.* Not implemented, and the ADR above
+   still describes the behaviour that ships. It is parked on a judgement about value rather than a
+   defeat: each round removed a mechanism the slice had invented and no component here can execute —
+   a payload cap enforced where the payload is invisible, an eviction policy against limits that
+   were never built (only a per-SESSION count exists, and a graced scope can never occupy a slot
+   under it), and a restart interception on a wire that does not carry graced-ness. What survives is
+   below and is small; what it is worth is a saved teardown-and-re-open on navigation, in process,
+   for pull sources.
+   
+   **Resume it with slice 6**, which is where the payload limits §3 promises actually get built and
+   where the demand value starts carrying scopes across a broker — the two facts this slice kept
+   having to assume. The design below is what three rounds converged on; the open decisions it still
+   needs are the release-class carrier through the session's four call sites, and confirmation that
+   the trim rule above is the one slice 6 wants.
+
+   *The design as it stood.* The grace is a bet: that a user who navigated away
+   from a directory is coming back, and that tearing the source down and re-opening it in between
+   costs more than holding it. It lives with the single writer of demand and means *keep publishing
+   the scope until the grace expires*, so the adapter's eviction fires once, late.
+
+   Each round removed a mechanism rather than adding one, and the third removed the most: the slice
+   had grown a payload cap, an eviction policy and a restart interception, none of which any
+   component here can execute. What is left is small enough to be checked by reading it.
+
+   **THE GRACE IS BOUNDED BY ITS OWN SIZE, because the caps §3 promises do not exist.** §3 names five
+   limits; one is built — a per-SESSION scope count, evaluated at SUBSCRIBE on the scopes a session
+   HOLDS, before translation. A graced scope belongs to no session and is post-translation, so it
+   cannot occupy a slot under that cap and evicting graces could never free one: the eviction rule
+   the previous draft carried was unenforceable against the only limit in the tree. So the bound is
+   direct — **the grace map has a maximum entry count, and a departure that does not fit is released
+   immediately**, failing to the non-speculative side. The subscribe-time cap is untouched and keeps
+   measuring exactly what it measures today.
+
+   When the payload limits §3 promises are built — slice 6, where the demand value actually crosses a
+   broker — the rule they inherit is already decided: **the publish path trims graces,
+   earliest-deadline-first, until the payload fits, and only then may a subscribe be refused.** A bet
+   nobody is waiting on must never cost a user a subscription they are. Stated here so that slice
+   does not have to rediscover it; not implemented here, because there is nothing yet to trim against.
+
+   §3's bound and its limits paragraph are amended in place to say so, rather than left to contradict
+   this slice.
+
+   **The remembered set is the last ADOPTED ACTIVE demand — never the payload.** Confusing them is
+   fatal in a way that looks self-consistent: a graced scope IS in the payload, so remembering the
+   payload would make the scope's own expiry read as a fresh departure and re-grace it forever.
+
+   **A grace may only hold what was actually published**, because churn is lingered 150ms: a scope
+   that appears and disappears inside that window was never published, and gracing it would open a
+   source for a directory nobody is looking at — manufacturing work rather than deferring its end.
+
+   **"Successfully" means the publish call RETURNED NORMALLY.** On a throw nothing advances, nothing
+   is graced and nothing is purged. The purge happens only after a publish returns, because the
+   grace's final retraction is a ONE-SHOT timer: purge-then-publish-then-throw would empty the map
+   with nothing left to re-arm, and the adapter would keep a set that still names the scope. The
+   residual is stated rather than implied: on an asynchronous transport a message can be accepted and
+   dropped afterwards, so the no-manufactured-demand property holds per call, not end to end.
+
+   **EVERY RULE BELOW IS A PROPERTY OF THE PUBLISH PATH**, which is already the one critical section.
+   That is the whole locking story, and it replaces a previous draft's "one monitor over everything",
+   which would have put a transport publish underneath a session lock — a session drops a
+   subscription while holding one. Contribution writers keep their lock-free writes; a write that
+   races a publish only delays its effect and the writer's own `schedule()` re-arms.
+
+   - **Cancel:** a scope present in the freshly computed ACTIVE set is removed from the grace map by
+     the publish path, before the expiry purge runs. Nothing outside that path ever touches the map —
+     the previous draft said a re-subscribe removes its entry "on the way in", which is the session
+     thread, which is the rule it had just abolished.
+   - **Purge:** `deadline <= now` on a MONOTONIC clock, so a wall-clock step neither releases every
+     graced scope at once nor holds them for the size of the step. The test seam is an injectable
+     time supplier beside the existing scheduler.
+   - **Activation:** a publish that observes a contribution instance DIFFERENT from the one it last
+     published empties the grace map and adopts its computed active set as remembered, gracing
+     nothing. Keyed to what the publish can see rather than to an event on another thread — the
+     previous draft cleared in the contribution setter and diffed in the publish, so a lingered
+     publish arriving first would grace exactly what the activation removed, including the physical
+     scopes behind a virtual table it had just stopped serving. It is a conservative trade: a no-op
+     republish discards bets that were still good, and one re-open is what a bet was worth.
+   - **Arm:** every publish, having recomputed the map, arms the expiry future at the earliest
+     remaining deadline, cancelling any later-armed one and clearing it when the map is empty. The
+     expiry future is SEPARATE from the linger future and never consumes its latch — sharing them
+     would make a grace timer swallow the next subscribe's linger and delay a scope being ADDED,
+     which is the one thing this slice must never do.
+
+   **NOT EVERY RELEASE IS A NAVIGATION, and the coordinator cannot tell.** Both a closed tab and a
+   scroll arrive as one zero-argument callback, deliberately. So the release CLASS is passed in:
+
+   - **graced** — a navigation, and a schema-change invalidation, where the client is told to
+     re-subscribe and usually does. That is the bet working;
+   - **not graced** — a session END, whose scopes already survive the full session retention window,
+     so a grace on top buys nothing because the bet cannot pay off; and an ENTITLEMENT REVOCATION,
+     where the client cannot re-subscribe at all, so the framework would be reading on behalf of a
+     principal it just de-entitled. No rows leak — the subscription is gone — but a revocation that
+     keeps a source read alive is not a sentence this ADR should have to defend.
+
+   A session end removes its entry in the same call, so the departing scopes are captured from the
+   removal, translated with the contribution current at that moment, and marked ungraceable; the
+   publish path consumes only the entries it actually observes departing in that publish's diff and
+   carries the rest forward. A contribution change clears everything anyway.
+
+   **A RESTART MAY RE-OPEN A GRACED SCOPE, and this slice does not prevent it.** A previous draft
+   said a graced scope not currently materialised is dropped rather than re-opened; neither side can
+   decide that. Graced-ness never reaches the adapter — the demand set is a flat set of scopes — and
+   a restart re-seeds from the demand view and opens everything in it synchronously, before the
+   coordinator could intervene. Carrying graced-ness on the wire is a shape change slice 6 would have
+   to take across Kafka, which is not this slice's to spend. So the residual is stated: a restart may
+   materialise a graced scope for the remainder of its grace, the cost is one read nobody looks at,
+   and 3b-i is unaffected because such a scope truthfully reports `pending`.
+
+   **CLOSE.** `close()` becomes synchronized, so it cannot interleave with a publish: it latches
+   closed, cancels BOTH futures, empties the grace map and publishes nothing further. No final
+   retraction is owed — the publisher's own close tombstones the whole server's demand — and an
+   arming attempt that loses the race to `shutdownNow()` swallows the rejection when closed, exactly
+   as the linger already does.
+
+   **Where the grace applies at all.** Only when the publisher carries scopes. The SPI default
+   collapses a scope set to bare table ids and Kafka does not override it, so under that publisher a
+   release grace would silently become a TABLE-level grace; it holds in process today only because
+   the monolith wires the in-process transport, which is an accident of wiring rather than a rule.
+   Slice 6 owns re-deciding it.
+
+   **Configured**, as slice 4d's manual-refresh floor is and for the same reason — a property of how
+   people navigate, not of a source's cadence. `webui.limits.release-grace-ms`, default a few
+   seconds, **0 disables** and restores today's behaviour exactly; and
+   `webui.limits.release-grace-scopes` bounds the map. One counter for graces armed, expired and
+   refused-for-space, because §3 already calls these limits "new operational surface with numbers an
+   operator has to choose" and nobody can tune blind.
+
+   **The tests, and the seams they need.** `currentDemand()` is documented as "the set that would be
+   published right now" and stops being that: it is renamed to the ACTIVE set, existing coordinator
+   tests keep asserting on it and construct the coordinator with grace 0, and the grace is asserted
+   on the recording publisher's PAYLOAD with a delay-honouring scheduler — the existing inline seam
+   discards delays, and with a non-zero grace a publish that arms an expiry would re-enter itself.
+   Five cases, each failing if its rule is removed: a released scope is published before its deadline
+   and gone after; a scope subscribed and unsubscribed inside the linger is never published; a
+   session end is not graced; a full grace map releases immediately; and a re-subscribe INSIDE the
+   grace finds the scope still materialised, which is where the grace and 3b-i could silently
+   disagree. Testing items 4 and 17 run with the grace at 0.
 
 4. **Pull sources.** Two landings, for the reason the signals cannot be half-shipped (§4).
 
