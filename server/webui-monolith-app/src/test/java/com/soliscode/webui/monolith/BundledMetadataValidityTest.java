@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.node.MissingNode;
 import com.soliscode.webui.metadata.MetadataError;
 import com.soliscode.webui.metadata.MetadataValidator;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -39,6 +40,31 @@ class BundledMetadataValidityTest {
         final String json = readResource("/metadata/" + name + ".json");
         final List<MetadataError> errors = validator.validate(json);
         assertTrue(errors.isEmpty(), () -> name + ".json has validation errors: " + errors);
+    }
+
+    /**
+     * ...and passes the VIRTUAL parse, which the validator cannot reach.
+     *
+     * <p>`MetadataValidator` lives in a module that cannot see `VirtualTableSpecParser`, so the check
+     * above covers only one of the two gates a bundled document meets at boot. The other was covered
+     * by three unrelated accidents — one profile booted by the default test contexts, one by its own
+     * profile test, one parsed directly by a derived-tables test — which is not the same as being
+     * covered by a list: the next string added to the `@ValueSource` above would get half the gate
+     * automatically and the other half only if someone remembered.
+     *
+     * <p>It matters more than an ordinary regression because of WHO consumes the failure. A bundled
+     * document is validated from a `@PostConstruct`, so a refusal there is not a publish error — the
+     * Spring context fails and the monolith does not start (ADR-0035 §7). Every rule that can refuse a
+     * param declaration is therefore one edit away from a server that will not boot, and this is the
+     * test that says so before the edit ships.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"demo", "demo-system", "dev-harness"})
+    void bundledDefinitionPassesTheVirtualParse(final String name) throws IOException {
+        final String json = readResource("/metadata/" + name + ".json");
+        assertDoesNotThrow(() -> VirtualTableSpecParser.parse(new ObjectMapper().readTree(json)),
+                () -> name + ".json fails the virtual parse, which at boot is a server that will"
+                        + " not start rather than a publish error");
     }
 
     /**

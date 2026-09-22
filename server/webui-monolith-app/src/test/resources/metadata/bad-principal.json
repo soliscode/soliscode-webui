@@ -1,0 +1,10 @@
+{
+  "metadataVersion": "1.14",
+  "app": { "id": "bad-principal-app", "version": "1.0.0" },
+  "dataSources": [ { "id": "fs", "plugin": "p", "adapterGroup": "g" } ],
+  "tables": [ {
+    "id": "files", "type": "source", "source": "fs", "key": ["tenant"],
+    "columns": [ { "id": "tenant", "type": "int64" } ],
+    "params": [ { "id": "tenant", "type": "int64", "provenance": "principal" } ]
+  } ]
+}

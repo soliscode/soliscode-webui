@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -49,6 +50,17 @@ public final class MetadataService {
     private static volatile MetadataService instance;
 
     private final MetadataRepository repository = new MetadataRepository();
+    /**
+     * Injected, NOT reached through a static accessor (ADR-0035 §7).
+     *
+     * <p>The accessor idiom used elsewhere in this package has no ordering guarantee against this
+     * class's {@code @PostConstruct}, and this file already null-guards exactly that pattern two
+     * methods below. A null guard here would mean the principal check silently does not run at
+     * STARTUP — the consumer whose failure is a server that will not boot, and the one this check
+     * exists to reach. Constructor injection is resolved before {@code @PostConstruct}, so the
+     * capability is guaranteed present.
+     */
+    private final SessionClaims sessionClaims;
     private final String bundledPath;
     private volatile String activeAppId = "";
     // Components notified on activation (e.g. the Plugin Host source reconciler, ADR-0021 / O7). A new
@@ -56,14 +68,17 @@ public final class MetadataService {
     // publish doesn't matter.
     private final List<MetadataChangeListener> listeners = new CopyOnWriteArrayList<>();
 
-    MetadataService(@Value("${webui.metadata.bundled:" + DEFAULT_BUNDLED + "}") final String bundled) {
+    MetadataService(@Value("${webui.metadata.bundled:" + DEFAULT_BUNDLED + "}") final String bundled,
+            final SessionClaims claims) {
         this.bundledPath = bundled;
+        this.sessionClaims = claims;
     }
 
     @PostConstruct
     synchronized void publishBundled() {
         final String json = read(bundledPath);
         validateVirtualTables(json); // fail-fast at startup on a type-broken virtual table
+        validateSourceParams(json);  // ...and on a principal param the session cannot supply
         final AppDefinition published = repository.publish(json);
         // Set the active app id BEFORE publishing `instance`: audit and theme scoping now derive their
         // app id from activeAppId(), and a caller that saw a non-null instance with a still-blank id would
@@ -146,6 +161,7 @@ public final class MetadataService {
         // pipeline is rejected and the previously active version stays in force (repository.publish is the
         // atomic activation point — never reached on a bad definition).
         validateVirtualTables(json);
+        validateSourceParams(json);
         final AppDefinition published = repository.publish(json);
         // Keep the active id in step with what was just published. Audit rows and per-app theme/settings
         // scoping are derived from activeAppId(), so a republish under a different app id would otherwise
@@ -187,6 +203,51 @@ public final class MetadataService {
      * atomic {@link MetadataRepository#publish}. Malformed JSON is left to the structural validator inside
      * publish. Runs on the same thread as publish, so a rejection leaves the active version untouched.
      */
+    /**
+     * A `principal` param must name a claim the session can supply, as its declared type (§7).
+     *
+     * <p>A RECONCILE rule, not a publish one, and this is the monolith-side hook that makes it one:
+     * the rule joins a document to something outside it, which publish — in a module that can see
+     * neither this class nor the session — cannot evaluate. It is an INSTANCE method for the same
+     * reason the capability is injected rather than looked up.
+     *
+     * <p>Without it the failure is invisible in the worst way: a `decimal` or `int64` principal param
+     * publishes clean, reconciles clean, and then rejects every subscribe for every session, with the
+     * author never told and the user told something they cannot act on. That is the "publishes clean,
+     * serves nothing" shape, and refusing the declaration is what turns it into a message someone
+     * gets.
+     */
+    private void validateSourceParams(final String json) {
+        final JsonNode root;
+        try {
+            root = MAPPER.readTree(json);
+        } catch (final JsonProcessingException e) {
+            return; // not parseable — repository.publish's structural validator surfaces it
+        }
+        final List<MetadataError> errors = new ArrayList<>();
+        for (final JsonNode table : root.path("tables")) {
+            for (final JsonNode param : table.path("params")) {
+                if (!ScopeParam.PROVENANCE_PRINCIPAL.equals(param.path("provenance").asText(""))) {
+                    continue;
+                }
+                final String id = param.path("id").asText("");
+                final String declared = param.path("type").asText("string");
+                final String supplied = sessionClaims.typeFor(id).orElse(null);
+                final String where = "/tables/" + table.path("id").asText("") + "/params/" + id;
+                if (supplied == null) {
+                    errors.add(new MetadataError(where, "the session cannot supply a claim named '"
+                            + id + "', so this principal param can never be scoped"));
+                } else if (!supplied.equals(declared)) {
+                    errors.add(new MetadataError(where, "the session supplies claim '" + id + "' as "
+                            + supplied + ", not " + declared + " — every subscribe would be rejected"));
+                }
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new MetadataValidationException(errors);
+        }
+    }
+
     private static void validateVirtualTables(final String json) {
         final JsonNode root;
         try {

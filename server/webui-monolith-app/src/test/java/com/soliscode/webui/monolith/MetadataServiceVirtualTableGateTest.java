@@ -41,7 +41,8 @@ class MetadataServiceVirtualTableGateTest {
 
     @Test
     void publishesADefinitionWhoseVirtualTableTypeChecks() {
-        final MetadataService service = new MetadataService("/metadata/dev-harness.json");
+        final MetadataService service =
+                new MetadataService("/metadata/dev-harness.json", new SessionClaims.SubjectOnly());
         service.publishAndNotify(definition("1.0.0", VALID_PIPELINE));
         assertTrue(service.active("gate-app").isPresent(), "the valid definition activated");
         assertEquals("1.0.0", service.active("gate-app").orElseThrow().version());
@@ -49,7 +50,8 @@ class MetadataServiceVirtualTableGateTest {
 
     @Test
     void rejectsATypeBrokenVirtualTableAndKeepsThePriorActiveVersion() {
-        final MetadataService service = new MetadataService("/metadata/dev-harness.json");
+        final MetadataService service =
+                new MetadataService("/metadata/dev-harness.json", new SessionClaims.SubjectOnly());
         service.publishAndNotify(definition("1.0.0", VALID_PIPELINE)); // establish an active baseline
 
         // A non-boolean filter passes structural validation but fails the CEL/type gate.
@@ -66,7 +68,8 @@ class MetadataServiceVirtualTableGateTest {
     void publishBundledFailsFastOnABrokenBundledVirtualTable() {
         // A bundled definition with a type-broken virtual table fails @PostConstruct (app startup), like a
         // structurally invalid one — the gate runs before `instance` is published, so nothing is activated.
-        final MetadataService service = new MetadataService("/metadata/broken-vtable.json");
+        final MetadataService service =
+                new MetadataService("/metadata/broken-vtable.json", new SessionClaims.SubjectOnly());
         assertThrows(MetadataValidationException.class, service::publishBundled);
     }
 
@@ -74,7 +77,8 @@ class MetadataServiceVirtualTableGateTest {
     void deferMalformedJsonToTheStructuralValidator() {
         // The gate returns early on unparseable JSON; the structural validator inside publish still rejects
         // it — malformed JSON is never silently accepted.
-        final MetadataService service = new MetadataService("/metadata/dev-harness.json");
+        final MetadataService service =
+                new MetadataService("/metadata/dev-harness.json", new SessionClaims.SubjectOnly());
         assertThrows(MetadataValidationException.class, () -> service.publishAndNotify("{ not json"));
     }
 }

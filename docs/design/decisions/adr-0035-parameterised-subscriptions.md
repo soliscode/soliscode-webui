@@ -702,19 +702,16 @@ site, not a list:
   all — so the rule's own input is absent there, and it would have degenerated back to the constant or
   forced an SPI widening this block does not ask for.
 
-  **The rule is stated once for BOTH table kinds**, because the reconcile that reads a source table's
-  params is not the one that reads a virtual table's. `MetadataSourceReconciler` is the right module —
-  same one as the session principal, and the param node carries `type` — but it skips every table that
-  is not a `source` on the first line of its loop, so naming it alone would have left virtual
-  `principal` params unchecked. That is the half that matters most: a virtual table declares
-  `principal` params too, §5/§6's entitlement chains run through them, and since 5b its params ride
-  its handle so the subject is injected exactly as for a source. A virtual `int64` principal param
-  would publish clean, reconcile clean, and reject every subscribe for every session — the very
-  failure this check exists to catch, on the half it would not have looked at. The virtual side's home
-  is `VirtualScopeChecks`, for the two reasons that decide it: it already reads a param's declared
-  `type`, which is the rule's input, and it is in the same module as the session principal, which is
-  the thing it has to ask. Not for its error list being per-table — that list is joined and thrown one
-  frame up, so it is per-table in the message and not in effect.
+  **The rule covers BOTH table kinds, and the hook gets that for free.** It has to: a virtual table
+  declares `principal` params too, §5/§6's entitlement chains run through them, and since 5b its
+  params ride its handle so the subject is injected exactly as for a source — a virtual `int64`
+  principal param would publish clean, reconcile clean, and reject every subscribe for every session.
+  An earlier draft split the rule across two homes, `MetadataSourceReconciler` for source tables and
+  `VirtualScopeChecks` for virtual ones, because the former skips every non-`source` table on the
+  first line of its loop. That split was an artefact of choosing a component that reads *reconciled
+  sources*; the hook below reads the **document**, where both kinds declare params the same way and no
+  such filter exists. One rule, one implementation, both kinds — which is what §7 wanted and what the
+  two-home version would have had to keep in step by hand.
 
   **The source half gets the same device the virtual half already has: a monolith-side publish hook.**
   Two nearer homes were considered and both fail, in opposite ways. The **source reconciler** cannot
