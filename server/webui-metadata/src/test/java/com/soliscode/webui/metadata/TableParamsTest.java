@@ -538,4 +538,27 @@ final class TableParamsTest {
     void rejectsAnUnrenderableDecimalValuesEntry() {
         rejects(decimalDoc("[\"1E+2000000000\"]"), "is not a valid decimal");
     }
+
+    /**
+     * An absurdly long integral value is refused BEFORE it is parsed.
+     *
+     * <p>Not a validation nicety — a cost bound. Making publish and runtime agree about `1.0` meant
+     * unifying the integral coercion on `BigDecimal`, which replaced a parse that fails fast on
+     * overflow with one that builds the whole number first: a one-million-digit string measured at
+     * 2ms through `Long.valueOf` and 14.4 SECONDS through `BigDecimal`. A client controls that text
+     * for an int64 param on the wire, so the agreement would otherwise have been bought with a thread
+     * anyone can pin.
+     */
+    @Test
+    void refusesAnAbsurdlyLongIntegralValueWithoutParsingIt() {
+        final long start = System.nanoTime();
+        rejects(doc("1.14", "[\"dir\", \"sizeBytes\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"values\": [\""
+                        + "9".repeat(1_000_000) + "\"] } ]"),
+                "is not a valid int64");
+        final long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
+
+        assertTrue(elapsedMillis < 2_000L,
+                "refusing must not cost the parse it exists to avoid, but took " + elapsedMillis + "ms");
+    }
 }

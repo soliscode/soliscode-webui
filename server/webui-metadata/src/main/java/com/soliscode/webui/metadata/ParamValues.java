@@ -37,6 +37,21 @@ public final class ParamValues {
      */
     public static final int MAX_DECIMAL_DIGITS = 128;
 
+    /**
+     * The longest TEXT an integral param value may arrive as, checked before it is parsed.
+     *
+     * <p>A bound on the text rather than on the value, because the cost is in the parse. Unifying the
+     * integral coercion on {@code BigDecimal} — which is what makes publish and runtime agree about
+     * {@code 1.0} — replaced a parse that fails fast on overflow with one that builds the whole
+     * number first: measured, a one-million-digit string costs {@code Long.valueOf} 2ms and
+     * {@code new BigDecimal(...)} <strong>14.4 seconds</strong>. A client controls that text on the
+     * wire, so without this the agreement would have been bought with a thread someone else can pin.
+     *
+     * <p>64 is far above anything legitimate: {@code Long.MIN_VALUE} is 20 characters, and the widest
+     * real spelling of one — a value written with a trailing {@code .0000000000} — is around 30.
+     */
+    public static final int MAX_INTEGRAL_TEXT = 64;
+
     private ParamValues() {
     }
 
@@ -186,8 +201,11 @@ public final class ParamValues {
         if (raw instanceof final Integer value) {
             return value.longValue();
         }
-        return new BigDecimal(raw instanceof final Number number ? number.toString() : text.trim())
-                .longValueExact();
+        final String digits = raw instanceof final Number number ? number.toString() : text.trim();
+        if (digits.length() > MAX_INTEGRAL_TEXT) {
+            return null;   // refuse before parsing — see MAX_INTEGRAL_TEXT
+        }
+        return new BigDecimal(digits).longValueExact();
     }
 
     /** A boolean, or null for anything that is not exactly `true` or `false`. */

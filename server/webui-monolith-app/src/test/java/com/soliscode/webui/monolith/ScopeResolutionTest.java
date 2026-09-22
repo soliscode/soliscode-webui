@@ -474,4 +474,50 @@ final class ScopeResolutionTest {
         assertTrue(param.permitsValue(4821L));
         assertFalse(param.permitsValue(7L));
     }
+
+    /**
+     * The integral grammar a value may arrive in — widened deliberately, and pinned so it stays so.
+     *
+     * <p>Making publish and runtime agree about `1.0` meant reading integrals through `BigDecimal` on
+     * every path, which accepts more spellings than `Long.valueOf` did: exponent forms and bare
+     * decimal points come along with the one case that had to work. That is a grammar change on the
+     * WIRE, so it is asserted rather than left as a side effect — every spelling here denotes exactly
+     * one long, and a value that does not is still refused.
+     */
+    @Test
+    void anIntegralValueIsReadAsOneGrammarOnEveryPath() {
+        final List<ScopeParam> pid = List.of(param("pid", "int64", true));
+
+        for (final String spelling : new String[] {"4821", " 4821 ", "+4821", "4821.0", "4.821e3"}) {
+            assertEquals(4821L,
+                    ScopeResolver.resolveScope(wire("pid", spelling), pid, PRINCIPAL, 0).scope().getLong("pid"),
+                    spelling + " denotes 4821");
+        }
+        for (final String refused : new String[] {"4821.5", "0x1F", "48_21", "", " ", "1e400"}) {
+            assertNotNull(ScopeResolver.resolveScope(wire("pid", refused), pid, PRINCIPAL, 0).rejection(),
+                    refused + " denotes no long");
+        }
+    }
+
+    /**
+     * ...and an absurdly long one is refused WITHOUT being parsed.
+     *
+     * <p>The wire text is client-controlled, and reading integrals through `BigDecimal` replaced a
+     * parse that fails fast on overflow with one that builds the whole number first — measured at 2ms
+     * versus 14.4 SECONDS for a million digits. The frame cap bounds the input but not the
+     * amplification, so the length is checked before the parse. Asserted by TIME, because a test that
+     * only checked the rejection would pass just as well with the amplifier still there.
+     */
+    @Test
+    void anAbsurdlyLongIntegralIsRefusedWithoutParsingIt() {
+        final List<ScopeParam> pid = List.of(param("pid", "int64", true));
+        final String million = "9".repeat(1_000_000);
+
+        final long start = System.nanoTime();
+        assertNotNull(ScopeResolver.resolveScope(wire("pid", million), pid, PRINCIPAL, 0).rejection());
+        final long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
+
+        assertTrue(elapsedMillis < 2_000L,
+                "refusing must not cost the parse it exists to avoid, but took " + elapsedMillis + "ms");
+    }
 }

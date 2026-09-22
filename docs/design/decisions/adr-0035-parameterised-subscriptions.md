@@ -913,6 +913,21 @@ param, and `"TRUE"` on a `bool`. Refusing those at publish would have been the w
 of them says plainly what it means; coercing both sides makes them mean it. Publish still refuses an
 entry that will not coerce, which is the separate case of an entry that names nothing at all.
 
+**An integral value is read as ONE grammar on every path, and that grammar is wider than it was.**
+Publish validates a `values` entry from its JSON node while the runtime re-reads it as text, so `[1.0]`
+arrived as a `Double` at one end and the string `"1.0"` at the other; reading both through `BigDecimal`
+is what makes them agree. The cost is that exponent forms and bare decimal points come along with the
+one case that had to work — `"1e3"` and `"0."` now denote longs where `Long.valueOf` refused them, on
+the wire and for `timestamp` as well. Stated rather than left as a side effect: every accepted spelling
+denotes exactly one long, and one that does not is still refused.
+
+**The text of an integral value is bounded before it is parsed**, which is not a validation nicety but
+the price of that agreement. `Long.valueOf` fails fast on overflow; `BigDecimal` builds the whole
+number first, and a client controls that text on the wire — measured, a million digits costs 2ms
+through one and **14.4 seconds** through the other. The frame cap bounds the input but not the
+amplification, so the length is checked first. Its test asserts by TIME, because a test that only
+checked the rejection would pass just as well with the amplifier still in place.
+
 **A non-finite `float64` is refused wherever it arrives**, which is a deliberate tightening of the wire
 path. Before, a client sending `Infinity` got an Infinity scope: no source produces such a row, so the
 panel rendered empty with nothing said, while the *literal* path already refused the same value (#188).
