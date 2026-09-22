@@ -2,10 +2,10 @@ package com.soliscode.webui.monolith;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
+import com.soliscode.webui.common.field.ScopeValues;
 import com.soliscode.webui.view.RowFilter;
 
 /**
@@ -48,7 +48,9 @@ final class ScopePredicate {
         }
         final RowFilter membership = (key, row) -> {
             for (final Map.Entry<String, Object> entry : byColumn.entrySet()) {
-                if (!Objects.equals(row.get(entry.getKey()), entry.getValue())) {
+                // ScopeValues, not Objects.equals: a scope's decimal is canonical and a row's keeps
+                // the source's scale, so #186 lives in this comparison and not in either value.
+                if (!ScopeValues.matches(row.get(entry.getKey()), entry.getValue())) {
                     return false;
                 }
             }

@@ -150,7 +150,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
                 continue;   // a literal was checked at compile time; an absent optional sends nothing
             }
             final Object value = scope.get(reached.fromParam());
-            if (!reached.declared().permits(String.valueOf(value))) {
+            if (!reached.declared().permitsValue(value)) {
                 return "param '" + reached.fromParam() + "' carries a value that '" + reached.table()
                         + "' does not permit for its own param '" + reached.param() + "'";
             }

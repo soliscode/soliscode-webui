@@ -26,14 +26,27 @@ final class ScopeResolver {
     private ScopeResolver() {
     }
 
-    record ScopeResult(FieldMap scope, ActionParamsRules.Rejection rejection) {
+    record ScopeResult(FieldMap scope, ActionParamsRules.Rejection rejection, boolean sessionFault) {
 
         static ScopeResult of(final FieldMap resolved) {
-            return new ScopeResult(resolved, null);
+            return new ScopeResult(resolved, null, false);
+        }
+
+        /**
+         * Refused because the SESSION cannot supply a value the declaration requires (ADR-0035 §7).
+         *
+         * <p>Carried apart from {@link #refused} only so the client is not told "invalid params" about
+         * a value it is forbidden to supply — which would say a user's own session identity is
+         * something they got wrong. The reject CODE is the same; §7's promised "refused value" code
+         * was collapsed into `INVALID_PARAMS` when 1.18 landed, and its comment already covers a
+         * principal param's cases. What differs is the sentence the user reads.
+         */
+        static ScopeResult refusedBySession(final String message) {
+            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message), true);
         }
 
         static ScopeResult refused(final String message) {
-            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message));
+            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message), false);
         }
     }
 
@@ -99,17 +112,36 @@ final class ScopeResolver {
             if (typed == null) {
                 return ScopeResult.refused("param '" + param.id() + "' is not a valid " + param.type());
             }
-            if (!param.permits(String.valueOf(typed))) {
+            if (!param.permitsValue(typed)) {
                 return ScopeResult.refused("param '" + param.id() + "' does not permit the value given");
             }
             scope.put(param.id(), typed);
             supplied.add(param.id());
         }
-        // Injection: the client neither sends this nor can influence it.
+        // Injection: the client neither sends this nor can influence it. It goes through the same
+        // coercion and the same constraint check as a client value (ADR-0035 §7) — before #186 it went
+        // through neither, so a non-string principal param put a String into a typed column (never
+        // equal to any row, and an IllegalArgumentException the moment a plugin read it as a long),
+        // and a source's own `values`/`pattern` on a principal param was enforced one hop up at the
+        // virtual boundary and never at the source itself.
         for (final ScopeParam param : declared) {
             if (!supplied.contains(param.id())
                     && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
-                scope.put(param.id(), principal);
+                final Object typed = param.coerce(principal);
+                // REJECT, never omit. `VirtualScopeChecks.alwaysPresent` lets an OPTIONAL principal
+                // param supply a `ref` precisely because "injected whether or not it is required"
+                // means it is always there; skipping here would drop the principal dimension out of
+                // the scope, after which no membership predicate is built for that column and one
+                // principal's rows reach another.
+                if (typed == null) {
+                    return ScopeResult.refusedBySession("this session cannot supply param '"
+                            + param.id() + "' as " + param.type());
+                }
+                if (!param.permitsValue(typed)) {
+                    return ScopeResult.refusedBySession("this session's value for param '"
+                            + param.id() + "' is not one this table permits");
+                }
+                scope.put(param.id(), typed);
                 supplied.add(param.id());
             }
         }

@@ -6,7 +6,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -19,6 +18,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
+import com.soliscode.webui.common.field.ScopeValues;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.DeclaredFeed;
 import com.soliscode.webui.metadata.MetadataChangeListener;
@@ -462,8 +462,12 @@ final class VirtualTableService implements MetadataChangeListener {
         if (byColumn.isEmpty()) {
             return null;
         }
+        // ScopeValues, not Objects.equals (#186). The pin is coerced through `coerce`, so it is
+        // CANONICAL, while the rows arriving at this port carry the source's own scale — leaving this
+        // site on equals would drop every row of a decimal-pinned table while the ingest path agreed,
+        // which is the hardest version of this bug to find.
         return row -> byColumn.entrySet().stream()
-                .allMatch(pin -> Objects.equals(row.get(pin.getKey()), pin.getValue()));
+                .allMatch(pin -> ScopeValues.matches(row.get(pin.getKey()), pin.getValue()));
     }
 
     /** The document's declared feeds, or the ones already published when it will not even parse. */

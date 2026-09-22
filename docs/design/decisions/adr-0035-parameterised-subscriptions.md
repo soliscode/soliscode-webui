@@ -1021,11 +1021,14 @@ scientific form and is cheap; canonicalising through `toPlainString()` turns tha
 every subscribe, whether or not a `pattern` is declared. The bound is on **precision ≤ 128 digits and
 |scale| ≤ 128** — a number rather than an adjective, so the two gates cannot pick different ones, and
 on the *magnitude of the scale in both directions* because that is what the attack uses: `1E+2000000000`
-has precision 1, and `stripTrailingZeros()` does not throw on it. The bound is checked **after**
-canonicalisation, and that operand is pinned as deliberately as the number: checking after is safe from
-the amplifier (the strip neither expands digits nor throws on that value) and avoids refusing a
-spelling canonicalisation would have erased anyway — `1.` followed by 130 zeros has scale 131 and
-canonicalises to `1`. A param must be a key column and is a
+has precision 1, and `stripTrailingZeros()` does not throw on it. The bound is checked **between the strip and the
+render**, and that operand is pinned as deliberately as the number. After the *strip*, because
+stripping neither expands digits nor throws on the amplifying value, and because checking after it lets
+a spelling the canonical form erases through — `1.` followed by 130 zeros has scale 131 and is just
+`1`. But before the *render*, because `toPlainString()` is the amplifier itself: bounding "after
+canonicalisation" means after the two-billion-character string has already been built, which is an
+OutOfMemoryError rather than a rejection. An earlier draft of this sentence said exactly that, and the
+implementation followed it faithfully into a heap exhaustion the first time the test ran. A param must be a key column and is a
 user-supplied identity value, so this rejects nothing legitimate; a source's own high-scale `NUMERIC`
 is a row concern, and rows are explicitly not normalised here. The refusal carries **its own message** —
 a value refused for magnitude is not "not a decimal", and `VirtualScopeChecks`'s existing "which its

@@ -292,4 +292,109 @@ final class ScopeResolutionTest {
         assertNotNull(result.rejection());
         assertTrue(result.rejection().message().contains("is required"), result.rejection().message());
     }
+
+    private static ScopeParam principalParam(final String id, final String type) {
+        return new ScopeParam(id, id, type, false, ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null);
+    }
+
+    /**
+     * A decimal scope value is CANONICAL, so one logical scope is one map key (#186).
+     *
+     * <p>`TableScope` is a record over `FieldMap` and `SourceRuntime` keys its open/materialised/state
+     * maps by it, so `1.50` and `1.5` arriving as two keys opened the source twice for one scope and
+     * split slice 4d's per-scope refresh state between them.
+     */
+    @Test
+    void aDecimalScopeValueIsCanonical() {
+        final ScopeParam rate = param("rate", "decimal", true);
+
+        assertEquals(ScopeResolver.resolveScope(wire("rate", "1.5"), List.of(rate), PRINCIPAL, 0).scope(),
+                ScopeResolver.resolveScope(wire("rate", "1.50"), List.of(rate), PRINCIPAL, 0).scope(),
+                "two spellings of one scope must be one key");
+        assertEquals(ScopeResolver.resolveScope(wire("rate", "100"), List.of(rate), PRINCIPAL, 0).scope(),
+                ScopeResolver.resolveScope(wire("rate", "100.00"), List.of(rate), PRINCIPAL, 0).scope());
+    }
+
+    /**
+     * A decimal too large to render is refused, because canonicalising RENDERS it.
+     *
+     * <p>§6 says a param is untrusted input; `1E+2000000000` is thirteen bytes on the wire whose plain
+     * string is two billion characters, and the canonical form goes through exactly that. Bounded after
+     * canonicalisation, so a spelling the canonical form would have erased is not refused for its
+     * spelling.
+     */
+    @Test
+    void anUnrenderableDecimalIsRefusedRatherThanCanonicalised() {
+        final List<ScopeParam> rate = List.of(param("rate", "decimal", true));
+
+        assertNotNull(ScopeResolver.resolveScope(wire("rate", "1E+2000000000"), rate, PRINCIPAL, 0)
+                .rejection(), "an amplifying value must not reach toPlainString()");
+        assertNull(ScopeResolver.resolveScope(wire("rate", "1." + "0".repeat(130)), rate, PRINCIPAL, 0)
+                .rejection(), "...but a spelling canonicalisation erases is fine: this is just 1");
+    }
+
+    /**
+     * A `values` entry admits a decimal NUMERICALLY.
+     *
+     * <p>If two spellings are one scope, an enumeration admitting one must admit the other — otherwise
+     * #186 is displaced into the constraint layer, where it is checked against a rendering of a value
+     * rather than the value.
+     */
+    @Test
+    void aValuesEntryAdmitsADecimalNumerically() {
+        final ScopeParam rate = new ScopeParam("rate", "rate", "decimal", true, "client",
+                List.of("1.50"), null);
+
+        assertNull(ScopeResolver.resolveScope(wire("rate", "1.5"), List.of(rate), PRINCIPAL, 0).rejection(),
+                "an entry written 1.50 must admit the same scope written 1.5");
+        assertNotNull(ScopeResolver.resolveScope(wire("rate", "1.6"), List.of(rate), PRINCIPAL, 0).rejection(),
+                "...and must still refuse a different value");
+    }
+
+    /**
+     * The injected principal value is COERCED, like every other value (ADR-0035 §7).
+     *
+     * <p>Before this it was written in raw, so a non-string principal param held a String against a
+     * typed column: never equal to any row at any comparison site, and an IllegalArgumentException the
+     * moment a plugin read it as a long. Rejected rather than omitted — omitting drops the principal
+     * dimension out of the scope, after which no membership predicate is built for that column and one
+     * principal's rows reach another.
+     */
+    @Test
+    void aSessionValueThatWillNotCoerceIsRejectedNotOmitted() {
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+                Map.of(), List.of(principalParam("tenant", "int64")), PRINCIPAL, 0);
+
+        assertNotNull(result.rejection(), "a subject that is not an int64 cannot scope an int64 param");
+        assertTrue(result.sessionFault(), "and the client is not told it sent a bad param");
+        assertNull(result.scope(), "the scope must not exist at all rather than exist unscoped");
+    }
+
+    /** A principal param whose session value coerces is injected as the DECLARED type. */
+    @Test
+    void aCoercibleSessionValueIsInjectedTyped() {
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+                Map.of(), List.of(principalParam("tenant", "int64")), "4821", 0);
+
+        assertNull(result.rejection());
+        assertEquals(4821L, result.scope().getLong("tenant"), "typed, not the raw subject string");
+    }
+
+    /**
+     * The injected value is `permits`-checked too.
+     *
+     * <p>A source's own `values`/`pattern` on a principal param used to be enforced one hop up at the
+     * virtual boundary and never at the source itself.
+     */
+    @Test
+    void aSessionValueOutsideTheDeclaredValuesIsRefused() {
+        final ScopeParam desk = new ScopeParam("desk", "desk", "string", false,
+                ScopeParam.PROVENANCE_PRINCIPAL, List.of("emea", "apac"), null);
+
+        final ScopeResolver.ScopeResult result =
+                ScopeResolver.resolveScope(Map.of(), List.of(desk), "not-a-desk", 0);
+
+        assertNotNull(result.rejection(), "a declaration that constrains must constrain the session too");
+        assertTrue(result.sessionFault());
+    }
 }

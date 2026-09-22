@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.ScopeValues;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
@@ -203,7 +204,10 @@ public final class SourceIngestBridge implements SubscriptionListener {
             // the fail-OPEN direction — it is also exactly what a mis-keyed scope (ids where columns
             // were meant) looks like, so treating absence as a pass would let that mistake through
             // silently rather than emptying the panel and being noticed.
-            if (!java.util.Objects.equals(got, scope.get(column))) {
+            // ScopeValues, not equals (#186): the scope's decimal is canonical and the row's carries
+            // the source's scale. This is the FIRST of the comparisons and the one that drops the row
+            // outright, so leaving it on equals would empty the panel however lenient the ones below.
+            if (!ScopeValues.matches(got, scope.get(column))) {
                 if (!warnedOutOfScope) {
                     warnedOutOfScope = true;
                     LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId

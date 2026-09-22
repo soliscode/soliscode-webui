@@ -466,7 +466,7 @@ final class VirtualScopeChecks {
                             ? " — a decimal literal takes the STRING form, e.g. \"1.50\", because"
                                     + " JSON parses a number as a double and the scale is lost"
                             : ""));
-        } else if (!param.permits(String.valueOf(coerced))) {
+        } else if (!param.permitsValue(coerced)) {
             // `values`/`pattern` are what an app constrains up front SO THE SOURCE NEVER SEES THE
             // REST, and the resolver enforces them on every client-supplied value. A paramMap
             // literal is a second path to the same param, and it is a compile-time constant — so

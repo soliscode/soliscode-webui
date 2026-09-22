@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.common.field.ScopeValues;
 
 /**
  * A source table's declared param, as the UI-SERVER tier needs it at subscribe time (ADR-0035 §6, §7).
@@ -27,6 +28,17 @@ public record ScopeParam(String id, String column, String type, boolean required
 
     /** A param whose value comes from the session and from nothing else (§6). */
     public static final String PROVENANCE_PRINCIPAL = "principal";
+
+    /**
+     * The largest precision and scale magnitude a decimal scope value may carry (ADR-0035 §7).
+     *
+     * <p>A param is untrusted input reaching a plugin, and `1E+2000000000` is thirteen bytes on the
+     * wire whose `toPlainString()` is a two-billion-character String. Canonicalising renders through
+     * exactly that, so without a bound the canonical form is an amplifier on every subscribe. A param
+     * must be a key column and is a user-supplied identity value, so this refuses nothing legitimate;
+     * a source's own high-scale NUMERIC is a ROW concern, and rows are never canonicalised.
+     */
+    static final int MAX_DECIMAL_DIGITS = 128;
 
     public ScopeParam {
         Objects.requireNonNull(id, "id");
@@ -103,7 +115,11 @@ public record ScopeParam(String id, String column, String type, boolean required
                 case "int64", "timestamp" -> exactLong(raw, text);
                 case "float64" -> raw instanceof final Number number
                         ? number.doubleValue() : Double.valueOf(text.trim());
-                case "decimal" -> new java.math.BigDecimal(text.trim());
+                // #186: canonical by CONSTRUCTION, so one logical scope is one map key. Inside this
+                // try on purpose — `stripTrailingZeros()` throws ArithmeticException on a value like
+                // 100E+2147483647, and an escape here leaves `VirtualScopes.compile` at reconcile,
+                // taking the whole catalog down with an opaque message (#188's shape).
+                case "decimal" -> boundedDecimal(text.trim());
                 // NOT `Boolean.valueOf`, which maps EVERY non-"true" string to false: "lol-nope" would
                 // resolve to a real scope of `false`, and a `values`/`pattern` constraint would then
                 // check that fabricated value rather than what arrived.
@@ -113,6 +129,27 @@ public record ScopeParam(String id, String column, String type, boolean required
         } catch (final NumberFormatException | ArithmeticException e) {
             return null;   // a value that is not of its declared type is not a narrower scope
         }
+    }
+
+    /**
+     * A canonical decimal within bounds, or null.
+     *
+     * <p>The bound sits between the STRIP and the RENDER, and the order is the whole point.
+     * {@code stripTrailingZeros()} neither expands digits nor throws on the amplifying value, so it is
+     * safe to run first — and running it first is what lets a spelling the canonical form erases pass:
+     * `1.` followed by 130 zeros has scale 131 and is just `1`. But {@code toPlainString()}, the second
+     * half of the canonical form, is the amplifier itself: `1E+2000000000` renders as a
+     * two-billion-character String. Bounding "after canonicalisation" therefore means after the whole
+     * value has already been built, which is an OutOfMemoryError rather than a rejection — found by
+     * running it.
+     */
+    private static Object boundedDecimal(final String text) {
+        final java.math.BigDecimal stripped = new java.math.BigDecimal(text).stripTrailingZeros();
+        if (stripped.precision() > MAX_DECIMAL_DIGITS
+                || Math.abs((long) stripped.scale()) > MAX_DECIMAL_DIGITS) {
+            return null;
+        }
+        return ScopeValues.canonical(stripped);
     }
 
     /** A long, or null — never a truncation and never an overflow. */
@@ -149,14 +186,56 @@ public record ScopeParam(String id, String column, String type, boolean required
     /**
      * Whether {@code value} satisfies this param's declared constraints.
      *
+     * <p><strong>Renamed from {@code permits(String)} on purpose.</strong> Widening the parameter to
+     * {@code Object} would not have broken a single caller — {@code String.valueOf(x)} satisfies it
+     * silently — so every one of the three would have gone on comparing a rendering while believing it
+     * compared a value. The rename is what makes a missed call site a compile error instead of a
+     * remembering exercise, which matters most at the virtual boundary, where a caller that forgot
+     * would silently disagree with the resolver about what a source may see.
+     *
      * <p>Checked against the value that ARRIVED, not against the declaration — which is the whole
      * point. A `values` enumeration or a `pattern` that publish merely confirmed to be well-formed
      * constrains nothing until something compares a real value to it.
      */
-    public boolean permits(final String value) {
-        if (!values.isEmpty() && !values.contains(value)) {
+    public boolean permitsValue(final Object value) {
+        if (!values.isEmpty() && values.stream().noneMatch(entry -> admits(entry, value))) {
             return false;
         }
-        return pattern == null || pattern.matcher(value).matches();
+        return pattern == null || pattern.matcher(text(value)).matches();
+    }
+
+    /**
+     * Whether one declared `values` entry admits this value.
+     *
+     * <p>Numerically for a decimal, because #186 made two spellings ONE scope: an enumeration that
+     * admitted `1.50` and refused `1.5` would be the same defect displaced into the constraint layer.
+     * Entries are declared as strings, so the comparison parses the entry — an entry that is not a
+     * decimal cannot match a decimal value under any rendering, which is why publish refuses one.
+     */
+    private static boolean admits(final String entry, final Object value) {
+        if (value instanceof final java.math.BigDecimal decimal) {
+            try {
+                return new java.math.BigDecimal(entry.trim()).compareTo(decimal) == 0;
+            } catch (final NumberFormatException notANumber) {
+                return false;
+            }
+        }
+        return entry.equals(text(value));
+    }
+
+    /**
+     * The text a `pattern` is matched against.
+     *
+     * <p>`toPlainString()` for a decimal, NOT `String.valueOf`: the canonical `0.0000001` renders as
+     * `1E-7` through `toString()` and `0.0000001` through `toPlainString()`, and leaving each caller to
+     * pick would reintroduce the drift this typed signature exists to remove. Every other type is
+     * unchanged from `String.valueOf` — said out loud because a rule pinned for one type of four is
+     * half-pinned. A pattern on a numeric param therefore constrains the canonical form and not the
+     * digits a client typed; an author who needs to constrain the spelling wants a `string` param.
+     */
+    private static String text(final Object value) {
+        return value instanceof final java.math.BigDecimal decimal
+                ? decimal.toPlainString()
+                : String.valueOf(value);
     }
 }
