@@ -29,6 +29,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Collectors;
 
 import org.apache.kafka.clients.admin.Admin;
@@ -1086,15 +1087,13 @@ public final class KafkaTransport implements Transport {
                 while (running) {
                     final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
                     for (final ConsumerRecord<byte[], byte[]> record : records) {
-                        try {
-                            deliver(record);
-                        } catch (final RuntimeException e) {
-                            // Same containment the snapshot consumers already have, and for the same
-                            // reason (#195): without it one undeliverable record ends this table's
-                            // data plane for the life of the process.
-                            LOG.log(System.Logger.Level.WARNING,
-                                    () -> "dropping a bad record for " + tableId, e);
-                        }
+                        // NOT per-record contained, deliberately — see #196. `deliver` advances
+                        // lastSeq and currentEpoch BEFORE calling the handler, so swallowing a
+                        // handler failure here would leave the watermark past a record the
+                        // subscriber never received: no gap, no re-snapshot, and a table that
+                        // diverges silently instead of stopping. A freeze is worse than an error
+                        // and better than wrong data, so containment here waits on the reordering.
+                        deliver(record);
                     }
                 }
             } catch (final WakeupException expected) {
@@ -1575,8 +1574,13 @@ public final class KafkaTransport implements Transport {
      */
     private final class DemandConsumer {
 
+        /** Backoff after a failed poll: the realistic causes are persistent, so a tight retry spins. */
+        private static final Duration POLL_RETRY_BACKOFF = Duration.ofSeconds(1);
+
         private final KafkaConsumer<byte[], byte[]> consumer;
         private final Thread thread;
+        /** Demand records this consumer could not apply — a durable poison record shows up as a number. */
+        private final AtomicLong badRecords = new AtomicLong();
         private volatile boolean running = true;
 
         DemandConsumer() {
@@ -1608,43 +1612,70 @@ public final class KafkaTransport implements Transport {
         private void run() {
             try {
                 while (running) {
-                    final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
-                    boolean changed = false;
-                    for (final ConsumerRecord<byte[], byte[]> record : records) {
-                        // The key decode is INSIDE the guard too: a record with a null key throws an
-                        // NPE here, and a guard that starts one line later would let exactly that
-                        // record through to kill the loop it was written to protect.
-                        try {
-                            final String uiServerId = new String(record.key(), StandardCharsets.UTF_8);
-                            if (record.value() == null) {
-                                demandByServer.remove(uiServerId);
-                            } else {
-                                demandByServer.put(uiServerId, decodeDemand(record.value()));
-                            }
-                            changed = true;
-                        } catch (final RuntimeException e) {
-                            // Isolate a poisoned demand record (#195). The entry is LEFT AS IT WAS
-                            // rather than removed: a stale demand keeps that server's sources open,
-                            // whereas dropping it retracts demand and takes the data out from under
-                            // live subscriptions. Stale-and-loud is the recoverable direction, and
-                            // the two are not symmetric. The topic is compacted and read from the
-                            // beginning, so a bad record is re-read on every restart — which is why
-                            // this must survive it rather than be fixed by bouncing the process.
-                            LOG.log(System.Logger.Level.WARNING,
-                                    () -> "dropping a bad demand record at offset " + record.offset()
-                                            + "; any previous demand for its server stands", e);
-                        }
-                    }
-                    if (changed) {
-                        fireDemandChanged(); // hint after applying the batch — a listener failure can't kill the loop
+                    try {
+                        pollOnce();
+                    } catch (final WakeupException wake) {
+                        throw wake;   // close() — the one legitimate way out of this loop
+                    } catch (final RuntimeException e) {
+                        // The loop must not be able to end while `running` (#195). Per-record
+                        // containment covers the records; this covers everything else a poll can
+                        // throw — an authorization failure, an invalid topic, an offset reset — none
+                        // of which should cost an adapter its whole demand plane with no restart and
+                        // no health signal. Backed off rather than retried tight, because the
+                        // realistic causes are persistent and poll() returns immediately when it
+                        // throws, so a bare retry would spin a core.
+                        LOG.log(System.Logger.Level.ERROR,
+                                () -> "demand poll failed; retrying in " + POLL_RETRY_BACKOFF, e);
+                        LockSupport.parkNanos(POLL_RETRY_BACKOFF.toNanos());
                     }
                 }
             } catch (final WakeupException expected) {
                 // close() was called — fall through and release the consumer.
-            } catch (final RuntimeException e) {
-                LOG.log(System.Logger.Level.ERROR, () -> "demand consumer loop failed", e);
             } finally {
                 consumer.close();
+            }
+        }
+
+        /** One poll and its batch, so the loop above is only about surviving them. */
+        private void pollOnce() {
+            final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
+            boolean changed = false;
+            for (final ConsumerRecord<byte[], byte[]> record : records) {
+                // The key decode is inside the guard too. A null key would throw here, and a guard
+                // starting one line later would let exactly that record past the thing written to
+                // contain it. Defence in depth rather than a live hazard: the topic is compacted and
+                // a compacted topic rejects a null key at produce time, which is also why no test
+                // can reach this branch — the broker will not accept the record that triggers it.
+                try {
+                    final String uiServerId = new String(record.key(), StandardCharsets.UTF_8);
+                    if (record.value() == null) {
+                        demandByServer.remove(uiServerId);
+                    } else {
+                        demandByServer.put(uiServerId, decodeDemand(record.value()));
+                    }
+                    changed = true;
+                } catch (final RuntimeException e) {
+                    // Isolate a poisoned demand record (#195). A WARM process keeps the entry it
+                    // already had, which is the recoverable direction: a stale demand leaves that
+                    // server's sources open, whereas dropping it retracts demand and takes the data
+                    // out from under live subscriptions.
+                    //
+                    // On a COLD start the asymmetry runs the other way and is worth saying out loud:
+                    // the topic is compacted, so a poisoned record may be the ONLY record for its
+                    // key, and there is no previous entry to stand — that server's demand is simply
+                    // absent until it republishes. Two adapters can then disagree, one stale and one
+                    // absent. Neither direction is repairable from inside this loop, which is why
+                    // the record is counted as well as logged: a durable poison record must be
+                    // visible as a number someone can alarm on, not one line at startup.
+                    badRecords.incrementAndGet();
+                    LOG.log(System.Logger.Level.WARNING,
+                            () -> "dropping a bad demand record at offset " + record.offset()
+                                    + " (" + badRecords.get() + " so far); any previous demand"
+                                    + " for its server stands", e);
+                }
+            }
+            if (changed) {
+                fireDemandChanged(); // hint after applying the batch — a listener failure can't kill the loop
             }
         }
 

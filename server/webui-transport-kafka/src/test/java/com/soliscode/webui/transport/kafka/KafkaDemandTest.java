@@ -75,8 +75,13 @@ class KafkaDemandTest {
     @Test
     void aRecordTheDecoderRefusesCostsOneRecordNotThePlane() {
         try (KafkaTransport uiSide = transport()) {
-            // uiSide's construction created the compacted topic; write the poison straight onto it,
-            // ahead of any good record, so a consumer reading from the beginning meets it first.
+            // Force the COMPACTED topic into existence before writing to it. A constructor touches
+            // no broker — `ensureDemandInfra` runs from demandView/demandPublisher — so writing
+            // first would let the raw producer auto-create a plain `cleanup.policy=delete` topic and
+            // `createCompactedTopic` would then swallow the TopicExistsException. The test would
+            // pass while exercising a topic that is not the one production runs on.
+            uiSide.demandView();
+            // Poison first, so a consumer reading from the beginning meets it before the good record.
             writeRawDemand("ui-poison", "table.a\ntable.a");
             uiSide.demandPublisher("ui-good").demand(Set.of("table.good"));
 
@@ -93,7 +98,9 @@ class KafkaDemandTest {
         props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
         try (KafkaProducer<byte[], byte[]> producer = new KafkaProducer<>(props)) {
-            producer.send(new ProducerRecord<>(namespace + ".swp.demand",
+            // Partition pinned to 0, as publishDemand does: the consumer assigns only partition 0,
+            // so a record the partitioner happened to place elsewhere would simply never be read.
+            producer.send(new ProducerRecord<>(namespace + ".swp.demand", 0,
                     uiServerId.getBytes(StandardCharsets.UTF_8),
                     value.getBytes(StandardCharsets.UTF_8)));
             producer.flush();
