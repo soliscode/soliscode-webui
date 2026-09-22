@@ -17,6 +17,7 @@ export {
   type LinkBus,
 } from './client.js';
 export {
+  coldPaintSupport,
   type ConnStatus,
   type AuthMessage,
   type AuthState,

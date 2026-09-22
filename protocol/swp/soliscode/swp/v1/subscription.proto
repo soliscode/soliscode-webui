@@ -155,11 +155,32 @@ message SubState {
   // of it. PERSISTENT: a property of what is on screen, not a moment, and it stays true until an
   // untruncated materialisation clears it. Not `STALE` — the source is working exactly as asked.
   //
-  // The only field, deliberately. A `refreshing` flag was built here and taken out again: on a table
-  // that refreshes on a cadence it appears and disappears every tick, and an indicator that comes and
-  // goes in a toolbar reflows the grid under the pointer. Once nothing rendered it, nothing should
-  // carry it — an unconsumed signal is the defect this slice exists to clear up, not one to add.
+  // A `refreshing` flag was built here and taken out again: on a table that refreshes on a cadence it
+  // appears and disappears every tick, and an indicator that comes and goes in a toolbar reflows the
+  // grid under the pointer. Once nothing rendered it, nothing should carry it — an unconsumed signal
+  // is the defect that slice existed to clear up, not one to add.
   bool incomplete = 1;
+
+  // Some scope this subscription READS has not answered: unread, released, on a route whose params
+  // could not be resolved, or on a table this activation cannot classify (1.21, ADR-0035 slice 3b-i).
+  //
+  // THE SUBSCRIPTION LACKS THE AUTHORITY TO TREAT ZERO ROWS AS FINAL — that is what this says, and
+  // the narrower reading ("nothing has reported") fails open on the mixed case where one route
+  // reported whole and another is unresolved. It exists because a record view decides "no such
+  // record" from `total_rows == 0`, and a scope nobody has demanded yet is an empty materialisation:
+  // without this, a valid empty directory and a scope that has not been read are the same bytes.
+  //
+  // INDEPENDENT of `incomplete`, not ranked against it. One boolean forced a precedence — truncation
+  // wins, then unknown — which reported "not pending" whenever a truncation won and lost the unknown
+  // side of the answer. A truncated prefix beside an input that has not spoken is BOTH.
+  //
+  // Gated on the negotiated minor: a 1.20 client discards an unknown field and would read
+  // `{incomplete:false, pending:true}` as a CLEAR of a truncation it holds. Below 1.21 the frame
+  // carries `incomplete` alone and is withheld when `pending && !incomplete`, which is exactly what
+  // such a client sees today. A client knows the server speaks this through the `sub-state-pending`
+  // capability in WELCOME, which names the whole contract: this field, the forced greeting after
+  // SUBSCRIBED, and the unconditional first data-state re-assert on resume.
+  bool pending = 2;
 }
 
 // C→S: re-read this subscription's scope from its source, now (ADR-0035 §4 trigger 2, slice 4d).

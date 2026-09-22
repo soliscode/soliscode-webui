@@ -15,12 +15,9 @@ import com.soliscode.webui.transport.spi.TableScope;
  * {@link ResumableSession} keeps the delivery — the locks, the suppression, the frame — and calls
  * this for the value.
  *
- * <p><strong>Three values, and the precedence is the design.</strong> A known truncation WINS: a
- * route that could not be resolved, or an input that has not spoken, must not suppress a truncation
- * something actually reported. Only then does unknown win over wholeness. And "unknown" is answered
- * with SILENCE rather than with a value, because {@code SUB_STATE} carries a boolean and there is
- * nowhere to put a third state — so an empty answer means "send nothing, leave the client holding
- * what it holds", which is the correct reading of a signal defined as persistent.
+ * <p><strong>Two independent facts, not a ranked cascade</strong> (slice 3b-i). `SUB_STATE` carries
+ * both since 1.21, so nothing has to be dropped to fit: a truncated prefix beside an input that has
+ * not spoken reports truncated AND pending. The delivery tier decides what an older client sees.
  *
  * <p><strong>The asymmetry is deliberate and it can stick.</strong> Wholeness does not beat an
  * unknown, so one read scope that is permanently UNREAD or absent — a source whose plugin failed to
@@ -48,22 +45,47 @@ final class SubscriptionDataState {
      *               yet reconciled, and only the first of those is ignorable
      * @param stateOf the scope's materialised state, or empty when nothing holds it
      */
-    static Optional<Boolean> of(final VirtualScopeContract.Reads reads,
+    /**
+     * The two facts, computed side by side.
+     *
+     * @param incomplete some read scope reported TRUNCATED — the rows held are a prefix
+     * @param pending    some read scope is UNKNOWN, so this subscription lacks the AUTHORITY to
+     *                   treat zero rows as final
+     */
+    record DataState(boolean incomplete, boolean pending) {
+
+        static final DataState WHOLE = new DataState(false, false);
+    }
+
+    /**
+     * What this subscription should say about its rows.
+     *
+     * <p><strong>No precedence, because there is nothing left to rank.</strong> The three-valued
+     * cascade — truncation wins, then unknown, then whole — existed only because ONE boolean had to
+     * carry three states. With two fields they are independent facts, and the cascade was lossy: it
+     * reported "not pending" whenever a truncation won, dropping the unknown side of the answer. A
+     * truncated prefix beside an input that has not spoken is BOTH, and now says so.
+     *
+     * @param reads  what the subscription reads, or null when it reads nothing NAMEABLE — a virtual
+     *               id this activation no longer serves. That is not an EMPTY read set: an empty one
+     *               is vacuously whole, while this one cannot say anything at all, so it is PENDING
+     * @param feedOf what a physical table declares, or empty when it is not a source table in this
+     *               activation's document — which is UNKNOWN, not "push"
+     * @param stateOf the scope's materialised state, or empty when nothing holds it
+     */
+    static DataState of(final VirtualScopeContract.Reads reads,
             final Function<String, Optional<DeclaredFeed>> feedOf,
             final Function<TableScope, Optional<ScopeState>> stateOf) {
         if (reads == null) {
-            return Optional.empty();
+            return new DataState(false, true);
         }
-        // An unnameable table matters only if it could have reported anything. A PUSH one never
-        // can, so counting it would mean this subscription could never return "whole" again — and
-        // therefore could never CLEAR a truncation a client already holds. Permanent, not the
-        // transient latch this design accepts.
-        boolean unknown = reads.unresolved().stream()
+        boolean incomplete = false;
+        boolean pending = !reads.unresolved().isEmpty() && reads.unresolved().stream()
                 .anyMatch(table -> feedOf.apply(table).map(DeclaredFeed::isPull).orElse(true));
         for (final TableScope scope : reads.scopes()) {
             final Optional<DeclaredFeed> feed = feedOf.apply(scope.tableId());
             if (feed.isEmpty()) {
-                unknown = true;
+                pending = true;   // not a source table in this document: cannot say
                 continue;
             }
             if (!feed.get().isPull()) {
@@ -71,20 +93,17 @@ final class SubscriptionDataState {
             }
             final Optional<ScopeState> state = stateOf.apply(scope);
             if (state.isEmpty() || !state.get().known()) {
-                // Absent (never materialised, or released) and UNREAD are the same answer to this
-                // question: nobody has told us anything about these rows.
-                unknown = true;
+                // Absent (never materialised, or released) and UNREAD are the same answer here:
+                // nobody has told us anything about these rows.
+                pending = true;
                 continue;
             }
             if (state.get().incomplete()) {
-                return Optional.of(true);   // a known truncation beats every unknown
+                incomplete = true;   // and KEEP SCANNING: `pending` is a separate question
             }
         }
-        // Vacuously true when nothing pull is read at all, and that is the point: such a
-        // subscription sends `false`, which the per-sub suppression turns into silence for a client
-        // that was never told anything and into a CLEAR for one still holding a truncation from
-        // before an activation left it reading no pull scope. Returning "no opinion" there would
-        // strand that client on a badge nothing can take back.
-        return unknown ? Optional.empty() : Optional.of(false);
+        // Reading no pull scope at all is vacuously whole — the push-table case, which a client
+        // that was never told anything already renders correctly.
+        return new DataState(incomplete, pending);
     }
 }

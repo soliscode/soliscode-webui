@@ -389,7 +389,7 @@ public final class MarketDataBackend {
      * <p>The read set is derived ONCE and both the membership test and the value are taken from it,
      * so a contract republished mid-pass cannot match under one and compute under another.
      */
-    Optional<Boolean> subscriptionState(final VirtualScopeContract.Reads reads) {
+    SubscriptionDataState.DataState subscriptionState(final VirtualScopeContract.Reads reads) {
         final Map<String, DeclaredFeed> declared = virtualTableService == null
                 ? Map.of() : virtualTableService.activation().feeds();
         return SubscriptionDataState.of(reads,

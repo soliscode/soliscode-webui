@@ -14,7 +14,6 @@ import com.soliscode.webui.plugin.host.ScopeState;
 import com.soliscode.webui.transport.spi.TableScope;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The three-valued answer, exhaustively (ADR-0035 slice 5c-ii).
@@ -39,7 +38,7 @@ class SubscriptionDataStateTest {
             PUSH, new DeclaredFeed(DeclaredFeed.MODE_SUBSCRIBE, 0)));
     private final Map<TableScope, ScopeState> states = new HashMap<>();
 
-    private Optional<Boolean> answer(final VirtualScopeContract.Reads reads) {
+    private SubscriptionDataState.DataState answer(final VirtualScopeContract.Reads reads) {
         return SubscriptionDataState.of(reads, table -> Optional.ofNullable(feeds.get(table)),
                 scope -> Optional.ofNullable(states.get(scope)));
     }
@@ -52,16 +51,24 @@ class SubscriptionDataStateTest {
         return new VirtualScopeContract.Reads(scopes, unresolved ? Set.of(PULL) : Set.of());
     }
 
+    /**
+     * A truncation and an unknown are BOTH reported — there is no precedence any more (3b-i).
+     *
+     * <p>With one boolean the cascade had to rank them, and ranking lost half the answer: it said
+     * "not pending" whenever a truncation won. A truncated prefix beside an input that has not
+     * spoken is both, and a client deciding whether zero rows are final needs to know it.
+     */
     @Test
-    void aKnownTruncationBEATSEveryUnknown() {
+    void aTruncationAndAnUnknownAreBOTHReported() {
         states.put(TableScope.unscoped(PULL), ScopeState.TRUNCATED);
-
-        // Alongside an input that has not spoken, an unresolvable route, and a table this
-        // activation cannot classify at all. None of them may suppress a truncation that something
-        // actually reported — the whole point of the precedence.
         feeds.put(STRANGER, null);
-        assertEquals(Optional.of(true), answer(reads(true, PULL, STRANGER)));
-        assertEquals(Optional.of(true), answer(reads(false, PULL, STRANGER)));
+
+        assertEquals(new SubscriptionDataState.DataState(true, true),
+                answer(reads(true, PULL, STRANGER)),
+                "an unresolvable route AND an unclassifiable table, beside a real truncation");
+        assertEquals(new SubscriptionDataState.DataState(true, true),
+                answer(reads(false, PULL, STRANGER)),
+                "the unclassifiable table alone is still an unknown");
     }
 
     @Test
@@ -71,13 +78,13 @@ class SubscriptionDataStateTest {
 
         // The second scope is read and has never answered. Saying `false` here would clear a
         // truncation on the authority of a source that has not spoken.
-        assertEquals(Optional.empty(), SubscriptionDataState.of(
+        assertEquals(new SubscriptionDataState.DataState(false, true), SubscriptionDataState.of(
                 new VirtualScopeContract.Reads(Set.of(TableScope.unscoped(PULL), second), Set.of()),
                 table -> Optional.ofNullable(feeds.get(table)),
                 scope -> Optional.ofNullable(states.get(scope))));
 
         states.put(second, ScopeState.COMPLETE);
-        assertEquals(Optional.of(false), SubscriptionDataState.of(
+        assertEquals(SubscriptionDataState.DataState.WHOLE, SubscriptionDataState.of(
                 new VirtualScopeContract.Reads(Set.of(TableScope.unscoped(PULL), second), Set.of()),
                 table -> Optional.ofNullable(feeds.get(table)),
                 scope -> Optional.ofNullable(states.get(scope))));
@@ -85,11 +92,13 @@ class SubscriptionDataStateTest {
 
     @Test
     void UNREADAndABSENTAreTheSameAnswerToThisQuestion() {
-        assertEquals(Optional.empty(), answer(reads(false, PULL)), "absent: nothing holds the scope");
+        final SubscriptionDataState.DataState unknown = new SubscriptionDataState.DataState(false, true);
+        assertEquals(unknown, answer(reads(false, PULL)), "absent: nothing holds the scope");
         states.put(TableScope.unscoped(PULL), ScopeState.UNREAD);
-        assertEquals(Optional.empty(), answer(reads(false, PULL)), "UNREAD: nothing has looked");
+        assertEquals(unknown, answer(reads(false, PULL)), "UNREAD: nothing has looked");
         states.put(TableScope.unscoped(PULL), ScopeState.COMPLETE);
-        assertEquals(Optional.of(false), answer(reads(false, PULL)), "...and then something looks");
+        assertEquals(SubscriptionDataState.DataState.WHOLE, answer(reads(false, PULL)),
+                "...and then something looks");
     }
 
     @Test
@@ -99,7 +108,7 @@ class SubscriptionDataStateTest {
         // A push stream materialises nothing, so it has nothing to say about truncation. Counting it
         // as unknown would mean a virtual table over one push input could never clear a truncation
         // again — which is why the classifier has to distinguish "push" from "cannot say".
-        assertEquals(Optional.of(false), answer(reads(false, PULL, PUSH)));
+        assertEquals(SubscriptionDataState.DataState.WHOLE, answer(reads(false, PULL, PUSH)));
     }
 
     @Test
@@ -109,7 +118,7 @@ class SubscriptionDataStateTest {
         // The defect a BOOLEAN classifier has: it answers `false` for a push table, for one this
         // host does not serve, for a virtual id and for a source not yet reconciled, and only the
         // first is ignorable. Absent must not read as push.
-        assertEquals(Optional.empty(), answer(reads(false, PULL, STRANGER)));
+        assertEquals(new SubscriptionDataState.DataState(false, true), answer(reads(false, PULL, STRANGER)));
     }
 
     @Test
@@ -120,8 +129,8 @@ class SubscriptionDataStateTest {
         // scope is a different demand rather than a narrower one. That fails closed for demand and
         // OPEN here — a dropped route is a truncated input that quietly stops participating — so the
         // resolver reports it and it lands in case 3.
-        assertEquals(Optional.of(false), answer(reads(false, PULL)));
-        assertEquals(Optional.empty(), answer(reads(true, PULL)));
+        assertEquals(SubscriptionDataState.DataState.WHOLE, answer(reads(false, PULL)));
+        assertEquals(new SubscriptionDataState.DataState(false, true), answer(reads(true, PULL)));
     }
 
     @Test
@@ -131,17 +140,18 @@ class SubscriptionDataStateTest {
         // push-table rule, kept without a special case) and into a CLEAR for one still holding a
         // truncation from before an activation left it reading no pull scope. "No opinion" here
         // would strand that client on a badge nothing can take back.
-        assertEquals(Optional.of(false), answer(reads(false, PUSH)));
-        assertEquals(Optional.of(false), answer(reads(false)));
+        assertEquals(SubscriptionDataState.DataState.WHOLE, answer(reads(false, PUSH)));
+        assertEquals(SubscriptionDataState.DataState.WHOLE, answer(reads(false)));
     }
 
     @Test
-    void readingNothingNAMEABLEIsSilenceAndNotWholeness() {
+    void readingNothingNAMEABLEIsPENDINGAndNotWholeness() {
         // NEITHER: a virtual id no adapter has heard of, held by a session whose fence has not
         // landed. An EMPTY read set is vacuously whole; this is not an empty read set, and telling
         // such a subscription its rows are complete is the fail-open direction.
-        assertEquals(Optional.empty(), answer(null));
-        assertTrue(answer(reads(false)).isPresent(),
-                "...and an EMPTY read set is a different thing, which the null must not collapse into");
+        assertEquals(new SubscriptionDataState.DataState(false, true), answer(null),
+                "nothing NAMEABLE is pending — it cannot say, which is not the same as whole");
+        assertEquals(SubscriptionDataState.DataState.WHOLE, answer(reads(false)),
+                "...and an EMPTY read set is vacuously whole, which the null must not collapse into");
     }
 }

@@ -991,7 +991,14 @@ export function createConnectionClient(
     let state: SubscriptionState = INITIAL_SUBSCRIPTION_STATE;
     const setState = (next: Partial<SubscriptionState>): void => {
       const merged = { ...state, ...next };
-      if (merged.health === state.health && merged.incomplete === state.incomplete) {
+      if (
+        merged.health === state.health &&
+        merged.incomplete === state.incomplete &&
+        merged.data.kind === state.data.kind &&
+        (merged.data.kind !== 'known' ||
+          state.data.kind !== 'known' ||
+          merged.data.pending === state.data.pending)
+      ) {
         return;
       }
       state = merged;
@@ -1157,7 +1164,12 @@ export function createConnectionClient(
           setState({ health: message.status.state });
           break;
         case 'subState':
-          setState({ incomplete: message.incomplete });
+          // A received frame is what makes the data state KNOWN — the one transition out of
+          // 'unknown', and the reason a reader may act on it (ADR-0035 slice 3b-i).
+          setState({
+            incomplete: message.incomplete,
+            data: { kind: 'known', incomplete: message.incomplete, pending: message.pending },
+          });
           break;
         default:
           break;

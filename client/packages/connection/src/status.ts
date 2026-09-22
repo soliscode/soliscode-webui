@@ -133,8 +133,48 @@ export interface SubscriptionState {
    *
    * A property of what is on screen rather than a moment, and not staleness: the source is working
    * exactly as it was asked to.
+   *
+   * Convenience: `data.kind === 'known' && data.incomplete`. Kept because every existing reader
+   * wants exactly that and should not have to narrow a union to ask it — and because `false` is the
+   * right answer for a reader that only renders a badge. A reader that must DECIDE something from
+   * the absence of rows has to look at {@link SubscriptionState.data} instead.
    */
   incomplete: boolean;
+  /**
+   * What the server has actually SAID about these rows (ADR-0035 slice 3b-i).
+   *
+   * A discriminated value and not a pair of booleans with a flag beside them, because
+   * `onState` replays the current value to every new subscriber the moment it subscribes — before
+   * any server frame — so a reader that "resolves on the first state it is given" would otherwise
+   * resolve on a local default the server never sent. `unknown` is the state of a subscription
+   * nothing has been said about, and only a received `SUB_STATE` frame leaves it.
+   *
+   * `pending` means the subscription LACKS THE AUTHORITY to treat zero rows as final: some scope it
+   * reads is unread, released, on an unresolvable route, or on a table the server cannot classify.
+   * It is independent of `incomplete` — a truncated prefix beside an input that has not spoken is
+   * both — and it is the difference between "this record does not exist" and "nobody has looked
+   * yet", which is the ambiguity this field exists to remove.
+   */
+  data: { kind: 'unknown' } | { kind: 'known'; incomplete: boolean; pending: boolean };
+}
+
+/**
+ * Whether the server promised the cold-paint contract of ADR-0035 slice 3b-i.
+ *
+ * THREE answers, not two, and the third is the one that matters. Capabilities are absent while the
+ * connection is still coming up, not only when the server is old — a trap this client has already
+ * documented once, beside `table-params`. A reader that treats "absent" as "unsupported" takes the
+ * legacy path against a capable server and renders "no such record" during exactly the cold paint
+ * this contract exists to fix.
+ *
+ * The capability names the whole contract, not a field: the widened `SUB_STATE`, the forced greeting
+ * after `SUBSCRIBED`, and the unconditional first data-state re-assert on resume.
+ */
+export function coldPaintSupport(status: ConnStatus): 'yes' | 'no' | 'unknown' {
+  if (status.state !== 'connected') {
+    return 'unknown';
+  }
+  return status.capabilities?.includes('sub-state-pending') ? 'yes' : 'no';
 }
 
 /**
@@ -155,6 +195,11 @@ export type RefreshResult =
 export const INITIAL_SUBSCRIPTION_STATE: SubscriptionState = {
   health: 'live',
   incomplete: false,
+  // UNKNOWN, and not a default-valued `known`. `health` may default — it is a fact about a table
+  // and 'live' is what a client renders until told otherwise — but the data state is a fact about
+  // THESE rows, and claiming the server said something about them before it has is the whole bug
+  // slice 3b-i exists to remove.
+  data: { kind: 'unknown' },
 };
 
 /** One captured user action (doc 10 §User-action audit). `tsMicros` is epoch microseconds. */
@@ -603,7 +648,7 @@ export type SubMessage =
       stale: boolean;
     }
   | { kind: 'tableStatus'; subId: number; status: SubStatus }
-  | { kind: 'subState'; subId: number; incomplete: boolean };
+  | { kind: 'subState'; subId: number; incomplete: boolean; pending: boolean };
 
 /** The worker's answer to one `refresh` port request. */
 export interface RefreshedMessage {

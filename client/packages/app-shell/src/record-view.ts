@@ -24,10 +24,12 @@ import {
 } from '@soliscode/components';
 import {
   PanelStore,
+  coldPaintSupport,
   type ConnectionClient,
   type FrameScheduler,
   type PanelRow,
   type SubscribeSpec,
+  type SubscriptionState,
 } from '@soliscode/connection';
 
 import type { ParamChoiceSource, ViewModel, ViewParam } from './interpreter.js';
@@ -330,8 +332,48 @@ export function mountRecordView(
       filter: scope.clauses.length > 0 ? serializeFilter({ clauses: scope.clauses }) : '',
       ...(Object.keys(scope.params).length > 0 ? { params: scope.params } : {}),
     };
+    /**
+     * Whether `total` rows is a FINAL answer, or a view that has not been told enough yet.
+     *
+     * <p>Zero rows is `not-found` only on all three of: the server said something, it was not
+     * pending, and it was not incomplete (ADR-0035 slice 3b-i). Any of those missing and the view
+     * stays LOADING, because:
+     *
+     * <ul>
+     *   <li>nothing said — a cold scope's materialisation is empty, so "no such record" and "nobody
+     *       has looked yet" are the same zero;</li>
+     *   <li>pending — some scope this subscription reads has not answered, so it has no authority
+     *       to call the absence final;</li>
+     *   <li>incomplete — the rows held are a PREFIX, and a prefix that happens to be empty is not
+     *       an answer about the whole either.</li>
+     * </ul>
+     *
+     * <p>Against a server without the capability this keeps the pre-3b-i behaviour exactly: the echo
+     * decides, as it always did. While the connection is still coming up the answer is 'unknown',
+     * and a view waits rather than guessing — the wait ends on the first frame, not on a timer.
+     */
+    function resolve(total: number): RecordState {
+      if (total > 0) {
+        return 'found';
+      }
+      if (coldPaint === 'no') {
+        return 'not-found';
+      }
+      if (coldPaint === 'unknown' || dataState.kind !== 'known') {
+        return 'loading';
+      }
+      return dataState.pending || dataState.incomplete ? 'loading' : 'not-found';
+    }
+
     const opened = connection.subscribe(spec);
     channel = opened;
+    // LATCHED PER GENERATION (ADR-0035 slice 3b-i). Sampled once, here, so a view never changes
+    // machines underneath itself: a reconnect that advertises a different capability set produces a
+    // fresh subscription generation through the re-subscribe path, and that is where the new answer
+    // is taken. 'unknown' means the connection is still coming up — absent capabilities are not the
+    // same as a server that lacks them, which is the trap this latch exists to avoid.
+    const coldPaint = coldPaintSupport(connection.status());
+    let dataState: SubscriptionState['data'] = { kind: 'unknown' };
     offs.push(
       opened.onSubscribed((info) => {
         if (mine !== generation) {
@@ -339,8 +381,19 @@ export function mountRecordView(
         }
         schemaIds = info.schema.map((column) => column.id);
         formatters = resolveViewFormatters(info.schema, view);
-        state = info.totalRows === 0 ? 'not-found' : 'found';
+        state = resolve(info.totalRows);
         render();
+      }),
+      opened.onState((next) => {
+        if (mine !== generation) {
+          return;
+        }
+        dataState = next.data;
+        // Re-decide: the authority to call zero rows final is exactly what may have just arrived.
+        if (state === 'loading' || state === 'not-found') {
+          state = resolve(store.total());
+          render();
+        }
       }),
       opened.onReject((rejection) => {
         if (mine !== generation) {
@@ -359,7 +412,7 @@ export function mountRecordView(
         // it, and a record view that never revisited the question would keep saying "no longer
         // available" about a process that has just appeared.
         if (state !== 'unset') {
-          state = store.total() === 0 ? 'not-found' : 'found';
+          state = resolve(store.total());
           // Re-render HERE and not only through `store.onChange`: that listener fires during the
           // store's flush, which is inside `applyDelta` above — so it paints the state as it was a
           // line earlier. The row would land in the DOM behind a "no longer available" message.
