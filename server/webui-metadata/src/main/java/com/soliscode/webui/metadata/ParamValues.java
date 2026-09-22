@@ -167,7 +167,18 @@ public final class ParamValues {
         return Double.isFinite(value) ? value : null;
     }
 
-    /** A long, or null — never a truncation and never an overflow. */
+    /**
+     * A long, or null — never a truncation and never an overflow.
+     *
+     * <p>Both the Number and the String path go through {@code BigDecimal.longValueExact()}, and they
+     * have to agree: a `values` entry is validated at publish from its JSON node (so {@code [1.0]}
+     * arrives as a {@code Double}) but stored and re-read as TEXT (so it comes back as {@code "1.0"}).
+     * With {@code Long.valueOf} on the string side those two answers differed — publish accepted the
+     * entry and the runtime could never coerce it, leaving a silently dead enumeration member on the
+     * far side of a gate that had just approved it. The BigDecimal route answers the same for both and
+     * still refuses what it should: {@code 1.5} is not an integer, and {@code 99999999999999999999}
+     * does not fit.
+     */
     private static Object exactLong(final Object raw, final String text) {
         if (raw instanceof final Long value) {
             return value;
@@ -175,10 +186,8 @@ public final class ParamValues {
         if (raw instanceof final Integer value) {
             return value.longValue();
         }
-        if (raw instanceof final Number number) {
-            return new BigDecimal(number.toString()).longValueExact();
-        }
-        return Long.valueOf(text.trim());
+        return new BigDecimal(raw instanceof final Number number ? number.toString() : text.trim())
+                .longValueExact();
     }
 
     /** A boolean, or null for anything that is not exactly `true` or `false`. */

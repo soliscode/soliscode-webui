@@ -427,6 +427,10 @@ final class ScopeResolutionTest {
                 "a bool entry written TRUE must admit true");
         assertTrue(admitted(enumerated("pid", "int64", List.of(" 4821 ")), "4821"),
                 "a padded int64 entry names the same value");
+        assertTrue(admitted(enumerated("pid", "int64", List.of("1.0")), "1"),
+                "an int64 entry written 1.0 — how a JSON number arrives after asText — names 1");
+        assertFalse(admitted(enumerated("pid", "int64", List.of("1.5")), "1"),
+                "...but a non-integral entry still names no int64");
 
         assertFalse(admitted(enumerated("ratio", "float64", List.of("1")), "2.0"),
                 "...and a value outside the enumeration is still refused");
@@ -449,5 +453,25 @@ final class ScopeResolutionTest {
         assertNotNull(ScopeResolver.resolveScope(wire("ratio", "1e400"), ratio, PRINCIPAL, 0).rejection());
         assertNull(ScopeResolver.resolveScope(wire("ratio", "1.5"), ratio, PRINCIPAL, 0).rejection(),
                 "a finite one is still fine");
+    }
+
+    /**
+     * The entry as it ACTUALLY arrives: parsed from JSON, stored as text, coerced back.
+     *
+     * <p>The assertions above build a `ScopeParam` directly, which skips the step where the split
+     * lived: publish validates `values: [1.0]` from its JSON node (a `Double`, which coerces to 1),
+     * while `ScopeParam.of` stores `asText()` and the runtime coerces the STRING `"1.0"` back. Those
+     * two answers differed, so publish approved an entry the runtime could never match — and a test
+     * that constructs the param cannot see it. This one goes through the real parse.
+     */
+    @Test
+    void aJsonNumericEntrySurvivesTheTextRoundTripItIsStoredThrough() throws Exception {
+        final com.fasterxml.jackson.databind.JsonNode node = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree("{\"id\":\"pid\",\"type\":\"int64\",\"values\":[1.0, 4821]}");
+        final ScopeParam param = ScopeParam.of(node);
+
+        assertTrue(param.permitsValue(1L), "the entry published as the JSON number 1.0 must admit 1");
+        assertTrue(param.permitsValue(4821L));
+        assertFalse(param.permitsValue(7L));
     }
 }
