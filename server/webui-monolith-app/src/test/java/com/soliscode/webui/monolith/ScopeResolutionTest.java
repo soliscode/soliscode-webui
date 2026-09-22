@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.webui.protocol.v1.FieldValue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -396,5 +397,57 @@ final class ScopeResolutionTest {
 
         assertNotNull(result.rejection(), "a declaration that constrains must constrain the session too");
         assertTrue(result.sessionFault());
+    }
+
+    private static ScopeParam enumerated(final String id, final String type, final List<String> values) {
+        return new ScopeParam(id, id, type, true, "client", values, null);
+    }
+
+    private static boolean admitted(final ScopeParam param, final String sent) {
+        return ScopeResolver.resolveScope(wire(param.id(), sent), List.of(param), PRINCIPAL, 0)
+                .rejection() == null;
+    }
+
+    /**
+     * A `values` entry is compared as a VALUE, not as text — for every type, not only decimal.
+     *
+     * <p>Each of these publishes cleanly and is unambiguous about what it enumerates, and every one of
+     * them was a silently DEAD member while the comparison was `entry.equals(rendering)`: the value a
+     * float64 `"1"` enumerates renders as `1.0`, a bool `"TRUE"` renders as `true`, and an int64
+     * param's `1.0` entry renders as `1`. A constraint that quietly admits less than the author wrote
+     * is the same defect as #186 itself — two sides comparing different spellings of one thing.
+     */
+    @Test
+    void aValuesEntryIsComparedAsAValueForEveryType() {
+        assertTrue(admitted(enumerated("ratio", "float64", List.of("1")), "1.0"),
+                "a float64 entry written 1 must admit the value 1.0");
+        assertTrue(admitted(enumerated("ratio", "float64", List.of("1e0")), "1.0"),
+                "...and so must an exponent spelling");
+        assertTrue(admitted(enumerated("on", "bool", List.of("TRUE")), "true"),
+                "a bool entry written TRUE must admit true");
+        assertTrue(admitted(enumerated("pid", "int64", List.of(" 4821 ")), "4821"),
+                "a padded int64 entry names the same value");
+
+        assertFalse(admitted(enumerated("ratio", "float64", List.of("1")), "2.0"),
+                "...and a value outside the enumeration is still refused");
+    }
+
+    /**
+     * A non-finite float64 is refused on the WIRE path too, not only in a declaration.
+     *
+     * <p>A deliberate tightening: before, a client sending `Infinity` for a float64 param got an
+     * Infinity scope, which no source can produce a row for — so the panel rendered empty with nothing
+     * said. The literal path already refused it (#188); this makes the two agree, and turns a silent
+     * no-match into a stated refusal.
+     */
+    @Test
+    void aNonFiniteFloat64IsRefusedOnTheWire() {
+        final List<ScopeParam> ratio = List.of(param("ratio", "float64", true));
+
+        assertNotNull(ScopeResolver.resolveScope(wire("ratio", "Infinity"), ratio, PRINCIPAL, 0).rejection());
+        assertNotNull(ScopeResolver.resolveScope(wire("ratio", "NaN"), ratio, PRINCIPAL, 0).rejection());
+        assertNotNull(ScopeResolver.resolveScope(wire("ratio", "1e400"), ratio, PRINCIPAL, 0).rejection());
+        assertNull(ScopeResolver.resolveScope(wire("ratio", "1.5"), ratio, PRINCIPAL, 0).rejection(),
+                "a finite one is still fine");
     }
 }

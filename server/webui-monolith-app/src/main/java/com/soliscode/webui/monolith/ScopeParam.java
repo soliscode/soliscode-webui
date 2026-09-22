@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.common.field.ScopeValues;
 import com.soliscode.webui.metadata.ParamValues;
 
 /**
@@ -120,20 +121,20 @@ public record ScopeParam(String id, String column, String type, boolean required
     /**
      * Whether one declared `values` entry admits this value.
      *
-     * <p>Numerically for a decimal, because #186 made two spellings ONE scope: an enumeration that
-     * admitted `1.50` and refused `1.5` would be the same defect displaced into the constraint layer.
-     * Entries are declared as strings, so the comparison parses the entry — an entry that is not a
-     * decimal cannot match a decimal value under any rendering, which is why publish refuses one.
+     * <p>Both sides are COERCED and compared as values, for every type. Comparing the entry's text to
+     * a rendering of the value was wrong in the same way #186 itself was wrong — two sides comparing
+     * different spellings of one thing — and it made entries that publish cleanly unable to ever
+     * match: `values: ["1"]` on a float64 param is a perfectly good declaration, but the value it
+     * enumerates renders as `1.0`, so a text comparison never fired. The same held for `"1e0"`,
+     * `"+1.0"`, a whitespace-padded entry, `[1.0]` on an int64 param, and `"TRUE"` on a bool.
+     *
+     * <p>Each of those is a silently dead enumeration member — the constraint quietly admits less than
+     * the author wrote — and refusing them at publish would have been the wrong repair, because they
+     * are all unambiguous about what they mean. Coercing both sides makes them mean it.
      */
-    private static boolean admits(final String entry, final Object value) {
-        if (value instanceof final java.math.BigDecimal decimal) {
-            try {
-                return new java.math.BigDecimal(entry.trim()).compareTo(decimal) == 0;
-            } catch (final NumberFormatException notANumber) {
-                return false;
-            }
-        }
-        return entry.equals(text(value));
+    private boolean admits(final String entry, final Object value) {
+        final Object coerced = ParamValues.coerce(type, entry);
+        return coerced != null && ScopeValues.matches(value, coerced);
     }
 
     /**

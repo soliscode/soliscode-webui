@@ -100,10 +100,11 @@ public final class ParamValues {
      *
      * <p>Narrower than {@link #kindMatches}, and deliberately: an entry enumerates permissible values
      * where a literal SUBSTITUTES one, so the kind only has to be pinned where it destroys information
-     * the entry cannot get back. It does for `decimal`, whose scale is gone the moment JSON parses a
-     * number, and for `float64`, where a JSON number can be non-finite. It does not for the rest — a
-     * JSON `7` on a `string` param is unambiguously {@code "7"}, and a JSON {@code "4821"} on an int64
-     * param coerces exactly.
+     * the entry cannot get back. That is `decimal` and only `decimal`, whose scale is gone the moment
+     * JSON parses a number. Everything else is decided by the coercion — a JSON `7` on a `string`
+     * param is unambiguously {@code "7"}, a JSON {@code "4821"} on an int64 param coerces exactly, and
+     * a non-finite `float64` is refused by the coercion whatever it was spelled as, which is stronger
+     * than a kind rule that could only ever inspect JSON numbers.
      *
      * <p>Applying the full literal rule here was an unversioned tightening: `values: [7]` on a string
      * param published cleanly before this change, because the entry was read with {@code asText()}.

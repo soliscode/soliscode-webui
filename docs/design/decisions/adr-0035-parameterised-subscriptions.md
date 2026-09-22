@@ -904,6 +904,22 @@ caller that forgot would silently disagree with the resolver about what the sour
 security-relevant divergence and not a rendering nit. So `permits` takes the **typed** value and every
 caller becomes a compile error rather than a remembering exercise.
 
+**A `values` entry is compared as a VALUE, not as a rendering.** Both sides are coerced and compared
+by the same rule a row is, for every type — not only for `decimal`. Comparing an entry's text to a
+rendering of the value is #186's own defect displaced into the constraint layer: `values: ["1"]` on a
+`float64` param publishes cleanly and is unambiguous, but the value it enumerates renders as `1.0`, so
+the entry could never fire. The same held for `"1e0"`, `"+1.0"`, a padded entry, `[1.0]` on an `int64`
+param, and `"TRUE"` on a `bool`. Refusing those at publish would have been the wrong repair — every one
+of them says plainly what it means; coercing both sides makes them mean it. Publish still refuses an
+entry that will not coerce, which is the separate case of an entry that names nothing at all.
+
+**A non-finite `float64` is refused wherever it arrives**, which is a deliberate tightening of the wire
+path. Before, a client sending `Infinity` got an Infinity scope: no source produces such a row, so the
+panel rendered empty with nothing said, while the *literal* path already refused the same value (#188).
+Putting the check in the coercion rather than in a JSON-kind rule is what makes the two agree — a kind
+rule can only ever inspect a JSON number, so it refused the harmless spelling `"1.5"` while admitting
+the harmful `"Infinity"`.
+
 **A `values` entry is validated by the same coercion as a value, which for `decimal` means the string
 form.** "Numeric" here means *parses as the declared type* — not "is a JSON number". The distinction
 is the one slice 5a already made for `paramMap` literals and for the same
