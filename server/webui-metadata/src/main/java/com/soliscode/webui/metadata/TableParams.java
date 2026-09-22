@@ -221,6 +221,37 @@ final class TableParams {
     }
 
     /** `values` and `pattern` — what an app can constrain up front so the source never sees the rest. */
+    /**
+     * Whether one `values` entry can be a value of the param's declared type (ADR-0035 §7, #186).
+     *
+     * <p>An entry that cannot is a **silently dead** enumeration member: it can never match any value
+     * under any rendering, so the constraint quietly admits less than the author wrote. Refusing the
+     * document tells them instead.
+     *
+     * <p>Checked with the same rule a real value takes, kind AND coercion, because the two halves catch
+     * different things and only one of them catches the case that motivated this. A `decimal` entry
+     * written as the JSON number {@code 12345678901234567890.12345} coerces perfectly well — Jackson
+     * has already made it a double, so it arrives as {@code 1.2345678901234567E19} and parses to a
+     * valid BigDecimal — and only the KIND rule notices the author's scale was gone before anything
+     * here could see it. Hence the string form for a decimal, exactly as a `paramMap` literal takes.
+     */
+    private static boolean checkEntry(final JsonNode entry, final String type, final String base,
+            final BiConsumer<String, String> err) {
+        if (!ParamValues.kindMatches(type, entry)) {
+            err.accept(base + "/values", "a '" + type + "' value cannot be written like " + entry
+                    + ("decimal".equals(type)
+                            ? " — a decimal takes the STRING form, e.g. \"1.50\", because JSON parses"
+                                    + " a number as a double and the scale is lost"
+                            : ""));
+            return false;
+        }
+        if (ParamValues.fromLiteral(type, entry) == null) {
+            err.accept(base + "/values", "'" + entry.asText() + "' is not a valid " + type);
+            return false;
+        }
+        return true;
+    }
+
     private static void checkConstraints(final JsonNode param, final String base,
             final BiConsumer<String, String> err) {
         final JsonNode values = param.path("values");
@@ -231,6 +262,9 @@ final class TableParams {
                 for (final JsonNode value : values) {
                     if (!value.isValueNode()) {
                         err.accept(base + "/values", "'values' holds scalars");
+                        break;
+                    }
+                    if (!checkEntry(value, param.path("type").asText("string"), base, err)) {
                         break;
                     }
                 }

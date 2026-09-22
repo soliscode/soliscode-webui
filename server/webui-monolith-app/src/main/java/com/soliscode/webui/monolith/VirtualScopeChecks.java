@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.metadata.ParamMap;
 import com.soliscode.webui.metadata.ParamMap.Supplied;
+import com.soliscode.webui.metadata.ParamValues;
 
 /**
  * The rules that make a scope safe to carry down a pipeline (ADR-0035 §5, slice 5a).
@@ -519,41 +520,18 @@ final class VirtualScopeChecks {
      * decimal literal would pin a scope that matches no row and says nothing about it (#186).
      */
     static Object coerceLiteral(final ScopeParam param, final JsonNode literal) {
-        if (literal == null) {
-            return null;
-        }
-        final boolean kindMatches = switch (param.type()) {
-            case "int64", "timestamp" -> literal.isIntegralNumber();
-            // A non-finite double would throw out of decimalValue() rather than be refused, which
-            // at reconcile takes the whole catalog down (#188) with an opaque message.
-            case "float64" -> literal.isNumber() && Double.isFinite(literal.doubleValue());
-            // #186: a JSON number arrives here as a double, so 1.50 and 1e2 have already lost
-            // their scale — and a decimal scope is compared with BigDecimal.equals, which is
-            // scale-sensitive. The string form is the only one that survives the journey, so it is
-            // the only one accepted. This is the one literal kind whose looser reading is SILENTLY
-            // wrong rather than merely absent, which is why the ADR picked the strict one.
-            case "decimal" -> literal.isTextual();
-            case "bool" -> literal.isBoolean();
-            default -> literal.isTextual();
-        };
-        if (!kindMatches) {
-            return null;
-        }
-        final Object raw;
-        if (literal.isIntegralNumber()) {
-            // numberValue(), NOT asLong(): a BigIntegerNode truncates, so LONG_MAX+1 would arrive
-            // as a negative long and pin a scope nobody wrote. `ScopeParam.exactLong` exists to
-            // refuse exactly that, via a BigDecimal round-trip — and it never sees the original if
-            // this narrows first. Third time this truncation has been found in this codebase.
-            raw = literal.numberValue();
-        } else if (literal.isFloatingPointNumber()) {
-            raw = literal.decimalValue();
-        } else if (literal.isBoolean()) {
-            raw = literal.asBoolean();
-        } else {
-            raw = literal.asText("");
-        }
-        return param.coerce(raw);
+        // Delegates: the JSON-kind rule and the coercion are ONE rule, and they live where publish can
+        // apply them too. Keeping a copy here is the two-gate drift #138 was filed for — and it had
+        // already started: a per-type kind list written independently said `float64` takes "a JSON
+        // number", while this one required finiteness, so `1e400` would have been admitted as an
+        // Infinity scope by one gate and refused by the other.
+        //
+        // The strictness the two rationales argue for travels with the rule. A `decimal` literal takes
+        // the STRING form and only the string form, because JSON parses 1.50 as a double and the scale
+        // is gone before anything here sees it — the one kind whose looser reading is silently wrong
+        // rather than merely absent (#186). `ScopeParam#coerce` is deliberately lenient in the other
+        // direction, for the wire, where a client sends a pid as the text "4821".
+        return ParamValues.fromLiteral(param.type(), literal);
     }
 
     private static String columnOf(final List<ScopeParam> params, final String paramId) {

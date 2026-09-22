@@ -1,0 +1,162 @@
+package com.soliscode.webui.metadata;
+
+import java.math.BigDecimal;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.common.field.ScopeValues;
+
+/**
+ * What a declared param's value may BE — the one rule, in the module publish can reach (ADR-0035 §7).
+ *
+ * <p>Two halves that have to travel together. The <strong>kind</strong> half says which JSON shapes
+ * express a declared type; the <strong>coercion</strong> half turns a value into that type or refuses
+ * it. Splitting them is how the rule stops working while looking enforced: the motivating case,
+ * a `values` entry written as the JSON number {@code 12345678901234567890.12345}, coerces perfectly
+ * well — Jackson has already made it a double, so it arrives as the text {@code 1.2345678901234567E19}
+ * and parses to a valid BigDecimal within every bound. Only the kind rule refuses it, and only the kind
+ * rule notices that the author's scale was gone before anything here could see it.
+ *
+ * <p>It lives here rather than in the serving tier because publish must apply it and cannot reach that
+ * tier — a second implementation in the validator is exactly the two-gate drift #138 was filed for. The
+ * serving tier delegates to this.
+ *
+ * <p>The <strong>wire</strong> path is the deliberate exception: it takes the coercion and NOT the kind
+ * check. Every param reaches the server as a string, so a client sending a pid as the text {@code 4821}
+ * for an int64 param is the ordinary case, and a kind check there would refuse it.
+ */
+public final class ParamValues {
+
+    /**
+     * The largest precision and scale magnitude a decimal param value may carry.
+     *
+     * <p>A param is untrusted input reaching a plugin, and the canonical form RENDERS: {@code
+     * 1E+2000000000} is thirteen bytes on the wire whose plain string is two billion characters. A
+     * param must be a key column and is a user-supplied identity value, so this refuses nothing
+     * legitimate — a source's own high-scale NUMERIC is a row concern, and rows are never
+     * canonicalised.
+     */
+    public static final int MAX_DECIMAL_DIGITS = 128;
+
+    private ParamValues() {
+    }
+
+    /**
+     * Whether a JSON literal's KIND can express {@code type}.
+     *
+     * <p>{@code decimal} takes the string form and only the string form: a JSON number has already been
+     * parsed to a double, so the scale is gone and the scope would silently match no row (#186). It is
+     * the one kind whose looser reading is wrong rather than merely absent. {@code float64} additionally
+     * requires finiteness — {@code 1e400} is a JSON number whose double is Infinity, which coerces
+     * non-null and would otherwise become a scope nobody can name (#188).
+     */
+    public static boolean kindMatches(final String type, final JsonNode literal) {
+        if (literal == null) {
+            return false;
+        }
+        return switch (type) {
+            case "int64", "timestamp" -> literal.isIntegralNumber();
+            case "float64" -> literal.isNumber() && Double.isFinite(literal.doubleValue());
+            case "decimal" -> literal.isTextual();
+            case "bool" -> literal.isBoolean();
+            default -> literal.isTextual();
+        };
+    }
+
+    /**
+     * Coerce {@code raw} to {@code type}, or null when it cannot be.
+     *
+     * <p>The declared type is the authority, not the wire carrier. Refusals rather than roundings
+     * throughout: a float64 {@code 1.9} for an int64 param is not a narrower scope, it is a different
+     * value, and {@code Boolean.valueOf} would map every non-"true" string to false so that
+     * {@code "lol-nope"} resolved to a real scope of {@code false}.
+     */
+    public static Object coerce(final String type, final Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        final String text = String.valueOf(raw);
+        try {
+            return switch (type) {
+                case "int64", "timestamp" -> exactLong(raw, text);
+                case "float64" -> raw instanceof final Number number
+                        ? number.doubleValue() : Double.valueOf(text.trim());
+                case "decimal" -> boundedDecimal(text.trim());
+                case "bool" -> exactBool(raw, text);
+                default -> text;
+            };
+        } catch (final NumberFormatException | ArithmeticException e) {
+            // A value that is not of its declared type is not a narrower scope. ArithmeticException is
+            // caught for stripTrailingZeros(), which overflows on a value like 100E+2147483647 — an
+            // escape from here leaves the virtual compile at reconcile and takes a whole catalog down.
+            return null;
+        }
+    }
+
+    /** Kind check and coercion together, for a declared literal or enumeration entry. */
+    public static Object fromLiteral(final String type, final JsonNode literal) {
+        if (!kindMatches(type, literal)) {
+            return null;
+        }
+        final Object raw;
+        if (literal.isIntegralNumber()) {
+            // numberValue(), NOT asLong(): a BigIntegerNode truncates, so LONG_MAX+1 would arrive as a
+            // negative long and pin a scope nobody wrote. exactLong exists to refuse that, and never
+            // sees the original if this narrows first.
+            raw = literal.numberValue();
+        } else if (literal.isFloatingPointNumber()) {
+            raw = literal.decimalValue();
+        } else if (literal.isBoolean()) {
+            raw = literal.asBoolean();
+        } else {
+            raw = literal.asText("");
+        }
+        return coerce(type, raw);
+    }
+
+    /**
+     * A canonical decimal within bounds, or null.
+     *
+     * <p>The bound sits between the STRIP and the RENDER. Stripping neither expands digits nor throws
+     * on the amplifying value, and checking after it lets a spelling the canonical form erases through
+     * — {@code 1.} followed by 130 zeros has scale 131 and is just {@code 1}. But {@code
+     * toPlainString()} is the amplifier, so bounding after the whole canonical form is built is an
+     * OutOfMemoryError rather than a rejection.
+     */
+    private static Object boundedDecimal(final String text) {
+        final BigDecimal stripped = new BigDecimal(text).stripTrailingZeros();
+        if (stripped.precision() > MAX_DECIMAL_DIGITS
+                || Math.abs((long) stripped.scale()) > MAX_DECIMAL_DIGITS) {
+            return null;
+        }
+        return ScopeValues.canonical(stripped);
+    }
+
+    /** A long, or null — never a truncation and never an overflow. */
+    private static Object exactLong(final Object raw, final String text) {
+        if (raw instanceof final Long value) {
+            return value;
+        }
+        if (raw instanceof final Integer value) {
+            return value.longValue();
+        }
+        if (raw instanceof final Number number) {
+            return new BigDecimal(number.toString()).longValueExact();
+        }
+        return Long.valueOf(text.trim());
+    }
+
+    /** A boolean, or null for anything that is not exactly `true` or `false`. */
+    private static Object exactBool(final Object raw, final String text) {
+        if (raw instanceof final Boolean value) {
+            return value;
+        }
+        final String trimmed = text.trim();
+        if ("true".equalsIgnoreCase(trimmed)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(trimmed)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+}

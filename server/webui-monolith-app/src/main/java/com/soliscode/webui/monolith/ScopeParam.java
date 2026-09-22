@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.soliscode.webui.common.field.ScopeValues;
+import com.soliscode.webui.metadata.ParamValues;
 
 /**
  * A source table's declared param, as the UI-SERVER tier needs it at subscribe time (ADR-0035 §6, §7).
@@ -29,16 +29,6 @@ public record ScopeParam(String id, String column, String type, boolean required
     /** A param whose value comes from the session and from nothing else (§6). */
     public static final String PROVENANCE_PRINCIPAL = "principal";
 
-    /**
-     * The largest precision and scale magnitude a decimal scope value may carry (ADR-0035 §7).
-     *
-     * <p>A param is untrusted input reaching a plugin, and `1E+2000000000` is thirteen bytes on the
-     * wire whose `toPlainString()` is a two-billion-character String. Canonicalising renders through
-     * exactly that, so without a bound the canonical form is an amplifier on every subscribe. A param
-     * must be a key column and is a user-supplied identity value, so this refuses nothing legitimate;
-     * a source's own high-scale NUMERIC is a ROW concern, and rows are never canonicalised.
-     */
-    static final int MAX_DECIMAL_DIGITS = 128;
 
     public ScopeParam {
         Objects.requireNonNull(id, "id");
@@ -96,91 +86,14 @@ public record ScopeParam(String id, String column, String type, boolean required
     /**
      * Coerce an incoming value to this param's DECLARED type, or null when it cannot be.
      *
-     * <p>The declared type is the authority, not the wire carrier: a client may send a pid as the
-     * string "4821" and the param says int64, so the scope must hold 4821L or it will never equal the
-     * int64 a row carries. Comparing 4821L to "4821" is the shape of bug that renders an empty panel
-     * and explains nothing.
+     * <p>Delegates: the rule belongs to the module publish can reach, because publish must apply the
+     * same one and cannot call into here (#138's shape). This is the WIRE path, which deliberately
+     * takes the coercion without the JSON-kind check — a client sends a pid as the text `4821` for an
+     * int64 param, so every value arrives as a string and a kind check here would refuse the ordinary
+     * case.
      */
     public Object coerce(final Object raw) {
-        if (raw == null) {
-            return null;
-        }
-        final String text = String.valueOf(raw);
-        try {
-            return switch (type) {
-                // NOT `Number.longValue()`, which TRUNCATES: a float64 1.9 sent for an int64 param
-                // would become 1 and scope the subscription to a process nobody named, and 1e100 would
-                // become some arbitrary long. A value that is not an integer is not a narrower scope,
-                // it is a different value — so it is refused rather than rounded into one.
-                case "int64", "timestamp" -> exactLong(raw, text);
-                case "float64" -> raw instanceof final Number number
-                        ? number.doubleValue() : Double.valueOf(text.trim());
-                // #186: canonical by CONSTRUCTION, so one logical scope is one map key. Inside this
-                // try on purpose — `stripTrailingZeros()` throws ArithmeticException on a value like
-                // 100E+2147483647, and an escape here leaves `VirtualScopes.compile` at reconcile,
-                // taking the whole catalog down with an opaque message (#188's shape).
-                case "decimal" -> boundedDecimal(text.trim());
-                // NOT `Boolean.valueOf`, which maps EVERY non-"true" string to false: "lol-nope" would
-                // resolve to a real scope of `false`, and a `values`/`pattern` constraint would then
-                // check that fabricated value rather than what arrived.
-                case "bool" -> exactBool(raw, text);
-                default -> text;
-            };
-        } catch (final NumberFormatException | ArithmeticException e) {
-            return null;   // a value that is not of its declared type is not a narrower scope
-        }
-    }
-
-    /**
-     * A canonical decimal within bounds, or null.
-     *
-     * <p>The bound sits between the STRIP and the RENDER, and the order is the whole point.
-     * {@code stripTrailingZeros()} neither expands digits nor throws on the amplifying value, so it is
-     * safe to run first — and running it first is what lets a spelling the canonical form erases pass:
-     * `1.` followed by 130 zeros has scale 131 and is just `1`. But {@code toPlainString()}, the second
-     * half of the canonical form, is the amplifier itself: `1E+2000000000` renders as a
-     * two-billion-character String. Bounding "after canonicalisation" therefore means after the whole
-     * value has already been built, which is an OutOfMemoryError rather than a rejection — found by
-     * running it.
-     */
-    private static Object boundedDecimal(final String text) {
-        final java.math.BigDecimal stripped = new java.math.BigDecimal(text).stripTrailingZeros();
-        if (stripped.precision() > MAX_DECIMAL_DIGITS
-                || Math.abs((long) stripped.scale()) > MAX_DECIMAL_DIGITS) {
-            return null;
-        }
-        return ScopeValues.canonical(stripped);
-    }
-
-    /** A long, or null — never a truncation and never an overflow. */
-    private static Object exactLong(final Object raw, final String text) {
-        if (raw instanceof final Long value) {
-            return value;
-        }
-        if (raw instanceof final Integer value) {
-            return value.longValue();
-        }
-        if (raw instanceof final Number number) {
-            // Round-trip through BigDecimal so a non-integral or out-of-range value throws rather
-            // than silently narrowing: `longValueExact` is the whole point of this branch.
-            return new java.math.BigDecimal(number.toString()).longValueExact();
-        }
-        return Long.valueOf(text.trim());
-    }
-
-    /** A boolean, or null for anything that is not exactly `true` or `false`. */
-    private static Object exactBool(final Object raw, final String text) {
-        if (raw instanceof final Boolean value) {
-            return value;
-        }
-        final String trimmed = text.trim();
-        if ("true".equalsIgnoreCase(trimmed)) {
-            return Boolean.TRUE;
-        }
-        if ("false".equalsIgnoreCase(trimmed)) {
-            return Boolean.FALSE;
-        }
-        return null;
+        return ParamValues.coerce(type, raw);
     }
 
     /**

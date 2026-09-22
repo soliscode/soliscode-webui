@@ -445,4 +445,66 @@ final class TableParamsTest {
                         + " \"b\": { \"scopes\": \"dir\" } } }"),
                 "is already scoped by param");
     }
+
+    /** A decimal-columned table, since the shared fixture declares no decimal column. */
+    private static String decimalDoc(final String values) {
+        return """
+                {
+                  "metadataVersion": "1.14",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "fs", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ {
+                    "id": "rates", "type": "source", "source": "fs",
+                    "key": ["rate"],
+                    "columns": [ { "id": "rate", "type": "decimal" } ],
+                    "params": [ { "id": "rate", "type": "decimal", "values": %s } ]
+                  } ]
+                }
+                """.formatted(values);
+    }
+
+    /**
+     * A `values` entry must be a value its param's declared type can actually take (#186).
+     *
+     * <p>An entry that cannot is a silently DEAD enumeration member — it matches nothing under any
+     * rendering, so the constraint quietly admits less than the author wrote and no one is told.
+     *
+     * <p>The two halves catch different things, so each is pinned separately. The KIND half refuses a
+     * shape the type cannot wear at all...
+     */
+    @Test
+    void rejectsAValuesEntryWhoseJsonKindTheTypeCannotWear() {
+        rejects(doc("1.14", "[\"dir\", \"sizeBytes\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"values\": [1, \"not-a-number\"] } ]"),
+                "a 'int64' value cannot be written like");
+    }
+
+    /** ...and the COERCION half refuses one whose shape is right and whose value is not. */
+    @Test
+    void rejectsAValuesEntryThatIsTheRightKindButNotAValidValue() {
+        rejects(doc("1.14", "[\"dir\", \"sizeBytes\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\","
+                        + " \"values\": [1, 99999999999999999999] } ]"),
+                "is not a valid int64");
+    }
+
+    /**
+     * A `decimal` entry takes the STRING form, exactly as a `paramMap` literal does.
+     *
+     * <p>This is the half a coercion check cannot catch, and the reason the kind rule had to travel
+     * with the coercion rather than stay behind: JSON parses the number as a double, so the author's
+     * scale is gone before anything sees it, and `12345678901234567890.12345` becomes a perfectly
+     * valid BigDecimal that the author never wrote.
+     */
+    @Test
+    void rejectsADecimalValuesEntryWrittenAsAJsonNumber() {
+        rejects(decimalDoc("[1.50]"), "a decimal takes the STRING form");
+        accepts(decimalDoc("[\"1.50\"]"));
+    }
+
+    /** A decimal too large to render is refused here too, not only at subscribe. */
+    @Test
+    void rejectsAnUnrenderableDecimalValuesEntry() {
+        rejects(decimalDoc("[\"1E+2000000000\"]"), "is not a valid decimal");
+    }
 }
