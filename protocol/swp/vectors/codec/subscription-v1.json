@@ -403,6 +403,46 @@
       "json": "{\"seq\":21,\"type\":\"SUB_STATE\",\"subId\":7,\"payload\":{}}"
     },
     {
+      "name": "sub-state-pending.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 22,
+        "type": "SUB_STATE",
+        "subId": 7,
+        "payload": {
+          "pending": true
+        }
+      },
+      "bytesB64": "CBYQHRgHKgIQAQ=="
+    },
+    {
+      "name": "sub-state-truncated-and-pending.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 23,
+        "type": "SUB_STATE",
+        "subId": 7,
+        "payload": {
+          "incomplete": true,
+          "pending": true
+        }
+      },
+      "bytesB64": "CBcQHRgHKgQIARAB"
+    },
+    {
+      "name": "sub-state-pending.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 24,
+        "type": "SUB_STATE",
+        "subId": 7,
+        "payload": {
+          "pending": true
+        }
+      },
+      "json": "{\"seq\":24,\"type\":\"SUB_STATE\",\"subId\":7,\"payload\":{\"pending\":true}}"
+    },
+    {
       "name": "refresh.proto",
       "encoding": "proto",
       "frame": {

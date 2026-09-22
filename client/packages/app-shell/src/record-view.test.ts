@@ -22,6 +22,7 @@ import { mountRecordView } from './record-view.js';
 import type { ParamChoice } from './param-control.js';
 import type { MountPortal } from './portal-mount.js';
 import type { ViewModel } from './interpreter.js';
+import type { ConnStatus, SubscriptionState } from '@soliscode/connection';
 import type { PanelHost } from './panel-host.js';
 
 interface Harness {
@@ -33,6 +34,8 @@ interface Harness {
   emitDelta: (delta: DecodedDelta) => void;
   emitResnapshot: () => void;
   emitReject: (rejection: { message: string }) => void;
+  emitState: (state: SubscriptionState) => void;
+  setStatus: (next: ConnStatus) => void;
   generations: {
     subscribed?: (info: SubscribedInfo) => void;
     delta?: (delta: DecodedDelta) => void;
@@ -75,7 +78,10 @@ function harness(): Harness {
       return () => undefined;
     },
     refresh: vi.fn(() => Promise.resolve('applied' as const)),
-    onState: () => () => undefined,
+    onState: (cb: (state: SubscriptionState) => void) => {
+      stateCb = cb;
+      return () => undefined;
+    },
     updateFilter,
     updateSort: vi.fn(),
     updateExpanded: vi.fn(),
@@ -83,12 +89,17 @@ function harness(): Harness {
     unsubscribe,
   } as unknown as SubscriptionChannel;
   /** Every generation's callbacks, so a test can fire a STALE one deliberately. */
+  let stateCb: ((state: SubscriptionState) => void) | undefined;
   const generations: {
     subscribed?: (info: SubscribedInfo) => void;
     delta?: (delta: DecodedDelta) => void;
     released: boolean;
   }[] = [];
+  // The cold-paint capability is sampled once per subscription generation (ADR-0035 slice 3b-i),
+  // so a harness that cannot vary it cannot test the machine it gates.
+  let status: ConnStatus = { state: 'connected', capabilities: ['sub-state-pending'] };
   const connection = {
+    status: () => status,
     subscribe: (spec: SubscribeSpec) => {
       specs.push(spec);
       const gen: (typeof generations)[number] = { released: false };
@@ -101,6 +112,10 @@ function harness(): Harness {
           return () => {
             gen.released = true;
           };
+        },
+        onState: (cb: (state: SubscriptionState) => void) => {
+          stateCb = cb;
+          return () => undefined;
         },
         onDelta: (cb: (delta: DecodedDelta) => void) => {
           gen.delta = cb;
@@ -121,6 +136,10 @@ function harness(): Harness {
     emitDelta: (delta) => deltaCb?.(delta),
     emitResnapshot: () => resnapshotCb?.(),
     emitReject: (rejection) => rejectCb?.(rejection),
+    emitState: (state) => stateCb?.(state),
+    setStatus: (next) => {
+      status = next;
+    },
     generations,
   };
 }
@@ -431,6 +450,13 @@ describe('mountRecordView', () => {
     mounted.params.set({ pid: '9999' });
     expect(state()).toBe('loading');
     h.emitSubscribed(subscribed(0));
+    // Since 3b-i the echo alone no longer decides when the server promised the cold-paint contract:
+    // the view waits for the authority to call zero rows final, and gets it here immediately.
+    h.emitState({
+      health: 'live',
+      incomplete: false,
+      data: { kind: 'known', incomplete: false, pending: false },
+    });
     expect(state()).toBe('not-found');
     // …and it names the value, because "not found" without it reads exactly like "nothing selected".
     expect(container.textContent).toContain('9999');
@@ -487,7 +513,10 @@ describe('mountRecordView', () => {
     const mounted = mountRecordView(container, recordView(), h.connection, frames);
     mounted.params.set({ pid: '4821' });
     h.emitSubscribed(subscribed(0));
-    expect(state()).toBe('not-found');
+    // Since 3b-i an empty echo leaves the view LOADING until something with the authority to call
+    // zero rows final says so — which is a stronger version of this test's own point, not a weaker
+    // one: the panel does not say "no longer available" about a process that is about to appear.
+    expect(state()).toBe('loading');
     h.emitDelta(row('4821', 'java'));
     expect(state()).toBe('found');
     expect(valueOf('name')).toBe('java');
@@ -647,5 +676,87 @@ describe('mountRecordView', () => {
     mounted.params.set({ pid: '4821' });
     mounted.dispose();
     expect(h.unsubscribe).toHaveBeenCalled();
+  });
+});
+
+describe('cold paint: zero rows is not an answer until something has looked (ADR-0035 slice 3b-i)', () => {
+  const known = (pending: boolean, incomplete = false): SubscriptionState => ({
+    health: 'live',
+    incomplete,
+    data: { kind: 'known', incomplete, pending },
+  });
+
+  it('holds at loading while the scope is PENDING, and resolves when it is not', () => {
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+
+    // The echo alone must not decide. A scope nobody has demanded yet is an empty materialisation,
+    // so "no such record" and "nobody has looked yet" are the same zero — the ambiguity ADR-0033
+    // paid to remove, arriving by a different route.
+    h.emitSubscribed(subscribed(0));
+    expect(state()).toBe('loading');
+
+    h.emitState(known(true));
+    expect(state()).toBe('loading');
+
+    h.emitState(known(false));
+    expect(state()).toBe('not-found');
+    mounted.dispose();
+  });
+
+  it('does not call zero rows final while the rows held are a PREFIX', () => {
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(0));
+
+    // Not pending — something looked — but what it holds is TRUNCATED, and a prefix that happens to
+    // be empty is not an answer about the whole either. All three conditions, not two: this is the
+    // fail-open the design gate found in a two-condition draft.
+    h.emitState(known(false, true));
+    expect(state()).toBe('loading');
+    mounted.dispose();
+  });
+
+  it('keeps the pre-3b-i answer when the server never promised the contract', () => {
+    const h = harness();
+    h.setStatus({ state: 'connected', capabilities: [] } as unknown as ConnStatus);
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '9999' });
+
+    // No capability: the echo decides, exactly as it always did. Waiting for an authority that will
+    // never arrive would strand every valid empty subscription at loading — the reverse-direction
+    // break a version gate alone does not catch.
+    h.emitSubscribed(subscribed(0));
+    expect(state()).toBe('not-found');
+    mounted.dispose();
+  });
+
+  it('waits rather than guessing while the connection is still coming up', () => {
+    const h = harness();
+    // Capabilities are absent while CONNECTING, not only on an old server — a trap this client has
+    // documented once already beside `table-params`. Treating absent as unsupported renders "no
+    // longer available" against a CAPABLE server during exactly the cold paint this fixes.
+    h.setStatus({ state: 'connecting' } as unknown as ConnStatus);
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '9999' });
+
+    h.emitSubscribed(subscribed(0));
+    expect(state()).toBe('loading');
+    mounted.dispose();
+  });
+
+  it('a row always wins, and a later pending never demotes a view that has one', () => {
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(1));
+    h.emitDelta(row('4821', 'java'));
+    expect(state()).toBe('found');
+
+    h.emitState(known(true));
+    expect(state()).toBe('found');
+    mounted.dispose();
   });
 });

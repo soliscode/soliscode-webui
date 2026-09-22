@@ -113,6 +113,16 @@ final class ResumableSession {
     // directory's files, with nothing anywhere reporting it. Every comparable SWP addition is gated
     // the same way, and for weaker reasons than this one.
     private static final String CAPABILITY_TABLE_PARAMS = "table-params";
+
+    /**
+     * The whole cold-paint contract, named as one capability (slice 3b-i): the widened `SUB_STATE`,
+     * the forced greeting after SUBSCRIBED, and the unconditional first re-assert on resume.
+     */
+    private static final String CAPABILITY_SUB_STATE_PENDING = "sub-state-pending";
+
+    /** `SUB_STATE.pending` requires this minor; below it the frame carries `incomplete` alone. */
+    private static final int SUB_STATE_PENDING_MINOR = 21;
+
     /**
      * Manual re-reads of a subscription's scope (ADR-0035 slice 4d).
      *
@@ -610,6 +620,9 @@ final class ResumableSession {
                 // Advertise manual refresh so a 1.20 client offers the control only where the frame
                 // will be answered (slice 4d).
                 .addCapabilities(CAPABILITY_REFRESH)
+                // ...and the cold-paint contract, so a client knows it may wait for authority
+                // before rendering "no such record" over a scope nothing has read (slice 3b-i).
+                .addCapabilities(CAPABILITY_SUB_STATE_PENDING)
                 .build());
     }
 
@@ -760,6 +773,18 @@ final class ResumableSession {
 
     /** Tell ONE subscription its data state, if anything it reads has one to give. */
     private void sendCurrentSubState(final int subId, final String tableRef) {
+        sendCurrentSubState(subId, tableRef, false);
+    }
+
+    /**
+     * @param force send even when the frame equals what the client already holds — the GREETING,
+     *              which must arrive for a capable client precisely when it is default-valued,
+     *              because "whole, and something has looked" is the fact a record view needs before
+     *              it may say "no such record". Clearing the suppression memory is not enough: the
+     *              default-valued frame would then match the default and be eaten by the very rule
+     *              the greeting exists to override.
+     */
+    private void sendCurrentSubState(final int subId, final String tableRef, final boolean force) {
         synchronized (sendLock) {
             if (!attached()) {
                 return;
@@ -781,25 +806,46 @@ final class ResumableSession {
             //
             // Empty means SAY NOTHING: unknown has nowhere to go on a wire that carries a boolean,
             // so the client is left holding what it holds (slice 5c-ii).
-            final Optional<Boolean> current = backend.subscriptionState(reads);
-            if (current.isEmpty()) {
+            final SubscriptionDataState.DataState current = backend.subscriptionState(reads);
+            // GATED ON THE BINDING, and these two reads are ordered for a reason a later edit must
+            // not undo. A 1.20 client discards an unknown field and reads `{pending:true}` as a
+            // CLEAR of a truncation it holds. The gate cannot take `lifecycleLock` — this runs
+            // inside `subsLock`, which is the documented order reversed — so it leans on the order
+            // `rebindAndReauthorize` writes in: the minor is assigned BEFORE the socket, both
+            // volatile, so SOCKET-then-MINOR gives a minor at least as new as that binding. And the
+            // frame is written to THAT binding (see `writeBytesTo`): re-reading the field at write
+            // time would gate nothing.
+            final Session writingTo = socket;
+            if (writingTo == null || !writingTo.isOpen()) {
                 return;
             }
-            final SubState frame = SubState.newBuilder()
-                    .setIncomplete(current.get())
-                    .build();
+            final boolean modern = clientProtocolMinor >= SUB_STATE_PENDING_MINOR;
+            final SubState frame = SubscriptionDataState.frameFor(current, modern);
+            if (frame == null) {
+                return;   // withheld from a client that would misread it — see `frameFor`
+            }
             // Do not re-send a state the client already holds — and treat "never told" as the
             // default, so a subscription that opens on a whole scope is sent NOTHING rather than a
             // frame that says nothing is wrong. The wake only fires on a change, but the greeting and
             // the resume re-assert do not go through it, and two subscriptions on one scope share
             // every wake — so the suppression belongs per SUB, where the claim about what a client
             // holds actually lives.
-            if (frame.equals(lastSubState.getOrDefault(subId, SubState.getDefaultInstance()))) {
+            // THE FORCE IS GATED TOO. Below 1.21 a client must see exactly what it sees today, and
+            // today a default-valued greeting is suppressed. Forcing it there would hand an old
+            // client a frame it has never received before — not a wrong value, but not "exactly
+            // today" either, and this slice's whole compatibility claim is that nothing changes for
+            // a client that cannot use the new field.
+            if (!(force && modern)
+                    && frame.equals(lastSubState.getOrDefault(subId, SubState.getDefaultInstance()))) {
+                return;
+            }
+            if (!writeBytesTo(writingTo, codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
+                    MsgType.MSG_TYPE_SUB_STATE, subId, 0L, frame)))) {
+                // Rebound before the write: the client never saw this, so the memory must not claim
+                // it did — the next transition has to be free to send.
                 return;
             }
             lastSubState.put(subId, frame);
-            writeBytes(codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
-                    MsgType.MSG_TYPE_SUB_STATE, subId, 0L, frame)));
         }
         frameMetrics.recordOut(MsgType.MSG_TYPE_SUB_STATE);
     }
@@ -892,6 +938,25 @@ final class ResumableSession {
         frameMetrics.recordOut(type);
     }
 
+    /**
+     * Writes to ONE specific binding, or not at all; true when the bytes were handed to it.
+     *
+     * <p>For a frame whose CONTENT depends on which client is bound — today only `SUB_STATE`, whose
+     * shape is gated on the negotiated minor. Choosing a frame for the socket bound now and writing
+     * to whatever is bound a moment later is not a gate at all.
+     */
+    private boolean writeBytesTo(final Session expected, final byte[] bytes) {
+        if (this.socket != expected || !expected.isOpen()) {
+            return false;
+        }
+        try {
+            expected.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
+        } catch (final IOException e) {
+            throw new UncheckedIOException("SWP send failed: session=" + sessionId, e);
+        }
+        return true;
+    }
+
     /** Writes already-encoded bytes to the bound socket; a no-op while detached (buffer only). */
     private void writeBytes(final byte[] bytes) {
         final Session sock = this.socket;
@@ -974,12 +1039,18 @@ final class ResumableSession {
         for (final String tableId : tables) {
             sendCurrentTableStatus(tableId);
         }
-        // Sent per SUB because that is the address the state is delivered on; the suppression memory
-        // survived the disconnect, so a state that did not move sends nothing. (This once explained
-        // `refreshing`, which 4c built and removed — the re-assert outlived it, because `incomplete`
-        // is persistent and a returning client is entitled to the fact that is true now.)
+        // Sent per SUB, because that is the address the state is delivered on. FORCED (slice 3b-i),
+        // and forced rather than CLEARED, which is the distinction a test caught: `SUB_STATE` is
+        // never buffered for replay — a replayed data state delivers a claim that has since expired
+        // — so a frame written to a socket that then died is simply gone and the local `attached()`
+        // check cannot see it. The memory would then hold a value the client never received and
+        // silence the very re-assert meant to repair it. But CLEARING the memory asserts the client
+        // holds NOTHING, which is equally false: on the legacy path the projection can withhold the
+        // frame, and a cleared memory then suppresses the next real transition as a no-op. Forcing
+        // updates the memory only when something is actually written. `TABLE_STATUS` needs no
+        // equivalent: it keeps no such memory.
         for (final Map.Entry<Integer, TableScope> entry : subScopes.entrySet()) {
-            sendCurrentSubState(entry.getKey(), entry.getValue().tableId());
+            sendCurrentSubState(entry.getKey(), entry.getValue().tableId(), true);
         }
     }
 
@@ -1182,7 +1253,10 @@ final class ResumableSession {
             // no further change, so a transitions-only path would leave this client believing it
             // holds the whole thing.
             lastSubState.remove(subId);   // a re-SUBSCRIBE is a different subscription on this id
-            sendCurrentSubState(subId, tableRef);
+            // FORCED, so a capable client is told even when the answer is the default: silence
+            // means "fine" for a push table and "not yet" for a cold pull scope, and nothing on the
+            // wire tells them apart. `{false,false}` is "whole, and something has looked".
+            sendCurrentSubState(subId, tableRef, true);
             }
         }
         if (contractRaced) {

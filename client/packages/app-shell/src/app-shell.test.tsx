@@ -891,7 +891,11 @@ describe('AppShell', () => {
     expect(screen.queryByTestId('view-state')).toBeNull();
 
     act(() => {
-      conn.emitSubState({ health: 'stale', incomplete: true });
+      conn.emitSubState({
+        health: 'stale',
+        incomplete: true,
+        data: { kind: 'known', incomplete: true, pending: false },
+      });
     });
 
     // The whole point of the slice, and the half this signal has never had: the state does not just
@@ -903,7 +907,11 @@ describe('AppShell', () => {
     expect(screen.getByText('Partial')).toBeInTheDocument();
 
     act(() => {
-      conn.emitSubState({ health: 'live', incomplete: false });
+      conn.emitSubState({
+        health: 'live',
+        incomplete: false,
+        data: { kind: 'known', incomplete: false, pending: false },
+      });
     });
     await waitFor(() => {
       expect(screen.queryByTestId('view-state')).toBeNull();

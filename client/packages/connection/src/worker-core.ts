@@ -1034,6 +1034,11 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           kind: 'subState',
           subId: frame.subId,
           incomplete: subState.incomplete,
+          // Absent on a pre-1.21 server, where protobuf's default reads as `false` — which is the
+          // right answer there, because such a server withholds the frame entirely whenever
+          // something is unknown. The client gates on the `sub-state-pending` capability before it
+          // trusts this to be authoritative.
+          pending: subState.pending,
         });
         break;
       }

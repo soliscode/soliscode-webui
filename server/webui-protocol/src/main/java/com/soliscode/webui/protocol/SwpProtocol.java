@@ -32,7 +32,7 @@ public final class SwpProtocol {
     // gate: proto3 discards an unknown field, so an ungated params-carrying SUBSCRIBE to an older
     // server is served the table unscoped rather than rejected.
     // All additive.
-    public static final int VERSION_MINOR = 20;
+    public static final int VERSION_MINOR = 21;
     public static final String VERSION = VERSION_MAJOR + "." + VERSION_MINOR;
 
     /** WebSocket subprotocol tokens (doc 08, section "Transport and negotiation"). */

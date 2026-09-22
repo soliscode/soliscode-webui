@@ -854,6 +854,164 @@ to re-read.
      grace at the adapter instead would desynchronise a source's lifetime from its cache eviction,
      which is the one thing slice 2 spent its review getting to line up.
 
+   *3b as designed, after 5c-i changed its footing — and CUT IN TWO.* Both halves were blocked on "a
+   per-scope materialised/complete bit — a new signal, not a new rule". Slice 5c-i built that bit:
+   `ScopeState.UNREAD` distinguishes "nothing is cut" from "nothing has looked". What was still
+   missing is a WIRE ENCODING, because `SUB_STATE` carried a boolean and the third value was
+   expressed as SILENCE. **3b-i** gives it one. **3b-ii** is the release grace, which shares nothing
+   with it but a deferral: a different state machine, its own timers, its own tests.
+
+   **3b-i — the ambiguity, exactly.** A record view decides at the echo: `totalRows === 0` means
+   `not-found`. For a scope nobody has demanded yet the materialisation is empty, so a valid empty
+   directory and a scope that has not been read are the same bytes — the loading-versus-not-found
+   ambiguity ADR-0033 already paid to remove, arriving by a different route.
+
+   **`SUB_STATE` gains `pending`, and case 3 stops being silence.** 5c-ii's aggregation already
+   computes three outcomes; the third was unsendable and therefore silent. It now goes out as
+   `{pending: true}`.
+
+   **And the second field DISSOLVES the three-valued cascade rather than encoding it.** 5c-ii ranked
+   its three outcomes — truncation wins, then unknown, then whole — because ONE boolean had to carry
+   them and a precedence was the only way. With two fields there is nothing to rank: they are
+   independent facts about the read set, computed side by side.
+
+   - `incomplete` — some read scope reported TRUNCATED. Unchanged.
+   - `pending` — some read scope is UNKNOWN: unread, absent, on an unresolved route, or on a table
+     this activation cannot classify.
+
+   That is strictly more honest than the cascade, which reported `pending: false` whenever a
+   truncation won — losing the unknown side of a case-1 answer. A truncated prefix beside an input
+   that has not spoken is BOTH, and now says so.
+
+   **What `pending` MEANS, stated so it cannot be implemented narrowly: the subscription lacks the
+   authority to treat zero rows as final.** Not "nothing has reported" — too narrow, and it fails
+   OPEN on the mixed case where one route reported whole and another is unresolved. ANY unknown in
+   the read set removes the authority. A push read set, and a virtual table over none, have it and
+   greet `{pending: false}`; a NEITHER read set and an unresolved one do not.
+
+   **The legacy projection, which reproduces today exactly.** Below 1.21 the frame carries only
+   `incomplete`, so it is sent when `incomplete || !pending` and withheld otherwise — silence
+   precisely when something is unknown and nothing is cut, which is 5c-ii's case 3 and today's
+   behaviour, including the mixed case a 1.20 client already sees as `true`.
+
+   **TWO compatibility directions, and the first draft handled neither.**
+
+   *Old client, new server.* A 1.20 client discards an unknown field and reads
+   `{incomplete: false, pending: true}` as `{incomplete: false}` — CLEARING a truncation it holds, in
+   precisely the case 5c-i and 5c-ii preserved by staying silent. So below 1.21 case 3 keeps its
+   silence AND there is no forced greeting: an old client sees exactly what it sees today, transitions
+   only. The gate must take the negotiated minor and the write under one lock, as `sendIfMinorAtLeast`
+   does — but NOT that helper, which sends RETAINED, appending to the resume buffer. `SUB_STATE` is
+   unretained by design, because a replayed data state delivers a claim that has since expired. 3b-i
+   adds the unretained, minor-gated primitive that does not exist yet.
+
+   *New client, old server.* A 1.21 client against a 1.20 server is never sent a greeting and never
+   sees `pending`, so a record view that waits for authority waits forever — every valid empty
+   subscription stuck LOADING. The client therefore gates on a CAPABILITY, which is what `WELCOME`
+   carries them for. `sub-state-pending` joins the list beside `locate`, `table-params` and
+   `refresh`, for the reason that list exists — "a future feature adds a capability without a
+   version-number lookup table".
+
+   **And the gate is TRI-STATE, because absent also means "not yet".** Capabilities are empty while
+   connecting, not only on an old server — a trap this client has documented once already beside
+   `table-params`. A record view that samples before `WELCOME` would take the legacy path against a
+   capable server and render `not-found` during exactly the cold paint this slice exists to fix. So:
+   UNKNOWN while connecting, legacy once connected WITHOUT it, the new machine once connected WITH
+   it — latched per subscription generation, so a view does not change machines underneath itself.
+
+   **The capability names the whole contract, not a field.** `RESUMED` carries no capability list and
+   the worker reuses the set from the previous `WELCOME`, so whatever it promised must still hold
+   after a resume. `sub-state-pending` therefore means all three of: the widened `SUB_STATE`, the
+   forced greeting after `SUBSCRIBED`, and the unconditional first data-state re-assert on resume. A
+   server that cannot preserve that across a resume must refuse the resume and send a fresh
+   `WELCOME` rather than silently honour a guarantee it no longer offers.
+
+   **And that refusal must END the old session, not merely decline it.** Today a null resume means
+   unknown, expired, foreign or already torn down, and the endpoint falls through to creating a
+   fresh one — correct, because in every one of those cases there is nothing left to release. A
+   capability-contract refusal is the first reason to decline a resume for a session that is still
+   VALID and still holds subscriptions, scopes and demand; returning the same naked null would leave
+   all of it alive until retention expires, feeding sources for a client that has moved to a new
+   session. So the two answers are distinguished — "no such session" from "valid, but I cannot
+   honour what it was promised" — and the second releases the old session's resources before the
+   fresh `WELCOME` goes out. (Unreachable in a single-process deployment, where one server answers
+   every resume with the same capabilities; it is written down because slice 6 is where a resume can
+   land on a different build.)
+
+   **The GREETING becomes unconditional, for a capable client.** A client cannot wait for a positive
+   signal that may never come: silence means "fine" for a push table and "not yet" for a cold pull
+   scope, and nothing on the wire tells the two apart. So every 1.21 subscription is told its data
+   state once, right after `SUBSCRIBED`, even when it equals the default; every later send keeps 4c's
+   suppression. That reverses 4c's "a whole scope is sent NOTHING" for the greeting alone, and the
+   reason it is safe is the reason it is now useful: with `pending` on the wire,
+   `{incomplete: false, pending: false}` is not "nothing to say" — it is "these rows are whole and
+   something has looked", which is the fact a record view needs before it may say `not-found`.
+
+   **FORCED, not GUARANTEED — and the suppression must not swallow the repair.** `SUB_STATE` is
+   never buffered for replay, so a greeting written to a socket that then dies is simply gone; the
+   local `attached()` check cannot see that. The suppression memory would then hold the value the
+   client never received and silence the resume re-assert that exists to repair it. So **a resume
+   FORCES the first data-state re-assert** — `SUB_STATE` only; `TABLE_STATUS` keeps no such memory.
+   Forced, and not CLEARED: clearing the memory asserts the client holds nothing, which is as false
+   as holding a value it never received, and on the legacy path — where the projection can withhold
+   the frame — a cleared memory then suppresses the next real transition as though it were a no-op.
+   Forcing writes the memory only when something actually goes out, so every resume attempt repairs
+   and none consumes the repair. It costs one frame per subscription per resume and it is the only thing standing
+   between an unretained signal and a permanently wrong client.
+
+   The forced greeting applies to a fresh SUBSCRIBE and to a re-SUBSCRIBE on a live sub id, and it
+   needs an explicit FORCE — clearing `lastSubState` is not enough, because the default-valued frame
+   would then match the default and be suppressed by the very rule the greeting is overriding. It
+   does NOT apply to the activation re-assert, which keeps the suppression that makes it silent when
+   nothing moved.
+
+   **The greeting follows the echo on one thread, in order — which is all that is claimed.** An
+   earlier draft said they shared a lock. They do not: the echo goes out before the binding block and
+   the greeting inside it. The same thread writes both while handling one SUBSCRIBE, so a client sees
+   them back-to-back, which is enough for a state machine that resolves on frames rather than timers.
+
+   **Rejected: putting the bit on the SUBSCRIBED echo.** Tempting — the echo already carries
+   `total_rows` and the two would arrive atomically. It makes TWO carriers of one fact, computed in
+   two places and free to drift, which is the defect shape this issue has paid for more than any
+   other. The window it closes is one frame on one socket, and the client's own machine closes it.
+
+   **The client half, because this cannot be half-shipped** — 4c learned that twice. The trap is the
+   local default: `onState` replays the current value to every new subscriber, immediately, before
+   any server frame. A record view that "resolves on the first data state" would resolve on a value
+   the server never sent. **So the data state is a DISCRIMINATED value inside `SubscriptionState` —
+   `{kind: 'unknown'} | {kind: 'known', incomplete, pending}` — and not a side "have I seen a frame"
+   bit**, which is easier to forget and recreates the bug. Only a received `SUB_STATE` produces
+   `known`. Health keeps its own default, which was always a fact about a table rather than about
+   this subscription's rows.
+
+   The record view's machine: start LOADING; a REJECT is refused; any row makes it found, and a later
+   state never demotes a non-empty view; a re-subscribe returns to LOADING and UNKNOWN. **Zero rows
+   is `not-found` only on `known && !pending && !incomplete`** — all three, because a TRUNCATED
+   prefix that happens to be empty is not a final answer either, and `incomplete` is the field that
+   says so. Anything else with zero rows stays LOADING. A scope that never reads
+   (#194) stays LOADING, which is correct and is explained by `TABLE_STATUS`, not resolved by
+   guessing. The acceptance criterion is that a record view on a cold scope shows loading and then
+   the row — never "no longer available" and then the row.
+
+   **Protocol: 1.21**, additive, bumped in both languages with a shared codec vector. §5c-ii's
+   closing note that "the frame's bytes do not change" and that the four send callers move unchanged
+   is superseded here: the frame widens, the greeting is forced, and the emit paths gain a gate.
+
+   **3b-ii — release grace**, deferred to its own slice because it is a different machine. A released
+   scope lingers for a configured grace before the demand set stops publishing it, so navigating away
+   and back does not tear a source down and re-open it. It belongs to the single writer of demand and
+   means *keep publishing the scope until the grace expires*, so the adapter's eviction fires once,
+   late; putting the grace at the adapter instead would desynchronise a source's lifetime from its
+   cache eviction, which is the one thing slice 2 spent its review getting to line up. What it needs,
+   recorded so the slice starts from it rather than discovering it: expiry per PHYSICAL scope rather
+   than per session; active-versus-grace held separately, so a re-subscribe inside the grace cancels
+   rather than races it; a generation on each timer so a stale one cannot retract a scope that has
+   since been re-demanded; and a defined answer for a metadata activation, a coordinator close and a
+   worker death during a grace. Its interaction with `pending` is to be tested rather than asserted:
+   a re-subscribe inside the grace finds the scope materialised ONLY if demand never actually dropped
+   and a read had already landed — a scope released and re-opened, or one whose runtime closed, is a
+   FIRST open again and reports pending.
+
 4. **Pull sources.** Two landings, for the reason the signals cannot be half-shipped (§4).
 
    **4a — the driver.** `Capability.SNAPSHOT`, the framework-side re-materialise-and-diff with §4's
@@ -1757,7 +1915,9 @@ to re-read.
    virtual subscription exactly as to a physical one, because what changed is only which scopes the
    value is computed from. All FOUR callers of the per-subscription send move to a read set: the
    wake, the greeting, the resume re-assert and the activation re-assert. The client, the metadata
-   schema and the frame's bytes do not change.
+   schema and the frame's bytes do not change. (**Superseded by 3b-i**, which widens the frame, forces
+   the greeting, gates the emit paths on the negotiated minor, and makes the resume re-assert
+   unconditional for one pass.)
 
 6. **Distributed scoped demand.** The scope **set in the demand value** under today's unchanged
    `(uiServerId)` key (§3 — two earlier drafts of this line were wrong in different ways: one said the

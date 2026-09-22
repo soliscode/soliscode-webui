@@ -1088,11 +1088,19 @@ describe('mountTableView subscription state (ADR-0035 §4)', () => {
     );
     h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 0 });
 
-    h.emitState({ health: 'stale', incomplete: false });
+    h.emitState({
+      health: 'stale',
+      incomplete: false,
+      data: { kind: 'known', incomplete: false, pending: false },
+    });
 
     // The view owns the subscription and the toolbar renders the chrome; this store is the seam. It
     // exists because the previous seam was a callback the worker decoded and nothing consumed.
-    expect(store.state()).toEqual({ health: 'stale', incomplete: false });
+    expect(store.state()).toEqual({
+      health: 'stale',
+      incomplete: false,
+      data: { kind: 'known', incomplete: false, pending: false },
+    });
 
     dispose();
     // A disposed view must not leave a spinner standing in chrome that outlives it.

@@ -18,7 +18,11 @@ describe('ViewStateIndicator (ADR-0035 §4)', () => {
 
   it('shows the source health and the truncation as SEPARATE facts', () => {
     const store = createViewStateStore();
-    store.set({ health: 'stale', incomplete: true });
+    store.set({
+      health: 'stale',
+      incomplete: true,
+      data: { kind: 'known', incomplete: true, pending: false },
+    });
     render(<ViewStateIndicator store={store} />);
 
     // Two different things: the data may be out of date, and there is more of it than you are being
@@ -33,7 +37,11 @@ describe('ViewStateIndicator (ADR-0035 §4)', () => {
     expect(screen.queryByTestId('view-state')).toBeNull();
 
     act(() => {
-      store.set({ health: 'error', incomplete: false });
+      store.set({
+        health: 'error',
+        incomplete: false,
+        data: { kind: 'known', incomplete: false, pending: false },
+      });
     });
 
     expect(screen.getByText('Source error')).toBeTruthy();
