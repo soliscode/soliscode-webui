@@ -32,7 +32,8 @@ final class TableParamsTest {
                     "columns": [
                       { "id": "path", "type": "string" },
                       { "id": "dir", "type": "string" },
-                      { "id": "sizeBytes", "type": "int64" }
+                      { "id": "sizeBytes", "type": "int64" },
+                      { "id": "ratio", "type": "float64" }
                     ],
                     "params": %s
                   } ]
@@ -495,6 +496,27 @@ final class TableParamsTest {
                 "[ { \"id\": \"dir\", \"type\": \"string\", \"values\": [7, \"x\"] } ]"));
         accepts(doc("1.14", "[\"dir\", \"sizeBytes\"]",
                 "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"values\": [\"4821\"] } ]"));
+    }
+
+    /**
+     * A `float64` entry may be written as a string too, and a non-finite one is refused however spelled.
+     *
+     * <p>The string form is the same compatibility case as int64's: `values: ["1.5"]` publishes on
+     * main and matches `String.valueOf(1.5d)`. The finiteness rule that used to be carried by the kind
+     * check now lives in the coercion, which is where it belongs — `Double.valueOf("Infinity")` is a
+     * perfectly good parse, so a kind rule that only looked at JSON numbers refused the harmless
+     * spelling and admitted the harmful one.
+     */
+    @Test
+    void acceptsAStringFloat64EntryAndRefusesANonFiniteOneHoweverSpelled() {
+        accepts(doc("1.14", "[\"dir\", \"ratio\"]",
+                "[ { \"id\": \"ratio\", \"type\": \"float64\", \"values\": [\"1.5\"] } ]"));
+        rejects(doc("1.14", "[\"dir\", \"ratio\"]",
+                "[ { \"id\": \"ratio\", \"type\": \"float64\", \"values\": [\"Infinity\"] } ]"),
+                "is not a valid float64");
+        rejects(doc("1.14", "[\"dir\", \"ratio\"]",
+                "[ { \"id\": \"ratio\", \"type\": \"float64\", \"values\": [1e400] } ]"),
+                "is not a valid float64");
     }
 
     /**

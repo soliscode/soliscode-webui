@@ -27,6 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class PrincipalParamGateTest {
 
+    /** The shipped capability at its default binding. */
+    private static final SessionClaims SUBJECT_ONLY =
+            new SessionClaims.SubjectOnly(SessionClaims.SubjectOnly.DEFAULT_SUBJECT_CLAIM);
+
     /** A session model that knows two claims and their types — what #197 will make real. */
     private static final SessionClaims CLAIM_AWARE = claim -> Optional.ofNullable(
             Map.of("tenant", "int64", "desk", "string").get(claim));
@@ -60,7 +64,7 @@ final class PrincipalParamGateTest {
     @Test
     void refusesAPrincipalParamTheSessionCannotSupplyAsDeclared() {
         final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
-                () -> service(new SessionClaims.SubjectOnly()).publishAndNotify(
+                () -> service(SUBJECT_ONLY).publishAndNotify(
                         doc("{ \"id\": \"tenant\", \"type\": \"int64\", \"provenance\": \"principal\" }")));
 
         assertTrue(refused.getMessage().contains("tenant"), "the param is named: " + refused.getMessage());
@@ -69,7 +73,7 @@ final class PrincipalParamGateTest {
     /** The one claim the shipped capability supplies: the subject, as a string. */
     @Test
     void acceptsThePrincipalParamTheSessionActuallySupplies() {
-        assertDoesNotThrow(() -> service(new SessionClaims.SubjectOnly()).publishAndNotify(
+        assertDoesNotThrow(() -> service(SUBJECT_ONLY).publishAndNotify(
                 doc("{ \"id\": \"subject\", \"column\": \"desk\", \"type\": \"string\","
                         + " \"provenance\": \"principal\" }")));
     }
@@ -87,7 +91,7 @@ final class PrincipalParamGateTest {
     @Test
     void refusesAStringClaimTheShippedCapabilityDoesNotSupply() {
         final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
-                () -> service(new SessionClaims.SubjectOnly()).publishAndNotify(
+                () -> service(SUBJECT_ONLY).publishAndNotify(
                         doc("{ \"id\": \"desk\", \"column\": \"desk\", \"type\": \"string\","
                                 + " \"provenance\": \"principal\" }")),
                 "a matching TYPE is not enough — the session must supply that CLAIM");
@@ -151,9 +155,9 @@ final class PrincipalParamGateTest {
      */
     @Test
     void publishBundledFailsFastOnAPrincipalParamTheSessionCannotSupply() {
-        final MetadataService service = service(new SessionClaims.SubjectOnly());
+        final MetadataService service = service(SUBJECT_ONLY);
         assertThrows(MetadataValidationException.class, () -> new MetadataService(
-                "/metadata/bad-principal.json", new SessionClaims.SubjectOnly()).publishBundled(),
+                "/metadata/bad-principal.json", SUBJECT_ONLY).publishBundled(),
                 "a bundled document with an unserveable principal param must not boot");
         assertDoesNotThrow(service::publishBundled, "...and a clean one still boots");
     }

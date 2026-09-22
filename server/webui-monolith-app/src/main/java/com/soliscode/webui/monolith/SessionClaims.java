@@ -57,14 +57,19 @@ public interface SessionClaims {
 
         private final String subjectClaim;
 
-        SubjectOnly(@Value("${webui.session.subject-claim:" + DEFAULT_SUBJECT_CLAIM + "}")
+        /**
+         * The ONLY constructor, deliberately.
+         *
+         * <p>A convenience no-arg one was added beside this and had to be removed: a
+         * {@code @Component} with two constructors and no {@code @Autowired} does not use the
+         * annotated one — Spring falls back to the default, so {@code webui.session.subject-claim}
+         * bound to nothing and the escape hatch that exists so a deployment is not refused over a
+         * spelling was silently absent. Every unit test passed, because they all constructed the
+         * class directly. Callers that want the default pass {@link #DEFAULT_SUBJECT_CLAIM}.
+         */
+        public SubjectOnly(@Value("${webui.session.subject-claim:" + DEFAULT_SUBJECT_CLAIM + "}")
                 final String claim) {
             this.subjectClaim = claim;
-        }
-
-        /** The default binding, for callers that construct this directly. */
-        public SubjectOnly() {
-            this(DEFAULT_SUBJECT_CLAIM);
         }
 
         @Override

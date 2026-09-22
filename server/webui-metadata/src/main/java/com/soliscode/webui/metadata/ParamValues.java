@@ -78,8 +78,11 @@ public final class ParamValues {
         try {
             return switch (type) {
                 case "int64", "timestamp" -> exactLong(raw, text);
-                case "float64" -> raw instanceof final Number number
-                        ? number.doubleValue() : Double.valueOf(text.trim());
+                // Finiteness is checked HERE, not only in the kind rule, so it holds whatever the
+                // value was spelled as: `Double.valueOf("Infinity")` is a perfectly good parse, and a
+                // non-finite scope is one no row can carry and no source can serve (#188).
+                case "float64" -> finiteOrNull(raw instanceof final Number number
+                        ? number.doubleValue() : Double.valueOf(text.trim()));
                 case "decimal" -> boundedDecimal(text.trim());
                 case "bool" -> exactBool(raw, text);
                 default -> text;
@@ -111,10 +114,12 @@ public final class ParamValues {
         if (entry == null || !entry.isValueNode()) {
             return false;
         }
-        return switch (type) {
-            case "decimal", "float64" -> kindMatches(type, entry);
-            default -> true;
-        };
+        // Only `decimal`. An earlier version also delegated `float64` here for its finiteness
+        // clause, which refused `values: ["1.5"]` — a declaration that publishes cleanly on main and
+        // matches perfectly well, the same unversioned break as the int64 string case. Finiteness now
+        // lives in the coercion, where it holds for every spelling rather than only for JSON numbers,
+        // so the kind rule is left with the one type whose JSON kind destroys information.
+        return "decimal".equals(type) ? kindMatches(type, entry) : true;
     }
 
     /** Kind check and coercion together, for a declared literal or enumeration entry. */
@@ -154,6 +159,11 @@ public final class ParamValues {
             return null;
         }
         return ScopeValues.canonical(stripped);
+    }
+
+    /** A double, or null when it is not finite — NaN and the infinities are not scopes. */
+    private static Object finiteOrNull(final double value) {
+        return Double.isFinite(value) ? value : null;
     }
 
     /** A long, or null — never a truncation and never an overflow. */
