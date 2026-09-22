@@ -27,7 +27,18 @@ export function createViewStateStore(): ViewStateStore {
   return {
     state: () => current,
     set(next) {
-      if (next.health === current.health && next.incomplete === current.incomplete) {
+      // Compared on EVERY field it promises to hold, not only the two the chrome renders today.
+      // The store's type is a whole `SubscriptionState`, so `state()` going stale for a
+      // pending-only change is a trap for the next reader rather than an optimisation — and
+      // `pending` is exactly the field a reader would come here for (ADR-0035 slice 3b-i).
+      if (
+        next.health === current.health &&
+        next.incomplete === current.incomplete &&
+        next.data.kind === current.data.kind &&
+        (next.data.kind !== 'known' ||
+          current.data.kind !== 'known' ||
+          next.data.pending === current.data.pending)
+      ) {
         return; // no spurious repaint: the chrome re-renders on this
       }
       current = next;

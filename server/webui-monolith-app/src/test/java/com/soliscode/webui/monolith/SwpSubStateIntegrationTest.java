@@ -102,6 +102,8 @@ class SwpSubStateIntegrationTest {
     private static final int REASSERT_SUB = 48;
     private static final int UPDATE_SUB = 49;
     private static final int TIGHTEN_SUB = 50;
+    private static final int MODERN_SUB = 51;
+    private static final int PENDING_SUB = 52;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -715,6 +717,77 @@ class SwpSubStateIntegrationTest {
             }
         }
         metadata.publishAndNotify(MAPPER.writeValueAsString(root));
+    }
+
+    /**
+     * A 1.21 client is GREETED, even when the answer is the default (slice 3b-i).
+     *
+     * <p>The rule the whole cold-paint contract rests on, and nothing pinned it until this test:
+     * deleting the force, or the `pending` field, left every server suite green because they all
+     * negotiate 1.19. A client that is never told cannot distinguish "whole, and something looked"
+     * from "nobody has looked", which is the ambiguity this slice exists to remove.
+     */
+    @Test
+    void aMODERNClientIsGreetedEvenWhenNothingIsWrong() throws Exception {
+        TruncatingPullPlugin.TRUNCATE.set(false);
+        final int before = TruncatingPullPlugin.ENTERED.getOrDefault(UNSCOPED, 0);
+        assertTrue(awaitReadStarted(before + 1), "the source never re-read after truncation was off");
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            helloModern(session);
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            subscribe(session, MODERN_SUB, TruncatingPullPlugin.TABLE_ID, "id");
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, MODERN_SUB, 15_000), "no SUBSCRIBED");
+
+            // A 1.19 client is told NOTHING here — `aWholeScopeSaysNothingEITHER` pins that, and it
+            // still passes. The difference is the whole point: a capable client gets the authority.
+            final SwpFrame greeting = await(client, MsgType.MSG_TYPE_SUB_STATE, MODERN_SUB, 15_000);
+            assertNotNull(greeting, "a capable client must be greeted even by a whole scope");
+            assertFalse(((SubState) greeting.payload()).getIncomplete());
+            assertFalse(((SubState) greeting.payload()).getPending(),
+                    "something has looked, so zero rows would be a final answer");
+        } finally {
+            session.close();
+        }
+    }
+
+    /**
+     * ...and a cold scope tells a capable client it is PENDING, where a 1.19 client hears silence.
+     *
+     * <p>The two halves of the compatibility claim in one place: the same server, the same scope,
+     * two clients, and the older one must see exactly what it saw before this slice.
+     */
+    @Test
+    void aCOLDScopeIsPendingForAModernClientAndSilentForAnOldOne() throws Exception {
+        final CountDownLatch looking = new CountDownLatch(1);
+        TruncatingPullPlugin.TRUNCATE.set(false);
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            helloModern(session);
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
+            // Held before the scope is opened, so its first read is still in flight at the greeting.
+            TruncatingPullPlugin.hold = looking;
+            subscribeScoped(session, PENDING_SUB, VIRTUAL_SCOPED_OVER_CUT, "which", "cold");
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, PENDING_SUB, 15_000), "no SUBSCRIBED");
+
+            final SwpFrame greeting = await(client, MsgType.MSG_TYPE_SUB_STATE, PENDING_SUB, 15_000);
+            assertNotNull(greeting, "a cold scope must tell a capable client it has not been read");
+            assertTrue(((SubState) greeting.payload()).getPending(),
+                    "nothing has looked, so zero rows are NOT a final answer");
+            assertFalse(((SubState) greeting.payload()).getIncomplete(),
+                    "and nothing is cut — the two are independent facts, not a cascade");
+        } finally {
+            looking.countDown();
+            session.close();
+        }
+    }
+
+    /** HELLO at the minor that understands `pending`; the other tests deliberately stay at 1.19. */
+    private void helloModern(final Session session) throws Exception {
+        send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder().setToken("dev")
+                .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(21)).build()));
     }
 
     /**

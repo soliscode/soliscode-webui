@@ -372,22 +372,45 @@ export function mountRecordView(
     // fresh subscription generation through the re-subscribe path, and that is where the new answer
     // is taken. 'unknown' means the connection is still coming up — absent capabilities are not the
     // same as a server that lacks them, which is the trap this latch exists to avoid.
-    const coldPaint = coldPaintSupport(connection.status());
+    // LATCHED ONCE ANSWERED, resampled until then. 'unknown' means the connection is still coming
+    // up, and latching THAT would strand the view at loading forever — a wait with no end is not a
+    // safer answer than a wrong one, it is a worse one. Once the connection has said yes or no, the
+    // answer is fixed for this generation so the view never changes machines underneath itself.
+    let coldPaint = coldPaintSupport(connection.status());
+    const settleColdPaint = (): void => {
+      if (coldPaint === 'unknown') {
+        coldPaint = coldPaintSupport(connection.status());
+      }
+    };
     let dataState: SubscriptionState['data'] = { kind: 'unknown' };
     offs.push(
       opened.onSubscribed((info) => {
         if (mine !== generation) {
           return;
         }
+        settleColdPaint();
         schemaIds = info.schema.map((column) => column.id);
         formatters = resolveViewFormatters(info.schema, view);
         state = resolve(info.totalRows);
         render();
       }),
+      opened.onResnapshot(() => {
+        if (mine !== generation) {
+          return;
+        }
+        // A fresh WELCOME or a resume gap makes the worker re-SUBSCRIBE on this same channel, so
+        // everything the old binding said about these rows is stale — including the authority to
+        // call zero rows final. Keeping it would let a pre-gap "not pending" resolve the NEXT
+        // subscription's empty echo before its greeting arrives, which is the cold paint this
+        // machine exists to prevent, one reconnect later.
+        dataState = { kind: 'unknown' };
+        settleColdPaint();
+      }),
       opened.onState((next) => {
         if (mine !== generation) {
           return;
         }
+        settleColdPaint();
         dataState = next.data;
         // Re-decide: the authority to call zero rows final is exactly what may have just arrived.
         if (state === 'loading' || state === 'not-found') {

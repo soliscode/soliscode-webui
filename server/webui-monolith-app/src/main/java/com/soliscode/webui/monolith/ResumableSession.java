@@ -115,17 +115,12 @@ final class ResumableSession {
     private static final String CAPABILITY_TABLE_PARAMS = "table-params";
 
     /**
-     * The whole contract a client gates its cold-paint machine on (slice 3b-i).
-     *
-     * <p>Advertised as a capability rather than inferred from a version number, because that is what
-     * the capability list is for and because it names THREE promises together: the widened
-     * `SUB_STATE`, the forced greeting after SUBSCRIBED, and the unconditional first data-state
-     * re-assert on resume. A client that sees it may wait for authority before calling zero rows
-     * final; one that does not keeps the echo-driven answer it has always used.
+     * The whole cold-paint contract, named as one capability (slice 3b-i): the widened `SUB_STATE`,
+     * the forced greeting after SUBSCRIBED, and the unconditional first re-assert on resume.
      */
     private static final String CAPABILITY_SUB_STATE_PENDING = "sub-state-pending";
 
-    /** `SUB_STATE.pending` requires this negotiated minor; below it the frame carries `incomplete` alone. */
+    /** `SUB_STATE.pending` requires this minor; below it the frame carries `incomplete` alone. */
     private static final int SUB_STATE_PENDING_MINOR = 21;
 
     /**
@@ -812,30 +807,23 @@ final class ResumableSession {
             // Empty means SAY NOTHING: unknown has nowhere to go on a wire that carries a boolean,
             // so the client is left holding what it holds (slice 5c-ii).
             final SubscriptionDataState.DataState current = backend.subscriptionState(reads);
-            // GATED ON THE BINDING, and the two reads are ordered for a reason a later edit must not
-            // undo. A 1.20 client discards an unknown field, so `{incomplete:false, pending:true}`
-            // reaches it as a CLEAR of a truncation it holds — the one frame this slice must never
-            // send it. The gate cannot take `lifecycleLock` (this runs inside `subsLock`, and that
-            // is the documented order reversed), so it leans on the write order `rebindAndReauthorize`
-            // already uses: the minor is assigned BEFORE the socket. Read the SOCKET first and the
-            // MINOR second, and a non-null socket read guarantees the minor beside it is at least as
-            // new as that binding. Both are volatile, so the ordering is a real happens-before and
-            // not a hope.
+            // GATED ON THE BINDING, and these two reads are ordered for a reason a later edit must
+            // not undo. A 1.20 client discards an unknown field and reads `{pending:true}` as a
+            // CLEAR of a truncation it holds. The gate cannot take `lifecycleLock` — this runs
+            // inside `subsLock`, which is the documented order reversed — so it leans on the order
+            // `rebindAndReauthorize` writes in: the minor is assigned BEFORE the socket, both
+            // volatile, so SOCKET-then-MINOR gives a minor at least as new as that binding. And the
+            // frame is written to THAT binding (see `writeBytesTo`): re-reading the field at write
+            // time would gate nothing.
             final Session writingTo = socket;
             if (writingTo == null || !writingTo.isOpen()) {
                 return;
             }
             final boolean modern = clientProtocolMinor >= SUB_STATE_PENDING_MINOR;
-            if (!modern && current.pending() && !current.incomplete()) {
-                // The legacy projection: silence exactly when something is unknown and nothing is
-                // cut, which is what such a client sees today and must keep seeing.
-                return;
+            final SubState frame = SubscriptionDataState.frameFor(current, modern);
+            if (frame == null) {
+                return;   // withheld from a client that would misread it — see `frameFor`
             }
-            final SubState.Builder building = SubState.newBuilder().setIncomplete(current.incomplete());
-            if (modern) {
-                building.setPending(current.pending());
-            }
-            final SubState frame = building.build();
             // Do not re-send a state the client already holds — and treat "never told" as the
             // default, so a subscription that opens on a whole scope is sent NOTHING rather than a
             // frame that says nothing is wrong. The wake only fires on a change, but the greeting and
@@ -851,9 +839,13 @@ final class ResumableSession {
                     && frame.equals(lastSubState.getOrDefault(subId, SubState.getDefaultInstance()))) {
                 return;
             }
+            if (!writeBytesTo(writingTo, codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
+                    MsgType.MSG_TYPE_SUB_STATE, subId, 0L, frame)))) {
+                // Rebound before the write: the client never saw this, so the memory must not claim
+                // it did — the next transition has to be free to send.
+                return;
+            }
             lastSubState.put(subId, frame);
-            writeBytes(codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
-                    MsgType.MSG_TYPE_SUB_STATE, subId, 0L, frame)));
         }
         frameMetrics.recordOut(MsgType.MSG_TYPE_SUB_STATE);
     }
@@ -944,6 +936,25 @@ final class ResumableSession {
         // Count the frame on its writer lane (swp.frames.out, SLO D1). Resume-replay (writeBytes of an
         // already-buffered frame) is not re-counted — only the original production here.
         frameMetrics.recordOut(type);
+    }
+
+    /**
+     * Writes to ONE specific binding, or not at all; true when the bytes were handed to it.
+     *
+     * <p>For a frame whose CONTENT depends on which client is bound — today only `SUB_STATE`, whose
+     * shape is gated on the negotiated minor. Choosing a frame for the socket bound now and writing
+     * to whatever is bound a moment later is not a gate at all.
+     */
+    private boolean writeBytesTo(final Session expected, final byte[] bytes) {
+        if (this.socket != expected || !expected.isOpen()) {
+            return false;
+        }
+        try {
+            expected.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
+        } catch (final IOException e) {
+            throw new UncheckedIOException("SWP send failed: session=" + sessionId, e);
+        }
+        return true;
     }
 
     /** Writes already-encoded bytes to the bound socket; a no-op while detached (buffer only). */
@@ -1242,12 +1253,9 @@ final class ResumableSession {
             // no further change, so a transitions-only path would leave this client believing it
             // holds the whole thing.
             lastSubState.remove(subId);   // a re-SUBSCRIBE is a different subscription on this id
-            // FORCED, so a capable client is told even when the answer is the default. A client
-            // cannot wait for a positive signal that may never come: silence means "fine" for a push
-            // table and "not yet" for a cold pull scope, and nothing on the wire tells them apart.
-            // `{incomplete:false, pending:false}` is not "nothing to say" — it is "whole, and
-            // something has looked", which is what a record view needs before it may say that zero
-            // rows means no such record.
+            // FORCED, so a capable client is told even when the answer is the default: silence
+            // means "fine" for a push table and "not yet" for a cold pull scope, and nothing on the
+            // wire tells them apart. `{false,false}` is "whole, and something has looked".
             sendCurrentSubState(subId, tableRef, true);
             }
         }

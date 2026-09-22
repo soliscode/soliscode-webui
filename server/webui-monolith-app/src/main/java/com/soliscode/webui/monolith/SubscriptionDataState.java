@@ -5,6 +5,7 @@ import java.util.function.Function;
 
 import com.soliscode.webui.metadata.DeclaredFeed;
 import com.soliscode.webui.plugin.host.ScopeState;
+import com.soliscode.webui.protocol.v1.SubState;
 import com.soliscode.webui.transport.spi.TableScope;
 
 /**
@@ -45,6 +46,28 @@ final class SubscriptionDataState {
      *               yet reconciled, and only the first of those is ignorable
      * @param stateOf the scope's materialised state, or empty when nothing holds it
      */
+    /**
+     * The frame an attached client of this vintage should be sent, or null to send NOTHING.
+     *
+     * <p>THE LEGACY PROJECTION lives here, with the meaning, and not at the socket: below 1.21 the
+     * frame carries `incomplete` alone, and it is withheld exactly when something is unknown and
+     * nothing is cut. That reproduces what such a client sees today — 5c-ii's case 3 was silence for
+     * the same reason, because one boolean had nowhere to put a third state. A 1.20 client that
+     * received `{incomplete:false}` there would read it as a CLEAR of a truncation it holds.
+     *
+     * @param modern whether the bound client negotiated a minor that understands `pending`
+     */
+    static SubState frameFor(final DataState state, final boolean modern) {
+        if (!modern && state.pending() && !state.incomplete()) {
+            return null;
+        }
+        final SubState.Builder building = SubState.newBuilder().setIncomplete(state.incomplete());
+        if (modern) {
+            building.setPending(state.pending());
+        }
+        return building.build();
+    }
+
     /**
      * The two facts, computed side by side.
      *
