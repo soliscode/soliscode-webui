@@ -561,4 +561,45 @@ final class TableParamsTest {
         assertTrue(elapsedMillis < 2_000L,
                 "refusing must not cost the parse it exists to avoid, but took " + elapsedMillis + "ms");
     }
+
+    /**
+     * A scope param id obeys the SAME rule as every other id in the document (#199).
+     *
+     * <p>It was the one kind that reached neither the length bound nor the identifier grammar —
+     * `TableParams` checked blank and duplicate and stopped, while app, table, column, view and even
+     * COMMAND param ids all went through `requireId`. Not decoration: a scope param id names a column
+     * of its table, so an id no column grammar accepts is a reference that cannot resolve.
+     */
+    @Test
+    void rejectsAScopeParamIdThatIsNotAValidIdentifier() {
+        rejects(doc("1.14", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"not an identifier!\", \"type\": \"string\" } ]"),
+                "is not a valid namespaced identifier");
+    }
+
+    /** ...including the length bound, whose reason is an audit column that is 128 wide. */
+    @Test
+    void rejectsAnOverlongScopeParamId() {
+        rejects(doc("1.14", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"" + "d".repeat(129) + "\", \"type\": \"string\" } ]"),
+                "id exceeds 128 characters");
+    }
+
+    /**
+     * The ACCEPT direction, which is the half a rejection test cannot see.
+     *
+     * <p>A rule that refused everything would pass both assertions above. These are the shapes the
+     * shared grammar admits — a bare word, and the namespaced forms other ids in the same document
+     * already use.
+     */
+    @Test
+    void acceptsTheIdShapesEveryOtherIdAlreadyUses() {
+        for (final String id : new String[] {"dir", "dirName", "dir.name", "dir_name", "dir-name"}) {
+            accepts(doc("1.14", "[\"dir\", \"path\"]",
+                    "[ { \"id\": \"" + id + "\", \"column\": \"dir\", \"type\": \"string\" } ]"));
+        }
+        accepts(doc("1.14", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"" + "d".repeat(128) + "\", \"column\": \"dir\","
+                        + " \"type\": \"string\" } ]"));
+    }
 }

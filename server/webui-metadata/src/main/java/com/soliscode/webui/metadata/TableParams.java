@@ -148,6 +148,15 @@ final class TableParams {
             err.accept(base + "/id", "duplicate param id: " + id);
             return false;
         }
+        // The SAME id rule every other id in the document already obeys (#199). A scope param was the
+        // one kind that reached neither the length bound nor the identifier grammar — and it is not
+        // decoration: it names a column of its table, so an id no column grammar accepts is a
+        // reference that cannot resolve, and since #184 it is a map key in the demand value.
+        final String problem = MetadataIds.problem(id);
+        if (problem != null) {
+            err.accept(base + "/id", problem);
+            return false;
+        }
         final String type = param.path("type").asText("");
         if (!PARAM_TYPES.contains(type)) {
             err.accept(base + "/type", "unknown param type: " + type
