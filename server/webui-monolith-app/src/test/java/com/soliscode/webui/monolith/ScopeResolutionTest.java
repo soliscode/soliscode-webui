@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.webui.protocol.v1.FieldValue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -291,5 +292,286 @@ final class ScopeResolutionTest {
 
         assertNotNull(result.rejection());
         assertTrue(result.rejection().message().contains("is required"), result.rejection().message());
+    }
+
+    private static ScopeParam principalParam(final String id, final String type) {
+        return new ScopeParam(id, id, type, false, ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null);
+    }
+
+    /**
+     * A decimal scope value is CANONICAL, so one logical scope is one map key (#186).
+     *
+     * <p>`TableScope` is a record over `FieldMap` and `SourceRuntime` keys its open/materialised/state
+     * maps by it, so `1.50` and `1.5` arriving as two keys opened the source twice for one scope and
+     * split slice 4d's per-scope refresh state between them.
+     */
+    @Test
+    void aDecimalScopeValueIsCanonical() {
+        final ScopeParam rate = param("rate", "decimal", true);
+
+        assertEquals(ScopeResolver.resolveScope(wire("rate", "1.5"), List.of(rate), PRINCIPAL, 0).scope(),
+                ScopeResolver.resolveScope(wire("rate", "1.50"), List.of(rate), PRINCIPAL, 0).scope(),
+                "two spellings of one scope must be one key");
+        assertEquals(ScopeResolver.resolveScope(wire("rate", "100"), List.of(rate), PRINCIPAL, 0).scope(),
+                ScopeResolver.resolveScope(wire("rate", "100.00"), List.of(rate), PRINCIPAL, 0).scope());
+    }
+
+    /**
+     * A decimal too large to render is refused, because canonicalising RENDERS it.
+     *
+     * <p>§6 says a param is untrusted input; `1E+2000000000` is thirteen bytes on the wire whose plain
+     * string is two billion characters, and the canonical form goes through exactly that. Bounded after
+     * canonicalisation, so a spelling the canonical form would have erased is not refused for its
+     * spelling.
+     */
+    @Test
+    void anUnrenderableDecimalIsRefusedRatherThanCanonicalised() {
+        final List<ScopeParam> rate = List.of(param("rate", "decimal", true));
+
+        assertNotNull(ScopeResolver.resolveScope(wire("rate", "1E+2000000000"), rate, PRINCIPAL, 0)
+                .rejection(), "an amplifying value must not reach toPlainString()");
+        assertNull(ScopeResolver.resolveScope(wire("rate", "1." + "0".repeat(130)), rate, PRINCIPAL, 0)
+                .rejection(), "...but a spelling canonicalisation erases is fine: this is just 1");
+    }
+
+    /**
+     * A `values` entry admits a decimal NUMERICALLY.
+     *
+     * <p>If two spellings are one scope, an enumeration admitting one must admit the other — otherwise
+     * #186 is displaced into the constraint layer, where it is checked against a rendering of a value
+     * rather than the value.
+     */
+    @Test
+    void aValuesEntryAdmitsADecimalNumerically() {
+        final ScopeParam rate = new ScopeParam("rate", "rate", "decimal", true, "client",
+                List.of("1.50"), null);
+
+        assertNull(ScopeResolver.resolveScope(wire("rate", "1.5"), List.of(rate), PRINCIPAL, 0).rejection(),
+                "an entry written 1.50 must admit the same scope written 1.5");
+        assertNotNull(ScopeResolver.resolveScope(wire("rate", "1.6"), List.of(rate), PRINCIPAL, 0).rejection(),
+                "...and must still refuse a different value");
+    }
+
+    /**
+     * The injected principal value is COERCED, like every other value (ADR-0035 §7).
+     *
+     * <p>Before this it was written in raw, so a non-string principal param held a String against a
+     * typed column: never equal to any row at any comparison site, and an IllegalArgumentException the
+     * moment a plugin read it as a long. Rejected rather than omitted — omitting drops the principal
+     * dimension out of the scope, after which no membership predicate is built for that column and one
+     * principal's rows reach another.
+     */
+    @Test
+    void aSessionValueThatWillNotCoerceIsRejectedNotOmitted() {
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+                Map.of(), List.of(principalParam("tenant", "int64")), PRINCIPAL, 0);
+
+        assertNotNull(result.rejection(), "a subject that is not an int64 cannot scope an int64 param");
+        assertTrue(result.sessionFault(), "and the client is not told it sent a bad param");
+        assertNull(result.scope(), "the scope must not exist at all rather than exist unscoped");
+    }
+
+    /** A principal param whose session value coerces is injected as the DECLARED type. */
+    @Test
+    void aCoercibleSessionValueIsInjectedTyped() {
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+                Map.of(), List.of(principalParam("tenant", "int64")), "4821", 0);
+
+        assertNull(result.rejection());
+        assertEquals(4821L, result.scope().getLong("tenant"), "typed, not the raw subject string");
+    }
+
+    /**
+     * The injected value is `permits`-checked too.
+     *
+     * <p>A source's own `values`/`pattern` on a principal param used to be enforced one hop up at the
+     * virtual boundary and never at the source itself.
+     */
+    @Test
+    void aSessionValueOutsideTheDeclaredValuesIsRefused() {
+        final ScopeParam desk = new ScopeParam("desk", "desk", "string", false,
+                ScopeParam.PROVENANCE_PRINCIPAL, List.of("emea", "apac"), null);
+
+        final ScopeResolver.ScopeResult result =
+                ScopeResolver.resolveScope(Map.of(), List.of(desk), "not-a-desk", 0);
+
+        assertNotNull(result.rejection(), "a declaration that constrains must constrain the session too");
+        assertTrue(result.sessionFault());
+    }
+
+    private static ScopeParam enumerated(final String id, final String type, final List<String> values) {
+        return new ScopeParam(id, id, type, true, "client", values, null);
+    }
+
+    private static boolean admitted(final ScopeParam param, final String sent) {
+        return ScopeResolver.resolveScope(wire(param.id(), sent), List.of(param), PRINCIPAL, 0)
+                .rejection() == null;
+    }
+
+    /**
+     * A `values` entry is compared as a VALUE, not as text — for every type, not only decimal.
+     *
+     * <p>Each of these publishes cleanly and is unambiguous about what it enumerates, and every one of
+     * them was a silently DEAD member while the comparison was `entry.equals(rendering)`: the value a
+     * float64 `"1"` enumerates renders as `1.0`, a bool `"TRUE"` renders as `true`, and an int64
+     * param's `1.0` entry renders as `1`. A constraint that quietly admits less than the author wrote
+     * is the same defect as #186 itself — two sides comparing different spellings of one thing.
+     */
+    @Test
+    void aValuesEntryIsComparedAsAValueForEveryType() {
+        assertTrue(admitted(enumerated("ratio", "float64", List.of("1")), "1.0"),
+                "a float64 entry written 1 must admit the value 1.0");
+        assertTrue(admitted(enumerated("ratio", "float64", List.of("1e0")), "1.0"),
+                "...and so must an exponent spelling");
+        assertTrue(admitted(enumerated("on", "bool", List.of("TRUE")), "true"),
+                "a bool entry written TRUE must admit true");
+        assertTrue(admitted(enumerated("pid", "int64", List.of(" 4821 ")), "4821"),
+                "a padded int64 entry names the same value");
+        assertTrue(admitted(enumerated("pid", "int64", List.of("1.0")), "1"),
+                "an int64 entry written 1.0 — how a JSON number arrives after asText — names 1");
+        assertFalse(admitted(enumerated("pid", "int64", List.of("1.5")), "1"),
+                "...but a non-integral entry still names no int64");
+
+        assertFalse(admitted(enumerated("ratio", "float64", List.of("1")), "2.0"),
+                "...and a value outside the enumeration is still refused");
+    }
+
+    /**
+     * A non-finite float64 is refused on the WIRE path too, not only in a declaration.
+     *
+     * <p>A deliberate tightening: before, a client sending `Infinity` for a float64 param got an
+     * Infinity scope, which no source can produce a row for — so the panel rendered empty with nothing
+     * said. The literal path already refused it (#188); this makes the two agree, and turns a silent
+     * no-match into a stated refusal.
+     */
+    @Test
+    void aNonFiniteFloat64IsRefusedOnTheWire() {
+        final List<ScopeParam> ratio = List.of(param("ratio", "float64", true));
+
+        assertNotNull(ScopeResolver.resolveScope(wire("ratio", "Infinity"), ratio, PRINCIPAL, 0).rejection());
+        assertNotNull(ScopeResolver.resolveScope(wire("ratio", "NaN"), ratio, PRINCIPAL, 0).rejection());
+        assertNotNull(ScopeResolver.resolveScope(wire("ratio", "1e400"), ratio, PRINCIPAL, 0).rejection());
+        assertNull(ScopeResolver.resolveScope(wire("ratio", "1.5"), ratio, PRINCIPAL, 0).rejection(),
+                "a finite one is still fine");
+    }
+
+    /**
+     * The entry as it ACTUALLY arrives: parsed from JSON, stored as text, coerced back.
+     *
+     * <p>The assertions above build a `ScopeParam` directly, which skips the step where the split
+     * lived: publish validates `values: [1.0]` from its JSON node (a `Double`, which coerces to 1),
+     * while `ScopeParam.of` stores `asText()` and the runtime coerces the STRING `"1.0"` back. Those
+     * two answers differed, so publish approved an entry the runtime could never match — and a test
+     * that constructs the param cannot see it. This one goes through the real parse.
+     */
+    @Test
+    void aJsonNumericEntrySurvivesTheTextRoundTripItIsStoredThrough() throws Exception {
+        final com.fasterxml.jackson.databind.JsonNode node = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree("{\"id\":\"pid\",\"type\":\"int64\",\"values\":[1.0, 4821]}");
+        final ScopeParam param = ScopeParam.of(node);
+
+        assertTrue(param.permitsValue(1L), "the entry published as the JSON number 1.0 must admit 1");
+        assertTrue(param.permitsValue(4821L));
+        assertFalse(param.permitsValue(7L));
+    }
+
+    /**
+     * The integral grammar a value may arrive in — widened deliberately, and pinned so it stays so.
+     *
+     * <p>Making publish and runtime agree about `1.0` meant reading integrals through `BigDecimal` on
+     * every path, which accepts more spellings than `Long.valueOf` did: exponent forms and bare
+     * decimal points come along with the one case that had to work. That is a grammar change on the
+     * WIRE, so it is asserted rather than left as a side effect — every spelling here denotes exactly
+     * one long, and a value that does not is still refused.
+     */
+    @Test
+    void anIntegralValueIsReadAsOneGrammarOnEveryPath() {
+        final List<ScopeParam> pid = List.of(param("pid", "int64", true));
+
+        for (final String spelling : new String[] {"4821", " 4821 ", "+4821", "4821.0", "4.821e3"}) {
+            assertEquals(4821L,
+                    ScopeResolver.resolveScope(wire("pid", spelling), pid, PRINCIPAL, 0).scope().getLong("pid"),
+                    spelling + " denotes 4821");
+        }
+        for (final String refused : new String[] {"4821.5", "0x1F", "48_21", "", " ", "1e400"}) {
+            assertNotNull(ScopeResolver.resolveScope(wire("pid", refused), pid, PRINCIPAL, 0).rejection(),
+                    refused + " denotes no long");
+        }
+    }
+
+    /**
+     * ...and an absurdly long one is refused WITHOUT being parsed.
+     *
+     * <p>The wire text is client-controlled, and reading integrals through `BigDecimal` replaced a
+     * parse that fails fast on overflow with one that builds the whole number first — measured at 2ms
+     * versus 14.4 SECONDS for a million digits. The frame cap bounds the input but not the
+     * amplification, so the length is checked before the parse. Asserted by TIME, because a test that
+     * only checked the rejection would pass just as well with the amplifier still there.
+     */
+    private static Map<String, FieldValue> wireDecimal(final String name, final String value) {
+        final Map<String, FieldValue> map = new LinkedHashMap<>();
+        map.put(name, FieldValue.newBuilder().setDecimalValue(value).build());
+        return map;
+    }
+
+    /**
+     * An absurdly long value is refused without being parsed — whichever CARRIER it arrives in.
+     *
+     * <p>The carrier is the point, and it is what a first attempt at this bound missed. A param's
+     * declared type is not known at the wire-decode boundary, so a client can send an `int64` param
+     * as a DECIMAL carrier: the decode builds the BigDecimal eagerly and a length bound applied later,
+     * inside the type's own coercion, never runs. A bound is only a bound if it cannot be walked
+     * around by choosing a different spelling of the same value.
+     *
+     * <p>Asserted by TIME because the cost IS the defect: a test that only checked the rejection would
+     * pass just as well with the amplifier in place. Measured at 24 seconds for a million digits, so
+     * the threshold has an order of magnitude of headroom over a legitimate refusal (microseconds).
+     */
+    @Test
+    void anAbsurdlyLongValueIsRefusedWithoutParsingIt() {
+        final String million = "9".repeat(1_000_000);
+
+        for (final String type : new String[] {"int64", "decimal", "float64"}) {
+            final List<ScopeParam> declared = List.of(param("v", type, true));
+
+            for (final Map<String, FieldValue> carrier
+                    : List.of(wire("v", million), wireDecimal("v", million))) {
+                final long start = System.nanoTime();
+                assertNotNull(ScopeResolver.resolveScope(carrier, declared, PRINCIPAL, 0).rejection(),
+                        type + " must refuse it");
+                final long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
+
+                assertTrue(elapsedMillis < 5_000L, "refusing a " + type
+                        + " must not cost the parse it exists to avoid, but took " + elapsedMillis + "ms");
+            }
+        }
+    }
+
+    /**
+     * A tiny double written WITHOUT an exponent is still accepted.
+     *
+     * <p>The bound that protects the arbitrary-precision parses refused this when it was first applied
+     * to float64: `1e-300` spelled plainly is 1051 characters and `Double.MIN_VALUE` is 1076, and both
+     * round-trip exactly. A bound that refuses what it exists to admit is worse than no bound, because
+     * the refusal reads as a malformed value rather than as a limit — so float64 carries its own,
+     * which it can afford (`Double.valueOf` is 22ms on a megabyte, not 24 seconds).
+     */
+    @Test
+    void aTinyDoubleSpelledWithoutAnExponentIsAccepted() {
+        final List<ScopeParam> ratio = List.of(param("ratio", "float64", true));
+        final String plain = new java.math.BigDecimal(1e-300).toPlainString();
+
+        assertTrue(plain.length() > 1000, "premise: a plain tiny double is long (" + plain.length() + ")");
+        assertNull(ScopeResolver.resolveScope(wire("ratio", plain), ratio, PRINCIPAL, 0).rejection(),
+                "a legitimate value must not be refused for the length of its spelling");
+    }
+
+    /** ...and a long spelling that canonicalises small is still accepted, which is why the bound is slack. */
+    @Test
+    void aLongSpellingThatCanonicalisesSmallIsStillAccepted() {
+        final List<ScopeParam> rate = List.of(param("rate", "decimal", true));
+
+        assertNull(ScopeResolver.resolveScope(wire("rate", "1." + "0".repeat(900)), rate, PRINCIPAL, 0)
+                .rejection(), "900 trailing zeros is the value 1, not an oversized value");
     }
 }

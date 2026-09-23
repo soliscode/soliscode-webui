@@ -32,7 +32,8 @@ final class TableParamsTest {
                     "columns": [
                       { "id": "path", "type": "string" },
                       { "id": "dir", "type": "string" },
-                      { "id": "sizeBytes", "type": "int64" }
+                      { "id": "sizeBytes", "type": "int64" },
+                      { "id": "ratio", "type": "float64" }
                     ],
                     "params": %s
                   } ]
@@ -444,5 +445,120 @@ final class TableParamsTest {
                         + " \"params\": { \"a\": { \"scopes\": \"dir\" },"
                         + " \"b\": { \"scopes\": \"dir\" } } }"),
                 "is already scoped by param");
+    }
+
+    /** A decimal-columned table, since the shared fixture declares no decimal column. */
+    private static String decimalDoc(final String values) {
+        return """
+                {
+                  "metadataVersion": "1.14",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "fs", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ {
+                    "id": "rates", "type": "source", "source": "fs",
+                    "key": ["rate"],
+                    "columns": [ { "id": "rate", "type": "decimal" } ],
+                    "params": [ { "id": "rate", "type": "decimal", "values": %s } ]
+                  } ]
+                }
+                """.formatted(values);
+    }
+
+    /**
+     * A `values` entry must be a value its param's declared type can actually take (#186).
+     *
+     * <p>An entry that cannot is a silently DEAD enumeration member — it matches nothing under any
+     * rendering, so the constraint quietly admits less than the author wrote and no one is told.
+     */
+    @Test
+    void rejectsAValuesEntryThatIsNotAValueOfTheDeclaredType() {
+        rejects(doc("1.14", "[\"dir\", \"sizeBytes\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"values\": [1, \"not-a-number\"] } ]"),
+                "is not a valid int64");
+        rejects(doc("1.14", "[\"dir\", \"sizeBytes\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\","
+                        + " \"values\": [1, 99999999999999999999] } ]"),
+                "is not a valid int64");
+    }
+
+    /**
+     * An entry's JSON KIND is only constrained where the kind destroys information.
+     *
+     * <p>An entry enumerates permissible values where a literal substitutes one, so the two rules are
+     * not the same rule. Pinned because the natural move is to reuse the literal's kind switch whole,
+     * and that would be an unversioned tightening: `values: [7]` on a string param published cleanly
+     * before, since the entry was read with `asText()` — and for a BUNDLED document a publish refusal
+     * is not an error, it is a server that will not boot.
+     */
+    @Test
+    void aScalarOfAnotherJsonKindIsStillAcceptedWhereNothingIsLost() {
+        accepts(doc("1.14", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"values\": [7, \"x\"] } ]"));
+        accepts(doc("1.14", "[\"dir\", \"sizeBytes\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"values\": [\"4821\"] } ]"));
+    }
+
+    /**
+     * A `float64` entry may be written as a string too, and a non-finite one is refused however spelled.
+     *
+     * <p>The string form is the same compatibility case as int64's: `values: ["1.5"]` publishes on
+     * main and matches `String.valueOf(1.5d)`. The finiteness rule that used to be carried by the kind
+     * check now lives in the coercion, which is where it belongs — `Double.valueOf("Infinity")` is a
+     * perfectly good parse, so a kind rule that only looked at JSON numbers refused the harmless
+     * spelling and admitted the harmful one.
+     */
+    @Test
+    void acceptsAStringFloat64EntryAndRefusesANonFiniteOneHoweverSpelled() {
+        accepts(doc("1.14", "[\"dir\", \"ratio\"]",
+                "[ { \"id\": \"ratio\", \"type\": \"float64\", \"values\": [\"1.5\"] } ]"));
+        rejects(doc("1.14", "[\"dir\", \"ratio\"]",
+                "[ { \"id\": \"ratio\", \"type\": \"float64\", \"values\": [\"Infinity\"] } ]"),
+                "is not a valid float64");
+        rejects(doc("1.14", "[\"dir\", \"ratio\"]",
+                "[ { \"id\": \"ratio\", \"type\": \"float64\", \"values\": [1e400] } ]"),
+                "is not a valid float64");
+    }
+
+    /**
+     * A `decimal` entry takes the STRING form, exactly as a `paramMap` literal does.
+     *
+     * <p>This is the half a coercion check cannot catch, and the reason the kind rule had to travel
+     * with the coercion rather than stay behind: JSON parses the number as a double, so the author's
+     * scale is gone before anything sees it, and `12345678901234567890.12345` becomes a perfectly
+     * valid BigDecimal that the author never wrote.
+     */
+    @Test
+    void rejectsADecimalValuesEntryWrittenAsAJsonNumber() {
+        rejects(decimalDoc("[1.50]"), "a decimal takes the STRING form");
+        accepts(decimalDoc("[\"1.50\"]"));
+    }
+
+    /** A decimal too large to render is refused here too, not only at subscribe. */
+    @Test
+    void rejectsAnUnrenderableDecimalValuesEntry() {
+        rejects(decimalDoc("[\"1E+2000000000\"]"), "is not a valid decimal");
+    }
+
+    /**
+     * An absurdly long integral value is refused BEFORE it is parsed.
+     *
+     * <p>Not a validation nicety — a cost bound. Making publish and runtime agree about `1.0` meant
+     * unifying the integral coercion on `BigDecimal`, which replaced a parse that fails fast on
+     * overflow with one that builds the whole number first: a one-million-digit string measured at
+     * 2ms through `Long.valueOf` and 14.4 SECONDS through `BigDecimal`. A client controls that text
+     * for an int64 param on the wire, so the agreement would otherwise have been bought with a thread
+     * anyone can pin.
+     */
+    @Test
+    void refusesAnAbsurdlyLongIntegralValueWithoutParsingIt() {
+        final long start = System.nanoTime();
+        rejects(doc("1.14", "[\"dir\", \"sizeBytes\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"values\": [\""
+                        + "9".repeat(1_000_000) + "\"] } ]"),
+                "is not a valid int64");
+        final long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
+
+        assertTrue(elapsedMillis < 2_000L,
+                "refusing must not cost the parse it exists to avoid, but took " + elapsedMillis + "ms");
     }
 }

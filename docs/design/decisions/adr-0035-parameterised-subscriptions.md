@@ -625,14 +625,533 @@ missing a required param or bound is UNSET, not empty: the client shows "nothing
 "no rows", because those are different facts and a user can act on only one of them.
 
 `SUBSCRIBE_REJECT` already exists with a reason code (doc 08), so the transport path is the existing
-one; the codes this adds — a **refused** param value and a **limit exceeded** — are new enum members
-within it.
+one. **An earlier draft of this line said the codes were new enum members this ADR adds; both halves
+are stale** and are corrected here rather than left for a reader to implement twice. `LIMIT_EXCEEDED`
+predates this ADR entirely, and the "refused param value" was collapsed into `INVALID_PARAMS` when
+1.18 landed — whose comment now carries the refused cases. Nothing in this area adds an enum member.
 
 **A missing required param is not among them.** It is UNSET, and the distinction is the whole point:
 "you have not chosen a directory yet" is the ordinary opening state of a navigable panel, and
 rejecting the subscription would make the normal case an error. A *refused* value — one the source or
 the provenance rules will not accept — is a rejection, because someone asked for something they may
 not have. An earlier draft listed the missing case as a reject code and contradicted §1's UNSET.
+
+**Scope identity is canonical by construction (#186).** §3 already defines a scope as the
+canonicalised param tuple with each value "in its declared type's canonical form"; this says what that
+form is for the one type where it is not the identity, and where the canonicalisation has to happen.
+A scope is a map key — `TableScope` is a record over `FieldMap`, and `SourceRuntime` keys `demanded`,
+`open`, `materialised` and `scopeStates` by it, as does `DemandCoordinator.bySession` — so two values
+denoting the same scope must be `equals` and must hash alike. For `decimal` they are not:
+`BigDecimal.equals` compares **scale**, so a client typing `1.50` and a link carrying `1.5` produce two
+scopes, the source is opened twice for the same data, and §4's per-scope refresh state is split between
+them.
+
+**The canonical form is `new BigDecimal(v.stripTrailingZeros().toPlainString())`**, and the reason it
+is not the shorter `stripTrailingZeros()` is that the shorter one does not survive this project's own
+decimal wire carrier. `stripTrailingZeros()` gives `100` a **negative scale** (`1E+2`); `FieldValues`
+encodes a decimal as `toPlainString()` and decodes it with `new BigDecimal(String)`, so that value
+returns as scale-0 `100` and is **not** `equals` to what was sent — reintroducing, at the first wire
+crossing, exactly the split identity this rule exists to prevent. Re-parsing the plain string pins a
+non-negative scale, which round-trips exactly, is idempotent, and cannot throw beyond the
+`NumberFormatException` already caught. It is also the form `Keys`'s composite-key encoder already uses
+for group-by and join keys — the same job, identity — so this makes one canonical decimal form in the
+codebase rather than a second.
+
+**Canonicalisation happens wherever a scope value is CONSTRUCTED.** That is a property of every such
+site, not a list:
+
+- `ScopeParam.coerce`, **inside its existing `try`**. This is not a detail: `stripTrailingZeros()`
+  throws `ArithmeticException: Overflow` on a value like `100E+2147483647`, and `coerce` already
+  catches `NumberFormatException | ArithmeticException` and fails closed by returning null. Normalising
+  after the `switch` would let that escape — out of `ScopeResolver` on a client frame, and out of
+  `VirtualScopeChecks.coerceLiteral` → `VirtualScopes.compile` at **reconcile**, taking the whole
+  catalog down with an opaque message. That is the #188 failure mode this file already guards fourteen
+  lines away.
+- **A decoder is a construction site.** Anything rebuilding a scope from a wire value re-applies the
+  normalisation; canonicalisation is idempotent, which is what makes that safe rather than a second
+  dialect. Nothing does this today — no scope crosses a bus yet — but §3's demand topic is designed to.
+- **The `principal` injection is a construction site, and today it bypasses `coerce`.** `ScopeResolver`
+  writes the session value in raw, with no reference to the declared type, so a non-`string` principal
+  param holds a `String` against a typed column — never `equals` at any comparison site, and worse than
+  inert: a plugin reading it as `params().getLong(...)` takes an `IllegalArgumentException` out of
+  `FieldMap.cast`. **The injection therefore goes through `coerce` like every other value, and is
+  `permits`-checked like every other value** — today it is neither, so a source's own `values` or
+  `pattern` on a principal param is enforced one hop up at the virtual boundary and never at the
+  source itself. **A session value that will not coerce is a `SUBSCRIBE_REJECT`, never an omission.**
+  That distinction is load-bearing: `VirtualScopeChecks.alwaysPresent` lets an *optional* principal
+  param supply a `ref` precisely because "injected whether or not it is required" means it is always
+  there, and the natural implementation of a null in this codebase is to skip. Skipping drops the
+  principal dimension out of the scope, after which no predicate is built for that column and one
+  principal's rows reach another — the fail-open slice 5a's review already found once.
+
+  **The statically decidable half is a RECONCILE rule, not a publish rule**, and §7's promise that
+  publish checks a principal param "names a claim the session model defines" is corrected here rather
+  than built on. This section already made the ruling for `entitlementParams`: publish validates a
+  document on its own and has nothing to ask, so **every rule that joins the document to something
+  outside it is a reconcile rule**. The session model is outside it in both senses — there is no claim
+  namespace in the server at all today (a session is a subject, a username and roles, and the resolver
+  receives only the subject), and what does exist lives in a module the validator cannot see. Placed
+  at publish, "refuses a principal param the session model cannot supply" could only ever be the
+  hardcoded constant `string`: it would not become numeric-friendly when a claim model lands, it would
+  have to be edited — `principal ⇒ string` with a promise attached, which is precisely what this
+  bullet says it is not.
+
+  **It is the monolith's reconcile, not the plugin host's.** Naming the `entitlementParams` rule's
+  site would have failed twice over: it lives in the plugin host, which cannot see the session model
+  any better than the validator can, and its subject is `TableSpec.Param`, which carries no `type` at
+  all — so the rule's own input is absent there, and it would have degenerated back to the constant or
+  forced an SPI widening this block does not ask for.
+
+  **The rule covers BOTH table kinds, and the hook gets that for free.** It has to: a virtual table
+  declares `principal` params too, §5/§6's entitlement chains run through them, and since 5b its
+  params ride its handle so the subject is injected exactly as for a source — a virtual `int64`
+  principal param would publish clean, reconcile clean, and reject every subscribe for every session.
+  An earlier draft split the rule across two homes, `MetadataSourceReconciler` for source tables and
+  `VirtualScopeChecks` for virtual ones, because the former skips every non-`source` table on the
+  first line of its loop. That split was an artefact of choosing a component that reads *reconciled
+  sources*; the hook below reads the **document**, where both kinds declare params the same way and no
+  such filter exists. One rule, one implementation, both kinds — which is what §7 wanted and what the
+  two-home version would have had to keep in step by hand.
+
+  **The source half gets the same device the virtual half already has: a monolith-side publish hook.**
+  Two nearer homes were considered and both fail, in opposite ways. The **source reconciler** cannot
+  refuse at all — its `onActivated` catches `RuntimeException` from the parse that reads these very
+  declarations and returns after a warning, deliberately, so a partial parse cannot stop a running
+  source, and the metadata service then wraps every listener in a second `try`/`catch` that logs and
+  continues. A rule placed there is a WARN line: the document activates and the table goes on being
+  served with the declaration the rule rejected, which is the "publishes clean, serves nothing"
+  outcome the check exists to convert into something the author sees. **`ServedSourceTables.derive`**
+  refuses for real but only once: it has a single caller, a `@PostConstruct`, so a republished bad
+  declaration is never examined — it activates, the runtime belt rejects every subscribe with the
+  author told nothing, and the **next restart fails to boot**. That is better at boot and worse
+  afterwards, and this ADR already records why: the served set is derived once, the boot freeze
+  tracked as #190. Its reach is partial even then, since four skips precede the params parse, so it
+  would see only in-group keyed source tables of the boot document.
+
+  The virtual half does not have this problem because it does not rely on either: `validateVirtualTables`
+  is a monolith-side hook that exists precisely because publish, in a module that cannot see the
+  monolith, could not perform a check needing the monolith's knowledge — and it is called from both the
+  startup path and the publish path. A hook beside it, reading the document's source-table params with
+  the session model to hand, gives the source half **publish and startup** with no boot freeze and no
+  in-group or keyed filter. That is what makes the pairing in this bullet true rather than nearly true:
+  the virtual half refuses at publish, startup and activation; the source half at publish and startup,
+  activation being unavailable to it either way. A rule added today then stops depending on #190.
+
+  **"A sibling to `validateVirtualTables`" is the wrong instruction for its shape, though**, and the
+  difference decides whether the check runs at all. That method is `private static` and takes only the
+  document JSON, because it needs nothing else; this one needs the session model, and a static
+  JSON-only method has nowhere to get it. The idiom an implementer would then reach for is the ambient
+  one — a static singleton accessor beside a bean, which is how the auth and session components are
+  reached — and there is **no ordering guarantee** between such a bean's construction and this class's
+  `@PostConstruct`. This same file null-guards exactly that pattern two methods away, for exactly that
+  reason. A null guard here would mean the check silently does not run at startup, which is the half
+  this placement exists to secure, and a check that cannot fail looks precisely like a check that
+  passes.
+
+  So: an **instance** method, with the session-model capability supplied by **constructor injection**,
+  which Spring resolves before the dependent bean's `@PostConstruct` and so is guaranteed present on
+  the startup path. Explicitly **not** reached through a static singleton accessor. Both halves of that
+  sentence are load-bearing — the first is what makes the seam of §7's claim-capability real rather
+  than a constant with a promise attached, and the second is what stops it being skipped at boot.
+
+  **What is injected is the one-method capability itself, and deliberately not the auth component.**
+  The nearest thing in the codebase that looks like a session model is the auth service, and injecting
+  it would be wrong three ways: it cannot answer the question — it validates tokens and yields a
+  subject, a username and roles, with no claim namespace and no per-claim type, which is the very gap
+  the seam exists to cover; it would couple the metadata publish gate to OIDC configuration; and its
+  construction fails on profile misconfiguration, which would put that failure upstream of metadata
+  publishing. An implementer who injects it takes all three costs and still writes the constant. The
+  injected thing is therefore a dedicated capability answering only *can the session supply this claim,
+  and as what type*, whose single implementation today returns `string` for the subject's claim and
+  nothing for any other. Being its own bean it depends on nothing, so it raises no construction cycle,
+  and it is substitutable in a test — which is what makes the seam verifiable rather than merely
+  present, since a test can inject a capability that answers something other than today's constant.
+
+  This applies to the **principal check only**. Site 1's `values` outcome needs none of it: a `values`
+  entry is refused on the validator route on every publish, so the skip at `derive` is a belt behind a
+  gate that already works. It is the principal check that has no publish route today, which is the
+  whole reason it needs the hook.
+
+  **The promise that a numeric claim becomes legal when one exists is not self-executing**, and saying
+  where it is not is the difference between a design and a hope. The new home has *potential* access
+  to the session model, which the validator did not; it does not have a model to ask, so the first
+  implementation is still the literal `string`, one module over. What makes it mechanical is naming
+  the seam: the check asks one session-model capability — *can the session supply this claim, and as
+  what type* — which is the single place that changes when claims arrive.
+
+  **An unrecognised claim is answered EMPTY, not with a permissive default**, and that is the half that
+  makes the gate worth having. A capability answering "string" for every name would green-light a
+  `desk` param whose type matches and whose claim the session cannot supply — after which the runtime
+  scopes it by user id against a column of desk names, which is the silent case the gate exists to
+  refuse. The subject's own claim NAME is a deployment's fact rather than something to guess, so it is
+  configured; a deployment whose principal param genuinely is the subject under another name says so
+  instead of having its document refused for a spelling.
+
+  The first half of that question is not padding, and leaving it out would have made the seam ratify a
+  bug rather than catch it: the resolver injects the session **subject** for every principal param
+  whatever claim it names, so of §6's three examples only `tenant_id` can work, and `desk` and
+  `region` scope by user id against a column that means something else. That is **#197**, filed
+  separately because it is a live defect with its own fix and not something this block repairs. It
+  bears on the seam's shape, though, which is why it is named here: a capability answering only "what
+  type" would pass `desk: string` and leave #197 exactly as it is, while one answering "which claim,
+  and as what type" fails it closed at reconcile. This block therefore specifies the check and
+  **depends on #197 for it to be worth more than a constant** — until the session can answer a claim
+  by name, the honest reconcile rule is the narrower one #197 proposes as its interim.
+
+  It matters because the failure is otherwise invisible: the session supplies exactly one thing today,
+  a `String` subject injected for every principal param whatever claim it names, so a `decimal`,
+  `int64` or `timestamp` principal param coerces to null for *every* session. The table publishes
+  clean, reconciles clean, and every subscribe is rejected — the author never told, the user told
+  something they cannot act on. That is the "publishes clean, serves nothing" shape this ADR keeps
+  rediscovering, and refusing the declaration at reconcile is what turns it into a message the author
+  gets. The runtime reject stays as the belt for a claim whose *value* is dynamic.
+
+  **Both runtime failures are `INVALID_PARAMS`**, and this adds no protocol member. An earlier draft
+  routed them to a "refused-value" code §7 promises and to `UNAUTHORIZED`; neither survives contact
+  with the shipped enum. There is no refused-value code — §7's sentence naming one is **stale on both
+  halves**, since `LIMIT_EXCEEDED` also long predates this ADR, and it is corrected rather than cited.
+  And `INVALID_PARAMS`'s own comment already assigns "a value outside the param's declared
+  `values`/`pattern`" and "a client-supplied value for a `principal` param" to it, so routing the
+  `permits` failure elsewhere would put this document and the proto in disagreement about one case.
+  What changes is the **message**, not the code: "invalid params" for a value the client is forbidden
+  to supply tells a user their own session identity is something they got wrong. The proto comment
+  gains the principal-coercion case, which is the one it does not yet name.
+
+  Keeping the existing code is also what keeps the cross-language claim below true. Adding an enum
+  member is a wire change — a minor bump in both languages, the hard-coded version string, and a new
+  case in the client's reject mapping — and this rule is otherwise server-only.
+
+  **Adding `permits` to the injection is a lockout, not an empty panel**, and it is a live behaviour
+  change rather than a tightening of something already enforced. A `values` or `pattern` on a
+  principal param constrains nothing at the source today, so a deployment carrying one has been
+  serving sessions the declaration excludes; after this they are rejected. That is the correct reading
+  of the declaration, but it changes who can subscribe, so it belongs in the author-facing list below
+  and not only in the code.
+
+**A row keeps its own scale, so the comparison is numeric — at every place that makes it.** A row's
+decimal comes from the source with the source's scale and is what the client displays (`FieldValues`
+renders it with `toPlainString()`), so rows are not normalised. Normalising every `FieldMap` was
+rejected for that reason: a price column declared without a `format` would start rendering `1.50` as
+`1.5`. `FieldMap.valueEquals` is likewise left alone — it decides *map identity*, where
+scale-sensitivity is correct once construction is canonical.
+
+What must change is scope-against-row. There are **five** such comparisons: four built, and one this
+ADR designs.
+
+| site | what a mismatch does |
+|---|---|
+| `SourceIngestBridge.outOfScope` | **drops the row**, before it ever reaches the cache |
+| `LastValueCache.inScope` | drives `rows()`, `scopedRows()` and `evictScope()` |
+| `VirtualTableService.pinnedRows` | **drops the row at the port** of a literal-pinned virtual input |
+| `ScopePredicate` | hides the row from one subscription |
+| §3's UI-server topic filter (**not built**) | drops rows the server did demand, or keeps another scope's |
+
+Fixing only `ScopePredicate` changes nothing: the first drops every row whose scale differs, so the
+predicate downstream has nothing left to be lenient about, and the panel is as empty as before. `inScope` is
+worse than cosmetic in both directions — `scopedRows` returning empty makes each pull refresh diff
+against nothing, so `SnapshotDiff` re-upserts the whole scope every cadence tick, and `evictScope`
+matching nothing means a released scope's rows are never evicted. `pinnedRows` is the one this
+change would actively break if it were missed, and it is why the
+enumeration is stated rather than assumed. A `paramMap` `{"literal": "1.50"}` is coerced through
+`coerceLiteral` → `coerce`, so canonicalisation lands **on the pin**: demand goes out at `1.5`,
+`outOfScope` and `inScope` now admit the source's `1.50` rows numerically — and then the port drops
+every one of them. A scoped virtual table with a decimal pin would render permanently empty, with the
+ingest path agreeing and the port alone disagreeing, which is the hardest version of this bug to find.
+It already refuses to degrade to no filter when a column will not resolve, throwing instead; `matches`
+must not throw there either.
+
+The fifth does not exist yet and is named here **so that slice 6 does not write a fifth spelling of
+"equalling a decimal"** in the one module nobody would think to look in.
+
+So the comparison gets **one implementation**: `ScopeValues.matches(rowValue, scopeValue)` in
+`webui-common`, beside `FieldMap` and its `valueEquals` — which is the other half of what two field
+values being equal means, and is the only home that can also back `RowFilters`, since
+`webui-view-engine` depends on `webui-common` alone. Three properties are pinned, because the site
+with no schema to consult cannot assume anything about either operand: the numeric branch requires
+**both** operands to be `BigDecimal` and compares them with `compareTo`; anything else falls back to
+`FieldMap`'s existing `valueEquals`, so a plugin putting a `Double` or a `String` in a decimal column
+gets a false rather than a `ClassCastException` thrown out of `emit` while holding the table write
+lock; and `matches(null, anything)` is **false**, because `SourceIngestBridge` deliberately treats an
+absent column as out of scope and that must survive.
+
+The `filter` channel settled this question already and the other way: `RowFilters` compiles `EQ` on a
+decimal column to `compareTo(...) == 0`. Today `params` and `filter` disagree about what equalling a
+decimal means, and this is the half that was wrong.
+
+**`float64` is deliberately left alone**, and the reason is the same one, mirrored. An earlier draft
+normalised `-0.0` to `0.0` in the scope only. But `RowFilters` compiles a float64 `EQ` through
+`Double.compareTo`, and `Double.compare(-0.0, 0.0)` is `-1` — so the `filter` channel keeps the two
+apart as well. Normalising only the scope would therefore make `params` and `filter` disagree about
+float64 exactly as they currently disagree about decimal: the defect this block exists to remove,
+reintroduced in mirror image, on the type with the weakest claim to being a scope key at all. Both
+spellings stay distinct scopes, consistent at both ends and consistent with `filter`. (A bespoke
+`a == b || (isNaN(a) && isNaN(b))` *would* unify `±0.0` while keeping `NaN` reflexive; it is not
+adopted because agreeing with `filter` matters more than agreeing with intuition about zero.)
+`int64`, `timestamp` and `bool` have no analogous defect (`exactLong`/`exactBool` are exact). `string`
+does — NFC and NFD spellings of one path are two scopes, and slice 7's filesystem source will meet it
+— but a string's canonical form is domain knowledge the framework does not have, so it is not
+normalised here, by the same reasoning §6 uses to refuse to guess what a param means.
+
+**A constraint constrains the scope, not the text that produced it — and `permits` takes the typed
+value.** `values` and `pattern` are checked after coercion, so canonicalisation reaches them: `values:
+["1.50"]` would stop admitting `1.5`. If two spellings are one scope, an enumeration admitting one must
+admit the other, so for a numeric param a `values` entry is compared **numerically**. That cannot be
+done by a `permits(String)` that has already lost the type, and it must not be done by each caller
+rendering its own string: there are three — the client trust boundary in `ScopeResolver`, the
+`paramMap` literal in `VirtualScopeChecks`, and the **virtual-boundary re-check** in
+`VirtualScopeContract` that §6 relies on to stop a virtual param widening a source's constraint. A
+caller that forgot would silently disagree with the resolver about what the source may see, which is a
+security-relevant divergence and not a rendering nit. So `permits` takes the **typed** value and every
+caller becomes a compile error rather than a remembering exercise.
+
+**A `values` entry is compared as a VALUE, not as a rendering.** Both sides are coerced and compared
+by the same rule a row is, for every type — not only for `decimal`. Comparing an entry's text to a
+rendering of the value is #186's own defect displaced into the constraint layer: `values: ["1"]` on a
+`float64` param publishes cleanly and is unambiguous, but the value it enumerates renders as `1.0`, so
+the entry could never fire. The same held for `"1e0"`, `"+1.0"`, a padded entry, `[1.0]` on an `int64`
+param, and `"TRUE"` on a `bool`. Refusing those at publish would have been the wrong repair — every one
+of them says plainly what it means; coercing both sides makes them mean it. Publish still refuses an
+entry that will not coerce, which is the separate case of an entry that names nothing at all.
+
+**An integral value is read as ONE grammar on every path, and that grammar is wider than it was.**
+Publish validates a `values` entry from its JSON node while the runtime re-reads it as text, so `[1.0]`
+arrived as a `Double` at one end and the string `"1.0"` at the other; reading both through `BigDecimal`
+is what makes them agree. The cost is that exponent forms and bare decimal points come along with the
+one case that had to work — `"1e3"` and `"0."` now denote longs where `Long.valueOf` refused them, on
+the wire and for `timestamp` as well. Stated rather than left as a side effect: every accepted spelling
+denotes exactly one long, and one that does not is still refused.
+
+**Client-controlled numeric text is bounded at the WIRE-DECODE boundary, before it is parsed**, and
+the placement is the whole rule. A param's declared type is not known where the carrier is decoded — a
+client may send an `int64` param as a **decimal** carrier — so a bound applied inside a type's own
+coercion is walked around by choosing a different spelling of the same value. Measured: with the bound
+only in the integral coercion, an `int64` param still took **25.6 seconds** through the decimal
+carrier. A bound is a bound only if it cannot be bypassed by re-spelling.
+
+This is also why the existing precision/scale bound on a decimal's canonical form does not cover it:
+that bounds what the value **is**, and can only be applied to a value already built, while the cost is
+in **reading** it. The two answer different questions and the codebase needs both.
+
+**The text of an integral value is bounded before it is parsed**, which is not a validation nicety but
+the price of that agreement. `Long.valueOf` fails fast on overflow; `BigDecimal` builds the whole
+number first, and a client controls that text on the wire — measured, a million digits costs 2ms
+through one and **14.4 seconds** through the other. The frame cap bounds the input but not the
+amplification, so the length is checked first. Its test asserts by TIME, because a test that only
+checked the rejection would pass just as well with the amplifier still in place.
+
+**A non-finite `float64` is refused wherever it arrives**, which is a deliberate tightening of the wire
+path. Before, a client sending `Infinity` got an Infinity scope: no source produces such a row, so the
+panel rendered empty with nothing said, while the *literal* path already refused the same value (#188).
+Putting the check in the coercion rather than in a JSON-kind rule is what makes the two agree — a kind
+rule can only ever inspect a JSON number, so it refused the harmless spelling `"1.5"` while admitting
+the harmful `"Infinity"`.
+
+**A `values` entry is validated by the same coercion as a value, which for `decimal` means the string
+form.** "Numeric" here means *parses as the declared type* — not "is a JSON number". The distinction
+is the one slice 5a already made for `paramMap` literals and for the same
+reason: a JSON document is read by a plain `ObjectMapper`, so `1.50` is a **double** before anything
+here sees it and the scale is already gone — `values: [12345678901234567890.12345]` would become
+`1.2345678901234567E19`, an enumeration entry the author never wrote. A `decimal` entry therefore takes
+the string form exactly as a `decimal` literal does, and publish rejects an entry that does not coerce,
+naming it.
+
+**The kind check and the coercion are one rule, and they move together into the module publish can
+reach.** Both live in the serving tier today and publish can call neither: the metadata module that
+validates a declaration depends on neither `webui-monolith-app`, where `coerce` lives, nor
+`webui-common` — which is also why this is movable at all, since the coercion is `Object → Object` over
+JDK types and drags nothing with it. Stating the rule as "checked by `coerce` itself" would have bought
+a second coercion in the validator, which is #138 verbatim in the very paragraph citing slice 5a's fix
+for it.
+
+**Three callers, and the third takes only half.** The two document paths — a `values` entry and a
+`paramMap` literal — take kind check *and* coercion. The **wire** path takes the coercion alone and
+must stay kind-free, deliberately: a client sends a pid as the text `4821` for an `int64` param, and
+every param arrives as a string, so a kind check there would refuse the ordinary case. The type system
+happens to prevent the dangerous misreading — the kind check takes a `JsonNode` and the wire path
+holds a `FieldValue` — but the sentence is written out because "one rule, both callers delegate" is
+the shape that invites someone to add the third. Two things travel with the move: the switch cannot
+take a `ScopeParam`, since the metadata module cannot see the serving tier, so it takes the declared
+**type string**; and `coerceLiteral`'s two rationales — the leniency note that explains why the wire
+path is exempt, and the #186 decimal-string note — go with it, or the moved code keeps the rule and
+loses the argument for it.
+
+Moving only the coercion would have been worse than leaving it, because **coercion is not what catches
+this paragraph's own example.** `12345678901234567890.12345` reaches `ScopeParam.of` as a Jackson
+`DoubleNode`, is read with `asText()` as `"1.2345678901234567E19"`, and coerces to a perfectly valid
+`BigDecimal` — precision 17, scale −3, comfortably inside the bound below. It is *admitted*. The only
+rule that refuses it is the **JSON-kind** rule, which is the half that does the work. So the metadata
+module owns **kind check and coercion together**, the serving tier delegates to it, and publish refuses
+an entry whose JSON kind its declared type does not admit as well as one that will not coerce.
+
+**The kind rule already exists and is not rewritten here — it is moved.** `coerceLiteral`'s kind
+switch, together with the raw-extraction switch beside it, *is* the rule "which JSON kinds express this
+declared type", asked about a `paramMap` literal; a `values` entry is the same question about a
+different member. Writing the kinds out again as a second list is how the two ends drift, and the
+second list was already wrong where it mattered: it said `float64` accepts "a JSON number", while
+`coerceLiteral` requires `isNumber() && Double.isFinite(...)`, citing #188. The difference is
+reachable — `1e400` parses to a JSON number whose double is `Infinity`, which `coerce` returns
+**non-null**, so a `values: [1e400]` entry would have been admitted as an `Infinity` enumeration member
+while `{"literal": 1e400}` on the same param was refused. So both callers delegate to the one switch,
+which keeps the stricter finiteness clause.
+
+**A `values` entry takes a NARROWER kind rule than a literal**, though, because the two are not quite
+the same question: an entry *enumerates* permissible values where a literal *substitutes* one, so the
+kind only has to be pinned where it destroys information the entry cannot recover. It does for
+`decimal`, whose scale is gone the moment JSON parses a number, and for `float64`, where a JSON number
+can be non-finite. It does not for the rest — a JSON `7` on a `string` param is unambiguously `"7"`, and
+a JSON `"4821"` on an int64 param coerces exactly. Reusing the literal's switch whole would therefore be
+an **unversioned tightening** of documents that publish cleanly today, and for a bundled document that
+is not a publish error but a server that will not boot. The coercion still runs for every type, which
+is what decides whether an entry can match anything at all.
+
+Publish rejecting an entry does not by itself make the runtime safe, and saying so would be the exact
+sentence shape this block corrects further down. Reconcile does not assume publish ran — it falls to
+the weakest claim when the two ends drift — so the runtime direction is stated too. Dropping the entry
+is the reading an implementer reaches for and the wrong one: it shrinks an enumeration silently, and
+the constraint must never *widen* to "unconstrained" either, because that is fail-open precisely at the
+`VirtualScopeContract` boundary §6 relies on.
+
+"The parse that builds the declaration" is **three** call sites in two subsystems, and they do not have
+one outcome between them, so each is named. **All three rest on a channel that does not exist yet**:
+the parse returns a declaration and has no way to tell any caller it failed, so each outcome below is
+also a request for that channel — this is the part an implementer would otherwise discover only after
+restructuring three call sites.
+
+- **The served-source parse.** The table must not be put into `served` at all. Note this needs a
+  change of *order*, not just a branch: the write happens before the params are parsed, so at the
+  point this failure is discovered the entry is already in. The params parse moves ahead of the write.
+  It must not be the *other* reading, which is to drop only the params entry and leave the table
+  served: `ScopeResolver` would then take its declares-no-params path, accept an empty wire scope, and
+  `ScopePredicate` would build no membership predicate. That is a live leak rather than a narrowing,
+  and it is reachable today for any table whose only param is `principal`, since a client sends
+  nothing for one by design.
+- **The virtual pipeline parse.** This one **throws, and should keep throwing** — two earlier drafts
+  got this wrong in opposite directions, because one throw has **three** consumers whose outcomes
+  differ from each other more than the throw does:
+  - **At startup**, the bundled document is validated from a `@PostConstruct`, so a refusal fails the
+    Spring context and **the monolith does not boot**. This is the severe one and the easiest to miss,
+    since it is the only consumer whose failure is not about a table at all.
+  - **At publish**, the parse runs on the publishing thread and its exception becomes a validation
+    error naming the table, leaving the active version untouched. That is exactly the refusal this
+    rule wants, and it is wired today.
+  - **At activation**, the same parse is catalog-wide: one bad table stops unrelated virtual tables
+    being served, and the catch then keeps the previous activation, so a republish introducing the bad
+    entry leaves the **old declaration serving** with its old constraint.
+
+  So "collect instead of throwing" would have moved a `values` failure out of the refusal that works
+  and into the path that does not. The throw was never the defect. (`instantiate` is a different
+  mechanism at a different time: it isolates `pinnedRows` at instantiation, not the parser at parse.)
+
+  **#188 is a prerequisite for the third consumer only, and it is latent rather than standing.**
+  Publish and startup both already refuse and name the table, so every document arriving through either
+  is correctly refused with no help from #188. What #188 would buy is the case where a document reaches
+  activation without this server having published it — and that case has **no route today**: publishing
+  *is* activation (one call validates, stores and activates), it is reachable only from the two hooked
+  call sites, and the store is a process-local in-memory map, so no peer can publish into it. With both
+  hooks in place, every document that becomes active has been examined by both halves. The dependency
+  becomes real when the store becomes shared — the SQL-backed replacement its own javadoc anticipates,
+  or metadata crossing processes — which is the point at which to treat #188 as blocking and not
+  before.
+- **The source-params oracle the virtual catalog reads.** This one serves no source table and so
+  cannot unserve one — but it is *inside the same parse* as the bullet above, so it has those same
+  three consumers and not an action of its own. An earlier draft said the only thing available here
+  was refusing the virtual tables that read it; that is the one action no consumer performs, and it
+  would have sent an implementer building selective refusal of dependents that this site cannot
+  express, since it throws one frame below `compile` in an uncontained loop. Honestly stated: publish
+  and startup refuse with the table named, activation is catalog-wide until #188, and selective
+  refusal of the dependent virtual tables is **not available here**.
+
+A `pattern` on a **`decimal`** param matches the canonical **`toPlainString()`** form — pinned
+explicitly, because all three callers use `String.valueOf` today and the two differ on exactly the
+values in question: canonical `0.0000001` renders as `1E-7` through `toString()` and `0.0000001`
+through `toPlainString()`. Widening `permits` without pinning the rendering would hand each caller the
+choice this change exists to remove. `int64`, `float64` and `timestamp` have no `toPlainString()` and
+are unchanged from `String.valueOf` — said out loud, because a rule pinned for one type of four is
+half-pinned, which is how the callers drift apart again. An author who needs to constrain the spelling
+of a number wants a `string` param.
+
+**A decimal param's magnitude is bounded in `coerce`, before anything renders it.** §6 says a param is
+untrusted input, and `new BigDecimal("1E+2000000000")` is thirteen bytes on the wire whose
+`toPlainString()` is a two-billion-character string. Today's `String.valueOf` keeps the compact
+scientific form and is cheap; canonicalising through `toPlainString()` turns that into an amplifier on
+every subscribe, whether or not a `pattern` is declared. The bound is on **precision ≤ 128 digits and
+|scale| ≤ 128** — a number rather than an adjective, so the two gates cannot pick different ones, and
+on the *magnitude of the scale in both directions* because that is what the attack uses: `1E+2000000000`
+has precision 1, and `stripTrailingZeros()` does not throw on it. The bound is checked **between the strip and the
+render**, and that operand is pinned as deliberately as the number. After the *strip*, because
+stripping neither expands digits nor throws on the amplifying value, and because checking after it lets
+a spelling the canonical form erases through — `1.` followed by 130 zeros has scale 131 and is just
+`1`. But before the *render*, because `toPlainString()` is the amplifier itself: bounding "after
+canonicalisation" means after the two-billion-character string has already been built, which is an
+OutOfMemoryError rather than a rejection. An earlier draft of this sentence said exactly that, and the
+implementation followed it faithfully into a heap exhaustion the first time the test ran. A param must be a key column and is a
+user-supplied identity value, so this rejects nothing legitimate; a source's own high-scale `NUMERIC`
+is a row concern, and rows are explicitly not normalised here. The refusal carries **its own message** —
+a value refused for magnitude is not "not a decimal", and `VirtualScopeChecks`'s existing "which its
+literal … is not" would be a lie about a value that is plainly a decimal.
+
+This bounds the **decimal amplification only**. §3's promised maximum canonicalised param byte length
+remains unimplemented, and `string` — the default type, and the motivating `dir` — is still unbounded,
+so §7's param-size limit stays explicitly open rather than quietly discharged by a rule that covers one
+type. Saying otherwise is the sentence shape §6 warns about: the one that leaves a check unwritten
+because it sounds like it already happened.
+
+**Cross-language: this rule is server-only, and deliberately.** The client's param model carries only
+`{id, column, required}` and params travel as strings; there is no `values`/`pattern` fixture under
+`metadata/vectors/`. Nothing drifts today. Recorded so the first client-side `values` control is pinned
+by a shared fixture rather than reimplemented, per the standing convention.
+
+**The new publish refusals apply from the current minor**, unfenced: no document in the repo declares a
+`values` entry that would now be refused, so nothing could have relied on the looser reading, and a
+fence added later would be harder to remove than to never add.
+
+For the **bundled** documents that is not a compatibility observation but an **acceptance criterion of
+this slice**, because their consumer is the startup one: a bundled document any new rule refuses does
+not produce a publish error, it stops the server booting.
+
+**Three routes reach that consumer, and the `values` rules take the one the virtual-parse bullet does
+not describe.** `publishBundled` calls `repository.publish`, which runs the whole validator — so every
+refusal added in the param declaration checks reaches the boot without going near
+`VirtualTableSpecParser`. The third is `MarketDataBackend.start()`, also a `@PostConstruct`, which
+calls `ServedSourceTables.derive` unguarded and documents the consequence: a broken definition throws
+there and aborts boot. That is the route site 1's outcome sits on, and it is named because "the table
+must not be put into `served` at all" is one step from a throw that stops the monolith — and because it
+is where the source half of the principal check can refuse for real. Four rules in this block can
+refuse there: the `values` JSON-kind rule and the
+`values` coercion rule by that route, and the decimal magnitude bound (through a `paramMap` literal) and
+the principal reconcile check by the virtual-parse route. So the property to assert is not "no bundled
+document declares `values` or `pattern`" — that covers two of the four — but **no bundled document
+declares a param, `values` entry or `paramMap` literal that any of these four rules would refuse**.
+
+The good news is that the enforcing test already exists and does not need inventing:
+`BundledMetadataValidityTest` validates all three bundled documents through `MetadataValidator`,
+parameterised over the set, and says in its own javadoc that it exists so a regression "fails here fast
+instead of at boot". The validator route is therefore covered the moment these rules land in it. What
+that test does **not** run is `validateVirtualTables` — the validator lives in a module that cannot
+reach the parser — so the two virtual-parse rules are covered by three unrelated accidents instead: the
+default profile through the `@SpringBootTest` contexts, `demo` through its profile test, and
+`demo-system` through the one test that parses it directly. Every document is covered; nothing is
+missing today. The problem is that it is three coincidences rather than one list, so **the next string
+added to the parameterised set gets half the gate automatically and the other half only if someone
+remembers**. Extending that existing test to run the virtual parse too is the cheap close, and is this
+slice's acceptance criterion rather than a new suite.
+
+Today the question is moot and worth recording as measured rather than assumed: of the three bundled
+documents the only param declared anywhere is `demo-system`'s `threads.pid` (`int64`, required), with no
+`provenance`, `values`, `pattern` or `paramMap` literal in any of them.
+
+**This slice updates doc 07**, which is where an author reads what these declarations mean, with all
+six author-visible rules: the numeric-`values` rule and the JSON kind each declared type admits for an
+entry; the canonical form a `pattern` matches; the decimal magnitude bound; the requirement that a
+`principal` param's session value coerce to its declared type, which is the one an author is likeliest
+to get wrong; that a `values` or `pattern` on a `principal` param now **locks out** a session it
+excludes, where before it constrained nothing; and the correction that publish constrains the
+**declaration** while the server validates the **value**. The `values` rules are scoped to **table**
+params where doc 07 documents them: a command
+param also has a `values` member, which is enum-only and string-compared and pinned cross-language by
+its own fixture, and one word covering both is how the two would quietly converge. Doc 07's current sentence
+("which publish enforces so the source never sees anything else") is verbatim the claim §6 already
+records as wrong.
 
 ## Consequences
 

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.ScopeValues;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -789,9 +790,20 @@ class VirtualScopeChecksTest {
                                 "paramMap": { "rates": { "rate": {"literal": 1.50} } } } ] } ] }""");
         assertTrue(numeric.contains("is decimal, which its literal 1.5 is not"), numeric);
 
-        assertEquals(new java.math.BigDecimal("1.50"), pinned,
-                "a decimal param's literal must arrive as the carrier a row compares against,"
-                        + " with the scale the author wrote — FieldMap equality is scale-sensitive");
+        // The literal arrives CANONICAL, not with the scale the author wrote (#186). This assertion
+        // used to say the opposite, and its stated reason — "FieldMap equality is scale-sensitive" —
+        // was the defect rather than the contract: it made `1.50` and `1.5` two scopes, opened the
+        // source twice for one of them, and split the per-scope refresh state between them.
+        assertEquals(new java.math.BigDecimal("1.5"), pinned,
+                "a decimal literal is canonicalised at construction, so one logical scope is one key");
+
+        // ...and the point of canonicalising is that the pin still matches the row it is FOR. The
+        // row keeps the source's scale, because that is what the client displays, so this is the
+        // half that would still be broken if only the scope had been normalised.
+        assertTrue(ScopeValues.matches(new java.math.BigDecimal("1.50"), pinned),
+                "a canonical pin must match a row carrying the same value at the source's scale");
+        assertTrue(ScopeValues.matches(new java.math.BigDecimal("1.5000"), pinned),
+                "...at any scale, since the row's is not the framework's to choose");
     }
 
     /**

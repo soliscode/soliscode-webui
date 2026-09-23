@@ -85,11 +85,23 @@ final class ServedSourceTables {
             if (table.path("key").isEmpty()) {
                 continue;   // reconciler parity: a keyless in-group table is skipped on both sides
             }
-            served.put(id, columns(definition, table));
             // The table's declared SCOPE params (ADR-0035). Carried here because the UI-server tier is
             // where an incoming value is validated, and validating it needs the declaration.
-            if (table.path("params").isArray()) {
-                declaredParams.put(id, table.path("params").valueStream().map(ScopeParam::of).toList());
+            //
+            // Parsed BEFORE the table is served, not after. The order is the guarantee: a table whose
+            // params cannot be read must not end up in `served` WITHOUT them, because a served table
+            // with no declared params takes `ScopeResolver`'s declares-no-params path — an empty wire
+            // scope is then accepted and `ScopePredicate` builds no membership predicate at all. That
+            // is a leak rather than a narrowing, and it is reachable for any table whose only param is
+            // `principal`, since a client sends nothing for one by design. Publish refuses such a
+            // document today, so this is a belt behind a working gate; it is ordered this way so the
+            // invariant holds structurally rather than by argument about who validated first.
+            final List<ScopeParam> params = table.path("params").isArray()
+                    ? table.path("params").valueStream().map(ScopeParam::of).toList()
+                    : List.of();
+            served.put(id, columns(definition, table));
+            if (!params.isEmpty()) {
+                declaredParams.put(id, params);
             }
         }
         return new ServedSourceTables(served, declaredParams, treeColumns);

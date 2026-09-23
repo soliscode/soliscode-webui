@@ -515,9 +515,30 @@ Two rules are about the **table**, not the param, and both are publish-checked:
 
 A param declares its **`provenance`**: `client` (a view param, a link or a user control), `literal`, or
 `principal` — whose value comes from the **session** and from nothing else, for anything
-entitlement-bearing. It may constrain itself with `values` or a `pattern`, which publish enforces so
-the source never sees anything else; a source is still responsible for confining what it does see,
-because only it knows that its param is a path.
+entitlement-bearing. A `principal` param's session value must **coerce to its declared type**, and a
+subscription whose session cannot supply it is refused rather than served unscoped — so a non-`string`
+principal param is only as useful as the session's ability to answer that claim.
+
+It may constrain itself with `values` or a `pattern`. **Publish constrains the declaration; the server
+validates the value** — the two are different jobs, and a rule checked only at publish is not checked
+at all, because the values a `client` param takes are typed by a user long after it. A source is
+responsible for confining what it does see regardless, because only it knows that its param is a path.
+
+Three things about those constraints are worth knowing before writing one:
+
+- a **`values` entry must be a value the declared type can take**, checked the same way a real value
+  is, and publish refuses one that is not — an entry that cannot match is a silently dead member that
+  quietly narrows the enumeration you wrote;
+- for a **`decimal`** param an entry takes the **string form** (`"1.50"`, not `1.50`), because JSON
+  parses a number as a double and the scale is gone before anything can read it. Decimal entries are
+  then compared **numerically**, so an entry written `1.50` admits a value written `1.5`: they are one
+  scope, and an enumeration admitting one must admit the other (#186);
+- a **`pattern`** on a numeric param matches the value's **canonical** form, not the digits the user
+  typed. If you need to constrain the spelling of a number, declare a `string` param.
+
+A `values` or `pattern` on a **`principal`** param now applies to the session's own value too, which
+means it can **lock a session out** rather than merely empty a panel — previously it constrained
+nothing at the source.
 
 **Where provenance is enforced is not publish.** A param the *plugin* declares entitlement-bearing
 must be `principal`, but publish validates a document on its own and has no plugin registry to ask, so

@@ -5,6 +5,8 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.common.field.ScopeValues;
+import com.soliscode.webui.metadata.ParamValues;
 
 /**
  * A source table's declared param, as the UI-SERVER tier needs it at subscribe time (ADR-0035 §6, §7).
@@ -27,6 +29,7 @@ public record ScopeParam(String id, String column, String type, boolean required
 
     /** A param whose value comes from the session and from nothing else (§6). */
     public static final String PROVENANCE_PRINCIPAL = "principal";
+
 
     public ScopeParam {
         Objects.requireNonNull(id, "id");
@@ -84,79 +87,69 @@ public record ScopeParam(String id, String column, String type, boolean required
     /**
      * Coerce an incoming value to this param's DECLARED type, or null when it cannot be.
      *
-     * <p>The declared type is the authority, not the wire carrier: a client may send a pid as the
-     * string "4821" and the param says int64, so the scope must hold 4821L or it will never equal the
-     * int64 a row carries. Comparing 4821L to "4821" is the shape of bug that renders an empty panel
-     * and explains nothing.
+     * <p>Delegates: the rule belongs to the module publish can reach, because publish must apply the
+     * same one and cannot call into here (#138's shape). This is the WIRE path, which deliberately
+     * takes the coercion without the JSON-kind check — a client sends a pid as the text `4821` for an
+     * int64 param, so every value arrives as a string and a kind check here would refuse the ordinary
+     * case.
      */
     public Object coerce(final Object raw) {
-        if (raw == null) {
-            return null;
-        }
-        final String text = String.valueOf(raw);
-        try {
-            return switch (type) {
-                // NOT `Number.longValue()`, which TRUNCATES: a float64 1.9 sent for an int64 param
-                // would become 1 and scope the subscription to a process nobody named, and 1e100 would
-                // become some arbitrary long. A value that is not an integer is not a narrower scope,
-                // it is a different value — so it is refused rather than rounded into one.
-                case "int64", "timestamp" -> exactLong(raw, text);
-                case "float64" -> raw instanceof final Number number
-                        ? number.doubleValue() : Double.valueOf(text.trim());
-                case "decimal" -> new java.math.BigDecimal(text.trim());
-                // NOT `Boolean.valueOf`, which maps EVERY non-"true" string to false: "lol-nope" would
-                // resolve to a real scope of `false`, and a `values`/`pattern` constraint would then
-                // check that fabricated value rather than what arrived.
-                case "bool" -> exactBool(raw, text);
-                default -> text;
-            };
-        } catch (final NumberFormatException | ArithmeticException e) {
-            return null;   // a value that is not of its declared type is not a narrower scope
-        }
-    }
-
-    /** A long, or null — never a truncation and never an overflow. */
-    private static Object exactLong(final Object raw, final String text) {
-        if (raw instanceof final Long value) {
-            return value;
-        }
-        if (raw instanceof final Integer value) {
-            return value.longValue();
-        }
-        if (raw instanceof final Number number) {
-            // Round-trip through BigDecimal so a non-integral or out-of-range value throws rather
-            // than silently narrowing: `longValueExact` is the whole point of this branch.
-            return new java.math.BigDecimal(number.toString()).longValueExact();
-        }
-        return Long.valueOf(text.trim());
-    }
-
-    /** A boolean, or null for anything that is not exactly `true` or `false`. */
-    private static Object exactBool(final Object raw, final String text) {
-        if (raw instanceof final Boolean value) {
-            return value;
-        }
-        final String trimmed = text.trim();
-        if ("true".equalsIgnoreCase(trimmed)) {
-            return Boolean.TRUE;
-        }
-        if ("false".equalsIgnoreCase(trimmed)) {
-            return Boolean.FALSE;
-        }
-        return null;
+        return ParamValues.coerce(type, raw);
     }
 
     /**
      * Whether {@code value} satisfies this param's declared constraints.
      *
+     * <p><strong>Renamed from {@code permits(String)} on purpose.</strong> Widening the parameter to
+     * {@code Object} would not have broken a single caller — {@code String.valueOf(x)} satisfies it
+     * silently — so every one of the three would have gone on comparing a rendering while believing it
+     * compared a value. The rename is what makes a missed call site a compile error instead of a
+     * remembering exercise, which matters most at the virtual boundary, where a caller that forgot
+     * would silently disagree with the resolver about what a source may see.
+     *
      * <p>Checked against the value that ARRIVED, not against the declaration — which is the whole
      * point. A `values` enumeration or a `pattern` that publish merely confirmed to be well-formed
      * constrains nothing until something compares a real value to it.
      */
-    public boolean permits(final String value) {
-        if (!values.isEmpty() && !values.contains(value)) {
+    public boolean permitsValue(final Object value) {
+        if (!values.isEmpty() && values.stream().noneMatch(entry -> admits(entry, value))) {
             return false;
         }
-        return pattern == null || pattern.matcher(value).matches();
+        return pattern == null || pattern.matcher(text(value)).matches();
+    }
+
+    /**
+     * Whether one declared `values` entry admits this value.
+     *
+     * <p>Both sides are COERCED and compared as values, for every type. Comparing the entry's text to
+     * a rendering of the value was wrong in the same way #186 itself was wrong — two sides comparing
+     * different spellings of one thing — and it made entries that publish cleanly unable to ever
+     * match: `values: ["1"]` on a float64 param is a perfectly good declaration, but the value it
+     * enumerates renders as `1.0`, so a text comparison never fired. The same held for `"1e0"`,
+     * `"+1.0"`, a whitespace-padded entry, `[1.0]` on an int64 param, and `"TRUE"` on a bool.
+     *
+     * <p>Each of those is a silently dead enumeration member — the constraint quietly admits less than
+     * the author wrote — and refusing them at publish would have been the wrong repair, because they
+     * are all unambiguous about what they mean. Coercing both sides makes them mean it.
+     */
+    private boolean admits(final String entry, final Object value) {
+        final Object coerced = ParamValues.coerce(type, entry);
+        return coerced != null && ScopeValues.matches(value, coerced);
+    }
+
+    /**
+     * The text a `pattern` is matched against.
+     *
+     * <p>`toPlainString()` for a decimal, NOT `String.valueOf`: the canonical `0.0000001` renders as
+     * `1E-7` through `toString()` and `0.0000001` through `toPlainString()`, and leaving each caller to
+     * pick would reintroduce the drift this typed signature exists to remove. Every other type is
+     * unchanged from `String.valueOf` — said out loud because a rule pinned for one type of four is
+     * half-pinned. A pattern on a numeric param therefore constrains the canonical form and not the
+     * digits a client typed; an author who needs to constrain the spelling wants a `string` param.
+     */
+    private static String text(final Object value) {
+        return value instanceof final java.math.BigDecimal decimal
+                ? decimal.toPlainString()
+                : String.valueOf(value);
     }
 }

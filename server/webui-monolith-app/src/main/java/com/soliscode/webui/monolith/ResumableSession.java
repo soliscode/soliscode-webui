@@ -1477,10 +1477,7 @@ final class ResumableSession {
     }
 
     private void rejectLimit(final int subId, final String message) {
-        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
-                .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_LIMIT_EXCEEDED)
-                .setMessage(message)
-                .build());
+        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeRejects.limit(message));
     }
 
     /**
@@ -1787,7 +1784,7 @@ final class ResumableSession {
         final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 sub.getParamsMap(), handle.params(), subject, scopesHeldByOthers(subId));
         if (result.rejection() != null) {
-            rejectParams(subId, result.rejection().message());
+            rejectParams(subId, result.rejection().message(), result.sessionFault());
             return Optional.empty();
         }
         return Optional.of(result.scope());
@@ -1853,17 +1850,16 @@ final class ResumableSession {
     }
 
     private void rejectParams(final int subId, final String message) {
-        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
-                .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_PARAMS)
-                .setMessage("invalid params: " + message)
-                .build());
+        rejectParams(subId, message, false);
+    }
+
+    private void rejectParams(final int subId, final String message, final boolean bySession) {
+        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT,
+                bySession ? SubscribeRejects.bySession(message) : SubscribeRejects.params(message));
     }
 
     private void rejectFilter(final int subId, final String message) {
-        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
-                .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_FILTER)
-                .setMessage("invalid filter: " + message)
-                .build());
+        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeRejects.filter(message));
     }
 
     /**

@@ -4,10 +4,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.ScopeValues;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.common.record.TableRecord;
@@ -101,7 +101,11 @@ public final class LastValueCache {
      */
     private static boolean inScope(final FieldMap row, final FieldMap params) {
         for (final String column : params.columns()) {
-            if (!Objects.equals(row.get(column), params.get(column))) {
+            // ScopeValues, not equals (#186). Wrong here in BOTH directions: `scopedRows` returning
+            // empty makes every pull refresh diff against nothing, so the whole scope is re-upserted
+            // each cadence tick, and `evictScope` matching nothing means a released scope's rows are
+            // never evicted.
+            if (!ScopeValues.matches(row.get(column), params.get(column))) {
                 return false;
             }
         }
