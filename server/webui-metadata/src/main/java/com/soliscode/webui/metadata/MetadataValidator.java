@@ -38,7 +38,6 @@ public final class MetadataValidator {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     // Upper bound on any declared id. Matches the narrowest persisted column an id can reach
     // (audit_event.app_id VARCHAR(128)), so a document that publishes can always be audited.
-    private static final int MAX_ID_LENGTH = 128;
     private static final Set<String> COLUMN_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
     // A command param's element scalar types (also the valid `items` types of a `list` param, #67).
@@ -803,8 +802,8 @@ public final class MetadataValidator {
             if (id.isEmpty()) {
                 return ""; // explicit "" is treated as omitted, like the client
             }
-            if (id.length() > MAX_ID_LENGTH) {
-                err(base + "/id", "view id exceeds " + MAX_ID_LENGTH + " characters");
+            if (id.length() > MetadataIds.MAX_LENGTH) {
+                err(base + "/id", "view id exceeds " + MetadataIds.MAX_LENGTH + " characters");
             } else if (!ID.matcher(id).matches()) {
                 err(base + "/id", "view id is not a valid namespaced identifier: " + id);
             }
@@ -1909,13 +1908,13 @@ public final class MetadataValidator {
             final String id = node.asText();
             if (id.isEmpty()) {
                 err(path, "required id is missing");
-            } else if (id.length() > MAX_ID_LENGTH) {
-                // The regex is unbounded, so an arbitrarily long id would otherwise publish and then fail
-                // downstream at a column width (e.g. audit_event.app_id VARCHAR(128)) — losing an audit row
-                // rather than rejecting the document. Bound it at publish, where the error is actionable.
-                err(path, "id exceeds " + MAX_ID_LENGTH + " characters");
-            } else if (!ID.matcher(id).matches()) {
-                err(path, "id is not a valid namespaced identifier: " + id);
+            } else {
+                // ONE rule, shared with TableParams — see MetadataIds for why it is a returned message
+                // rather than a throw or an error sink.
+                final String problem = MetadataIds.problem(id);
+                if (problem != null) {
+                    err(path, problem);
+                }
             }
         }
 
