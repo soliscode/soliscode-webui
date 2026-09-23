@@ -225,7 +225,13 @@ final class FilesystemPluginTest {
         Files.writeString(root.resolve("sub").resolve("b.txt"), "bbb");
 
         for (final String spelling : new String[] {".", "sub", "./sub", "inner"}) {
-            for (final Map.Entry<RecordKey, FieldMap> row : list(spelling)) {
+            final List<Map.Entry<RecordKey, FieldMap>> rows = list(spelling);
+
+            // Asserted before the loop: a per-row assertion over an empty list passes vacuously, which
+            // is the shape of the very defect this test exists for — the old code emitted rows nobody
+            // could join, and an empty result is what that looked like downstream.
+            assertFalse(rows.isEmpty(), spelling + " must list something for the assertion to mean anything");
+            for (final Map.Entry<RecordKey, FieldMap> row : rows) {
                 assertEquals(spelling, row.getValue().getString("dir"),
                         "the dir column is what the framework joins on, so it must be the param");
             }

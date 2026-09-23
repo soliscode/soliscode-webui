@@ -2607,9 +2607,11 @@ to re-read.
    control kind is a `dropdown` populated `from` a table, and there is no table of directories; using
    `files` itself would be circular, since listing one needs a scope already chosen. So presenting this
    table needs a control kind that does not exist (a text or path input), which is its own work and is
-   filed. The slice therefore proves the source and the boundary, and does not yet prove the panel. A `SNAPSHOT`-capability plugin implementing one method — the host drives
-   it on the declared cadence and hands it the scope in `SnapshotRequest.params` — plus the table and
-   source in `demo-system.json`.
+   filed. The slice therefore proves the source and the boundary, and does not yet prove the panel.
+
+   What it builds is a `SNAPSHOT`-capability plugin implementing one method — the host drives it on the
+   declared cadence and hands it the scope in `SnapshotRequest.params` — plus the table and source in
+   `demo-system.json`.
 
    **The confinement is the whole of it.** A **root** from the data source's `config` — the per-source
    map the reconciler populates and resolves `${ENV}` in, read at `init`, with **no default**, so an
