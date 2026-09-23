@@ -12,10 +12,12 @@ import com.soliscode.webui.common.record.RecordDelta.Delete;
 import com.soliscode.webui.common.record.RecordDelta.Patch;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.protocol.v1.FieldValue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Round-trips every delta kind + every FieldMap value type through the bus record codec. */
 class BusRecordCodecTest {
@@ -98,5 +100,80 @@ class BusRecordCodecTest {
         final byte[] clearWithKey = BusRecord.newBuilder()
                 .setKind(BusRecord.Kind.KIND_CLEAR).setKey("AAPL").build().toByteArray();
         assertThrows(IllegalArgumentException.class, () -> BusRecordCodec.decode(clearWithKey));
+    }
+
+    /**
+     * A decimal too long to read is refused WITHOUT paying the parse.
+     *
+     * <p>Asserted by elapsed TIME, because the cost is the defect: a test that only checked the
+     * refusal would pass just as well with the bound removed. Measured on this JDK, {@code new
+     * BigDecimal(...)} on a million digits takes ~24 seconds, and this runs on the records consumer
+     * thread — which is deliberately not per-record contained (#196), so the cost is the whole
+     * table's data plane. The call site's guard catches a malformed value's throw; it cannot catch
+     * the seconds, which is why the bound has to precede the parse rather than wrap it.
+     */
+    @Test
+    void aDecimalTooLongToReadIsRefusedWithoutParsingIt() {
+        final String million = "9".repeat(1_000_000);
+        final BusRecord record = BusRecord.newBuilder()
+                .setKind(BusRecord.Kind.KIND_UPSERT)
+                .setKey("k")
+                .putFields("price", FieldValue.newBuilder().setDecimalValue(million).build())
+                .build();
+
+        final long start = System.nanoTime();
+        assertThrows(IllegalArgumentException.class,
+                () -> BusRecordCodec.decode(record.toByteArray()),
+                "an unreadable decimal must be refused as malformed");
+        final long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
+
+        assertTrue(elapsedMillis < 5_000L,
+                "refusing must not cost the parse it exists to avoid, but took " + elapsedMillis + "ms");
+    }
+
+
+    /**
+     * The codec does not encode what it will not decode.
+     *
+     * <p>An earlier version bounded only the decode, at a figure borrowed from the PARAM population
+     * (1024). A database column is a different population — an unconstrained Postgres `numeric`
+     * permits 131072 integer digits — so this codec would encode a legitimately wide decimal and then
+     * refuse to read it back. That is a poison record of one's own making, and its two consumers fail
+     * differently and badly: on the delta path the consumer drops the record BEFORE advancing
+     * `lastSeq`, so the next record trips `onGap` and the source re-serves the same row forever; on
+     * the snapshot path one row fails the whole table's snapshot.
+     *
+     * <p>So the bound is applied on the way out too, at the same figure, and the failure lands at the
+     * adapter with the value in hand rather than at every consumer afterwards.
+     */
+    @Test
+    void whatCannotBeDecodedIsNotEncoded() {
+        final FieldMap tooWide = FieldMap.builder()
+                .put("price", new java.math.BigDecimal("9".repeat(70_000)))
+                .build();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> BusRecordCodec.encode(new Upsert(new RecordKey("k"), tooWide)),
+                "a value the decoder would refuse must not be written");
+    }
+
+    /**
+     * A short text can still carry an unrenderable scale, so the scale is bounded too.
+     *
+     * <p>`1E-2000000000` is thirteen characters — it passes any text bound — and its
+     * `toPlainString()` is two billion characters. That is an `OutOfMemoryError`, an `Error`, so
+     * neither the call site's `catch (IllegalArgumentException)` nor #195's `catch (RuntimeException)`
+     * would contain it. Bounding the text does not bound the scale.
+     */
+    @Test
+    void aShortDecimalWithAnUnrenderableScaleIsRefused() {
+        final BusRecord record = BusRecord.newBuilder()
+                .setKind(BusRecord.Kind.KIND_UPSERT)
+                .setKey("k")
+                .putFields("price", FieldValue.newBuilder().setDecimalValue("1E-2000000000").build())
+                .build();
+
+        assertThrows(IllegalArgumentException.class, () -> BusRecordCodec.decode(record.toByteArray()),
+                "thirteen characters, two billion to render");
     }
 }

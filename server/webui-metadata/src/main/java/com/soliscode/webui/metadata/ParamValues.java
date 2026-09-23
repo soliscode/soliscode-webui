@@ -3,6 +3,7 @@ package com.soliscode.webui.metadata;
 import java.math.BigDecimal;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.common.field.DecimalValues;
 import com.soliscode.webui.common.field.ScopeValues;
 
 /**
@@ -208,10 +209,13 @@ public final class ParamValues {
      * OutOfMemoryError rather than a rejection.
      */
     private static Object boundedDecimal(final String text) {
-        if (text.length() > MAX_DECIMAL_TEXT) {
-            return null;   // refuse before parsing — see MAX_DECIMAL_TEXT
+        // A PARAM's population: an identity value someone typed. The row population is different and
+        // lives with its own caller — see DecimalValues.
+        final BigDecimal parsed = DecimalValues.parseBounded(text, MAX_DECIMAL_TEXT);
+        if (parsed == null) {
+            return null;   // too long to read, or not a decimal — see MAX_DECIMAL_TEXT
         }
-        final BigDecimal stripped = new BigDecimal(text).stripTrailingZeros();
+        final BigDecimal stripped = parsed.stripTrailingZeros();
         if (stripped.precision() > MAX_DECIMAL_DIGITS
                 || Math.abs((long) stripped.scale()) > MAX_DECIMAL_DIGITS) {
             return null;
