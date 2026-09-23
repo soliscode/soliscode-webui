@@ -22,6 +22,25 @@ import java.util.Objects;
  */
 public final class ScopeValues {
 
+    /**
+     * The longest TEXT a decimal value may arrive as, on any path, checked before it is parsed.
+     *
+     * <p>Here rather than beside the param-value rules because two modules need the same number and
+     * neither can see the other: the metadata module bounds a param value at publish and on the wire,
+     * and the Kafka transport bounds a record's decimal at bus decode. A constant copied into the
+     * second is the two-gate drift #138 was filed for.
+     *
+     * <p>The bound is on the TEXT and is checked before the parse, because the parse is the cost:
+     * measured on this JDK, {@code new BigDecimal(...)} on a million digits takes <strong>24
+     * seconds</strong>. A bound on the resulting VALUE — its precision and scale — answers a
+     * different question and can only be applied to something already built.
+     *
+     * <p>Deliberately slack. A spelling with hundreds of trailing zeros canonicalises to something
+     * tiny, and refusing {@code 1.} followed by 900 zeros for its LENGTH would refuse the value 1. A
+     * kilobyte of digits parses in well under a millisecond, so the slack costs nothing.
+     */
+    public static final int MAX_DECIMAL_TEXT = 1024;
+
     private ScopeValues() {
     }
 
@@ -81,6 +100,25 @@ public final class ScopeValues {
      * @throws ArithmeticException if stripping overflows the scale; callers coerce inside a guard that
      *     already fails closed on it, and an escape at reconcile would take a whole catalog down.
      */
+    /**
+     * Parse a decimal whose text is within {@link #MAX_DECIMAL_TEXT}, or null when it is not.
+     *
+     * <p>Parses only — it does NOT canonicalise, and the distinction matters. A scope value is
+     * canonical so that one logical scope is one map key; a ROW's decimal keeps whatever scale its
+     * source produced, because that is the value the client displays. A caller decoding rows wants
+     * this; a caller building a scope wants this and then {@link #canonical}.
+     */
+    public static java.math.BigDecimal parseBounded(final String text) {
+        if (text == null || text.length() > MAX_DECIMAL_TEXT) {
+            return null;
+        }
+        try {
+            return new java.math.BigDecimal(text);
+        } catch (final NumberFormatException notADecimal) {
+            return null;
+        }
+    }
+
     public static Object canonical(final Object value) {
         return value instanceof final BigDecimal decimal
                 ? new BigDecimal(decimal.stripTrailingZeros().toPlainString())

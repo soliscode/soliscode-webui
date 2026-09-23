@@ -8,6 +8,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.soliscode.webui.bus.v1.BusRecord;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.ScopeValues;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordDelta.Clear;
 import com.soliscode.webui.common.record.RecordDelta.Delete;
@@ -110,12 +111,32 @@ public final class BusRecordCodec {
         return fv.build();
     }
 
+    /**
+     * A decimal within the shared text bound, or a malformed-record refusal.
+     *
+     * <p>NOT canonicalised: a row's decimal keeps the scale its source produced, because that is the
+     * value the client displays (ADR-0035 §7). Only a scope value is canonical.
+     */
+    private static BigDecimal requireDecimal(final String text) {
+        final BigDecimal parsed = ScopeValues.parseBounded(text);
+        if (parsed == null) {
+            throw new IllegalArgumentException(
+                    "decimal field value is not a decimal within " + ScopeValues.MAX_DECIMAL_TEXT
+                            + " characters (length " + text.length() + ")");
+        }
+        return parsed;
+    }
+
     private static Object fromFieldValue(final FieldValue value) {
         return switch (value.getValueCase()) {
             case STRING_VALUE -> value.getStringValue();
             case INT64_VALUE -> value.getInt64Value();
             case FLOAT64_VALUE -> value.getFloat64Value();
-            case DECIMAL_VALUE -> new BigDecimal(value.getDecimalValue());
+            // Bounded BEFORE the parse — the parse IS the cost, at ~24 seconds for a million
+            // digits, and this runs on the records consumer thread, which is deliberately not
+            // per-record contained (#196). The guard at the call site catches a malformed value's
+            // throw; it cannot catch the seconds. Refused as malformed so that guard reports it.
+            case DECIMAL_VALUE -> requireDecimal(value.getDecimalValue());
             case BOOL_VALUE -> value.getBoolValue();
             case TIMESTAMP_MICROS -> value.getTimestampMicros();
             case ENUM_VALUE -> value.getEnumValue();

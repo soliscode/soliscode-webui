@@ -67,7 +67,7 @@ public final class ParamValues {
      * millisecond, so the slack costs nothing and keeps the two bounds answering different questions —
      * this one about what it costs to read, the other about what the value is.
      */
-    public static final int MAX_DECIMAL_TEXT = 1024;
+    public static final int MAX_DECIMAL_TEXT = ScopeValues.MAX_DECIMAL_TEXT;
 
     /**
      * The longest TEXT a float64 param value may arrive as.
@@ -208,10 +208,11 @@ public final class ParamValues {
      * OutOfMemoryError rather than a rejection.
      */
     private static Object boundedDecimal(final String text) {
-        if (text.length() > MAX_DECIMAL_TEXT) {
-            return null;   // refuse before parsing — see MAX_DECIMAL_TEXT
+        final BigDecimal parsed = ScopeValues.parseBounded(text);
+        if (parsed == null) {
+            return null;   // too long to read, or not a decimal — see MAX_DECIMAL_TEXT
         }
-        final BigDecimal stripped = new BigDecimal(text).stripTrailingZeros();
+        final BigDecimal stripped = parsed.stripTrailingZeros();
         if (stripped.precision() > MAX_DECIMAL_DIGITS
                 || Math.abs((long) stripped.scale()) > MAX_DECIMAL_DIGITS) {
             return null;
