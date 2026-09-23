@@ -1,13 +1,17 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.plugin.host.DefaultPluginHost;
 import com.soliscode.webui.protocol.v1.FieldValue;
+import com.soliscode.webui.transport.spi.TableScope;
 
 /**
  * Resolving a SUBSCRIBE's wire params into the SCOPE a subscription is for (ADR-0035 §6, §7).
@@ -17,6 +21,11 @@ import com.soliscode.webui.protocol.v1.FieldValue;
  * the per-session cap — is decided here and nowhere else. It was inside {@code ResumableSession},
  * which is how a pure function ends up holding a session's worth of context by accident; it is
  * static and takes what it needs, so it can be tested as the decision it is.
+ *
+ * <p>One member breaks that purity knowingly. {@link #refusedBySource} asks the SOURCE, off-thread
+ * and deadline-bounded, and is the only thing here that can block. It lives here anyway because the
+ * subject is the same one — what a client-supplied value is allowed to mean — and the source's half
+ * of that answer drifting away from the document's half is the shape this repo has paid for before.
  */
 final class ScopeResolver {
 
@@ -155,6 +164,72 @@ final class ScopeResolver {
             return ScopeResult.refused("too many open scopes (max " + MAX_SCOPES_PER_SESSION + ")");
         }
         return ScopeResult.of(resolved);
+    }
+
+
+    /**
+     * Why the SOURCE will not serve {@code scope}, or null (ADR-0035 §6, slice 8).
+     *
+     * <p>The second half of this class's subject. Everything above decides what the DOCUMENT permits
+     * to travel; this asks the only party that knows what the value MEANS — the framework does not
+     * know that {@code dir} is a path, that paths have a root, or that this one is outside it.
+     *
+     * <p><strong>Called from SUBSCRIBE and nowhere else</strong>, after the widening check and before
+     * {@code SUBSCRIBED}. That is the last point with a sub id to reject on and a client that still
+     * treats a rejection as terminal: after the echo a reject is deliberately non-terminal, so the
+     * same call a few lines later would ship the gap it closes. {@code SUBSCRIBE_UPDATE} re-applies a
+     * scope already asked about, so it does not ask again.
+     *
+     * <p><strong>Which scopes.</strong> A subscription to a source table asks about itself. One to a
+     * VIRTUAL table asks about the physical scopes its scope BECOMES, since it is translated before it
+     * reaches any adapter and the virtual id names nobody. {@code reached} is that table's contract
+     * <em>read with the generation this subscribe is validated under</em> — not a fresh whole-contract
+     * read, which is the validated-against-A-agreed-to-B defect this ADR's gate found three times.
+     * An empty {@code reached} means the table reaches no physical scope, which is equally true of a
+     * source table, of a served virtual table over unparameterised inputs, and of one no longer
+     * served; the first wants identity and the other two want something that routes to no source —
+     * and identity IS that, because no source serves a virtual table id. One branch, three right
+     * answers.
+     *
+     * <p><strong>This is a message, not the containment.</strong> A source refuses an out-of-bounds
+     * scope on every read whatever this returns, so every way of getting no answer — no source, no
+     * instance, a throw, a deadline, a full permit pool — serves the subscription.
+     *
+     * @param mayRead whether this session could subscribe to a given table in its own right
+     */
+    static String refusedBySource(final MarketDataBackend backend, final String tableRef,
+            final FieldMap scope, final Set<VirtualScopeContract.Reached> reached,
+            final Predicate<String> mayRead) {
+        if (scope.size() == 0) {
+            // An unparameterised table has no question to put, and a plugin handed an empty FieldMap
+            // has no way to read it as "no question" — one that turns any refusal of its param into a
+            // reason, which is what this seam asks for, would reject every such subscribe. The guard
+            // lives HERE rather than at the call site because it is half of the rule this method's
+            // javadoc states, and a rule split between prose and an `if` one frame up is exactly how
+            // it went missing between two drafts of the design.
+            return null;
+        }
+        final Set<TableScope> translated = VirtualScopeContract.physicalScopesOf(reached, scope);
+        final Collection<TableScope> asked =
+                translated.isEmpty() ? List.of(new TableScope(tableRef, scope)) : translated;
+        final DefaultPluginHost.ScopeRefusal refusal = backend.refuseScopes(asked).orElse(null);
+        if (refusal == null) {
+            return null;
+        }
+        if (refusal.tableId().equals(tableRef)) {
+            return refusal.reason();
+        }
+        // Naming the input is what makes a composed refusal actionable — and the id of a table this
+        // session may not read is not ours to disclose. Metadata does not strip table DEFINITIONS
+        // today, so this leaks nothing yet; it is written this way so it still leaks nothing when that
+        // deferred hardening lands, because nothing will point back here when it does.
+        if (!mayRead.test(refusal.tableId())) {
+            // Neither the id NOR the reason: "'dir' is not a directory this source can read" still
+            // says the hidden input is filesystem-shaped and takes a `dir`. A reason this session
+            // could not act on anyway is not worth half-disclosing a table it may not read.
+            return "an input table will not serve this scope";
+        }
+        return "input table '" + refusal.tableId() + "' will not serve this scope: " + refusal.reason();
     }
 
 }

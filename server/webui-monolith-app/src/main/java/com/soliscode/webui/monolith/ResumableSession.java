@@ -35,8 +35,6 @@ import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.ActionParams;
 import com.soliscode.webui.protocol.v1.ActionParamsError;
 import com.soliscode.webui.protocol.v1.ActionParamsGet;
-import com.soliscode.webui.protocol.v1.ColumnSchema;
-import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.FieldValue;
 import com.soliscode.webui.protocol.v1.Locate;
@@ -1081,7 +1079,7 @@ final class ResumableSession {
         // Tree descriptor: validate parent_key is a real column BEFORE tearing down the live sub, so a
         // typo rejects without disturbing an existing subscription on this subId (doc 08 §Tree views).
         final String parentKey = sub.hasHierarchy() ? sub.getHierarchy().getParentKey() : null;
-        if (parentKey != null && !isColumn(handle.schema(), parentKey)) {
+        if (parentKey != null && !ColumnSchemas.isColumn(handle.schema(), parentKey)) {
             send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY)
                     .setMessage("unknown hierarchy parent_key column: " + parentKey)
@@ -1097,7 +1095,7 @@ final class ResumableSession {
         // User filter (tables.md T8): a tree view can't filter (MVP), and the filter is compiled +
         // validated against the schema BEFORE any teardown so a bad filter rejects without disturbing
         // an existing subscription on this subId (cf. the hierarchy validation above).
-        final Map<String, FieldType> fieldTypes = fieldTypes(handle.schema());
+        final Map<String, FieldType> fieldTypes = ColumnSchemas.fieldTypes(handle.schema());
         if (parentKey != null && !sub.getFilter().isBlank()) {
             rejectFilter(subId, "filter is not supported with a hierarchy view");
             return;
@@ -1133,6 +1131,14 @@ final class ResumableSession {
         final String widened = backend.scopeContract().refuse(tableRef, scope);
         if (widened != null) {
             rejectParams(subId, widened);
+            return;
+        }
+        // ...and now the SOURCE's own answer (ADR-0035 §6, slice 8) — see ScopeResolver.refusedBySource
+        // for which scopes are asked about and why here is the only place that can ask.
+        final String refused = ScopeResolver.refusedBySource(backend, tableRef, scope,
+                read.contract().reached(), table -> authorizer.canSubscribe(roles, table));
+        if (refused != null) {
+            rejectParams(subId, refused);
             return;
         }
         final RowFilter filter;
@@ -1869,39 +1875,6 @@ final class ResumableSession {
      */
     private static RowFilter compileFilter(final String json, final Map<String, FieldType> fieldTypes) {
         return RowFilters.compile(FilterCodec.parse(json), fieldTypes);
-    }
-
-    // LinkedHashMap (insertion order = the served ColumnSchema order): the captured schema is compared for
-    // schema-change invalidation with the order-sensitive {@link #sameSchema}, so the column order must be
-    // preserved (a pure reorder is a schema change — VirtualTableService serves a fresh output table for it).
-    private static Map<String, FieldType> fieldTypes(final List<ColumnSchema> schema) {
-        final Map<String, FieldType> types = new LinkedHashMap<>();
-        for (final ColumnSchema column : schema) {
-            types.put(column.getId(), fieldType(column.getType()));
-        }
-        return types;
-    }
-
-    private static FieldType fieldType(final ColumnType type) {
-        return switch (type) {
-            case COLUMN_TYPE_STRING -> FieldType.STRING;
-            case COLUMN_TYPE_INT64 -> FieldType.INT64;
-            case COLUMN_TYPE_FLOAT64 -> FieldType.FLOAT64;
-            case COLUMN_TYPE_DECIMAL -> FieldType.DECIMAL;
-            case COLUMN_TYPE_BOOL -> FieldType.BOOL;
-            case COLUMN_TYPE_TIMESTAMP -> FieldType.TIMESTAMP;
-            case COLUMN_TYPE_ENUM -> FieldType.ENUM;
-            default -> FieldType.BYTES;
-        };
-    }
-
-    private static boolean isColumn(final List<ColumnSchema> schema, final String columnId) {
-        for (final ColumnSchema column : schema) {
-            if (column.getId().equals(columnId)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** Maps the SWP {@code hierarchy_expand} key strings to the view engine's record keys. */
