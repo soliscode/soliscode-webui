@@ -93,6 +93,55 @@ Run these before opening or merging an MR; **all must be green.**
 - **Stale local repo**: after changing a module that a downstream module/test depends on, reinstall it
   first: `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.skip=true` if no tests run).
 
+## Before designing a change: reconnaissance
+
+**Written after #186 cost 13 design-gate rounds and 7 MR rounds.** Nearly every design finding was one
+species: a claim about what the code *does*, asserted without checking, which the reviewer then had to
+go verify. "This closes the issue" (it did not — the defect was on a path the slice never touched);
+"there are three comparison sites" (there were five, and the fifth was live code the change would have
+broken); "`coerce` is the single construction point" (the `principal` injection bypassed it); "publish
+can check this" (publish is in a module that cannot see the thing it must ask); "collect the error
+rather than throwing" (the throw had three consumers, one of them the boot). Each is two minutes of
+`grep`. Each cost a round.
+
+The gate is adversarial review of a design; it is not a way to discover what the code is. **Establish
+the facts first, then design against them.** A design written *about* the code rather than *from* it
+turns the gate into a discovery process, at one round per fact.
+
+Before writing the design, for the subsystem being changed:
+
+- **Every call site** of what is being changed, and every *consumer* of its failure. Not "who calls
+  this" but "what happens to each caller when it fails" — the same throw reaching publish, activation
+  and a `@PostConstruct` has three different outcomes, and the third is a server that will not boot.
+- **What each candidate component can SEE.** A rule needs its inputs present: the rule that a param
+  must name a claim the session supplies cannot live where the param's `type` is not in scope.
+- **What a failure there actually DOES.** Refuse? Throw? Log and continue? A component that catches
+  and warns *by design* cannot host a refusal, and one that runs once at boot cannot host a
+  per-republish check.
+- **Module dependency directions**, before claiming any component can call any other.
+
+Write those down with the commands that establish them. A structural claim in a design — *"there are
+N sites"*, *"this component refuses"*, *"X can reach Y"* — carries its proof, so round 1 verifies
+rather than discovers. A claim that cannot be cheaply proved is a signal the design is resting on a
+guess.
+
+**The placement checklist**, because six of #186's findings were one shape — *a rule given a home that
+cannot ask the question it needs to ask*:
+
+> Can this component see the rule's inputs? What does a failure here do, and to whom? Who are ALL the
+> consumers, and do they differ? Is it on a boot path? Does it run once, or on every change?
+
+**Cut by blast radius, not by feature.** #186 could have shipped as three independent MRs — the
+identity fix, the constraint layer, the placement rule. As one design, every newly discovered fact
+reopened the whole thing.
+
+**Write the hostile-input test at implementation time, not at review time.** #186's `OutOfMemoryError`
+and a 24-second parse were found by RUNNING, after the design was approved — implementation-induced
+risk a design review cannot see. When a change touches what parses untrusted input, measure it.
+
+**Round 1 returning Criticals means the design was not ready for review**, not that the review worked.
+Treat the round count as a signal about preparation.
+
 ## MR review workflow
 
 GitLab: `gitlab.com/soliscode/soliscode-webui`. **GitLab issues are the single source of truth for the
@@ -101,9 +150,9 @@ plan** — issue `#N` is task `N`; resume by reading open issues. Do not mirror 
 Per task, the loop is:
 
 1. **Branch** off `main`: `feat/<milestone>-<short-slug>` (e.g. `feat/m5.20-toast-policy`).
-2. **Implement**; route any *significant design change* through a Codex review **before** coding it.
-   When Codex is unavailable, use the `design-reviewer` subagent (`.claude/agents/`) as the
-   stand-in gate.
+2. **Implement**; route any *significant design change* through a Codex review **before** coding it —
+   after the reconnaissance above, not instead of it. When Codex is unavailable, use the
+   `design-reviewer` subagent (`.claude/agents/`) as the stand-in gate.
 3. **Codex MCP review** of the MR: every MR is reviewed by the Codex MCP; findings (or an explicit
    all-clear) are posted as an MR comment, and resolutions are posted back after addressing them.
    **Fallback reviewers** — when Codex is unavailable, run the project subagents in
