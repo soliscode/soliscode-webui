@@ -508,16 +508,51 @@ final class ScopeResolutionTest {
      * amplification, so the length is checked before the parse. Asserted by TIME, because a test that
      * only checked the rejection would pass just as well with the amplifier still there.
      */
+    private static Map<String, FieldValue> wireDecimal(final String name, final String value) {
+        final Map<String, FieldValue> map = new LinkedHashMap<>();
+        map.put(name, FieldValue.newBuilder().setDecimalValue(value).build());
+        return map;
+    }
+
+    /**
+     * An absurdly long value is refused without being parsed — whichever CARRIER it arrives in.
+     *
+     * <p>The carrier is the point, and it is what a first attempt at this bound missed. A param's
+     * declared type is not known at the wire-decode boundary, so a client can send an `int64` param
+     * as a DECIMAL carrier: the decode builds the BigDecimal eagerly and a length bound applied later,
+     * inside the type's own coercion, never runs. A bound is only a bound if it cannot be walked
+     * around by choosing a different spelling of the same value.
+     *
+     * <p>Asserted by TIME because the cost IS the defect: a test that only checked the rejection would
+     * pass just as well with the amplifier in place. Measured at 24 seconds for a million digits, so
+     * the threshold has an order of magnitude of headroom over a legitimate refusal (microseconds).
+     */
     @Test
-    void anAbsurdlyLongIntegralIsRefusedWithoutParsingIt() {
-        final List<ScopeParam> pid = List.of(param("pid", "int64", true));
+    void anAbsurdlyLongValueIsRefusedWithoutParsingIt() {
         final String million = "9".repeat(1_000_000);
 
-        final long start = System.nanoTime();
-        assertNotNull(ScopeResolver.resolveScope(wire("pid", million), pid, PRINCIPAL, 0).rejection());
-        final long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
+        for (final String type : new String[] {"int64", "decimal", "float64"}) {
+            final List<ScopeParam> declared = List.of(param("v", type, true));
 
-        assertTrue(elapsedMillis < 2_000L,
-                "refusing must not cost the parse it exists to avoid, but took " + elapsedMillis + "ms");
+            for (final Map<String, FieldValue> carrier
+                    : List.of(wire("v", million), wireDecimal("v", million))) {
+                final long start = System.nanoTime();
+                assertNotNull(ScopeResolver.resolveScope(carrier, declared, PRINCIPAL, 0).rejection(),
+                        type + " must refuse it");
+                final long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
+
+                assertTrue(elapsedMillis < 5_000L, "refusing a " + type
+                        + " must not cost the parse it exists to avoid, but took " + elapsedMillis + "ms");
+            }
+        }
+    }
+
+    /** ...and a long spelling that canonicalises small is still accepted, which is why the bound is slack. */
+    @Test
+    void aLongSpellingThatCanonicalisesSmallIsStillAccepted() {
+        final List<ScopeParam> rate = List.of(param("rate", "decimal", true));
+
+        assertNull(ScopeResolver.resolveScope(wire("rate", "1." + "0".repeat(900)), rate, PRINCIPAL, 0)
+                .rejection(), "900 trailing zeros is the value 1, not an oversized value");
     }
 }

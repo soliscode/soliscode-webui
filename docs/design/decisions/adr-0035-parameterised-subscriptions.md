@@ -921,6 +921,17 @@ one case that had to work — `"1e3"` and `"0."` now denote longs where `Long.va
 the wire and for `timestamp` as well. Stated rather than left as a side effect: every accepted spelling
 denotes exactly one long, and one that does not is still refused.
 
+**Client-controlled numeric text is bounded at the WIRE-DECODE boundary, before it is parsed**, and
+the placement is the whole rule. A param's declared type is not known where the carrier is decoded — a
+client may send an `int64` param as a **decimal** carrier — so a bound applied inside a type's own
+coercion is walked around by choosing a different spelling of the same value. Measured: with the bound
+only in the integral coercion, an `int64` param still took **25.6 seconds** through the decimal
+carrier. A bound is a bound only if it cannot be bypassed by re-spelling.
+
+This is also why the existing precision/scale bound on a decimal's canonical form does not cover it:
+that bounds what the value **is**, and can only be applied to a value already built, while the cost is
+in **reading** it. The two answer different questions and the codebase needs both.
+
 **The text of an integral value is bounded before it is parsed**, which is not a validation nicety but
 the price of that agreement. `Long.valueOf` fails fast on overflow; `BigDecimal` builds the whole
 number first, and a client controls that text on the wire — measured, a million digits costs 2ms

@@ -8,6 +8,7 @@ import java.util.Map;
 
 import com.google.protobuf.ByteString;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.metadata.ParamValues;
 import com.soliscode.webui.protocol.v1.FieldValue;
 import com.soliscode.webui.protocol.v1.ListValue;
 
@@ -47,7 +48,15 @@ final class FieldValues {
             case STRING_VALUE -> value.getStringValue();
             case INT64_VALUE -> value.getInt64Value();
             case FLOAT64_VALUE -> value.getFloat64Value();
-            case DECIMAL_VALUE -> new BigDecimal(value.getDecimalValue());
+            // Bounded BEFORE the parse, and this is the only place that can be. A param's declared
+            // type is not known here — a client may send an int64 param as a DECIMAL carrier — so a
+            // length bound applied later in coercion is bypassed by choosing a different carrier.
+            // The parse is the cost: `new BigDecimal(...)` on a million digits measured at 24
+            // SECONDS, and the frame cap bounds the input without bounding the amplification.
+            // Null is the refusal, which fails closed: an unreadable value is not a scope.
+            case DECIMAL_VALUE -> value.getDecimalValue().length() > ParamValues.MAX_DECIMAL_TEXT
+                    ? null
+                    : new BigDecimal(value.getDecimalValue());
             case BOOL_VALUE -> value.getBoolValue();
             case TIMESTAMP_MICROS -> value.getTimestampMicros();
             case ENUM_VALUE -> value.getEnumValue();

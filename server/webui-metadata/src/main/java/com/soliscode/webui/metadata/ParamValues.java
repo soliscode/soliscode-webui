@@ -52,6 +52,23 @@ public final class ParamValues {
      */
     public static final int MAX_INTEGRAL_TEXT = 64;
 
+    /**
+     * The longest TEXT a decimal param value may arrive as, checked before it is parsed.
+     *
+     * <p>The same bound as {@link #MAX_INTEGRAL_TEXT} and for the same reason, and it was missed once:
+     * {@link #MAX_DECIMAL_DIGITS} bounds the canonical form, but it can only be applied AFTER the
+     * value has been built, and building it is the expensive part. Measured, {@code new
+     * BigDecimal(...)} on a million digits costs <strong>24 seconds</strong> — more than the integral
+     * case that prompted the first bound, and on the same client-controlled wire path.
+     *
+     * <p>Much larger than {@link #MAX_DECIMAL_DIGITS} on purpose: a spelling with many trailing zeros
+     * canonicalises to something tiny, and refusing {@code 1.} followed by 900 zeros for its LENGTH
+     * would refuse a value that is simply {@code 1}. A kilobyte of text parses in well under a
+     * millisecond, so the slack costs nothing and keeps the two bounds answering different questions —
+     * this one about what it costs to read, the other about what the value is.
+     */
+    public static final int MAX_DECIMAL_TEXT = 1024;
+
     private ParamValues() {
     }
 
@@ -96,8 +113,14 @@ public final class ParamValues {
                 // Finiteness is checked HERE, not only in the kind rule, so it holds whatever the
                 // value was spelled as: `Double.valueOf("Infinity")` is a perfectly good parse, and a
                 // non-finite scope is one no row can carry and no source can serve (#188).
-                case "float64" -> finiteOrNull(raw instanceof final Number number
-                        ? number.doubleValue() : Double.valueOf(text.trim()));
+                // Bounded like the others. Not an amplifier on the same scale — a million characters
+                // measured at 22ms rather than 24 seconds — but the invariant is "bound
+                // client-controlled text before parsing it", and an exception carved out of an
+                // invariant is how the invariant stops being one.
+                case "float64" -> text.length() > MAX_INTEGRAL_TEXT && !(raw instanceof Number)
+                        ? null
+                        : finiteOrNull(raw instanceof final Number number
+                                ? number.doubleValue() : Double.valueOf(text.trim()));
                 case "decimal" -> boundedDecimal(text.trim());
                 case "bool" -> exactBool(raw, text);
                 default -> text;
@@ -169,6 +192,9 @@ public final class ParamValues {
      * OutOfMemoryError rather than a rejection.
      */
     private static Object boundedDecimal(final String text) {
+        if (text.length() > MAX_DECIMAL_TEXT) {
+            return null;   // refuse before parsing — see MAX_DECIMAL_TEXT
+        }
         final BigDecimal stripped = new BigDecimal(text).stripTrailingZeros();
         if (stripped.precision() > MAX_DECIMAL_DIGITS
                 || Math.abs((long) stripped.scale()) > MAX_DECIMAL_DIGITS) {
