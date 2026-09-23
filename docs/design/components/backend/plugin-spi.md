@@ -45,6 +45,13 @@ public interface DataSourcePlugin extends Plugin {
       return subscribe(t, l);
   }
   default SnapshotResult snapshot(TableSpec table, SnapshotRequest req)   { throw unsupported(); }
+  // ADR-0035 slice 8: why this scope cannot be served, asked once at SUBSCRIBE so a refused param is
+  // a rejected subscription rather than a table that never fills. ADVISORY: best-effort, deadline-
+  // bounded, skipped entirely for a plugin that does not override it, and NEVER a substitute for
+  // confining on every read. The answer goes on the wire, so it must not discriminate among failure
+  // modes that reveal state outside the source's own bound — one reason per kind of refusal, detail
+  // to the log, and never a rendered exception (a FileSystemException's message is the path).
+  default Optional<String> refuseScope(TableSpec table, FieldMap params) { return Optional.empty(); }
   // capability: QUERY
   default QueryCursor query(QuerySpec spec)                               { throw unsupported(); }
 }
@@ -168,7 +175,12 @@ Listener/callback rules: `SubscriptionListener` may be invoked from any schedule
 for the *same key* must not be concurrent (per-key ordering is the plugin's obligation; the host
 serializes downstream anyway but relies on call order for seq assignment). `CommandCallback` is
 thread-safe and idempotence-guarded by the host (second terminal call is logged + ignored).
-`health()` and `stop()` may be called concurrently with anything.
+`health()`, `stop()` and `refuseScope()` may be called concurrently with anything — including with
+each other, and including `refuseScope` **during or after** `stop()`. The last is not a loosening for
+convenience: the host reads the active instance without the source's monitor (it cannot take it — the
+monitor is held across `subscribe`), and the supervisor deactivates before it schedules the stop, so a
+reader that captured the instance a moment earlier is already inside. A plugin that cannot answer once
+stopped returns empty; the host reads that as "nothing to say" and serves the subscription.
 
 **Error containment.** Exceptions thrown from any SPI method or escaping a scheduler task are
 caught by the host: counted, logged with plugin/source tags, and mapped — subscribe-path errors
@@ -181,7 +193,10 @@ a security sandbox — plugins are operator-installed, trusted artifacts per doc
 manifest (`SolisCode-SPI-Version`, doc 12) and in the descriptor. Host policy: a plugin built
 against SPI `major.minor` loads on any host with the same major and `>=` minor. Additive
 evolution uses default methods and new optional record components; breaking changes bump the
-major and ship with one dual-support release cycle (ADR-0015 pattern).
+major and ship with one dual-support release cycle (ADR-0015 pattern). Note what that policy does
+**not** do: a plugin that uses newer surface while still declaring the older version loads anyway
+and no test fails, so keeping a plugin's declared version in step with what it was built against is
+a convention, not a gate.
 
 ## Plugin TCK (outline)
 
@@ -198,6 +213,12 @@ A reusable JUnit 5 kit (`webui-datasource-spi` test-jar) every plugin module run
    timeout honored; fieldErrors mapping.
 6. **Containment**: a listener that throws does not break subsequent deliveries; health reflects
    induced backend failure.
+7. **Scope refusal** (if overridden): the answer is **total** — every scope produces a value rather
+   than a throw — and it is **non-discriminating**: two scopes refused for reasons that differ only
+   in state outside the source's bound yield the *same* string. The second is asserted by equality
+   between two refusals, not by matching either against a pattern, because the leak this pins is a
+   difference and only a comparison can see one. Plugins that do not override it are exempt by
+   construction: the default answers empty and the host never asks.
 
 `AbstractActionPluginTck` is the action-SPI counterpart (ADR-0029 §8), and a plugin implementing both
 runs both suites. It pins what the host relies on and cannot check per call: that `params` **answers**
