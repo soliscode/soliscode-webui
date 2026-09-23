@@ -32,6 +32,7 @@
     <module>server/webui-transport-kafka</module>
     <module>server/webui-datasource-spi</module>
     <module>server/webui-datasource-simulator</module>
+    <module>server/webui-datasource-filesystem</module>
     <module>server/webui-datasource-system</module>
     <module>server/webui-plugin-sql</module>
     <module>server/webui-plugin-rest</module>

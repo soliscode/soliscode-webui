@@ -20,6 +20,15 @@
         "historyWindowMs": "600000",
         "includeProcessCommandLines": "true"
       }
+    },
+    {
+      "id": "filesystem",
+      "plugin": "soliscode.filesystem",
+      "adapterGroup": "monolith",
+      "_comment": "ADR-0035 slice 7. `root` is the OPERATOR's bound and has NO default: a filesystem source that reads somewhere nobody named is the failure \u00a76 exists to prevent. Unset means this source does not start \u2014 the panel is dead and the rest of the app is unaffected \u2014 so enabling the demo is one env var: WEBUI_FS_ROOT=/some/safe/dir.",
+      "config": {
+        "root": "${WEBUI_FS_ROOT}"
+      }
     }
   ],
   "tables": [
@@ -27,8 +36,12 @@
       "id": "processes",
       "type": "source",
       "source": "system-info",
-      "key": ["pid"],
-      "requiredRoles": ["system.read"],
+      "key": [
+        "pid"
+      ],
+      "requiredRoles": [
+        "system.read"
+      ],
       "columns": [
         {
           "id": "pid",
@@ -96,8 +109,11 @@
       "id": "threads",
       "type": "source",
       "source": "system-info",
-      "_comment": "ADR-0035's first parameterised table. `pid` is a PARAM, not a filter: a host runs tens of thousands of threads and 'all threads' is a listing nobody wants, while one process's threads is a single cheap read. The key is (pid, tid) because two processes can hold the same tid and every scope of this table shares one keyed store — §3 requires every param to be a KEY column for exactly that reason. Since ADR-0035 §4 it is also the first PULL table: the plugin answers `snapshot` and holds nothing, and the framework re-materialises on this cadence and diffs. `refreshMs` matches the source's configured sampleIntervalMs, so it refreshes exactly as often as it did when the plugin owned the timer.",
-      "key": ["pid", "tid"],
+      "_comment": "ADR-0035's first parameterised table. `pid` is a PARAM, not a filter: a host runs tens of thousands of threads and 'all threads' is a listing nobody wants, while one process's threads is a single cheap read. The key is (pid, tid) because two processes can hold the same tid and every scope of this table shares one keyed store \u2014 \u00a73 requires every param to be a KEY column for exactly that reason. Since ADR-0035 \u00a74 it is also the first PULL table: the plugin answers `snapshot` and holds nothing, and the framework re-materialises on this cadence and diffs. `refreshMs` matches the source's configured sampleIntervalMs, so it refreshes exactly as often as it did when the plugin owned the timer.",
+      "key": [
+        "pid",
+        "tid"
+      ],
       "params": [
         {
           "id": "pid",
@@ -150,8 +166,12 @@
       "id": "cpu-history",
       "type": "source",
       "source": "system-info",
-      "key": ["sampleId"],
-      "requiredRoles": ["system.read"],
+      "key": [
+        "sampleId"
+      ],
+      "requiredRoles": [
+        "system.read"
+      ],
       "columns": [
         {
           "id": "sampleId",
@@ -175,8 +195,12 @@
       "id": "memory-history",
       "type": "source",
       "source": "system-info",
-      "key": ["sampleId"],
-      "requiredRoles": ["system.read"],
+      "key": [
+        "sampleId"
+      ],
+      "requiredRoles": [
+        "system.read"
+      ],
       "columns": [
         {
           "id": "sampleId",
@@ -211,13 +235,19 @@
     {
       "id": "cpu",
       "type": "virtual",
-      "key": ["core"],
-      "requiredRoles": ["system.read"],
+      "key": [
+        "core"
+      ],
+      "requiredRoles": [
+        "system.read"
+      ],
       "pipeline": [
         {
           "op": "aggregate",
           "input": "cpu-history",
-          "groupBy": ["core"],
+          "groupBy": [
+            "core"
+          ],
           "aggregates": [
             {
               "id": "percent",
@@ -238,13 +268,19 @@
     {
       "id": "memory",
       "type": "virtual",
-      "key": ["id"],
-      "requiredRoles": ["system.read"],
+      "key": [
+        "id"
+      ],
+      "requiredRoles": [
+        "system.read"
+      ],
       "pipeline": [
         {
           "op": "aggregate",
           "input": "memory-history",
-          "groupBy": ["id"],
+          "groupBy": [
+            "id"
+          ],
           "aggregates": [
             {
               "id": "totalBytes",
@@ -283,13 +319,19 @@
     {
       "id": "memory-by-process",
       "type": "virtual",
-      "key": ["name"],
-      "requiredRoles": ["system.read"],
+      "key": [
+        "name"
+      ],
+      "requiredRoles": [
+        "system.read"
+      ],
       "pipeline": [
         {
           "op": "aggregate",
           "input": "processes",
-          "groupBy": ["name"],
+          "groupBy": [
+            "name"
+          ],
           "aggregates": [
             {
               "id": "rssTotal",
@@ -299,6 +341,47 @@
           ]
         }
       ]
+    },
+    {
+      "id": "files",
+      "type": "source",
+      "source": "filesystem",
+      "_comment": "ADR-0035's motivating table: the first whose param is a PATH. `dir` is a param, not a filter \u2014 'every file on the host' is a listing nobody wants and the source cannot answer, while one directory is a single cheap read. The key is (dir, name) because every scope of this table shares one keyed store and \u00a73 requires every param to be a KEY column for exactly that reason. A PULL table: the plugin answers `snapshot` and holds nothing; the framework re-reads on this cadence and diffs. The confinement beneath the source's root lives in the plugin, because only the source knows `dir` is a path (\u00a76).",
+      "key": [
+        "dir",
+        "name"
+      ],
+      "params": [
+        {
+          "id": "dir",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "columns": [
+        {
+          "id": "dir",
+          "type": "string"
+        },
+        {
+          "id": "name",
+          "type": "string"
+        },
+        {
+          "id": "sizeBytes",
+          "type": "int64"
+        },
+        {
+          "id": "directory",
+          "type": "bool"
+        },
+        {
+          "id": "modified",
+          "type": "timestamp"
+        }
+      ],
+      "mode": "snapshot",
+      "refreshMs": 5000
     }
   ],
   "panels": [
@@ -415,7 +498,7 @@
             "name": "force-kill-process",
             "label": "Force Kill",
             "icon": "skull",
-            "description": "Send SIGKILL to the selected processes — they are terminated immediately and cannot clean up (on Windows this is the same as Kill)",
+            "description": "Send SIGKILL to the selected processes \u2014 they are terminated immediately and cannot clean up (on Windows this is the same as Kill)",
             "selection": {
               "mode": "multi",
               "min": 1,
@@ -520,7 +603,7 @@
                   "unit": "gigabyte",
                   "unitDisplay": "short",
                   "maximumFractionDigits": 1,
-                  "scale": 1e-9
+                  "scale": 1e-09
                 }
               }
             },
@@ -615,7 +698,7 @@
             }
           ]
         },
-        "_comment": "No `name` column, and the reason is measured rather than assumed: OSHI reports NO thread names on macOS — a probe over six processes found named=0 for every thread. The column stays in the table schema because Linux and Windows do populate it, but a column that is blank on the platform this demo is usually run on is noise, not a capability."
+        "_comment": "No `name` column, and the reason is measured rather than assumed: OSHI reports NO thread names on macOS \u2014 a probe over six processes found named=0 for every thread. The column stays in the table schema because Linux and Windows do populate it, but a column that is blank on the platform this demo is usually run on is noise, not a capability."
       }
     },
     {
@@ -630,7 +713,11 @@
             "column": "sampleTime",
             "type": "time",
             "range": "1m",
-            "ranges": ["30s", "1m", "5m"]
+            "ranges": [
+              "30s",
+              "1m",
+              "5m"
+            ]
           },
           "seriesKey": "core",
           "seriesCap": 129,
@@ -657,7 +744,11 @@
             "column": "sampleTime",
             "type": "time",
             "range": "1m",
-            "ranges": ["30s", "1m", "5m"]
+            "ranges": [
+              "30s",
+              "1m",
+              "5m"
+            ]
           },
           "seriesKey": "id",
           "seriesCap": 2,
@@ -744,7 +835,11 @@
       "default": 400,
       "minimum": 0,
       "maximum": 2000,
-      "scopes": ["global", "app", "panel"],
+      "scopes": [
+        "global",
+        "app",
+        "panel"
+      ],
       "ui": {
         "group": "Grid",
         "help": "How long a changed row stays highlighted. 0 disables the flash."
@@ -755,7 +850,11 @@
       "title": "Quick search bar",
       "type": "boolean",
       "default": true,
-      "scopes": ["global", "app", "panel"],
+      "scopes": [
+        "global",
+        "app",
+        "panel"
+      ],
       "ui": {
         "group": "Grid",
         "help": "Show the find-in-loaded-rows bar (Cmd/Ctrl+F) above the table."
@@ -768,7 +867,7 @@
       "title": "Kill Process",
       "source": "system-info",
       "timeoutMs": 5000,
-      "unknownOutcomeGuidance": "Check the process list before retrying — the signal may already have been delivered.",
+      "unknownOutcomeGuidance": "Check the process list before retrying \u2014 the signal may already have been delivered.",
       "params": [
         {
           "id": "pid",
@@ -789,7 +888,7 @@
       "title": "Force Kill Process",
       "source": "system-info",
       "timeoutMs": 5000,
-      "unknownOutcomeGuidance": "Check the process list before retrying — the signal may already have been delivered.",
+      "unknownOutcomeGuidance": "Check the process list before retrying \u2014 the signal may already have been delivered.",
       "params": [
         {
           "id": "pid",

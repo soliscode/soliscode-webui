@@ -1,0 +1,207 @@
+package com.soliscode.webui.datasource.filesystem;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.HealthStatus;
+import com.soliscode.webui.datasource.spi.PluginContext;
+import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.datasource.spi.SnapshotRequest;
+import com.soliscode.webui.datasource.spi.SnapshotResult;
+import com.soliscode.webui.datasource.spi.SubscriptionRequest;
+import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
+import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The confinement, which is this plugin's entire security contract (ADR-0035 §6).
+ *
+ * <p>§6 puts the bound here and not in the framework, because "only the source knows" that {@code dir}
+ * is a path. So these tests are the proof of that boundary rather than a check on a listing: each one
+ * names a way out of the root, and the escape tests matter more than the happy path.
+ */
+final class FilesystemPluginTest {
+
+    @TempDir
+    private Path sandbox;
+
+    private Path root;
+    private Path outside;
+    private FilesystemPlugin plugin;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        root = Files.createDirectory(sandbox.resolve("root"));
+        outside = Files.createDirectory(sandbox.resolve("outside"));
+        Files.writeString(outside.resolve("secret.txt"), "not yours");
+        Files.createDirectory(root.resolve("sub"));
+        Files.writeString(root.resolve("a.txt"), "aaa");
+
+        plugin = new FilesystemPlugin();
+        plugin.init(contextWithRoot(root.toString()));
+    }
+
+    /** A context carrying just the one config key this plugin reads. */
+    private static PluginContext contextWithRoot(final String rootValue) {
+        final Map<String, String> config = rootValue == null
+                ? Map.of() : Map.of(FilesystemPlugin.CONFIG_ROOT, rootValue);
+        return new SimplePluginContext("fs", config, new VirtualThreadScheduler());
+    }
+
+    private List<Map.Entry<RecordKey, FieldMap>> list(final String dir) {
+        final TableSpec table = TableSpec.of("files", List.of("path"));
+        final SnapshotRequest request =
+                SnapshotRequest.of(FieldMap.builder().string("dir", dir).build(),
+                        SubscriptionRequest.UNBOUNDED);
+        final List<Map.Entry<RecordKey, FieldMap>> rows = new ArrayList<>();
+        try (SnapshotResult result = plugin.snapshot(table, request)) {
+            result.rows().forEachRemaining(rows::add);
+            assertFalse(result.truncated(), "a directory is read whole or refused, never partially");
+        }
+        return rows;
+    }
+
+    private void refuses(final String dir, final String because) {
+        assertThrows(IllegalArgumentException.class, () -> list(dir), because);
+    }
+
+    /** The ordinary case, so the refusals below are not passing for the wrong reason. */
+    @Test
+    void listsADirectoryBeneathTheRoot() {
+        final List<Map.Entry<RecordKey, FieldMap>> rows = list(".");
+
+        assertEquals(2, rows.size(), "one file and one subdirectory");
+        assertTrue(rows.stream().anyMatch(r -> "a.txt".equals(r.getValue().getString("name"))));
+        assertTrue(rows.stream().anyMatch(r -> Boolean.TRUE.equals(r.getValue().getBool("directory"))));
+    }
+
+    @Test
+    void listsANestedDirectory() {
+        assertEquals(0, list("sub").size(), "an empty subdirectory lists empty, and is not a refusal");
+    }
+
+    /** `..` is normalised away before the comparison, so a textual prefix check would not catch it. */
+    @Test
+    void refusesATraversalOutOfTheRoot() {
+        refuses("../outside", "`..` escapes the root");
+        refuses("sub/../../outside", "…including one that only escapes after normalisation");
+    }
+
+    /**
+     * An absolute path is refused rather than resolved.
+     *
+     * <p>{@code Path.resolve} discards the base entirely when given an absolute path, so treating this
+     * as ordinary input would hand the caller the whole filesystem with no traversal at all.
+     */
+    @Test
+    void refusesAnAbsolutePath() {
+        refuses(outside.toString(), "an absolute dir would discard the root");
+    }
+
+    /**
+     * A symlink pointing out of the root is refused — the test that proves resolution over text.
+     *
+     * <p>The link's own path is entirely beneath the root, so every textual check passes it. Only
+     * resolving where the read would land refuses it, which is why the confinement uses
+     * {@code toRealPath} and compares afterwards.
+     */
+    @Test
+    void refusesASymlinkThatLeavesTheRoot() throws IOException {
+        Files.createSymbolicLink(root.resolve("escape"), outside);
+
+        refuses("escape", "the link is inside the root; where it points is not");
+    }
+
+    /** A symlink that stays inside is fine — the rule is about where it lands, not that it is a link. */
+    @Test
+    void allowsASymlinkThatStaysInsideTheRoot() throws IOException {
+        Files.createSymbolicLink(root.resolve("inner"), root.resolve("sub"));
+
+        assertEquals(0, list("inner").size(), "resolves to an empty directory under the root");
+    }
+
+    /** §6: "a directory that does not exist is a rejection too", for the same reason a refused one is. */
+    @Test
+    void refusesADirectoryThatDoesNotExist() {
+        refuses("nope", "there is nothing there, which is a different fact from an empty listing");
+    }
+
+    @Test
+    void refusesAFileAndAMissingParam() {
+        refuses("a.txt", "a file is not a directory");
+        refuses("", "a blank dir names nothing");
+    }
+
+    /**
+     * No root means the source does not start.
+     *
+     * <p>The absence of a bound is a startup failure rather than a fallback, because a filesystem
+     * source reading somewhere nobody named is the failure §6 exists to prevent — and because a throw
+     * from a read would be contained by the host, leaving a misconfigured source running and silent.
+     */
+    @Test
+    void refusesToStartWithoutARoot() {
+        assertThrows(IllegalStateException.class,
+                () -> new FilesystemPlugin().init(contextWithRoot(null)),
+                "there is no default root");
+        assertThrows(IllegalStateException.class,
+                () -> new FilesystemPlugin().init(contextWithRoot("   ")),
+                "and a blank one is not a root");
+        assertThrows(IllegalStateException.class,
+                () -> new FilesystemPlugin().init(contextWithRoot(root.resolve("a.txt").toString())),
+                "nor is a file");
+    }
+
+    /**
+     * The descriptor is a contract the host enforces, not documentation.
+     *
+     * <p>`supportedParams` is what makes the host refuse to start a source whose table uses a param
+     * this plugin does not declare — so a typo here is a source that serves the whole table unscoped,
+     * which is the silent failure ADR-0035 §2's refusal exists to prevent. And `dir` is deliberately
+     * NOT entitlement-bearing: it selects which directory, not whose data. What a session may reach is
+     * the root's job, and the root is the operator's.
+     */
+    @Test
+    void theDescriptorDeclaresWhatTheHostEnforces() {
+        final PluginDescriptor descriptor = plugin.descriptor();
+
+        assertEquals(Set.of("dir"), descriptor.supportedParams(), "the host checks this against metadata");
+        assertEquals(Set.of(), descriptor.entitlementParams(), "`dir` selects which, not whose");
+        assertEquals(Set.of(Capability.SNAPSHOT), descriptor.capabilities(),
+                "pull only — a directory has a current state, not a stream of events");
+    }
+
+    /** Healthy once bound; the absence of a root is a startup failure rather than a degraded state. */
+    @Test
+    void healthReflectsWhetherARootIsBound() {
+        assertEquals(HealthStatus.State.UP, plugin.health().state());
+        assertEquals(HealthStatus.State.DOWN, new FilesystemPlugin().health().state(),
+                "un-inited: no root, nothing servable");
+    }
+
+    /** Lifecycle is a no-op by design — a pull source holds nothing between reads (ADR-0035 §4). */
+    @Test
+    void startAndStopHoldNothing() {
+        plugin.start();
+        plugin.stop();
+
+        assertEquals(1, list("sub").size() + 1, "still serving after a stop/start cycle: nothing was held");
+    }
+}
