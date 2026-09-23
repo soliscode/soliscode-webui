@@ -111,6 +111,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      */
     private static final int MAX_CONCURRENT_REFUSAL_ASKS = 64;
 
+    /** How much of a client-supplied scope reaches a log line. */
+    private static final int MAX_LOGGED_PARAMS = 200;
+
 
     /** Distinguishes co-located host instances (one JVM) as adapter-group members contending for leases. */
     private static final AtomicLong MEMBER_SEQ = new AtomicLong();
@@ -884,14 +887,30 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /**
      * A scope rendered safely for a log line.
      *
-     * <p>Its params are CLIENT-SUPPLIED, and {@code TableScope.toString()} renders them verbatim — so
-     * a `dir` carrying a newline forges log lines, one of these at WARNING. The table id is ours; the
-     * params are bounded and stripped of anything that could start a new line.
+     * <p>Its params are CLIENT-SUPPLIED and {@code TableScope.toString()} renders them verbatim, so an
+     * unfiltered rendering lets a caller forge log lines — one of these is at WARNING. Stripping CR
+     * and LF is not enough for that: {@code ESC} drives a terminal when an operator reads the file,
+     * {@code \b} erases what precedes it, and NEL/LS/PS start a new line for several shippers and
+     * viewers ({@code Scanner}'s own line pattern includes all three). So every ISO control and those
+     * three separators go, and the cut is on a code-point boundary rather than mid-surrogate.
+     *
+     * <p><strong>Partial by construction, and knowingly.</strong> The same client string reaches the
+     * log unfiltered one layer down, because {@code FilesystemPlugin}'s {@code confine} embeds the
+     * requested {@code dir} in the exception it logs. That is a legitimate diagnostic and is left
+     * alone; this note exists so a reader who finds {@code forLog} does not conclude the path is
+     * clean.
      */
     private static String forLog(final TableScope scope) {
-        final String params = scope.params().toString().replaceAll("[\\r\\n]", " ");
-        return scope.tableId() + " "
-                + (params.length() <= 200 ? params : params.substring(0, 199) + "…");
+        final String rendered = scope.params().toString();
+        final StringBuilder safe = new StringBuilder(Math.min(rendered.length(), MAX_LOGGED_PARAMS));
+        rendered.codePoints().forEach(cp -> {
+            if (safe.length() >= MAX_LOGGED_PARAMS) {
+                return;
+            }
+            safe.appendCodePoint(Character.isISOControl(cp) || cp == 0x85 || cp == 0x2028 || cp == 0x2029
+                    ? ' ' : cp);
+        });
+        return scope.tableId() + " " + safe + (rendered.length() > safe.length() ? "…" : "");
     }
 
     /** The source serving {@code tableId} whose plugin actually answers refusals, or null. */

@@ -29,7 +29,21 @@ public final class RefusingTestPlugin implements DataSourcePlugin {
     public static final String PLUGIN_ID = "test.refusing";
 
     /** How the next {@code refuseScope} answers. */
-    public enum Answer { SILENT, REFUSE, THROW, HANG, NULL }
+    public enum Answer {
+        SILENT, REFUSE, THROW, NULL,
+        /** Blocks, and an interrupt unblocks it — so the host's cancel returns its permit at once. */
+        HANG,
+        /**
+         * Blocks, and an interrupt does NOT unblock it.
+         *
+         * <p>This is the case the host's permit pool exists for, and the one {@link #HANG} cannot
+         * model: a {@code toRealPath} on a stale mount ignores interruption, so the task outlives the
+         * deadline that abandoned it and keeps its permit until the mount answers. A fixture that
+         * merely sleeps returns its permit the moment the host cancels, and a pool bounded against it
+         * can never be seen to fill.
+         */
+        WEDGE
+    }
 
     /** Counts every ask that reached this plugin. */
     public static final AtomicInteger ASKED = new AtomicInteger();
@@ -39,6 +53,10 @@ public final class RefusingTestPlugin implements DataSourcePlugin {
     static volatile String reason = "no";
     /** Released when a HANGing ask may return, so a test never leaks a wedged thread. */
     static volatile CountDownLatch released = new CountDownLatch(1);
+    /** Non-null holds {@code start()}, so a test can look at a source that is registered and not live. */
+    static volatile CountDownLatch startGate;
+    /** Counted down as {@code start()} is entered, so a test need not guess when that is. */
+    static volatile CountDownLatch starting = new CountDownLatch(1);
 
     public RefusingTestPlugin() {
     }
@@ -49,6 +67,12 @@ public final class RefusingTestPlugin implements DataSourcePlugin {
         ASKED.set(0);
         released.countDown();
         released = new CountDownLatch(1);
+        final CountDownLatch gate = startGate;
+        if (gate != null) {
+            gate.countDown();   // never leave a start blocked for the next class in this fork
+        }
+        startGate = null;
+        starting = new CountDownLatch(1);
     }
 
     @Override
@@ -76,6 +100,17 @@ public final class RefusingTestPlugin implements DataSourcePlugin {
                     Thread.currentThread().interrupt();
                 }
                 return Optional.empty();
+            case WEDGE:
+                boolean freed = false;
+                while (!freed) {
+                    try {
+                        released.await();
+                        freed = true;
+                    } catch (final InterruptedException swallowed) {
+                        freed = false;   // an interrupt does not unblock a stale mount
+                    }
+                }
+                return Optional.empty();
             default:
                 return Optional.empty();
         }
@@ -87,6 +122,15 @@ public final class RefusingTestPlugin implements DataSourcePlugin {
 
     @Override
     public void start() {
+        starting.countDown();
+        final CountDownLatch gate = startGate;
+        if (gate != null) {
+            try {
+                gate.await();
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     @Override

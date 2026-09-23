@@ -277,7 +277,7 @@ class SwpScopeRefusalIntegrationTest {
             // non-terminal on the client, so an implementation that sends SUBSCRIBED first is still
             // INVALID_PARAMS with the same message and ships the gap it appears to close.
             assertEquals(-1, client.indexOf(MsgType.MSG_TYPE_SUBSCRIBED, SUB),
-                    "no echo may precede the reject — and none may follow it either");
+                    "no echo may precede the reject");
             assertTrue(client.indexOf(MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SUB) >= 0,
                     "...and the reject is the frame that arrived");
         } finally {

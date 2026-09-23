@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -41,9 +43,11 @@ final class ScopeRefusalAskTest {
 
     private static final String TABLE = "files";
     private static final String SOURCE = "fs";
+    /** Mirrors DefaultPluginHost.MAX_CONCURRENT_REFUSAL_ASKS, which is private and should stay so. */
+    private static final int MAX_ASKS = 64;
 
     private final InProcTransport transport = new InProcTransport();
-    private DefaultPluginHost host;
+    private volatile DefaultPluginHost host;
 
     @AfterEach
     void tearDown() {
@@ -176,50 +180,91 @@ final class ScopeRefusalAskTest {
     }
 
     /**
-     * ...including the permit of an ask that was ABANDONED.
+     * <strong>An exhausted pool serves the subscription — and the permit is released by the TASK.</strong>
      *
-     * <p>The release lives in the task's finally rather than in the waiter, which is the whole reason
-     * the bound is on leaked work and not on concurrency. If it ever moves to the waiter, the 64 asks
-     * a wedged mount abandons never come back and this test is what says so.
+     * <p>This replaces a test that could not fail. That one abandoned one ask and then made a hundred
+     * more SEQUENTIALLY: with 64 permits and at most one outstanding, 63 stayed free and absorbed the
+     * leak it claimed to detect. It also passed under the mutation its own javadoc named.
+     *
+     * <p>Two things have to be true at once for this one to pass, and they are the two the design
+     * rests on:
+     *
+     * <ul>
+     *   <li>the permit belongs to the TASK, not to the waiter — so 64 asks abandoned by the deadline
+     *       are still holding theirs, and the 65th is not asked at all. Move the release into the
+     *       waiter's {@code finally} and each timed-out ask hands its permit straight back, so the
+     *       65th IS asked and returns a refusal, and this fails;</li>
+     *   <li>not asking is fail-OPEN — the 65th is served, which is the branch the class javadoc
+     *       claims is asserted and, until now, nothing executed.</li>
+     * </ul>
+     *
+     * <p>{@link RefusingTestPlugin.Answer#WEDGE} rather than {@code HANG} because the host cancels
+     * with an interrupt: a merely-blocked plugin returns its permit the instant it is abandoned, so a
+     * pool bounded against leaked work could never be seen to fill. The real case does not interrupt.
      */
     @Test
-    void anAbandonedAskReturnsItsPermitWhenTheTaskFinallyFinishes() throws Exception {
+    void anExhaustedPoolServesTheSubscriptionAndReleasesWithTheTask() {
         startRefusingSource();
-        host.setScopeRefusalTimeout(Duration.ofMillis(50));
-        RefusingTestPlugin.answer = RefusingTestPlugin.Answer.HANG;
-        assertEquals(Optional.empty(), ask(scope("../etc")), "abandoned, so no answer");
-
-        RefusingTestPlugin.released.countDown();
-        // The task returns on its own thread; wait for it rather than assuming it has.
-        final long deadline = System.nanoTime() + 5_000_000_000L;
-        while (RefusingTestPlugin.ASKED.get() < 1 && System.nanoTime() < deadline) {
-            Thread.onSpinWait();
+        host.setScopeRefusalTimeout(Duration.ofMillis(20));
+        RefusingTestPlugin.answer = RefusingTestPlugin.Answer.WEDGE;
+        for (int i = 0; i < MAX_ASKS; i++) {
+            assertEquals(Optional.empty(), ask(scope("../etc")), "wedged ask " + i + " answered");
         }
+
         RefusingTestPlugin.answer = RefusingTestPlugin.Answer.REFUSE;
         RefusingTestPlugin.reason = "nope";
-        for (int i = 0; i < 100; i++) {
-            assertEquals(Optional.of("nope"), ask(scope("../etc")),
-                    "the abandoned ask's permit never came back (ask " + i + ")");
+        final int askedBefore = RefusingTestPlugin.ASKED.get();
+        assertEquals(Optional.empty(), ask(scope("../etc")),
+                "every permit is held by work that outlived its deadline, so this one is not asked");
+        assertEquals(askedBefore, RefusingTestPlugin.ASKED.get(),
+                "...and 'not asked' means the plugin never saw it, not that it answered empty");
+
+        RefusingTestPlugin.released.countDown();
+        assertTrue(awaitRefusalAgain(), "permits never came back once the wedged work finished");
+    }
+
+    /** Poll until an ask is answered again, or give up — the wedged tasks finish on their own threads. */
+    private boolean awaitRefusalAgain() {
+        final long deadline = System.nanoTime() + 10_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            if (ask(scope("../etc")).isPresent()) {
+                return true;
+            }
+            Thread.onSpinWait();
         }
+        return false;
     }
 
     /**
-     * A source with no LIVE instance is not asked — distinct from a table no source serves.
+     * A source that is REGISTERED but has no live instance is not asked.
      *
-     * <p>The case the ADR's ruling 2 is mostly about: a restart, or a source whose config would not
-     * let it start, which this slice makes likelier because an unconfigured root is now a source that
-     * does not come up.
+     * <p>The branch ADR ruling 2 is mostly about — a restart, or a source whose config would not let
+     * it start, which this slice makes likelier because an unconfigured root is now a source that does
+     * not come up. Reached by holding {@code start()}: {@code startSource} puts the controller in
+     * {@code sources} BEFORE it calls {@code begin}, so in that window the source is routable and its
+     * instance is null.
+     *
+     * <p>Deliberately not {@code stopSource}, which an earlier version of this test used: that removes
+     * the controller from {@code sources} first, so it exercises the no-SOURCE branch one step earlier
+     * and leaves this guard untouched — the test would have passed with {@code currentPlugin()}
+     * replaced by anything at all.
      */
     @Test
-    void aSourceWithNoLiveInstanceIsNotAsked() {
-        startRefusingSource();
+    void aRegisteredSourceWithNoLiveInstanceIsNotAsked() throws Exception {
+        RefusingTestPlugin.startGate = new CountDownLatch(1);
         RefusingTestPlugin.answer = RefusingTestPlugin.Answer.REFUSE;
-        assertTrue(ask(scope("../etc")).isPresent(), "live, so it refuses");
-
-        host.stopSource(SOURCE);
+        RefusingTestPlugin.reason = "nope";
+        final Thread starter = new Thread(this::startRefusingSource, "start-refusing-source");
+        starter.start();
+        assertTrue(RefusingTestPlugin.starting.await(10, TimeUnit.SECONDS), "start() never entered");
 
         assertEquals(Optional.empty(), ask(scope("../etc")),
-                "no instance is no answer, and no answer serves the subscription");
+                "registered, routable, and no instance — so no answer, and the subscription is served");
+        assertEquals(0, RefusingTestPlugin.ASKED.get(), "nothing was asked");
+
+        RefusingTestPlugin.startGate.countDown();
+        starter.join(10_000);
+        assertTrue(awaitRefusalAgain(), "...and once it is live, the same scope is refused");
     }
 
     /**

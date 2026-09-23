@@ -2810,7 +2810,8 @@ to re-read.
    oracle. `toRealPath` is timed by the subscribe round trip, so resolution cost outside the root is
    observable. And a composed refusal that NAMES its input differs in shape from one that does not, so
    a client with a view over several inputs can tell that the input it may not read is the one that
-   objected — it learns which, never what, and the subscription is refused either way. Both are inherent to answering synchronously at all, both are far weaker than a
+   objected — it learns which, never what, and the subscription is refused either way. All three
+   are inherent to answering a question synchronously at all, all three are far weaker than a
    sentence that names the outcome, and the only fix for the first — treating a timeout as a refusal —
    would invert the fail direction, which is worse. Named so they are not rediscovered as new.
 
