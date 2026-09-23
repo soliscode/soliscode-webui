@@ -547,6 +547,25 @@ final class ScopeResolutionTest {
         }
     }
 
+    /**
+     * A tiny double written WITHOUT an exponent is still accepted.
+     *
+     * <p>The bound that protects the arbitrary-precision parses refused this when it was first applied
+     * to float64: `1e-300` spelled plainly is 1051 characters and `Double.MIN_VALUE` is 1076, and both
+     * round-trip exactly. A bound that refuses what it exists to admit is worse than no bound, because
+     * the refusal reads as a malformed value rather than as a limit — so float64 carries its own,
+     * which it can afford (`Double.valueOf` is 22ms on a megabyte, not 24 seconds).
+     */
+    @Test
+    void aTinyDoubleSpelledWithoutAnExponentIsAccepted() {
+        final List<ScopeParam> ratio = List.of(param("ratio", "float64", true));
+        final String plain = new java.math.BigDecimal(1e-300).toPlainString();
+
+        assertTrue(plain.length() > 1000, "premise: a plain tiny double is long (" + plain.length() + ")");
+        assertNull(ScopeResolver.resolveScope(wire("ratio", plain), ratio, PRINCIPAL, 0).rejection(),
+                "a legitimate value must not be refused for the length of its spelling");
+    }
+
     /** ...and a long spelling that canonicalises small is still accepted, which is why the bound is slack. */
     @Test
     void aLongSpellingThatCanonicalisesSmallIsStillAccepted() {

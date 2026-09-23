@@ -69,6 +69,22 @@ public final class ParamValues {
      */
     public static final int MAX_DECIMAL_TEXT = 1024;
 
+    /**
+     * The longest TEXT a float64 param value may arrive as.
+     *
+     * <p>Its own bound, and much larger than the others, because a double's PLAIN spelling is long at
+     * the small end: measured, {@code 1e-300} written without an exponent is 1051 characters and
+     * {@code Double.MIN_VALUE} is 1076 — both of which round-trip exactly. Bounding float64 by the
+     * integral limit refused real values, and even the decimal limit would have clipped the smallest
+     * of them; a bound that refuses what it is meant to admit is worse than none, because the refusal
+     * looks like a malformed value rather than a limit.
+     *
+     * <p>It can afford the slack: {@code Double.valueOf} is not the amplifier the arbitrary-precision
+     * parses are — a million characters measured at 22ms against BigDecimal's 24 seconds — so this
+     * bound exists to keep the invariant whole rather than to hold back a cost.
+     */
+    public static final int MAX_FLOAT_TEXT = 1200;
+
     private ParamValues() {
     }
 
@@ -117,7 +133,7 @@ public final class ParamValues {
                 // measured at 22ms rather than 24 seconds — but the invariant is "bound
                 // client-controlled text before parsing it", and an exception carved out of an
                 // invariant is how the invariant stops being one.
-                case "float64" -> text.length() > MAX_INTEGRAL_TEXT && !(raw instanceof Number)
+                case "float64" -> text.length() > MAX_FLOAT_TEXT && !(raw instanceof Number)
                         ? null
                         : finiteOrNull(raw instanceof final Number number
                                 ? number.doubleValue() : Double.valueOf(text.trim()));
