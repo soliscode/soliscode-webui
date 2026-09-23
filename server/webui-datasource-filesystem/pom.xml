@@ -21,7 +21,7 @@
   <properties>
     <!-- Must equal FilesystemPlugin's PluginDescriptor.spiVersion() — the host cross-checks the
          manifest header against the descriptor (#46). -->
-    <solis.spi.version>0.3.0</solis.spi.version>
+    <solis.spi.version>0.4.0</solis.spi.version>
   </properties>
 
   <dependencies>
