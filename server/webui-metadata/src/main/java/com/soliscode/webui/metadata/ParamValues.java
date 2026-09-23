@@ -3,6 +3,7 @@ package com.soliscode.webui.metadata;
 import java.math.BigDecimal;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.common.field.DecimalValues;
 import com.soliscode.webui.common.field.ScopeValues;
 
 /**
@@ -67,7 +68,7 @@ public final class ParamValues {
      * millisecond, so the slack costs nothing and keeps the two bounds answering different questions —
      * this one about what it costs to read, the other about what the value is.
      */
-    public static final int MAX_DECIMAL_TEXT = ScopeValues.MAX_DECIMAL_TEXT;
+    public static final int MAX_DECIMAL_TEXT = 1024;
 
     /**
      * The longest TEXT a float64 param value may arrive as.
@@ -208,7 +209,9 @@ public final class ParamValues {
      * OutOfMemoryError rather than a rejection.
      */
     private static Object boundedDecimal(final String text) {
-        final BigDecimal parsed = ScopeValues.parseBounded(text);
+        // A PARAM's population: an identity value someone typed. The row population is different and
+        // lives with its own caller — see DecimalValues.
+        final BigDecimal parsed = DecimalValues.parseBounded(text, MAX_DECIMAL_TEXT);
         if (parsed == null) {
             return null;   // too long to read, or not a decimal — see MAX_DECIMAL_TEXT
         }

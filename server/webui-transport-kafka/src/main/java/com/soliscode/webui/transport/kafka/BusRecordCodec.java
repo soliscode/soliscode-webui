@@ -7,8 +7,8 @@ import java.util.Map;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.soliscode.webui.bus.v1.BusRecord;
+import com.soliscode.webui.common.field.DecimalValues;
 import com.soliscode.webui.common.field.FieldMap;
-import com.soliscode.webui.common.field.ScopeValues;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordDelta.Clear;
 import com.soliscode.webui.common.record.RecordDelta.Delete;
@@ -25,6 +25,25 @@ import com.soliscode.webui.protocol.v1.FieldValue;
  * (Kafka headers / the SPI), never in this payload.
  */
 public final class BusRecordCodec {
+
+    /**
+     * The bound on a ROW's decimal, applied identically when encoding and decoding.
+     *
+     * <p>A row population, not a param one, and the distinction is the whole reason this constant
+     * exists here rather than being borrowed. A param value is an identity value someone typed and is
+     * short; a row value came out of a database column, where an unconstrained Postgres {@code
+     * numeric} permits 131072 integer digits. An earlier version borrowed the param figure (1024),
+     * which made this codec ASYMMETRIC — it would encode a legitimately wide decimal and then refuse
+     * to decode it, which is a poison record of one's own making.
+     *
+     * <p>65536 sits above anything a real source emits and well below the cost cliff: measured,
+     * parsing is 109ms at this width against 15 SECONDS at a million digits. It bounds the SCALE by
+     * the same figure, because the two costs are different — {@code 1E-2000000000} is thirteen
+     * characters whose {@code toPlainString()} is two billion, and that is an {@code OutOfMemoryError}
+     * rather than a slow parse.
+     */
+    private static final int MAX_ROW_DECIMAL = 65536;
+
 
     private BusRecordCodec() {
     }
@@ -102,7 +121,12 @@ public final class BusRecordCodec {
             case String s -> fv.setStringValue(s);
             case Long l -> fv.setInt64Value(l);
             case Double d -> fv.setFloat64Value(d);
-            case BigDecimal bd -> fv.setDecimalValue(bd.toString());
+            // Bounded on the way OUT as well, at the same figure as the decode. A codec that
+            // encodes what it will not decode produces a record only its author can read: on the
+            // delta path the consumer drops it BEFORE advancing lastSeq, so the next record trips
+            // onGap and the source re-serves the same row forever; on the snapshot path one row
+            // fails the whole table. Failing here puts the error at the adapter, value in hand.
+            case BigDecimal bd -> fv.setDecimalValue(requireDecimal(bd.toString()).toString());
             case Boolean b -> fv.setBoolValue(b);
             case byte[] bytes -> fv.setBytesValue(ByteString.copyFrom(bytes));
             default -> throw new IllegalArgumentException(
@@ -112,17 +136,17 @@ public final class BusRecordCodec {
     }
 
     /**
-     * A decimal within the shared text bound, or a malformed-record refusal.
+     * A row's decimal within the bound, or a malformed-record refusal.
      *
-     * <p>NOT canonicalised: a row's decimal keeps the scale its source produced, because that is the
-     * value the client displays (ADR-0035 §7). Only a scope value is canonical.
+     * <p>NOT canonicalised: a row keeps the scale its source produced, because that is the value the
+     * client displays (ADR-0035 §7). Only a scope value is canonical.
      */
     private static BigDecimal requireDecimal(final String text) {
-        final BigDecimal parsed = ScopeValues.parseBounded(text);
+        final int length = text.length();
+        final BigDecimal parsed = DecimalValues.parseBounded(text, MAX_ROW_DECIMAL, MAX_ROW_DECIMAL);
         if (parsed == null) {
-            throw new IllegalArgumentException(
-                    "decimal field value is not a decimal within " + ScopeValues.MAX_DECIMAL_TEXT
-                            + " characters (length " + text.length() + ")");
+            throw new IllegalArgumentException("decimal field value is not a decimal within "
+                    + MAX_ROW_DECIMAL + " characters and scale (length " + length + ")");
         }
         return parsed;
     }
