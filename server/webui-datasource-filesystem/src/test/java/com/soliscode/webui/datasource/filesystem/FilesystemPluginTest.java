@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,7 @@ import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -202,6 +204,70 @@ final class FilesystemPluginTest {
         plugin.start();
         plugin.stop();
 
-        assertEquals(1, list("sub").size() + 1, "still serving after a stop/start cycle: nothing was held");
+        assertEquals(0, list("sub").size(), "still serving after a stop/start cycle: nothing was held");
+    }
+
+    /**
+     * Every row carries the `dir` THE CLIENT SENT, for every spelling of it.
+     *
+     * <p>This is the join, and it is the test this slice most needed. The framework decides which rows
+     * belong to which scope by comparing this COLUMN against the PARAM value, so emitting the resolved
+     * path instead makes them two spellings of one thing and the ingest bridge drops every row —
+     * before the cache, before publish, with one log line and an empty panel.
+     *
+     * <p>`.` is the sharpest case and was the broken one: it relativises to the EMPTY path, so the one
+     * spelling that names the source root matched nothing at all. A symlinked directory is the second:
+     * it resolves to its target's name, which is never what the client typed.
+     */
+    @Test
+    void everyRowCarriesTheDirTheClientSent() throws IOException {
+        Files.createSymbolicLink(root.resolve("inner"), root.resolve("sub"));
+        Files.writeString(root.resolve("sub").resolve("b.txt"), "bbb");
+
+        for (final String spelling : new String[] {".", "sub", "./sub", "inner"}) {
+            for (final Map.Entry<RecordKey, FieldMap> row : list(spelling)) {
+                assertEquals(spelling, row.getValue().getString("dir"),
+                        "the dir column is what the framework joins on, so it must be the param");
+            }
+        }
+    }
+
+    /**
+     * Two spellings of one directory are two scopes, and their keys must not collide.
+     *
+     * <p>Every scope of this table shares one keyed store, so a key derived from the RESOLVED path
+     * would make `sub` and a symlink to it overwrite each other — breaking the disjointness §3
+     * requires of a scoped table.
+     */
+    @Test
+    void twoSpellingsOfOneDirectoryDoNotShareKeys() throws IOException {
+        Files.createSymbolicLink(root.resolve("inner"), root.resolve("sub"));
+        Files.writeString(root.resolve("sub").resolve("b.txt"), "bbb");
+
+        final RecordKey viaName = list("sub").get(0).getKey();
+        final RecordKey viaLink = list("inner").get(0).getKey();
+
+        assertNotEquals(viaName, viaLink, "one keyed store, two scopes: the keys must stay apart");
+    }
+
+    /**
+     * A row bound is honoured and reported, because `dir` is client-supplied.
+     *
+     * <p>The host asks for UNBOUNDED, so "how many entries" is not something this source may assume —
+     * an earlier version read the whole directory and hard-coded `truncated() == false`, justified by
+     * a claim that the host bounds the rows. It does not.
+     */
+    @Test
+    void aRowBoundIsHonouredAndReported() {
+        final TableSpec table = TableSpec.of("files", List.of("dir", "name"));
+        final SnapshotRequest bounded =
+                new SnapshotRequest(FieldMap.builder().string("dir", ".").build(), Optional.empty(), 1);
+
+        final List<Map.Entry<RecordKey, FieldMap>> rows = new ArrayList<>();
+        try (SnapshotResult result = plugin.snapshot(table, bounded)) {
+            result.rows().forEachRemaining(rows::add);
+            assertTrue(result.truncated(), "stopping short is reported, not silent");
+        }
+        assertEquals(1, rows.size(), "the bound is obeyed rather than noted");
     }
 }

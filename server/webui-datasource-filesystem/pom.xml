@@ -66,27 +66,13 @@
            META-INF/services file is present, so stamping it on every plugin jar would make the four
            data-only plugins mis-packaged. Overriding <transformers> replaces the parent's list, so both
            transformers are repeated here. -->
+      <!-- Inherited configuration, no override: this plugin implements the data-source SPI only, so
+           it wants the parent's transformers as they are (the ServicesResourceTransformer among them).
+           An earlier copy of this module carried the simulator's <transformers> block, which exists
+           solely to add an Action-SPI manifest header for a plugin that implements BOTH SPIs. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>
-        <executions>
-          <execution>
-            <id>plugin-bundle</id>
-            <configuration>
-              <transformers>
-                <transformer
-                    implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
-                <transformer
-                    implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                  <manifestEntries>
-                    <SolisCode-SPI-Version>${solis.spi.version}</SolisCode-SPI-Version>
-                    <SolisCode-Action-SPI-Version>${solis.action.spi.version}</SolisCode-Action-SPI-Version>
-                  </manifestEntries>
-                </transformer>
-              </transformers>
-            </configuration>
-          </execution>
-        </executions>
       </plugin>
       <!-- Run the packaging IT (post-package, so the shaded jar exists). -->
       <plugin>

@@ -133,15 +133,32 @@ public final class FilesystemPlugin implements DataSourcePlugin {
      */
     @Override
     public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
-        final Path directory = confine(request.params().getString(PARAM_DIR));
+        // The param AS THE CLIENT WROTE IT, carried through to the rows. The resolution below is for
+        // the READ; it must not reach a column, because the framework decides row-to-scope membership
+        // by comparing the `dir` COLUMN to the param VALUE. Emitting the resolved path instead makes
+        // those two different spellings of one thing, and the ingest bridge then drops every row —
+        // silently, before the cache. `dir="."` is the sharpest case: it relativises to the EMPTY
+        // path, so the one spelling that names the root matched nothing at all.
+        final String requested = request.params().getString(PARAM_DIR);
+        final Path directory = confine(requested);
+        final int maxRows = request.maxRows();
         final Map<RecordKey, FieldMap> rows = new LinkedHashMap<>();
+        boolean cut = false;
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
             for (final Path entry : entries) {
-                row(directory, entry, rows);
+                if (rows.size() >= maxRows) {
+                    // Stopped rather than read whole. A `dir` is client-supplied, so "how many
+                    // entries" is not this source's to assume — and the host asks for UNBOUNDED,
+                    // which makes honouring the bound the plugin's job rather than a formality.
+                    cut = true;
+                    break;
+                }
+                row(requested, entry, rows);
             }
         } catch (final IOException e) {
-            throw new UncheckedIOException("cannot list '" + directory + "'", e);
+            throw new UncheckedIOException("cannot list '" + requested + "'", e);
         }
+        final boolean truncated = cut;
         final Iterator<Map.Entry<RecordKey, FieldMap>> iterator = rows.entrySet().iterator();
         return new SnapshotResult() {
             @Override
@@ -151,9 +168,7 @@ public final class FilesystemPlugin implements DataSourcePlugin {
 
             @Override
             public boolean truncated() {
-                // The host bounds a scope's rows; a directory is read whole or refused. A listing
-                // that is too large is a row-cap concern one tier up, not a partial answer here.
-                return false;
+                return truncated;
             }
 
             @Override
@@ -219,8 +234,15 @@ public final class FilesystemPlugin implements DataSourcePlugin {
         return resolved;
     }
 
-    /** One entry, keyed by its path relative to the root so the key is stable and root-agnostic. */
-    private void row(final Path directory, final Path entry, final Map<RecordKey, FieldMap> rows) {
+    /**
+     * One entry, carrying the `dir` the CLIENT asked for rather than where it resolved to.
+     *
+     * <p>Both the column and the key take the requested spelling. The column because the framework
+     * joins rows to scopes on it; the key because two spellings that resolve to one directory are two
+     * scopes, and deriving the key from the resolution would collide them in the single keyed store
+     * §3's disjointness depends on — a directory and a symlink to it would overwrite each other.
+     */
+    private void row(final String requested, final Path entry, final Map<RecordKey, FieldMap> rows) {
         final BasicFileAttributes attributes;
         try {
             attributes = Files.readAttributes(entry, BasicFileAttributes.class,
@@ -231,10 +253,10 @@ public final class FilesystemPlugin implements DataSourcePlugin {
             // whole snapshot for one racing file would make an ordinary directory unusable.
             return;
         }
-        final String relative = root.relativize(entry).toString();
-        rows.put(new RecordKey(relative), FieldMap.builder()
-                .string(COL_NAME, entry.getFileName().toString())
-                .string(COL_DIR, root.relativize(directory).toString())
+        final String name = entry.getFileName().toString();
+        rows.put(RecordKey.of(requested + "/" + name), FieldMap.builder()
+                .string(COL_NAME, name)
+                .string(COL_DIR, requested)
                 .int64(COL_SIZE, attributes.isRegularFile() ? attributes.size() : 0L)
                 .bool(COL_DIRECTORY, attributes.isDirectory())
                 .int64(COL_MODIFIED, attributes.lastModifiedTime().toMillis() * 1_000L)

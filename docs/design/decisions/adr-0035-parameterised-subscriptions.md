@@ -2603,7 +2603,11 @@ to re-read.
    that touches the distributed layer, and because slices 1–5 are already useful in a single-process
    deployment.
 7. **The filesystem source in demo-system.** The motivating case, where §6's boundary stops being an
-   argument and becomes code. A `SNAPSHOT`-capability plugin implementing one method — the host drives
+   argument and becomes code — the source and the table, **not yet a panel**. A view param's only
+   control kind is a `dropdown` populated `from` a table, and there is no table of directories; using
+   `files` itself would be circular, since listing one needs a scope already chosen. So presenting this
+   table needs a control kind that does not exist (a text or path input), which is its own work and is
+   filed. The slice therefore proves the source and the boundary, and does not yet prove the panel. A `SNAPSHOT`-capability plugin implementing one method — the host drives
    it on the declared cadence and hands it the scope in `SnapshotRequest.params` — plus the table and
    source in `demo-system.json`.
 
