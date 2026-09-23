@@ -2858,6 +2858,13 @@ to re-read.
       cost is honest: the hang this exists for is `toRealPath` on a stale mount, where the interrupt
       does **not** unblock the thread, so each timed-out ask leaks one virtual thread and one fd for
       the life of the mount.
+
+      **Measured, because a deadline is a claim about time.** An abandoned ask costs the deadline plus
+      a fixed ~0.1–0.15s, not a multiple of it: at deadlines of 20 / 100 / 400 / 1000ms the call
+      returned in 126 / 175 / 521 / 1145ms. So the deadline does bound the call, which is the property
+      the session tier needs — it is what keeps a SUBSCRIBE from holding `lifecycleLock` — and the
+      overhead is additive rather than compounding. Worth having as a number: it was read as a 5×
+      multiplier from one test's wall time before anyone varied the deadline.
    4. **A throw is contained**, logged at WARNING against the source, read as no answer — the same
       doctrine as `snapshot`, because a plugin defect must not become a user-visible rejection of a
       legitimate subscription.

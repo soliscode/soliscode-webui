@@ -201,6 +201,11 @@ final class ScopeRefusalAskTest {
      * <p>{@link RefusingTestPlugin.Answer#WEDGE} rather than {@code HANG} because the host cancels
      * with an interrupt: a merely-blocked plugin returns its permit the instant it is abandoned, so a
      * pool bounded against leaked work could never be seen to fill. The real case does not interrupt.
+     *
+     * <p><strong>It costs ~8 seconds, and lowering the deadline would not help.</strong> Measured, an
+     * abandoned ask costs its deadline plus a fixed ~0.1s, so at 20ms the fixed part is already 5/6 of
+     * it and at 5ms it would be 24/25 — the floor is the pool size times that constant. Filling the
+     * pool is what the test is for, so the cost is the feature's, not the test's.
      */
     @Test
     void anExhaustedPoolServesTheSubscriptionAndReleasesWithTheTask() {
