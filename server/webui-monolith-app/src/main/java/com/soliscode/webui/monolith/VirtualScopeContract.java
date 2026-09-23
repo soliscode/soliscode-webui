@@ -173,10 +173,28 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * is the belt to those braces and it fails CLOSED.
      */
     Set<TableScope> physicalScopes(final String tableId, final FieldMap scope) {
-        return scopesOf(physicalOf(reached(tableId)),
-                param -> scope.has(param) ? scope.get(param) : null);
+        return physicalScopesOf(reached(tableId), scope);
     }
 
+    /**
+     * The same translation, from a {@link Table#reached()} set the caller already holds.
+     *
+     * <p>Exists so the SUBSCRIBE-path scope refusal (slice 8) can translate from the contract read
+     * WITH ITS GENERATION — {@code ScopedLookup.contract()} — rather than taking a second, fresh read
+     * of the whole contract. That distinction is not pedantry here: this ADR's gate found three times
+     * that validating under generation A and then reading B stamps a subscription as having agreed to
+     * something it never saw. A {@code Table} is all the translation needs, so it is all it asks for.
+     *
+     * <p>An EMPTY reached set is not a special case to the caller's eye and is one here: it means the
+     * table reaches no physical scope at all, which is true of a source table, of a served virtual
+     * table whose inputs are unparameterised, and of one this activation no longer serves. All three
+     * want the same answer from a caller — "nothing translated" — and each is then free to fall back
+     * to the identity that is correct for it.
+     */
+    static Set<TableScope> physicalScopesOf(final Set<Reached> reached, final FieldMap scope) {
+        return scopesOf(physicalOf(reached),
+                param -> scope.has(param) ? scope.get(param) : null);
+    }
 
     /**
      * Every physical scope a subscription to {@code tableId} READS, and whether anything went

@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -20,6 +21,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -27,6 +29,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginContext;
@@ -75,8 +78,41 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /** How often the host re-reads bus demand to (un)open subscriptions (plugin-host.md §Source instantiation). */
     static final Duration DEFAULT_DEMAND_POLL_INTERVAL = Duration.ofSeconds(1);
 
+    private static final System.Logger LOG = System.getLogger(DefaultPluginHost.class.getName());
+
     /** Per-source reconcile-action deadline: a hung start/patch/stop is abandoned so peers aren't blocked. */
     private static final Duration RECONCILE_ACTION_TIMEOUT = Duration.ofSeconds(30);
+
+    /**
+     * How long a SUBSCRIBE may wait for every source it asks about a scope (ADR-0035 slice 8).
+     *
+     * <p>Its own number, not {@link #RECONCILE_ACTION_TIMEOUT}: 30 seconds is a budget for a rare,
+     * host-driven reconcile, and this runs on a client's SUBSCRIBE. One second because the hang it
+     * exists for is a {@code toRealPath} on an unresponsive mount, and because the caller holds a
+     * per-session lock already held across a synchronous socket write — a ceiling smaller than what
+     * that lock already tolerates is the bar this has to clear.
+     */
+    private static final Duration SCOPE_REFUSAL_TIMEOUT = Duration.ofSeconds(1);
+
+    /** The most of a plugin's refusal reason that may reach a frame (ADR-0035 slice 8). */
+    private static final int MAX_REFUSAL_CHARS = 256;
+
+    /**
+     * How many scope-refusal asks may be outstanding across the whole host.
+     *
+     * <p>Not a concurrency tuning knob — a leak bound. The hang the deadline exists for is a
+     * filesystem call an interrupt does not unblock, so an abandoned ask outlives its cancel and holds
+     * a thread and a descriptor until the mount answers. Without a ceiling, S sessions subscribing
+     * against a wedged mount for H seconds leak S×H of each, and bounding CONCURRENCY would not have
+     * bounded that. A permit is therefore held for the life of the TASK rather than of the wait.
+     *
+     * <p>Exhaustion needs no ruling of its own: not asking is one of the ways of getting no answer,
+     * and every one of those already serves the subscription.
+     */
+    private static final int MAX_CONCURRENT_REFUSAL_ASKS = 64;
+
+    /** How much of a client-supplied scope reaches a log line. */
+    private static final int MAX_LOGGED_PARAMS = 200;
 
 
     /** Distinguishes co-located host instances (one JVM) as adapter-group members contending for leases. */
@@ -118,6 +154,14 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     private final ReentrantLock reconcileLock = new ReentrantLock();
     // Per-source reconcile-action deadline (defaults to RECONCILE_ACTION_TIMEOUT); a test seam shortens it.
     private volatile Duration reconcileActionTimeout = RECONCILE_ACTION_TIMEOUT;
+    // The SUBSCRIBE-path scope-refusal deadline (defaults to SCOPE_REFUSAL_TIMEOUT); shortened by tests.
+    private volatile Duration scopeRefusalTimeout = SCOPE_REFUSAL_TIMEOUT;
+    // Runs scope-refusal asks OFF the caller's thread so a deadline can fire on them. Shared rather
+    // than per-call (unlike runActions', which serves a rare host-driven event): this one is
+    // client-reachable, so an executor per SUBSCRIBE would be a per-request cost for what is usually
+    // no asks at all. Virtual threads, one per ask, bounded by the permits below.
+    private final ExecutorService scopeRefusalExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    private final Semaphore refusalPermits = new Semaphore(MAX_CONCURRENT_REFUSAL_ASKS);
 
     // Plugin-raised notifications (PluginContext.raiseNotification): rate-capped + coalesced, then handed
     // to the sink the deployment sets (the monolith → NotificationService; the bus when distributed). The
@@ -256,7 +300,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                     definition.tables(), sourceScheduler, clock, restartPolicyFactory.get(), this::publishStatus,
                     runtime, supervisionConfig);
             controller = new SourceController(definition, context, supervisor, runtime, sourceScheduler,
-                    definition.tables().stream().map(t -> t.tableId()).toList(), lease);
+                    definition.tables().stream().map(t -> t.tableId()).toList(), lease,
+                    overridesRefuseScope(discovered));
         } catch (final RuntimeException e) {
             // Setup failed before registration: close whatever was built so the scheduler, lease, and
             // runtime publishers don't leak.
@@ -580,6 +625,33 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 + " Override subscribe(TableSpec, SubscriptionRequest, SubscriptionListener)");
     }
 
+    /**
+     * Whether this plugin's class actually overrides {@code refuseScope} (ADR-0035 slice 8).
+     *
+     * <p>The same rule and the same reflection as {@link #refuseUnwidenedPlugin}, for the opposite
+     * purpose: there an un-overridden default is a source that must not start, here it is a source
+     * there is no point asking. Decided once, at start, because the class cannot change under a
+     * running source — a different class is a different plugin, which is a restart.
+     *
+     * <p>Two things are deliberately NOT copied from that method. It is not gated on
+     * {@code Capability.SUBSCRIBE} — that one returns early without it, and {@code FilesystemPlugin}
+     * declares {@code SNAPSHOT} alone, so the gate would silently disable this for its only real
+     * implementer. And a missing method (a plugin loaded against a mismatched SPI jar) means NEVER
+     * ASK rather than refuse-to-start: refusing at boot over a message-quality feature would be a
+     * worse failure than the one it reports.
+     */
+    static boolean overridesRefuseScope(final DiscoveredPlugin discovered) {
+        if (!DataSourcePlugin.class.isAssignableFrom(discovered.pluginClass())) {
+            return false;
+        }
+        try {
+            return !discovered.pluginClass()
+                    .getMethod("refuseScope", TableSpec.class, FieldMap.class).isDefault();
+        } catch (final NoSuchMethodException absent) {
+            return false;
+        }
+    }
+
     /** True if the two table lists are the same set (metadata table order is not semantic). */
     private static boolean tablesEqual(final List<TableSpec> a, final List<TableSpec> b) {
         return new HashSet<>(a).equals(new HashSet<>(b));
@@ -625,6 +697,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             controller.close();
         }
         sources.clear();
+        // Abandon, never await: a scope-refusal ask blocked in a plugin must not hold up a host close.
+        scopeRefusalExecutor.shutdownNow();
         final PluginNotifications notifications = pluginNotifications;
         if (notifications != null) {
             notifications.close();
@@ -681,6 +755,220 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      */
     public boolean isPullTable(final String tableId) {
         return sources.values().stream().map(SourceController::runtime).anyMatch(r -> r.isPull(tableId));
+    }
+
+    /**
+     * Why one of {@code scopes} cannot be served, asked of the sources that serve them, or empty when
+     * none of them objects (ADR-0035 §6, slice 8).
+     *
+     * <p><strong>This is a message, not a gate.</strong> Containment lives on the read path — a source
+     * refuses an out-of-bounds scope inside {@code snapshot}, on every read, whatever this returns. So
+     * every way of getting no answer resolves to "serve it": no source for the table (the distributed
+     * deployment, where the plugin runs in another process), no live instance (a restart, or a source
+     * whose config would not let it start), a plugin that throws, one that returns null, one that
+     * blows the deadline, and a full permit pool. Refusing on any of those would turn a transient host
+     * condition into a rejected subscription, which is worse than the spinner this replaces. If a
+     * later change ever made this the only check, that direction would have to invert.
+     *
+     * <p><strong>A plugin that has not overridden {@code refuseScope} is not asked at all.</strong>
+     * The default answers "nothing to say", which above this method is indistinguishable from never
+     * having asked — so without the short-circuit every subscribe to every scoped table would pay
+     * routing, a thread hop and a deadline to learn the default.
+     *
+     * <p>ONE deadline, absolute from submission, covers the whole set the way {@link #runActions}
+     * does: a virtual table's scope fans out to several inputs, and N relative deadlines would make a
+     * composed subscription N times slower to fail than a direct one.
+     *
+     * @param scopes the PHYSICAL scopes the subscription implies — one for a source table, several for
+     *               a virtual one
+     * @return the first refusal found, or empty
+     */
+    public Optional<ScopeRefusal> refuseScopes(final Collection<TableScope> scopes) {
+        final Map<TableScope, Future<Optional<String>>> asks = new LinkedHashMap<>();
+        // Deduped at entry: `asks` is keyed by scope, so a repeated one would replace its own future,
+        // which is then neither awaited nor cancelled. Unreachable from today's callers (both pass a
+        // set or a singleton) and this method is public, so the guard belongs with the map that needs it.
+        for (final TableScope scope : new LinkedHashSet<>(scopes)) {
+            final SourceController controller = refusingSourceOf(scope.tableId());
+            if (controller == null) {
+                continue;
+            }
+            final Plugin instance = controller.runtime().currentPlugin().orElse(null);
+            if (!(instance instanceof final DataSourcePlugin dataSource)) {
+                continue;
+            }
+            final TableSpec table = controller.tableSpec(scope.tableId());
+            if (table == null) {
+                continue;
+            }
+            final FieldMap params = scope.params();
+            if (!refusalPermits.tryAcquire()) {
+                LOG.log(System.Logger.Level.DEBUG, () -> "not asking about " + forLog(scope) + ": "
+                        + MAX_CONCURRENT_REFUSAL_ASKS + " scope-refusal asks already outstanding");
+                continue;
+            }
+            try {
+                // The permit is held for the life of the TASK, not of the wait, so an abandoned ask
+                // keeps consuming one until the plugin actually returns. That is the point: it bounds
+                // a leak that outlives its own deadline.
+                asks.put(scope, scopeRefusalExecutor.submit(() -> {
+                    try {
+                        return dataSource.refuseScope(table, params);
+                    } finally {
+                        refusalPermits.release();
+                    }
+                }));
+            } catch (final RuntimeException rejected) {
+                // The host closed with a SUBSCRIBE in flight. The release lives in the task's finally,
+                // so a task that never ran would hold its permit for the life of the process — and the
+                // rejection would escape onto the session thread, which nothing in this chain catches.
+                // Both are "no answer", which is already defined.
+                refusalPermits.release();
+                LOG.log(System.Logger.Level.DEBUG,
+                        () -> "could not ask about " + forLog(scope) + "; the subscription is served", rejected);
+            }
+        }
+        if (asks.isEmpty()) {
+            return Optional.empty();
+        }
+        final long deadlineNanos = System.nanoTime() + scopeRefusalTimeout.toNanos();
+        try {
+            for (final Map.Entry<TableScope, Future<Optional<String>>> ask : asks.entrySet()) {
+                final Optional<String> reason = awaitReason(ask.getKey(), ask.getValue(), deadlineNanos);
+                // A blank reason is not a refusal with nothing to say, it is a plugin that did not
+                // answer — rendering it would put `rejected:  (code 7)` in front of a user.
+                if (reason.isPresent() && !reason.get().isBlank()) {
+                    return Optional.of(new ScopeRefusal(ask.getKey().tableId(), truncated(reason.get())));
+                }
+            }
+        } finally {
+            // Whatever has not answered by now is abandoned, not awaited. Its value is never read, so a
+            // late return cannot reject a subscription that has already been confirmed — weaker than
+            // the fencing runActions needs, and sufficient, because an ask mutates no host state.
+            asks.values().forEach(future -> future.cancel(true));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * One source's answer, or empty for every way of not getting one.
+     *
+     * <p>Including the way that is not a throw: a plugin returning {@code null} where the signature
+     * says {@code Optional} is an ordinary implementer bug, and without the guard below it is the ONE
+     * misbehaviour that escapes — as an NPE, on a client's SUBSCRIBE thread, under the session's
+     * lifecycle lock, past every containment this seam has. Same ruling the runtime already makes
+     * about a null from a plugin: read it as a failure to answer.
+     */
+    private Optional<String> awaitReason(final TableScope scope, final Future<Optional<String>> ask,
+            final long deadlineNanos) {
+        try {
+            final Optional<String> answer =
+                    ask.get(Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+            if (answer == null) {
+                LOG.log(System.Logger.Level.WARNING, () -> "refuseScope returned null for " + forLog(scope)
+                        + "; read as no answer, and the subscription is served");
+                return Optional.empty();
+            }
+            return answer;
+        } catch (final ExecutionException e) {
+            LOG.log(System.Logger.Level.WARNING, () -> "refuseScope threw for " + forLog(scope)
+                    + "; contained, and the subscription is served", e.getCause());
+        } catch (final TimeoutException e) {
+            // DEBUG, not WARNING: this fires once per scope per SUBSCRIBE, so against a wedged mount it
+            // is a line per second per session, indefinitely — a log flood is its own outage.
+            LOG.log(System.Logger.Level.DEBUG, () -> "refuseScope for " + forLog(scope)
+                    + " blocked past the deadline; abandoned, and the subscription is served");
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * A scope rendered safely for a log line.
+     *
+     * <p>Its params are CLIENT-SUPPLIED and {@code TableScope.toString()} renders them verbatim, so an
+     * unfiltered rendering lets a caller forge log lines — one of these is at WARNING. Stripping CR
+     * and LF is not enough for that: {@code ESC} drives a terminal when an operator reads the file,
+     * {@code \b} erases what precedes it, and NEL/LS/PS start a new line for several shippers and
+     * viewers ({@code Scanner}'s own line pattern includes all three), and the bidi overrides and
+     * isolates visually reorder a line without altering a byte of it. So every ISO control, both
+     * separators and both bidi ranges go, and the cut is on a code-point boundary, not mid-surrogate.
+     *
+     * <p><strong>Partial by construction, and knowingly.</strong> The same client string reaches the
+     * log unfiltered one layer down, because {@code FilesystemPlugin}'s {@code confine} embeds the
+     * requested {@code dir} in the exception it logs. That is a legitimate diagnostic and is left
+     * alone; this note exists so a reader who finds {@code forLog} does not conclude the path is
+     * clean.
+     */
+    private static boolean unsafeInALogLine(final int cp) {
+        return Character.isISOControl(cp)                  // C0, DEL and C1 — CR, LF, TAB, ESC, NUL, BS
+                || cp == 0x2028 || cp == 0x2029            // LS and PS, which several readers split on
+                || (cp >= 0x202A && cp <= 0x202E)          // bidi embedding/override — "Trojan Source"
+                || (cp >= 0x2066 && cp <= 0x2069);         // bidi isolates, same family
+    }
+
+    private static String forLog(final TableScope scope) {
+        final String rendered = scope.params().toString();
+        final StringBuilder safe = new StringBuilder(Math.min(rendered.length(), MAX_LOGGED_PARAMS));
+        rendered.codePoints().forEach(cp -> {
+            if (safe.length() >= MAX_LOGGED_PARAMS) {
+                return;
+            }
+            safe.appendCodePoint(unsafeInALogLine(cp) ? ' ' : cp);
+        });
+        return scope.tableId() + " " + safe + (rendered.length() > safe.length() ? "…" : "");
+    }
+
+    /** The source serving {@code tableId} whose plugin actually answers refusals, or null. */
+    private SourceController refusingSourceOf(final String tableId) {
+        for (final SourceController controller : sources.values()) {
+            if (controller.answersScopeRefusals() && controller.runtime().serves(tableId)) {
+                return controller;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Bound a plugin's reason before it reaches a frame.
+     *
+     * <p>A plugin's string is not the framework's to trust: this one is client-visible, and nothing
+     * else stops a plugin returning a megabyte. The bound is on the PLUGIN's contribution, not on the
+     * finished sentence — a caller composing a virtual table's refusal adds a prefix of its own, and
+     * what needs capping is the untrusted part.
+     */
+    private static String truncated(final String reason) {
+        return reason.length() <= MAX_REFUSAL_CHARS ? reason
+                : reason.substring(0, MAX_REFUSAL_CHARS - 1) + "…";
+    }
+
+    /**
+     * A refusal, and which table refused.
+     *
+     * <p>The table id is carried because the asker may not be the refuser: a virtual table's scope is
+     * translated to its inputs, so the answer has to say which input objected or it names nothing the
+     * user can act on.
+     */
+    public record ScopeRefusal(String tableId, String reason) { }
+
+    /**
+     * Set how long a SUBSCRIBE waits for the sources it asks about a scope.
+     *
+     * <p>Public, like {@link #setManualRefreshFloor}, rather than a package-private test seam: it is a
+     * number an operator may need on a slow network filesystem, AND the one the SUBSCRIBE-path test in
+     * the session tier must shorten to reach the abandon path — which a package-private setter
+     * ({@code setReconcileActionTimeout}'s scope) would put out of reach.
+     */
+    public void setScopeRefusalTimeout(final Duration timeout) {
+        Objects.requireNonNull(timeout, "timeout");
+        if (timeout.isNegative() || timeout.isZero()) {
+            // Zero makes every ask time out instantly, so the feature is off with nothing in the log
+            // to say so — and a knob whose extreme value silently disables what it configures is the
+            // shape this repo keeps paying for. Refused at the setter, where the operator can see it.
+            throw new IllegalArgumentException("the scope-refusal deadline must be positive: " + timeout);
+        }
+        this.scopeRefusalTimeout = timeout;
     }
 
     /**
@@ -790,6 +1078,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         private final SourceRuntime runtime;
         private final VirtualThreadScheduler scheduler;
         private final List<String> tableIds;
+        // Decided at start from the plugin CLASS: asking a plugin that does not override refuseScope
+        // costs a thread hop and a deadline to be told the default answer (ADR-0035 slice 8).
+        private final boolean answersScopeRefusals;
         private final SourceLease lease;          // null when the source is not singleton
         private final Object lock = new Object();
         private ScheduledHandle leaseHeartbeat;
@@ -809,7 +1100,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         private SourceController(final SourceDefinition sourceDefinition, final SimplePluginContext pluginContext,
                 final SourceSupervisor sourceSupervisor, final SourceRuntime sourceRuntime,
                 final VirtualThreadScheduler sourceScheduler, final List<String> tables,
-                final SourceLease sourceLease) {
+                final SourceLease sourceLease, final boolean answersRefusals) {
             this.definition = sourceDefinition;
             this.context = pluginContext;
             this.supervisor = sourceSupervisor;
@@ -817,6 +1108,26 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             this.scheduler = sourceScheduler;
             this.tableIds = tables;
             this.lease = sourceLease;
+            this.answersScopeRefusals = answersRefusals;
+        }
+
+        /** Whether this source's plugin overrides {@code refuseScope}, so there is any point asking. */
+        boolean answersScopeRefusals() {
+            return answersScopeRefusals;
+        }
+
+        /**
+         * This source's spec for {@code tableId}, or null.
+         *
+         * <p>Read from the CURRENT definition, which today can only ever equal the one captured at
+         * start: a hot patch replaces config alone, and any change to `tables` restarts the source.
+         * The volatile read costs nothing and stays correct if that ever stops being true — but it is
+         * not guarding a hazard that exists, and saying otherwise would have a later reader design
+         * against a race there isn't.
+         */
+        TableSpec tableSpec(final String tableId) {
+            return definition.tables().stream()
+                    .filter(spec -> spec.tableId().equals(tableId)).findFirst().orElse(null);
         }
 
         SourceRuntime runtime() {

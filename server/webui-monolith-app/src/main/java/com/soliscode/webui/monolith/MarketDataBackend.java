@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -588,6 +589,17 @@ public final class MarketDataBackend {
     /** False when {@code scope} was read manually too recently — the per-SOURCE floor (slice 4d). */
     public boolean allowManualRefresh(final TableScope scope) {
         return host != null && host.allowManualRefresh(scope);
+    }
+
+    /**
+     * Why one of {@code scopes} cannot be served, or empty (ADR-0035 §6, slice 8).
+     *
+     * <p>The {@code host == null} guard is not defensive noise here, it is one of the slice's rulings:
+     * before {@code start()} has run there is nothing to ask, and "no answer" must mean "serve it" —
+     * the same answer as a source that is restarting, or one that lives in another process.
+     */
+    public Optional<DefaultPluginHost.ScopeRefusal> refuseScopes(final Collection<TableScope> scopes) {
+        return host == null ? Optional.empty() : host.refuseScopes(scopes);
     }
 
     public Optional<ScopeState> scopeState(final TableScope scope) {

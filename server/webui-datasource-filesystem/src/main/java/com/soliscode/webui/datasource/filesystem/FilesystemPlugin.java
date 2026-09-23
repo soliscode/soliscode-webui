@@ -11,6 +11,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import com.soliscode.webui.common.field.FieldMap;
@@ -48,6 +49,15 @@ public final class FilesystemPlugin implements DataSourcePlugin {
 
     private static final String PLUGIN_ID = "soliscode.filesystem";
 
+    /**
+     * The ONE reason a client is ever given. See {@link #refuseScope}: a reason that discriminated
+     * among {@link #confine}'s outcomes would be a filesystem-existence oracle for paths outside the
+     * root, which is the boundary §6 exists to hold rather than to describe.
+     */
+    private static final String REFUSED = "'" + PARAM_DIR + "' is not a directory this source can read";
+
+    private static final System.Logger LOG = System.getLogger(FilesystemPlugin.class.getName());
+
     private static final String COL_NAME = "name";
     private static final String COL_DIR = "dir";
     private static final String COL_SIZE = "sizeBytes";
@@ -63,7 +73,7 @@ public final class FilesystemPlugin implements DataSourcePlugin {
         // table uses a param not named here (ADR-0035 §2). `dir` is NOT entitlement-bearing — it
         // selects which directory, not whose data; what a session may see is the root's job, and the
         // root is the operator's.
-        return new PluginDescriptor(PLUGIN_ID, Version.of(0, 1, 0), Version.of(0, 3, 0),
+        return new PluginDescriptor(PLUGIN_ID, Version.of(0, 1, 0), Version.of(0, 4, 0),
                 Set.of(Capability.SNAPSHOT), Set.of(), null,
                 Set.of(PARAM_DIR), Set.of());
     }
@@ -176,6 +186,56 @@ public final class FilesystemPlugin implements DataSourcePlugin {
                 // Nothing held: the stream was drained before this was returned.
             }
         };
+    }
+
+    /**
+     * Whether {@code params} names a directory this source may list — the §6 message (ADR-0035 slice 8).
+     *
+     * <p><strong>Every refusal reads the same, and that is the design.</strong> {@link #confine}
+     * distinguishes five outcomes, and two of them differ only by whether a path OUTSIDE the root
+     * exists: {@code ../../etc} resolves and then fails the containment check, while
+     * {@code ../../nope} does not resolve at all. Those are useful in a log and are a
+     * <em>filesystem-existence oracle</em> on the wire — any session entitled to this table could
+     * probe arbitrary paths outside the operator's bound by reading which sentence came back. So the
+     * detail is logged and one constant reason is returned.
+     *
+     * <p>The exception is never rendered, not even its message. {@code toRealPath} throws
+     * {@link java.nio.file.NoSuchFileException}, whose message IS the absolute resolved path, and it
+     * arrives here as the cause of the {@code IllegalArgumentException} {@code confine} throws. A
+     * top-level string that keeps the root out of sight is not the same as an exception that does.
+     *
+     * <p>Not an enforcement point: the confinement is in {@link #snapshot}, on every read. This runs
+     * once, at SUBSCRIBE, and exists so a refusal reads as a refusal instead of an empty table.
+     */
+    @Override
+    public Optional<String> refuseScope(final TableSpec table, final FieldMap params) {
+        if (root == null) {
+            // No bound yet (or ever): a host condition, not a client's mistake. Answering "refused"
+            // here would reject a legitimate subscription because this source failed to start — so
+            // say nothing and let the host's fail-open ruling stand.
+            return Optional.empty();
+        }
+        final String dir;
+        try {
+            dir = params.getString(PARAM_DIR);
+        } catch (final RuntimeException notAString) {
+            // The framework handed a `dir` of the wrong TYPE — a declaration or host fault, not the
+            // client's, and unreachable while this table declares `dir` as a string. Reporting it as a
+            // refusal would blame a caller for something it could not have done.
+            LOG.log(System.Logger.Level.WARNING,
+                    () -> "'" + PARAM_DIR + "' arrived with an unexpected type", notAString);
+            return Optional.empty();
+        }
+        try {
+            confine(dir);
+            return Optional.empty();
+        } catch (final RuntimeException refused) {
+            // WHICH outcome, with its cause, to the log ONLY — this is the discrimination the return
+            // value deliberately throws away.
+            LOG.log(System.Logger.Level.DEBUG,
+                    () -> "refusing a scope for table '" + table.tableId() + "'", refused);
+            return Optional.of(REFUSED);
+        }
     }
 
     /** Healthy once a root is bound; the absence of one is a startup failure, not a degraded state. */

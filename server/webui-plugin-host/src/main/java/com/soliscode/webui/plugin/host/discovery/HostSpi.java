@@ -18,10 +18,15 @@ public final class HostSpi {
     // 0.3.0 (ADR-0035): `subscribe` gained a scoped overload as a DEFAULT method, and
     // `SubscriptionRequest`/`SnapshotRequest`/`TableSpec`/`PluginDescriptor` gained optional record
     // components — which plugin-spi.md names as the additive path, so this is a MINOR bump and every
-    // plugin built against 0.1.0 or 0.2.0 still loads. The plugins in this repo deliberately stay
-    // where they are: they do not use the new surface, and leaving them is what demonstrates the
-    // policy rather than asserting it.
-    public static final Version VERSION = Version.of(0, 3, 0);
+    // plugin built against 0.1.0 or 0.2.0 still loads.
+    //
+    // 0.4.0 (ADR-0035 slice 8): `refuseScope`, another default method. Every older plugin still loads
+    // and is simply never asked. The filesystem source DOES use the new surface and so declares 0.4.0;
+    // the others still declare what they were built against, which is what demonstrates the policy
+    // rather than asserting it. Nothing enforces that pairing — load policy is "same major, host minor
+    // >= plugin minor", so a plugin left behind at 0.3.0 while using 0.4.0 surface still loads and no
+    // test fails. It is a convention, and this comment is where it is written down.
+    public static final Version VERSION = Version.of(0, 4, 0);
 
     /**
      * The ACTION SPI version this host supports (ADR-0029 §8, #148).

@@ -2634,21 +2634,320 @@ to re-read.
    That is a real deviation from §6 and it is filed rather than hidden. It is **message quality, not
    containment**: the source still refuses to read outside its root, every time. And the message cannot
    be made complete in this slice anyway — a virtual subscription over this source is translated before
-   it becomes demand, so it would get no message even with the seam. Three design rounds went into
+   it becomes demand, so the seam would have to be given that translation before it could say anything
+   about one. (Slice 8 establishes that this is cheap rather than impossible — the session already
+   holds the contract that does the translating — and covers it.) Three design rounds went into
    that seam and each fix introduced a new defect; the source is worth more than the spinner is worth
    avoiding, and the seam is its own slice with its own gate.
 
-8. **A source-refusable scope** — the §6 message. A default SPI method answering *why this scope cannot
-   be served*, asked at SUBSCRIBE (the only client path that establishes a scope; `SUBSCRIBE_UPDATE`
-   re-applies the held one) and before `SUBSCRIBED`, so the reject is terminal rather than the
-   post-confirmation kind the client deliberately ignores. Three constraints the gate established, all
-   of which the slice must satisfy rather than restate: it cannot be answered from the per-scope state
-   map, which is populated one demand-linger later and so is empty at every ask that matters; it must
-   not take the source's monitor, which is held across `reconcile` while that calls plugin `subscribe`;
-   and it cannot carry a timeout on the thread making the call, so it needs the executor-plus-deadline
-   shape the host already uses for reconcile actions, including a ruling for what an expired-but-still
-   -running answer may do. It also needs a defined answer when there is no live instance — a case this
-   ADR makes more likely, since an unconfigured root is now a source that does not start.
+8. **A source-refusable scope** — the §6 message. Round 1 of this design was rejected; what it got
+   right was the seam (SUBSCRIBE), the neighbour (`scopeContract().refuse`) and the fail-open
+   direction. What follows corrects it, and the corrections are the interesting part.
+
+   **What the slice adds.** One default SPI method, one host method behind a backend forwarder, one
+   ask on the SUBSCRIBE path, one implementation of it in the filesystem source, and one proto
+   *comment*. The wire is unchanged: `SUBSCRIBE_REJECT_CODE_INVALID_PARAMS` already exists, so there
+   is **no protocol minor bump and no client change**.
+
+   ```java
+   // webui-datasource-spi, DataSourcePlugin — additive. The host's supported version, which is the
+   // number that moves, is HostSpi.VERSION in webui-plugin-host: 0.3.0 → 0.4.0.
+   default Optional<String> refuseScope(TableSpec table, FieldMap params) { return Optional.empty(); }
+   ```
+
+   Empty means *"nothing I can say against this scope"* — which is what every existing plugin says,
+   and why the default is not "serve it": a plugin that has not implemented this has not consented to
+   anything, it has declined to answer.
+
+   `(TableSpec, FieldMap)` rather than a request record, unlike `subscribe`/`snapshot`. Those carry a
+   record because they take three things that evolve independently (`params`, `filter`, `maxRows`);
+   this takes one. If it ever needs a second, the SPI already demonstrates the additive path — a new
+   default overload delegating to this one, exactly as the scoped `subscribe` was added.
+
+   #### What the answer IS, said where an implementer reads it
+
+   §6 puts an implementer's responsibility on the SPI *"where an implementer will read it"*, and this
+   method needs that more than any other, because its name invites the wrong conclusion. A plugin
+   author who sees `refuseScope` has every reason to treat it as **the** validation hook and to stop
+   confining inside `snapshot` — which is how a best-effort message quietly becomes the only check.
+   So the javadoc says, normatively: **advisory, best-effort, and it may not be called at all** (the
+   host skips it entirely for a plugin that does not override it, and skips it whenever no instance is
+   live); it is never a substitute for confining on every read. A comment in the host would be read by
+   nobody who could get this wrong.
+
+   #### The facts this rests on
+
+   Cited by **symbol**, not by line, except where position IS the claim. A fact table exists so a
+   reviewer verifies rather than discovers, and a table of line numbers stops doing that on the first
+   commit that touches the file — this one went stale during its own implementation.
+
+   | Claim | Established by |
+   |---|---|
+   | `SUBSCRIBE` is the only client path that establishes a scope. `SUBSCRIBE_UPDATE` re-applies the held one via `scopeFilterFor(subId)` and never reads `getParamsMap()`. | `ResumableSession.onSubscribeUpdate`, `.scopeFilterFor` |
+   | The per-scope state map cannot answer: `scopeStates` is written from `reconcile()`, reached from `reconcileDemand`, reached from the `DemandRouter` poll — all *after* the subscription registers its scope. | `DemandRouter.poll` → `SourceRuntime.reconcileDemand` → `.reconcile` |
+   | `SourceRuntime.activePlugin()` cannot be the accessor: it is `synchronized`, and `reconcileDemand` holds the same monitor across `dataSource.subscribe`. **Only that half**: `openMaterialisation` explicitly schedules `snapshot` off the monitor and says why, so for a *pull* source there is no plugin call under the monitor at all. The conclusion stands on the `subscribe` half alone. | `SourceRuntime.activePlugin`, `.reconcileDemand`, `.reconcile`, `.openMaterialisation` |
+   | The host already routes a question by table id across sources, over a `ConcurrentHashMap`. | `DefaultPluginHost.sources`, `.isPullTable`, `.allowManualRefresh` |
+   | **A descriptor is a claim; the override is the capability** — and the host already detects an override by reflection, once, at start. | `DefaultPluginHost.refuseUnwidenedPlugin` (`scoped.isDefault()`) |
+   | The executor-plus-deadline shape exists, with ONE deadline — absolute from submission — across the calls of a single invocation. | `DefaultPluginHost.runActions` |
+   | The reject code exists; its documented meaning does **not** yet cover this — five framework-side cases, none of them "the source refused". | `SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_PARAMS` and its comment |
+   | `ResumableSession` reaches the host only through `backend`, whose forwarders all guard `host == null`. | `MarketDataBackend.host`, `.isPullTable`, `.allowManualRefresh` |
+   | A rejection at the chosen point leaves a live re-SUBSCRIBEd sub id untouched, because the teardown is later. **Position is the claim here, so it is cited by position**: in `ResumableSession.onSubscribe`, `scopeContract().refuse` → the scope ask → the filter compile → the teardown → `SUBSCRIBED`, in that order. | `ResumableSession.onSubscribe`, read top to bottom |
+   | **No client change**, end to end: a reject before `SUBSCRIBED` is terminal, and the panel renders the message. | `worker-core.ts` `MsgType.SUBSCRIBE_REJECT` (`terminal = !confirmedSubs.has(...)`); `table-view.ts` `channel.onReject` |
+
+   #### Placement
+
+   In `ResumableSession.onSubscribe`, immediately after `backend.scopeContract().refuse` returns null
+   and **before** the filter compile — the same position, and for the same two reasons, as the check
+   it follows: a rejected scope should not pay for a filter compile, and nothing may be torn down
+   before a rejection that must leave the live subscription intact. It is before `SUBSCRIBED`, so the
+   reject is terminal rather than the post-confirmation kind the client deliberately ignores.
+
+   It is also **after `allowSubscribe()`** (`:1093`), which matters and is not incidental: the ask is
+   the only place a client can make the server touch a filesystem, so it must sit behind the SUBSCRIBE
+   rate limiter rather than in front of it.
+
+   #### Which scopes are asked about
+
+   Only a subscription whose **resolved scope is non-empty** is asked about at all. An unparameterised
+   table has no question to put, and asking anyway would hand a plugin an empty `FieldMap` with no way
+   to read it as "no question" — an implementation that turns any `confine` throw into a refusal, which
+   is exactly what this slice specifies, would reject every such subscribe. (Round 1 had this gate and
+   round 2 dropped it while rewriting the section; it is a ruling here rather than a clause so that it
+   cannot be dropped again.)
+
+   Given a scope, the scopes asked about are the **physical** ones the subscription implies — for a
+   virtual table too, which an earlier draft excluded for a reason that was simply false.
+
+   The translation reads `reached`, and reads it from **`ScopedLookup.contract()`** — the contract read
+   *with the generation this subscribe is validated under* — not from a fresh `backend.scopeContract()`.
+   That distinction is the one this ADR's gate has already made three times: validating under
+   generation A and then reading B stamps a subscription as having agreed to something it never saw.
+   `physicalScopes` needs nothing but `reached(tableId)`, so the translation takes a `Table` and the
+   question does not arise.
+
+   ```
+   translated = VirtualScopeContract.physicalScopesOf(read.contract().reached(), scope)
+   asked      = translated.isEmpty() ? { TableScope(tableRef, scope) } : translated
+   ```
+
+   **One branch, three right answers.** An empty `reached` set means "reaches no physical scope", which
+   is equally true of a source table, of a served virtual table over unparameterised inputs, and of one
+   this activation no longer serves. The first wants identity; the other two want something that routes
+   to no source — and identity *is* that, because no source serves a virtual table id. So neither
+   `servedVirtual` nor `physicalTables` is needed, and there is no second lookup to keep in step.
+
+   A fan-out of N scopes shares **one deadline, absolute from submission** — the part of `runActions`
+   that is easy to get wrong, since a per-future relative timeout would give N × 1s. Any input's
+   refusal rejects the subscription: an output composed from a scope the source will not serve is not a
+   narrower answer, it is a wrong one.
+
+   **The message names the input only when this session could read it itself.** Naming it is what makes
+   a composed refusal actionable, and the id of a role-gated table is not this slice's to disclose —
+   `files` carries `requiredRoles: ["system.read"]`. Today that discloses nothing new, because
+   `MetadataFilter` does not yet strip table *definitions* and existence is already inferable; but that
+   stripping is a filed hardening, and when it lands nothing would point back here. So the condition
+   goes in now, with `authorizer.canSubscribe` already in hand at the call site, and the alternative is
+   "an input table".
+
+   No bundled app declares a virtual table over a scoped source ([#189](https://gitlab.com/soliscode/soliscode-webui/-/issues/189)),
+   so this half is pinned at three altitudes rather than left to one: the translation in
+   `VirtualScopeContractTest`, the host ask in the plugin-host module, and — the branch this slice
+   actually writes — in `SwpScopedSubscriptionTest`, the existing session-level harness, which is where
+   the identity-vs-translation choice, the generation-pinned contract and the input naming are visible
+   at once.
+
+   #### The message: ONE reason, or the boundary gets wider
+
+   This is what round 1 got wrong, and it is the whole risk of the slice. `FilesystemPlugin.confine`
+   produces five distinguishable outcomes, and two of them differ **only by whether a path outside the
+   root exists**: `../../etc` resolves and fails the `startsWith` (`:229`, *"escapes the source's
+   root"*); `../../nope` does not resolve at all (`:222`, *"no such directory under the source's
+   root"*). Under slice 7 that distinction was a log line. Putting it on the wire would hand any
+   session holding `system.read` **a filesystem-existence oracle for arbitrary paths outside the
+   operator's bound** — a slice whose purpose is to honour §6 widening the boundary §6 exists to hold.
+
+   There is a second leak in the same place, and it is the reason "the existing messages already hold
+   this line" was not good enough: `confine:222` attaches the `IOException` as the **cause**, and
+   `toRealPath` throws `NoSuchFileException`, whose `getMessage()` **is the absolute resolved path**.
+   The top-level string is clean; the object is not. Any implementation that renders a cause —
+   `toString()`, a root-cause chain, `"reason: " + cause` — publishes the configured root.
+
+   **The rule goes on the SPI, not on this plugin.** Collapsing `FilesystemPlugin`'s outcomes fixes
+   the site; the next plugin to implement `refuseScope` — a SQL source refusing a tenant, an HTTP
+   source refusing a host — would reinvent the defect from the advisory rules alone. So the javadoc
+   carries it as a fourth normative point (*the answer is attacker-observable and must not
+   discriminate among failure modes that reveal state outside the source's own bound*), and it is what
+   the slice's **TCK entry** asserts: that `refuseScope` is total, and that two scopes refused for
+   reasons differing only in outside-the-bound state produce the *same* string — by equality, never by
+   pattern, because the leak is a difference and only a comparison can see one.
+
+   So the ruling is **collapse, not redact**:
+
+   - `refuseScope` returns **one constant reason** for every `confine` failure, discriminating nothing
+     — *"'dir' is not a directory this source can read"*.
+   - The discriminated detail, with its cause, goes to the **log** and only the log.
+   - The host **truncates** any plugin's reason to 256 characters, because a plugin's string is not
+     the framework's to trust.
+
+   Collapsing settles two other questions at once, which is how it is known to be the right cut rather
+   than a patch: the cause can never be rendered because nothing renders the exception, and the client
+   learns exactly what §6 entitles it to learn — *that* it may not read this, never *why*.
+
+   **A `dir=""` does not need a rule of its own**, and the round-2 review's finding that it did was
+   checked and does not hold. The premise was that §7 makes a missing required param UNSET rather than
+   a reject, so turning blank into a terminal reject would destroy the panel a future path-input
+   control lives in. But §7's UNSET is a rule about the **client**, which does not subscribe until it
+   has a value; server-side, `ScopeResolver` already *refuses* a SUBSCRIBE that omits a required param
+   (`ScopeResolver:148-151` → `rejectParams`), and the proto comment on `INVALID_PARAMS` names that
+   case explicitly. So before this slice, an omitted `dir` was already a terminal reject and a blank
+   one was a silent spinner — and slice 8 makes the two consistent rather than making either worse.
+   Deciding that blank *means* absent would also be the framework claiming knowledge §6 says it does
+   not have: only the source knows `dir` is a path. The obligation this does leave is on the filed
+   path-input control, which must omit the param until it has a value — recorded there, not here.
+
+   **Three weaker discriminators survive, and are accepted.** Refuse-versus-*serve* still differs for
+   a path outside the root on a hung mount, because a timed-out ask fails open — a narrow mount-state
+   oracle. `toRealPath` is timed by the subscribe round trip, so resolution cost outside the root is
+   observable. And a composed refusal that NAMES its input differs in shape from one that does not, so
+   a client with a view over several inputs can tell that the input it may not read is the one that
+   objected — it learns which, never what, and the subscription is refused either way. All three
+   are inherent to answering a question synchronously at all, all three are far weaker than a
+   sentence that names the outcome, and the only fix for the first — treating a timeout as a refusal —
+   would invert the fail direction, which is worse. Named so they are not rediscovered as new.
+
+   **The transient case is deliberately terminal.** `refuseScope` reports I/O-derived outcomes too, so
+   a directory that is merely not mounted yet now ends the subscription where slice 7 healed it on the
+   next 5-second cadence. That is §6's own rule (*"a directory that does not exist is a rejection
+   too"*), and a terminal reject showing a reason invites the re-subscribe that fixes it, where the
+   alternative is a permanent spinner that does not. The re-subscribe is a *user* action, not an
+   automatic one: a terminal reject replaces the panel's content with the reason.
+
+   #### One rule, two entry points
+
+   `refuseScope` calls the existing `confine(dir)` and converts *any* throw into the constant reason.
+   It does not re-derive the rule: a source that validated one way at subscribe and another way at
+   read is the two-gate drift this repo has paid for before, and routing both through `confine` leaves
+   nothing to drift.
+
+   #### The five rulings
+
+   1. **A plugin that does not override `refuseScope` is never asked.** Detected once, at start, by
+      the same reflection `refuseUnwidenedPlugin` uses, and recorded on the source controller. This is
+      not an optimisation: there are **two** parameterised tables today, not one — `threads` (`pid`,
+      `system-info`) and `files` (`dir`) — and `threads` is the process drilldown, the most-clicked
+      scoped SUBSCRIBE in the repo. Without the short-circuit every one of those pays routing, a
+      thread hop and a deadline to be told the default answer. With it, `threads` pays a map lookup
+      and a boolean.
+
+      Two things are borrowed from `refuseUnwidenedPlugin` and two are deliberately **not**. It is
+      *not* gated on `Capability.SUBSCRIBE` — that method's first line returns early for a plugin
+      without it, and `FilesystemPlugin` declares `SNAPSHOT` alone, so copying the shape would
+      silently disable the feature for its only implementer. And a missing method (a plugin loaded
+      against a mismatched SPI jar) means **never ask**, not *refuse to start*: refusing at boot over
+      a message-quality feature would be a far worse failure than the one it reports.
+   2. **No live instance ⇒ no refusal; the subscription proceeds.** "Absent" is indistinguishable here
+      between a source mid-restart, a source whose root was never configured, and a source in another
+      process entirely — the distributed case, where the UI tier's host has no entry for the table
+      (`webui-adapter-app` depends on `webui-plugin-host`, not `webui-protocol`; it serves no
+      sessions). Refusing on absence would make every source restart reject every new subscription to
+      its tables. The same answer covers the pre-`init` window, via the `host == null` guard the
+      backend forwarders already carry.
+   3. **A timed-out answer may do nothing.** Its future is cancelled and its value never read; nothing
+      looks at it, so a late return cannot reject a subscription already confirmed. Weaker than
+      `abandonTimedOutAction`'s fencing and sufficient, because the ask mutates no host state. The
+      cost is honest: the hang this exists for is `toRealPath` on a stale mount, where the interrupt
+      does **not** unblock the thread, so each timed-out ask leaks one virtual thread and one fd for
+      the life of the mount.
+
+      **Measured, because a deadline is a claim about time.** An abandoned ask costs the deadline plus
+      a fixed ~0.1–0.15s, not a multiple of it: at deadlines of 20 / 100 / 400 / 1000ms the call
+      returned in 126 / 175 / 521 / 1145ms. So the deadline does bound the call, which is the property
+      the session tier needs — it is what keeps a SUBSCRIBE from holding `lifecycleLock` — and the
+      overhead is additive rather than compounding. Worth having as a number: it was read as a 5×
+      multiplier from one test's wall time before anyone varied the deadline.
+   4. **A throw is contained**, logged at WARNING against the source, read as no answer — the same
+      doctrine as `snapshot`, because a plugin defect must not become a user-visible rejection of a
+      legitimate subscription.
+   5. **`refuseScope` may be called concurrently with `stop()`**, and a plugin that cannot answer then
+      returns empty. This is forced, not chosen: `SourceSupervisor.stopInstance` fires
+      `onDeactivate()` (which nulls `active`) *before* it schedules `stopping.stop()`, so a lock-free
+      reader that captured the instance a moment earlier can be inside `refuseScope` during or after
+      `stop()`. `DataSourcePlugin`'s *"strictly init → start → serve → stop"* and `plugin-spi.md`'s
+      concurrency list (which today exempts only `health()` and `stop()`) are both **edited in this
+      slice** to say so. Harmless for today's `FilesystemPlugin` — empty `stop()`, `volatile root` —
+      and not harmless for slice 9, which adds watches to this exact plugin.
+
+   #### Memory model and executor, decided rather than cited
+
+   Round 1 said "a lock-free read is established practice" and pointed at `serves`/`isPull`. Those
+   read `private final Map<String, Table> tables`, assigned in the constructor — final-field safe
+   publication. `active` is `private Plugin active` (`SourceRuntime:111`), mutable, non-final,
+   non-volatile, written under the monitor at `:351`, `:359`, `:407`, and the class javadoc says in
+   terms that *"the active instance … is guarded by `this`"*. The precedent does not transfer.
+
+   So: **`active` becomes `volatile`**, with a new lock-free `currentPlugin()` beside the
+   `synchronized activePlugin()` that keeps its meaning for the command path, and
+   **`SourceRuntime`'s class javadoc is amended in this slice** — a guard whose documentation still
+   claims it is held is worse than no documentation. A reader may observe null (never started, or
+   deactivated) or an instance being stopped; ruling 5 covers the second and ruling 2 the first.
+
+   **The executor is a single shared `newVirtualThreadPerTaskExecutor` on the host**, one task per
+   ask, one deadline — absolute from submission — shared across a subscribe's fan-out, closed with the
+   host. Not per-call like `runActions`: that runs on a rare host-driven event, whereas this is
+   client-reachable, so allocating an executor per SUBSCRIBE would be a per-request cost for what is
+   usually no asks at all.
+
+   **What bounds it is a semaphore, because the thing that needs bounding is not concurrency.**
+   Ruling 3 is honest that an abandoned ask leaks a thread and a descriptor *for the life of the
+   mount* — so leaked work **outlives its deadline and accumulates**, and a bound on what is being
+   waited for says nothing about it. Nor does the subscribe limiter: the session thread blocks for the
+   deadline, so the real rate is ~1/second per session, well under `subscribesPerSecond` (50). Across
+   S sessions and a mount wedged for H seconds that is S×H threads and descriptors, unbounded in both.
+   A permit is therefore taken for the life of the **task**, from a pool of 64, and exhaustion needs no
+   new ruling: not asking is one of the ways of getting no answer, and every one of those already
+   serves the subscription.
+
+   **Its own deadline**, not `runActions`': 30 seconds is a reconcile budget. The setter is **public**,
+   like `setManualRefreshFloor` — it is a number an operator may need on a slow network filesystem, and
+   it is the one the SUBSCRIBE-path test in the session tier must shorten to reach the abandon path,
+   which a package-private seam (`setReconcileActionTimeout`'s scope) would put out of reach.
+
+   #### What blocking the subscribe thread actually costs
+
+   Round 1 claimed "one session" and that is not what the code says. `@OnMessage` is single-threaded
+   per session and the fan-outs do run one task per session on an unbounded `newCachedThreadPool` —
+   but two takers of `lifecycleLock` are neither: `SessionManager.retention` is a **single-threaded**
+   scheduled executor whose task calls `teardownIfStale` (`ResumableSession:582`), and `shutdown()`
+   calls `endNow` (`:594`) inline for every session.
+
+   The conclusion survives on a better argument: `lifecycleLock` is **already** held across `send` —
+   a synchronous socket write that is unbounded under client backpressure. A one-second ceiling is
+   strictly smaller than what that lock already tolerates, on a path already behind the rate limiter.
+   That is the fact the design rests on, rather than a blast radius that is not true.
+
+   #### What this slice does NOT cover
+
+   - **A scope that becomes refusable after SUBSCRIBE.** The ask fires once. A symlink repointed
+     (slice 7's own reason for confining on *every* read), a reconfigured root, a directory removed —
+     each reverts to today's spinner. Containment is unaffected; the message is what is missing, and
+     only for a scope that was legitimate when it was opened.
+     [#201](https://gitlab.com/soliscode/soliscode-webui/-/issues/201) closes on this slice, whose
+     subject is the subscribe-time message; this residual is recorded here rather than left implied.
+   - **An old client**, which cannot be rejected for a param it never sent — unchanged by this slice.
+
+   #### SPI lockstep, and why the build will not catch it
+
+   `HostSpi.VERSION` → `Version.of(0, 4, 0)`, and its comment — which today asserts *"the plugins in
+   this repo deliberately stay where they are: they do not use the new surface"* — stops being true of
+   the filesystem plugin and is rewritten. `server/webui-datasource-filesystem/pom.xml`'s
+   `<solis.spi.version>` and `FilesystemPlugin`'s hard-coded `Version.of(0, 3, 0)` descriptor move
+   with it, plus `plugin-spi.md` and a TCK entry.
+
+   **None of that is enforced.** Load policy is *same major, host minor ≥ plugin minor*, so leaving
+   all three at 0.3.0 still loads, `FilesystemPluginPackagingIT` still passes, and the plugin merely
+   declares a contract it was not built against — silently. The lockstep is a convention with no gate,
+   which is exactly the shape this repo has been bitten by, so it is written down here rather than
+   trusted to a green build.
 
 9. **`invalidate`** (§4's fourth freshness trigger). Optional by §4's own words — "a source that
    implements none of this is still correct; it is simply only as fresh as its triggers" — so the
@@ -2658,8 +2957,10 @@ to re-read.
    accumulate one watch per directory ever visited. Slice 9 names that signal, or the bounded-cache
    rule that stands in for one, before it adds the watch.
 
-   Each new SPI method in 8 and 9 is additive: an SPI minor bump in lockstep, an edit to the plugin-spi
-   component doc (folding in its stale `Capability SUBSCRIBE` javadoc on `snapshot`), and a TCK entry.
+   Slice 9's new SPI method is additive on the same terms slice 8's is: an SPI minor bump, an edit to
+   the plugin-spi component doc (folding in its stale `Capability SUBSCRIBE` javadoc on `snapshot`),
+   and a TCK entry. Slice 8 sets out above what that lockstep actually involves, and what does not
+   enforce it.
 
 ## Testing
 
@@ -2722,3 +3023,34 @@ Each fails when the property is removed, rather than restating it:
     a truncation looks like success.
 17. A demand release for the last scope of a table **tombstones** the key; releasing one of several
     republishes the smaller set. The two halves differ and only one of them is the leak.
+18. **No refusal message distinguishes a path that exists outside the root from one that does not.**
+    Asserted by comparing the reasons for `../../<a real directory>` and `../../<a nonexistent one>`
+    for *equality*, not by matching either against a pattern — the oracle is a difference, so only a
+    test that looks for a difference can find it. This subsumes "the root's absolute path appears in
+    no refusal message", and unlike it, it survives someone adding a sixth outcome to `confine`.
+19. The refusal is `INVALID_PARAMS` and arrives **before `SUBSCRIBED`**, asserted on the frame order.
+    A reject after the echo is non-terminal on the client by design, so a test that only checked the
+    code would pass against an implementation that changes nothing the user sees.
+20. Each of the three fail-open rulings — **no instance**, a **throwing** plugin, a **timed-out**
+    plugin — serves the subscription rather than rejecting it. These need mutation-resistant tests
+    more than anything else in the slice, because every one of them looks *identical* to "the ask was
+    never wired up": all three are asserted alongside a fourth case on the same fixture where the same
+    plugin **does** refuse, so a deleted ask fails that fourth case.
+21. A plugin that does not **override** `refuseScope` is never asked, and an **unparameterised**
+    subscribe to a table served by a plugin that does is not asked either. Both asserted on a plugin
+    that RECORDS its invocations and is expected un-invoked — not on a counting executor, which would
+    need a host seam and would still pass if a task were submitted that did nothing. Without these,
+    ruling 1 and the non-empty-scope gate are invisible: being asked and answering empty is
+    indistinguishable from not being asked, at every layer above the host.
+22. A **re-SUBSCRIBE whose new scope is refused leaves the live subscription intact** — asserted on
+    the old view still delivering, not merely on the reject frame, since the teardown ordering is what
+    makes this true and a reordering would keep the frame correct.
+23. A **virtual** subscription whose input scope is refused is rejected, and the message names the
+    input table — and names it only when the session could subscribe to that input in its own right,
+    asserted with a session that cannot. Pinned at three altitudes, because a test at only the first
+    two would leave the branch this slice writes untested: `physicalScopesOf` in
+    `VirtualScopeContractTest`, the ask in the plugin-host module, and the session-level choice
+    (identity vs translation, the generation-pinned contract, the naming) in `SwpScopedSubscriptionTest`.
+24. The refusal reaches the source with the scope the client asked for, and a **second** subscription
+    at a permitted scope still succeeds — the accept direction, which a refusal-only suite cannot
+    distinguish from a source that refuses everything.

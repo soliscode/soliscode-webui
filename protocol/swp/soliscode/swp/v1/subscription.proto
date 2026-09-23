@@ -28,6 +28,14 @@ enum SubscribeRejectCode {
   // value. That last case is NOT the ordinary "nothing selected yet", which is UNSET and never
   // reaches the wire: a client with no value does not subscribe. This is a SUBSCRIBE that arrived
   // without one, where the only alternative to rejecting is serving the table unscoped.
+  //
+  // ...and, since 1.18 (ADR-0035 slice 8), a sixth case that is not framework-side at all: the SOURCE
+  // refused this scope. Everything above is the framework checking a value against what the DOCUMENT
+  // declares; only the source knows what the value MEANS — that `dir` is a path, that paths have a
+  // root, and that this one is outside it. Such a message is deliberately UNDIFFERENTIATED: one
+  // reason per kind of refusal, because a reason that told apart "you may not read that" from "that
+  // is not there" would be an existence oracle for everything outside the source's bound. The frame
+  // is unchanged, so this is a comment and not a version bump.
   SUBSCRIBE_REJECT_CODE_INVALID_PARAMS = 7;
 }
 

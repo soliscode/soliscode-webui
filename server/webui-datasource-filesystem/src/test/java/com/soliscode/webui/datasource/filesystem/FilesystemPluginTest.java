@@ -84,6 +84,13 @@ final class FilesystemPluginTest {
         assertThrows(IllegalArgumentException.class, () -> list(dir), because);
     }
 
+    private Optional<String> refusal(final String dir) {
+        final TableSpec table = TableSpec.of("files", List.of("dir", "name"));
+        final FieldMap params = dir == null
+                ? FieldMap.builder().build() : FieldMap.builder().string("dir", dir).build();
+        return plugin.refuseScope(table, params);
+    }
+
     /** The ordinary case, so the refusals below are not passing for the wrong reason. */
     @Test
     void listsADirectoryBeneathTheRoot() {
@@ -275,5 +282,107 @@ final class FilesystemPluginTest {
             assertTrue(result.truncated(), "stopping short is reported, not silent");
         }
         assertEquals(1, rows.size(), "the bound is obeyed rather than noted");
+    }
+
+    /**
+     * <strong>The refusal reason must not say WHICH refusal it is.</strong>
+     *
+     * <p>This is the one test in this class that is about the wire rather than the filesystem, and it
+     * is the reason {@code refuseScope} returns a constant. {@code confine} can tell "that resolved,
+     * and it is outside your root" from "that did not resolve at all" — and those two differ ONLY by
+     * whether a path outside the root exists. Putting the difference on the wire would give any
+     * session entitled to this table a filesystem-existence oracle for the whole machine.
+     *
+     * <p>Asserted as an EQUALITY between two reasons, deliberately, rather than by matching either
+     * against a pattern: the leak is a <em>difference</em>, so only a comparison can see one. It also
+     * survives someone adding a sixth outcome to {@code confine}, which a pattern match would not.
+     */
+    @Test
+    void noRefusalSaysWhetherAPathOutsideTheRootExists() {
+        final Optional<String> escapes = refusal("../outside");        // resolves; outside the root
+        final Optional<String> absent = refusal("../nowhere-at-all");  // does not resolve at all
+
+        assertTrue(escapes.isPresent(), "a path outside the root is refused");
+        assertTrue(absent.isPresent(), "so is one that is not there");
+        assertEquals(escapes.get(), absent.get(),
+                "the two reasons must be indistinguishable, or the reason IS the oracle");
+    }
+
+    /**
+     * Nor may it leak where the root is — including through an exception nobody meant to render.
+     *
+     * <p>{@code toRealPath} throws {@link java.nio.file.NoSuchFileException}, whose {@code getMessage}
+     * IS the absolute path it failed on, and it arrives as the CAUSE of what {@code confine} throws.
+     * A top-level string that keeps the root out of sight is not the same as an exception that does,
+     * which is why the implementation renders neither.
+     */
+    @Test
+    void noRefusalCarriesTheConfiguredRoot() {
+        for (final String dir : List.of("../outside", "../nowhere", "/etc", "sub/../../outside", "")) {
+            final String reason = refusal(dir).orElseThrow(() -> new AssertionError("refused: " + dir));
+            assertFalse(reason.contains(root.toString()),
+                    "the root's path must not reach the client, via '" + dir + "'");
+            assertFalse(reason.contains(outside.toString()),
+                    "nor must where it landed, via '" + dir + "'");
+        }
+    }
+
+    /**
+     * The ACCEPT direction, without which every assertion above passes against a plugin that refuses
+     * everything — including one where {@code refuseScope} returns the constant unconditionally.
+     */
+    @Test
+    void aDirectoryBeneathTheRootIsNotRefused() {
+        assertEquals(Optional.empty(), refusal("."), "the root itself is readable");
+        assertEquals(Optional.empty(), refusal("sub"), "and so is a directory beneath it");
+    }
+
+    /**
+     * A blank or absent {@code dir} is refused, which makes it consistent with the framework's own
+     * answer rather than kinder than it: {@code ScopeResolver} already rejects a SUBSCRIBE that omits
+     * a required param, so blank being a spinner was the anomaly.
+     */
+    @Test
+    void aBlankOrAbsentDirIsRefusedLikeAnyOtherUnreadableOne() {
+        assertEquals(refusal("../outside"), refusal(""),
+                "blank is refused, and says no more than any other refusal does");
+        assertEquals(refusal("../outside"), refusal(null));
+    }
+
+    /**
+     * No root bound yet is a HOST condition, not the client's mistake, so it is not an answer at all.
+     *
+     * <p>Refusing here would reject a legitimate subscription because this source failed to start —
+     * and the host's fail-open rule already covers a source that is not running.
+     */
+    @Test
+    void anUnconfiguredSourceRefusesNothingBecauseItAnswersNothing() {
+        final FilesystemPlugin unbound = new FilesystemPlugin();
+
+        assertEquals(Optional.empty(),
+                unbound.refuseScope(TableSpec.of("files", List.of("dir", "name")),
+                        FieldMap.builder().string("dir", "../outside").build()),
+                "a source with no root says nothing, rather than refusing everything");
+    }
+
+    /**
+     * The confinement is on the READ path; the refusal is a message, and the two are not the same
+     * check with two names.
+     *
+     * <p>Proved on the one input where they deliberately DISAGREE. An unconfigured source answers
+     * nothing — a host condition is not a client's mistake — and yet its {@code snapshot} still
+     * refuses. If {@code refuseScope} were the boundary, this read would go through.
+     */
+    @Test
+    void theReadIsConfinedEvenWhereTheAskDeliberatelySaysNothing() {
+        final FilesystemPlugin unbound = new FilesystemPlugin();
+        final TableSpec table = TableSpec.of("files", List.of("dir", "name"));
+        final FieldMap params = FieldMap.builder().string("dir", "sub").build();
+
+        assertEquals(Optional.empty(), unbound.refuseScope(table, params),
+                "no root bound: the ask has nothing to say");
+        assertThrows(IllegalStateException.class,
+                () -> unbound.snapshot(table, SnapshotRequest.of(params, SubscriptionRequest.UNBOUNDED)),
+                "...and the read refuses anyway, which is what makes the ask advisory");
     }
 }

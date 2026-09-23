@@ -65,6 +65,16 @@ import com.soliscode.webui.transport.spi.Transport;
  * (under the supervisor's monitor) reconcile against one consistent view. {@link #reconcile} is the one
  * place that touches the plugin's {@code subscribe}/{@code close}; those plugin-SPI calls are contained
  * ({@code Throwable}) so a faulty plugin can never wedge demand handling or the supervisor's transition.
+ *
+ * <p><strong>One read of the active instance is deliberately outside that guard</strong> (ADR-0035
+ * slice 8). {@link #currentPlugin()} reads {@code active} without the monitor, because the one caller
+ * — the SUBSCRIBE-path scope refusal — cannot take it: {@link #reconcileDemand} holds this monitor
+ * across the plugin's {@code subscribe}, so an accessor that synchronized would block a client's
+ * SUBSCRIBE behind a slow plugin with no deadline able to fire. {@code active} is therefore
+ * {@code volatile}, and the caller may observe null (never started, or already deactivated) or an
+ * instance whose {@code stop()} has been scheduled — which is why {@code refuseScope} is documented on
+ * the SPI as callable concurrently with {@code stop()}. Every OTHER use of the instance, including
+ * {@link #activePlugin()}, still takes the monitor and still means what it did.
  */
 public final class SourceRuntime implements InstanceListener, DemandTarget, AutoCloseable {
 
@@ -108,7 +118,9 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     private final Map<TableScope, Owned> scopeStates = new ConcurrentHashMap<>();
     /** Told when a scope's state changes, so the tier that renders it can come and read the current one. */
     private volatile ScopeStateSink scopeStateSink = scope -> { };
-    private Plugin active;
+    // VOLATILE for the lock-free {@link #currentPlugin()} read only; every write is still under this
+    // monitor and every other read still takes it. See the class javadoc for why the exception exists.
+    private volatile Plugin active;
     private boolean started;
     private boolean closed;
     // The active singleton tenure's lease epoch (issue #44), captured from the held SourceLease at
@@ -363,6 +375,18 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
 
     /** The currently-active plugin instance, if one is running (used by the command bridge to dispatch). */
     public synchronized Optional<Plugin> activePlugin() {
+        return Optional.ofNullable(active);
+    }
+
+    /**
+     * The active instance read WITHOUT this monitor, for the SUBSCRIBE-path scope refusal alone.
+     *
+     * <p>Not a convenience: {@link #activePlugin()} cannot serve that caller, because this monitor is
+     * held across the plugin's {@code subscribe} in {@link #reconcile}, so a client's SUBSCRIBE would
+     * block on a slow plugin with nothing able to time it out. The value may be stale by the time it
+     * is used — the instance may be mid-stop — which the SPI's {@code refuseScope} contract allows.
+     */
+    Optional<Plugin> currentPlugin() {
         return Optional.ofNullable(active);
     }
 

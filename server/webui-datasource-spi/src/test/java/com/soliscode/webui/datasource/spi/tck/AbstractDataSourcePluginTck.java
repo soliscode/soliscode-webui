@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -71,6 +72,19 @@ public abstract class AbstractDataSourcePluginTck {
     /** Override to {@code true} when the plugin implements {@code snapshot()} (runs the snapshot suite). */
     protected boolean providesSnapshot() {
         return false;
+    }
+
+    /**
+     * Two scopes this plugin REFUSES whose reasons must be indistinguishable; {@code null} to skip.
+     *
+     * <p>Supplied by the plugin because only it knows what lies outside its own bound. Pick a pair
+     * that differs ONLY in state the caller is not entitled to learn — for a filesystem source, a path
+     * outside the root that exists and one that does not. The suite then asserts the reasons are
+     * EQUAL, which is the only assertion shape that can see a discriminating message: the leak is a
+     * difference, and a pattern match on either one alone would pass against both.
+     */
+    protected List<FieldMap> indistinguishableRefusals() {
+        return null;
     }
 
     /** A runnable query for the QUERY suite; return {@code null} (default) to skip it. */
@@ -320,5 +334,53 @@ public abstract class AbstractDataSourcePluginTck {
         assertTrue(callback.awaitNoViolation(200, TimeUnit.MILLISECONDS),
                 "no duplicate ack / multiple terminal calls");
         assertEquals(1, callback.terminalCalls(), "exactly one terminal call");
+    }
+
+    /**
+     * {@code refuseScope} ANSWERS rather than throws, for every scope the suite can put to it.
+     *
+     * <p>The host contains a throw, so this is not about safety — it is about the plugin having an
+     * answer at all. A plugin whose refusal path throws produces a subscription that is silently
+     * served, which is the state this whole seam exists to replace.
+     */
+    @Test
+    void refuseScopeAnswersRatherThanThrowing() {
+        plugin.init(context);
+        plugin.start();
+
+        assertNotNull(plugin.refuseScope(table(), FieldMap.builder().build()),
+                "refuseScope must return an Optional, never null");
+        for (final FieldMap params : refusalCases()) {
+            assertNotNull(plugin.refuseScope(table(), params), "a null answer is not an answer");
+        }
+    }
+
+    /**
+     * ...and a refusal must not say WHICH refusal it is.
+     *
+     * <p>The answer goes on the wire. If "you may not read that" and "that is not there" read
+     * differently, a caller learns what exists where it may not look — a state oracle for everything
+     * outside the source's bound, delivered by the very message that was meant to withhold it.
+     */
+    @Test
+    void refusalsDoNotDiscriminateAmongThemselves() {
+        final List<FieldMap> cases = indistinguishableRefusals();
+        assumeTrue(cases != null && cases.size() >= 2, "plugin supplies no refusal pair");
+        plugin.init(context);
+        plugin.start();
+
+        final Optional<String> first = plugin.refuseScope(table(), cases.get(0));
+        assertTrue(first.isPresent(), "the pair must be scopes this plugin actually refuses");
+        for (final FieldMap other : cases.subList(1, cases.size())) {
+            final Optional<String> reason = plugin.refuseScope(table(), other);
+            assertTrue(reason.isPresent(), "the pair must be scopes this plugin actually refuses");
+            assertEquals(first.get(), reason.get(),
+                    "two refusals differing only in state outside the bound must read identically");
+        }
+    }
+
+    private List<FieldMap> refusalCases() {
+        final List<FieldMap> supplied = indistinguishableRefusals();
+        return supplied == null ? List.of() : supplied;
     }
 }
