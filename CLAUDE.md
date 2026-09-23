@@ -142,6 +142,54 @@ risk a design review cannot see. When a change touches what parses untrusted inp
 **Round 1 returning Criticals means the design was not ready for review**, not that the review worked.
 Treat the round count as a signal about preparation.
 
+## Slices and steps: what may be cut
+
+**Written after #184's slice 6 spent three design-gate rounds on its own CUT rather than its content.**
+Round 1 rejected it partly on stale facts; round 2 found part A unshippable without part B; round 3
+found it unshippable without part C as well. The content barely moved across those rounds, and the
+conclusion was that the original undivided slice had been right.
+
+The cause was not size. It was cutting along a **conceptual** boundary — wire / limits / TTL — and
+calling it blast radius. The real dependencies ran the other way: the wire made the demand value
+unbounded and only the limits bounded it; the migration left stale cross-topic entries and only the
+TTL cleared them. Three mutually dependent parts. No choice of slice *size* fixes that; checking the
+dependency direction before cutting does, and costs minutes.
+
+**A cut is a claim about dependencies, and it needs the same verification as any other claim** (see
+the reconnaissance section above — this is the same failure in a different place).
+
+### The test
+
+> A slice must be **shippable alone, leaving nothing worse.**
+
+If that cannot be stated in one sentence with evidence, it is not a slice. Applied to the example: the
+wire slice alone would have made demand values unbounded, whose first symptom is a silently dropped
+publish — it fails the test on inspection, before any reviewer sees it.
+
+**The burden of proof is on the cut, not on the whole.** Default to one slice; a division has to earn
+itself. This is the opposite of how #184 was run, where dividing was the default and the divisions
+were then argued about at a round each.
+
+### Slice vs step
+
+Two different units, and most of what gets called a slice is the second:
+
+| | means | costs when wrong |
+|---|---|---|
+| **slice** | independently shippable; its own issue, gate, MR | a false independence claim, found a round at a time |
+| **step** | a commit inside one MR | nothing — just a smaller diff to read |
+
+The benefit wanted from fine-grained work is *reviewable increments*, and that comes from **steps**.
+The cost of fine-grained *slices* is false independence. #186 shipped as four commits in one MR and
+read well; #184's slice 6 shipped as nothing for three rounds. So: **fewer, larger slices; more,
+smaller steps within them.**
+
+### Do not over-correct
+
+#184's genuinely independent slices (1, 2, 4a–4d, 5a, 5b) shipped with no cut-related churn, because
+each added a capability nothing else depended on — that is what independence looks like and it is
+worth having. The rule is not "bigger". It is **do not claim an independence you have not checked.**
+
 ## MR review workflow
 
 GitLab: `gitlab.com/soliscode/soliscode-webui`. **GitLab issues are the single source of truth for the
