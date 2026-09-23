@@ -564,10 +564,13 @@ own domain. What the framework owes is to make that responsibility **explicit an
   The constraint is enforced where the value arrives — at SUBSCRIBE — and a value outside it is a
   rejection. That covers a "region" or an "environment" param completely; it does not cover a
   filesystem path, and the ADR does not claim it does.
-- **The source is configured with its own bound.** The filesystem source takes a **root** in its
-  `sourceOptions` — static configuration an operator sets, not a value a session supplies — and
+- **The source is configured with its own bound.** The filesystem source takes a **root** in its data
+  source's `config` — static configuration an operator sets, not a value a session supplies — and
   resolves every `dir` beneath it, rejecting anything that escapes after normalisation. The bound is
-  the operator's; the navigation within it is the user's.
+  the operator's; the navigation within it is the user's. (An earlier draft said `sourceOptions`, the
+  per-table map. That is wrong and was wrong silently: nothing populates it, it is absent from the
+  metadata schema, and it resolves no environment placeholders — so a root read from there would be
+  empty everywhere while the source still ran, which is the worst way for a security bound to fail.)
 - **Roles still gate the table.** A session that cannot subscribe to `files` cannot reach the source at
   all, whatever it puts in `dir`. That remains necessary and — per the provenance rule above — is no
   longer assumed to be sufficient.
@@ -2599,8 +2602,64 @@ to re-read.
    keeps enumerating a directory — for that whole window. Separated because it is the only part
    that touches the distributed layer, and because slices 1–5 are already useful in a single-process
    deployment.
-7. **The filesystem source in demo-system**, and `invalidate`. The motivating case, last, where it
-   exercises the whole path rather than shaping it.
+7. **The filesystem source in demo-system.** The motivating case, where §6's boundary stops being an
+   argument and becomes code — the source and the table, **not yet a panel**. A view param's only
+   control kind is a `dropdown` populated `from` a table, and there is no table of directories; using
+   `files` itself would be circular, since listing one needs a scope already chosen. So presenting this
+   table needs a control kind that does not exist (a text or path input), which is its own work and is
+   filed. The slice therefore proves the source and the boundary, and does not yet prove the panel.
+
+   What it builds is a `SNAPSHOT`-capability plugin implementing one method — the host drives it on the
+   declared cadence and hands it the scope in `SnapshotRequest.params` — plus the table and source in
+   `demo-system.json`.
+
+   **The confinement is the whole of it.** A **root** from the data source's `config` — the per-source
+   map the reconciler populates and resolves `${ENV}` in, read at `init`, with **no default**, so an
+   operator names a directory or the source does not start. (§6 said `sourceOptions`; that is corrected
+   above — nothing populates it, it is absent from the schema, and a root read from there would be
+   empty everywhere while the source still ran, which is the worst way for a security bound to fail.)
+   `snapshot` resolves every `dir` beneath the root and refuses anything that escapes **after**
+   normalisation, on **every read** — not once at subscribe, because symlinks move between one read and
+   the next, and because two paths reach a materialisation without any subscribe of their own: a
+   virtual table's scopes are translated before they become demand, and a resumed session keeps its
+   held scopes across a detach.
+
+   **What this slice does NOT do, and the gap it leaves.** §6 also requires that a refused param be a
+   rejected subscription rather than an empty table — "'you may not read that' and 'that directory is
+   empty' are different facts". It cannot be honoured here. A pull source's only channel is `snapshot`,
+   whose throw is contained by design ("emitting deletes because a source threw would turn a transient
+   error into data loss"), and the scope then stays `UNREAD`, which §5c maps to **`pending`** — a
+   subscription that says "not yet" forever. So a refused directory shows a spinner, not a reason.
+
+   That is a real deviation from §6 and it is filed rather than hidden. It is **message quality, not
+   containment**: the source still refuses to read outside its root, every time. And the message cannot
+   be made complete in this slice anyway — a virtual subscription over this source is translated before
+   it becomes demand, so it would get no message even with the seam. Three design rounds went into
+   that seam and each fix introduced a new defect; the source is worth more than the spinner is worth
+   avoiding, and the seam is its own slice with its own gate.
+
+8. **A source-refusable scope** — the §6 message. A default SPI method answering *why this scope cannot
+   be served*, asked at SUBSCRIBE (the only client path that establishes a scope; `SUBSCRIBE_UPDATE`
+   re-applies the held one) and before `SUBSCRIBED`, so the reject is terminal rather than the
+   post-confirmation kind the client deliberately ignores. Three constraints the gate established, all
+   of which the slice must satisfy rather than restate: it cannot be answered from the per-scope state
+   map, which is populated one demand-linger later and so is empty at every ask that matters; it must
+   not take the source's monitor, which is held across `reconcile` while that calls plugin `subscribe`;
+   and it cannot carry a timeout on the thread making the call, so it needs the executor-plus-deadline
+   shape the host already uses for reconcile actions, including a ruling for what an expired-but-still
+   -running answer may do. It also needs a defined answer when there is no live instance — a case this
+   ADR makes more likely, since an unconfigured root is now a source that does not start.
+
+9. **`invalidate`** (§4's fourth freshness trigger). Optional by §4's own words — "a source that
+   implements none of this is still correct; it is simply only as fresh as its triggers" — so the
+   filesystem source ships refreshing on cadence and on demand. Its real content is a **release
+   signal that does not exist**: a `snapshot` call tells a source a scope opened, nothing tells it a
+   scope closed, and the pull path's close callback never reaches the plugin. A watching source would
+   accumulate one watch per directory ever visited. Slice 9 names that signal, or the bounded-cache
+   rule that stands in for one, before it adds the watch.
+
+   Each new SPI method in 8 and 9 is additive: an SPI minor bump in lockstep, an edit to the plugin-spi
+   component doc (folding in its stale `Capability SUBSCRIBE` javadoc on `snapshot`), and a TCK entry.
 
 ## Testing
 

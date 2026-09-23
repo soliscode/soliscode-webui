@@ -56,8 +56,11 @@ class DemoSystemDerivedTablesTest {
         final ServedSourceTables served = ServedSourceTables.derive(
                 new AppDefinition("demo-system", "1.0.0", "etag", bundledDemoSystemJson()), "monolith");
 
-        assertEquals(List.of("processes", "threads", "cpu-history", "memory-history"),
+        assertEquals(List.of("processes", "threads", "cpu-history", "memory-history", "files"),
                 List.copyOf(served.tables().keySet()));
+        // `files` joins them in slice 7 — a source table like any other from this derivation's point of
+        // view, which is the point: being PULL and being SCOPED are properties of a table, not a
+        // different kind of membership in the bus-fed set.
         // `threads` is served like any other source table, and is the only one that declares a SCOPE
         // (ADR-0035). Asserted here because "served" and "demandable unscoped" stopped being the same
         // thing: a parameterised table is served but is never demanded whole.

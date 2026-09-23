@@ -56,6 +56,11 @@
          (the plugin's lazy-native invariant). -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-datasource-filesystem</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-system</artifactId>
       <version>0.1.0-SNAPSHOT</version>
     </dependency>

@@ -26,6 +26,7 @@ import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.filesystem.FilesystemPlugin;
 import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.system.SystemInfoPlugin;
 import com.soliscode.webui.metadata.AppDefinition;
@@ -223,7 +224,8 @@ public final class MarketDataBackend {
         // dataSource — the ADR-0024 lazy-native invariant keeps this preload native-free).
         final List<DiscoveredPlugin> preloaded = new ArrayList<>(List.of(
                 new DiscoveredPlugin(new MarketSimulatorPlugin().descriptor(), MarketSimulatorPlugin.class),
-                new DiscoveredPlugin(new SystemInfoPlugin().descriptor(), SystemInfoPlugin.class)));
+                new DiscoveredPlugin(new SystemInfoPlugin().descriptor(), SystemInfoPlugin.class),
+                new DiscoveredPlugin(new FilesystemPlugin().descriptor(), FilesystemPlugin.class)));
         preloaded.addAll(TEST_PLUGINS);
         host = DefaultPluginHost.create(transport, PluginRegistry.of(preloaded));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
