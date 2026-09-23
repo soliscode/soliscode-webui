@@ -196,7 +196,6 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
                 param -> scope.has(param) ? scope.get(param) : null);
     }
 
-
     /**
      * Every physical scope a subscription to {@code tableId} READS, and whether anything went
      * unresolved (ADR-0035 slice 5c-ii).

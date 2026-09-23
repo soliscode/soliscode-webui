@@ -49,10 +49,12 @@ class FilesystemPluginTckTest extends AbstractDataSourcePluginTck {
         return TableSpec.of("files", List.of("dir", "name"));
     }
 
-    @Override
-    protected boolean providesSnapshot() {
-        return true;
-    }
+    // `providesSnapshot()` is deliberately NOT overridden, although this plugin's whole job is
+    // `snapshot`. The suite's two snapshot cases are gated on `supports(SUBSCRIBE) && providesSnapshot()`
+    // and this plugin declares SNAPSHOT alone, so the override would have been a knob that does
+    // nothing — a claim of coverage that does not exist, which is worse than the gap. (They would not
+    // pass anyway: `snapshotRowsAreWellFormed` asks with no `dir`, which this source refuses by
+    // design.) The gap is covered by FilesystemPluginTest, which drives `snapshot` directly.
 
     @Override
     protected List<FieldMap> indistinguishableRefusals() {

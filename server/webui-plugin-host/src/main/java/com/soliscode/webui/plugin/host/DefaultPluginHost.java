@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -781,7 +782,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      */
     public Optional<ScopeRefusal> refuseScopes(final Collection<TableScope> scopes) {
         final Map<TableScope, Future<Optional<String>>> asks = new LinkedHashMap<>();
-        for (final TableScope scope : scopes) {
+        // Deduped at entry: `asks` is keyed by scope, so a repeated one would replace its own future,
+        // which is then neither awaited nor cancelled. Unreachable from today's callers (both pass a
+        // set or a singleton) and this method is public, so the guard belongs with the map that needs it.
+        for (final TableScope scope : new LinkedHashSet<>(scopes)) {
             final SourceController controller = refusingSourceOf(scope.tableId());
             if (controller == null) {
                 continue;
@@ -796,7 +800,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             }
             final FieldMap params = scope.params();
             if (!refusalPermits.tryAcquire()) {
-                LOG.log(System.Logger.Level.DEBUG, () -> "not asking about " + scope + ": "
+                LOG.log(System.Logger.Level.DEBUG, () -> "not asking about " + forLog(scope) + ": "
                         + MAX_CONCURRENT_REFUSAL_ASKS + " scope-refusal asks already outstanding");
                 continue;
             }
@@ -818,7 +822,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 // Both are "no answer", which is already defined.
                 refusalPermits.release();
                 LOG.log(System.Logger.Level.DEBUG,
-                        () -> "could not ask about " + scope + "; the subscription is served", rejected);
+                        () -> "could not ask about " + forLog(scope) + "; the subscription is served", rejected);
             }
         }
         if (asks.isEmpty()) {
@@ -858,23 +862,36 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             final Optional<String> answer =
                     ask.get(Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
             if (answer == null) {
-                LOG.log(System.Logger.Level.WARNING, () -> "refuseScope returned null for " + scope
+                LOG.log(System.Logger.Level.WARNING, () -> "refuseScope returned null for " + forLog(scope)
                         + "; read as no answer, and the subscription is served");
                 return Optional.empty();
             }
             return answer;
         } catch (final ExecutionException e) {
-            LOG.log(System.Logger.Level.WARNING, () -> "refuseScope threw for " + scope
+            LOG.log(System.Logger.Level.WARNING, () -> "refuseScope threw for " + forLog(scope)
                     + "; contained, and the subscription is served", e.getCause());
         } catch (final TimeoutException e) {
             // DEBUG, not WARNING: this fires once per scope per SUBSCRIBE, so against a wedged mount it
             // is a line per second per session, indefinitely — a log flood is its own outage.
-            LOG.log(System.Logger.Level.DEBUG, () -> "refuseScope for " + scope
+            LOG.log(System.Logger.Level.DEBUG, () -> "refuseScope for " + forLog(scope)
                     + " blocked past the deadline; abandoned, and the subscription is served");
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         return Optional.empty();
+    }
+
+    /**
+     * A scope rendered safely for a log line.
+     *
+     * <p>Its params are CLIENT-SUPPLIED, and {@code TableScope.toString()} renders them verbatim — so
+     * a `dir` carrying a newline forges log lines, one of these at WARNING. The table id is ours; the
+     * params are bounded and stripped of anything that could start a new line.
+     */
+    private static String forLog(final TableScope scope) {
+        final String params = scope.params().toString().replaceAll("[\\r\\n]", " ");
+        return scope.tableId() + " "
+                + (params.length() <= 200 ? params : params.substring(0, 199) + "…");
     }
 
     /** The source serving {@code tableId} whose plugin actually answers refusals, or null. */
@@ -918,7 +935,14 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * ({@code setReconcileActionTimeout}'s scope) would put out of reach.
      */
     public void setScopeRefusalTimeout(final Duration timeout) {
-        this.scopeRefusalTimeout = Objects.requireNonNull(timeout, "timeout");
+        Objects.requireNonNull(timeout, "timeout");
+        if (timeout.isNegative() || timeout.isZero()) {
+            // Zero makes every ask time out instantly, so the feature is off with nothing in the log
+            // to say so — and a knob whose extreme value silently disables what it configures is the
+            // shape this repo keeps paying for. Refused at the setter, where the operator can see it.
+            throw new IllegalArgumentException("the scope-refusal deadline must be positive: " + timeout);
+        }
+        this.scopeRefusalTimeout = timeout;
     }
 
     /**
@@ -1069,9 +1093,11 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         /**
          * This source's spec for {@code tableId}, or null.
          *
-         * <p>Read from the CURRENT definition rather than one captured at start — the field is
-         * volatile and a committed hot-patch re-assigns it, and a plugin handed a stale spec would be
-         * answering about a table shape the host no longer serves.
+         * <p>Read from the CURRENT definition, which today can only ever equal the one captured at
+         * start: a hot patch replaces config alone, and any change to `tables` restarts the source.
+         * The volatile read costs nothing and stays correct if that ever stops being true — but it is
+         * not guarding a hazard that exists, and saying otherwise would have a later reader design
+         * against a race there isn't.
          */
         TableSpec tableSpec(final String tableId) {
             return definition.tables().stream()

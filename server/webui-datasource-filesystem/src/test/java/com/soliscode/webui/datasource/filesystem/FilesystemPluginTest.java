@@ -385,5 +385,4 @@ final class FilesystemPluginTest {
                 () -> unbound.snapshot(table, SnapshotRequest.of(params, SubscriptionRequest.UNBOUNDED)),
                 "...and the read refuses anyway, which is what makes the ask advisory");
     }
-
 }

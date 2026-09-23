@@ -6,6 +6,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -175,14 +178,38 @@ class SwpScopeRefusalIntegrationTest {
 
     private final class Client extends Endpoint {
         private final BlockingQueue<SwpFrame> inbox = new LinkedBlockingQueue<>();
+        /**
+         * Every frame, in arrival order, kept ALONGSIDE the queue.
+         *
+         * <p>{@link #await} consumes what it polls and discards what does not match, so the queue
+         * cannot answer a question about ORDER: by the time it has found a reject, anything that
+         * arrived before it is gone. An ordering assertion written against the queue therefore passes
+         * against an implementation that sends the echo first — which is the whole difference between
+         * this slice working and being cosmetic.
+         */
+        private final List<SwpFrame> seen = Collections.synchronizedList(new ArrayList<>());
 
         @Override
         public void onOpen(final Session session, final EndpointConfig config) {
             session.addMessageHandler(ByteBuffer.class, (MessageHandler.Whole<ByteBuffer>) buf -> {
                 final byte[] bytes = new byte[buf.remaining()];
                 buf.get(bytes);
-                inbox.add(codec.decodeProto(bytes));
+                final SwpFrame frame = codec.decodeProto(bytes);
+                seen.add(frame);
+                inbox.add(frame);
             });
+        }
+
+        /** The index of the first frame of {@code type} on {@code subId}, or -1. */
+        private int indexOf(final MsgType type, final int subId) {
+            synchronized (seen) {
+                for (int i = 0; i < seen.size(); i++) {
+                    if (seen.get(i).type() == type && seen.get(i).subId() == subId) {
+                        return i;
+                    }
+                }
+            }
+            return -1;
         }
     }
 
@@ -246,9 +273,13 @@ class SwpScopeRefusalIntegrationTest {
             assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_PARAMS, payload.getCode());
             assertTrue(payload.getMessage().endsWith(RefusingPullPlugin.REASON),
                     "the source's own reason reaches the client: " + payload.getMessage());
-            assertFalse(client.inbox.stream()
-                    .anyMatch(f -> f.type() == MsgType.MSG_TYPE_SUBSCRIBED && f.subId() == SUB),
-                    "a reject AFTER the echo is non-terminal on the client, so it would ship the gap");
+            // Asserted on what ARRIVED, not on what is left in the queue: a reject after the echo is
+            // non-terminal on the client, so an implementation that sends SUBSCRIBED first is still
+            // INVALID_PARAMS with the same message and ships the gap it appears to close.
+            assertEquals(-1, client.indexOf(MsgType.MSG_TYPE_SUBSCRIBED, SUB),
+                    "no echo may precede the reject — and none may follow it either");
+            assertTrue(client.indexOf(MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SUB) >= 0,
+                    "...and the reject is the frame that arrived");
         } finally {
             session.close();
         }

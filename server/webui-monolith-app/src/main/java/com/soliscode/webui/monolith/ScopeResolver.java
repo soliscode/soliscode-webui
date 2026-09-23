@@ -166,7 +166,6 @@ final class ScopeResolver {
         return ScopeResult.of(resolved);
     }
 
-
     /**
      * Why the SOURCE will not serve {@code scope}, or null (ADR-0035 §6, slice 8).
      *

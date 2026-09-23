@@ -9,6 +9,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.Capability;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * only the sentence a user is shown. Four of those five look identical to a seam that was never wired,
  * which is why each is asserted alongside a case where the same plugin DOES refuse.
  */
+@Timeout(60)
 final class ScopeRefusalAskTest {
 
     private static final String TABLE = "files";
@@ -138,13 +140,86 @@ final class ScopeRefusalAskTest {
         host.setScopeRefusalTimeout(Duration.ofMillis(50));
         RefusingTestPlugin.answer = RefusingTestPlugin.Answer.HANG;
 
-        final long start = System.nanoTime();
-        final Optional<String> answer = ask(scope("../etc"));
-        final Duration waited = Duration.ofNanos(System.nanoTime() - start);
+        try {
+            final long start = System.nanoTime();
+            final Optional<String> answer = ask(scope("../etc"));
+            final Duration waited = Duration.ofNanos(System.nanoTime() - start);
 
-        assertEquals(Optional.empty(), answer, "no answer means serve it");
-        assertTrue(waited.toSeconds() < 5, "the caller was not held by the plugin: " + waited);
-        RefusingTestPlugin.released.countDown();   // let the abandoned task finish, so nothing leaks
+            assertEquals(Optional.empty(), answer, "no answer means serve it");
+            // Millis, not `toSeconds() < 5`, which TRUNCATES — anything under 4.999s would pass
+            // against a 50ms deadline, including no deadline being applied at all.
+            assertTrue(waited.toMillis() < 1_000, "the caller was not held by the plugin: " + waited);
+        } finally {
+            // In a finally, and the class carries a @Timeout: without the deadline this ask blocks on
+            // the latch forever, and a regression that HANGS the build is worse than one that fails it.
+            RefusingTestPlugin.released.countDown();
+        }
+    }
+
+    /**
+     * Permits come back, so the leak bound cannot silently turn the feature off.
+     *
+     * <p>The failure this guards is invisible and permanent: an early {@code continue} added between
+     * the {@code tryAcquire} and the {@code submit} drains the pool, and after 64 subscribes every
+     * refusal fails open forever. Every other test here builds a fresh host and makes at most two
+     * asks, so not one of them would notice.
+     */
+    @Test
+    void permitsAreReturnedSoTheBoundCannotSilentlyDisableTheFeature() {
+        startRefusingSource();
+        RefusingTestPlugin.answer = RefusingTestPlugin.Answer.REFUSE;
+        RefusingTestPlugin.reason = "nope";
+
+        for (int i = 0; i < 200; i++) {
+            assertEquals(Optional.of("nope"), ask(scope("../etc")), "ask " + i + " lost its permit");
+        }
+    }
+
+    /**
+     * ...including the permit of an ask that was ABANDONED.
+     *
+     * <p>The release lives in the task's finally rather than in the waiter, which is the whole reason
+     * the bound is on leaked work and not on concurrency. If it ever moves to the waiter, the 64 asks
+     * a wedged mount abandons never come back and this test is what says so.
+     */
+    @Test
+    void anAbandonedAskReturnsItsPermitWhenTheTaskFinallyFinishes() throws Exception {
+        startRefusingSource();
+        host.setScopeRefusalTimeout(Duration.ofMillis(50));
+        RefusingTestPlugin.answer = RefusingTestPlugin.Answer.HANG;
+        assertEquals(Optional.empty(), ask(scope("../etc")), "abandoned, so no answer");
+
+        RefusingTestPlugin.released.countDown();
+        // The task returns on its own thread; wait for it rather than assuming it has.
+        final long deadline = System.nanoTime() + 5_000_000_000L;
+        while (RefusingTestPlugin.ASKED.get() < 1 && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        RefusingTestPlugin.answer = RefusingTestPlugin.Answer.REFUSE;
+        RefusingTestPlugin.reason = "nope";
+        for (int i = 0; i < 100; i++) {
+            assertEquals(Optional.of("nope"), ask(scope("../etc")),
+                    "the abandoned ask's permit never came back (ask " + i + ")");
+        }
+    }
+
+    /**
+     * A source with no LIVE instance is not asked — distinct from a table no source serves.
+     *
+     * <p>The case the ADR's ruling 2 is mostly about: a restart, or a source whose config would not
+     * let it start, which this slice makes likelier because an unconfigured root is now a source that
+     * does not come up.
+     */
+    @Test
+    void aSourceWithNoLiveInstanceIsNotAsked() {
+        startRefusingSource();
+        RefusingTestPlugin.answer = RefusingTestPlugin.Answer.REFUSE;
+        assertTrue(ask(scope("../etc")).isPresent(), "live, so it refuses");
+
+        host.stopSource(SOURCE);
+
+        assertEquals(Optional.empty(), ask(scope("../etc")),
+                "no instance is no answer, and no answer serves the subscription");
     }
 
     /**

@@ -53,5 +53,4 @@ final class ColumnSchemas {
         }
         return false;
     }
-
 }

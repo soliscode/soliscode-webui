@@ -383,5 +383,4 @@ public abstract class AbstractDataSourcePluginTck {
         final List<FieldMap> supplied = indistinguishableRefusals();
         return supplied == null ? List.of() : supplied;
     }
-
 }

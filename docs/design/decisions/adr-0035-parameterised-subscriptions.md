@@ -2805,10 +2805,12 @@ to re-read.
    not have: only the source knows `dir` is a path. The obligation this does leave is on the filed
    path-input control, which must omit the param until it has a value — recorded there, not here.
 
-   **Two weaker discriminators survive, and are accepted.** Refuse-versus-*serve* still differs for a
-   path outside the root on a hung mount, because a timed-out ask fails open — a narrow mount-state
-   oracle. And `toRealPath` is timed by the subscribe round trip, so resolution cost outside the root
-   is observable. Both are inherent to answering synchronously at all, both are far weaker than a
+   **Three weaker discriminators survive, and are accepted.** Refuse-versus-*serve* still differs for
+   a path outside the root on a hung mount, because a timed-out ask fails open — a narrow mount-state
+   oracle. `toRealPath` is timed by the subscribe round trip, so resolution cost outside the root is
+   observable. And a composed refusal that NAMES its input differs in shape from one that does not, so
+   a client with a view over several inputs can tell that the input it may not read is the one that
+   objected — it learns which, never what, and the subscription is refused either way. Both are inherent to answering synchronously at all, both are far weaker than a
    sentence that names the outcome, and the only fix for the first — treating a timeout as a refusal —
    would invert the fail direction, which is worse. Named so they are not rediscovered as new.
 
