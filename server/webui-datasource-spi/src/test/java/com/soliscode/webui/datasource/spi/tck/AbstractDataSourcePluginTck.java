@@ -379,6 +379,38 @@ public abstract class AbstractDataSourcePluginTck {
         }
     }
 
+    /**
+     * {@code scopeReleased} ANSWERS for a scope it never opened, and twice for the same one.
+     *
+     * <p>Both are obligations the host cannot avoid imposing and cannot check per call. It schedules
+     * the callback rather than calling it inline, and the supervisor can deactivate in the gap — so a
+     * source sees it during or after {@code stop()}, and a source that assumed otherwise throws into a
+     * containment that logs and moves on, leaking exactly the thing the callback exists to release.
+     *
+     * <p>Skipped for a plugin that does not override it, which is also how the host treats one.
+     */
+    @Test
+    void scopeReleasedIsIdempotentAndSafeForAScopeNeverOpened() {
+        assumeTrue(overridesScopeReleased(), "plugin does not override scopeReleased");
+        plugin.init(context);
+        plugin.start();
+        final FieldMap never = FieldMap.builder().build();
+
+        plugin.scopeReleased(table(), never);
+        plugin.scopeReleased(table(), never);   // twice: the host may retry, and does not track this
+        plugin.stop();
+        plugin.scopeReleased(table(), never);   // after stop: the race the host cannot close
+    }
+
+    private boolean overridesScopeReleased() {
+        try {
+            return !plugin.getClass()
+                    .getMethod("scopeReleased", TableSpec.class, FieldMap.class).isDefault();
+        } catch (final NoSuchMethodException absent) {
+            return false;
+        }
+    }
+
     private List<FieldMap> refusalCases() {
         final List<FieldMap> supplied = indistinguishableRefusals();
         return supplied == null ? List.of() : supplied;

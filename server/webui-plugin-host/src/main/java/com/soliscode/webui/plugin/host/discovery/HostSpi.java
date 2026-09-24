@@ -26,7 +26,20 @@ public final class HostSpi {
     // rather than asserting it. Nothing enforces that pairing — load policy is "same major, host minor
     // >= plugin minor", so a plugin left behind at 0.3.0 while using 0.4.0 surface still loads and no
     // test fails. It is a convention, and this comment is where it is written down.
-    public static final Version VERSION = Version.of(0, 4, 0);
+    //
+    // 0.5.0 (ADR-0035 slice 9): `DataSourcePlugin.scopeReleased` and `PluginContext.invalidate`.
+    //
+    // THE SECOND ONE CHANGES WHAT A LEFT-BEHIND DECLARATION COSTS, and the paragraph above is only
+    // true of the first. `refuseScope` is host->plugin: forget the bump and the host never calls it.
+    // `invalidate` is plugin->HOST — the plugin calls it — and a plugin jar does not carry the SPI
+    // (webui-datasource-spi and webui-common are shade-excluded), so it links against these very
+    // classes at runtime. A plugin using 0.5.0 surface while declaring 0.4.0 satisfies the load policy,
+    // loads, and then throws NoSuchMethodError at its first call, which the host contains and logs:
+    // wired, declared, and silently absent. The refusal at load protects only an HONEST declaration.
+    //
+    // No plugin in this repo calls `invalidate`, so the hazard is prospective; the first one that does
+    // is the one that owes a gate for it.
+    public static final Version VERSION = Version.of(0, 5, 0);
 
     /**
      * The ACTION SPI version this host supports (ADR-0029 §8, #148).
