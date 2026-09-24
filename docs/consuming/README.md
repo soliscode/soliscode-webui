@@ -136,15 +136,16 @@ after `stop()` returns.
 pull-only source runs 3 of 15 and skips 12 — green, and it has tested almost nothing. The template
 subclasses the TCK for *both* its plugins for this reason.
 
-Two gaps to know about, because you will hit them in the first hour (**#209**):
+Scope it with **`scopeParams()`**. The kit calls the **scoped** `subscribe` — the overload the host
+actually calls — and asks `snapshot()` with the same scope, so a parameterised source is tested the way
+it will be run. It also checks your plugin *accepts* that scope, so you cannot pin behaviour production
+would refuse. (Both were broken until **#209**: the kit called the unscoped overload, so a source
+overriding only the scoped one — what a parameterised source is supposed to do — errored out of every
+SUBSCRIBE case; and the snapshot cases were gated on SUBSCRIBE, so a pull-only source got none.)
 
-- The TCK calls only the **unscoped** `subscribe(table, listener)`, while the SPI's default delegation
-  runs *scoped → unscoped*. So a push source that overrides only the scoped overload — which is what a
-  parameterised source is supposed to do — throws `UnsupportedOperationException` out of every
-  SUBSCRIBE case. Override the unscoped form to delegate to your scoped one; the template shows the
-  three lines.
-- The snapshot cases are gated on `SUBSCRIBE && providesSnapshot()`, so a **pull-only** source gets no
-  snapshot coverage from the kit at all. Test `snapshot()` yourself.
+One thing it still does **not** do: assert the rows actually come back scoped. You can override the
+scoped `subscribe`, ignore `request.params()`, serve the whole table and pass. Test that yourself until
+**#210** lands.
 
 ## 4. Describe your UI
 

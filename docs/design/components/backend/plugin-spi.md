@@ -228,6 +228,16 @@ A reusable JUnit 5 kit (`webui-datasource-spi` test-jar) every plugin module run
    threads created (asserted via thread-factory interception).
 3. **Subscribe** (if declared): listener call ordering per key; snapshot ⊕ subsequent deltas
    converge to the same state as a late snapshot (the reconciliation oracle); `onClear` behavior.
+   The kit calls the **scoped** overload, because that is the one the host calls
+   (`SourceRuntime`) — a plugin that overrides only the scoped form, as a parameterised source is
+   meant to, was unrunnable until #209. The scope comes from a `scopeParams()` hook, defaulting to
+   empty. **It does not yet assert that the rows come back scoped**: a plugin can override the scoped
+   overload, ignore `request.params()` and pass. Filed as **#210**; §ADR-0035's "the TCK is what makes
+   it true" is not discharged until it lands.
+3b. **Snapshot** (if `providesSnapshot()`): rows are full rows, carry every key column, and are unique
+   per key — asked with `scopeParams()`, and **not** gated on SUBSCRIBE, so a pull-only source is
+   covered. The liveness companion (a snapshot after deliveries is non-empty) *is* gated on SUBSCRIBE,
+   structurally: it streams the data it asserts on.
 4. **Query** (if declared): paging exhaustion, page-size bound, cancel mid-stream releases
    resources.
 5. **Command** (if declared): exactly-one-terminal property under concurrent completion attempts;

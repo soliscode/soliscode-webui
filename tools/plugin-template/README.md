@@ -44,4 +44,8 @@ nothing — so the duty cycle here publishes a synthetic record. Replace the bod
 
 **Read the skip count.** Most TCK cases are gated on the `SUBSCRIBE` capability, so the pull-only
 plugin runs 3 of 15 and skips 12. A kit that skips the case you care about looks exactly like one that
-passes it. See **#209** for the two coverage gaps this template had to work around.
+passes it. (`AdminServicePluginTckTest` deliberately leaves `providesSnapshot()` off — read its comment
+before turning it on.)
+
+**Scope your tables with `scopeParams()`.** `FixMarketDataPluginTckTest` shows it. Since **#209** the kit
+calls the scoped `subscribe` the host actually calls, so a parameterised source is tested as it runs.

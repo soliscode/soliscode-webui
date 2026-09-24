@@ -81,12 +81,15 @@ public final class FixMarketDataPlugin implements DataSourcePlugin {
     /**
      * The UNSCOPED overload, delegating to the scoped one with an empty scope.
      *
-     * <p>Needed because the delegation in the SPI runs the other way: the scoped default calls the
-     * unscoped form, so a plugin that overrides only the scoped one throws
-     * {@code UnsupportedOperationException} from every unscoped call — and the TCK only ever calls the
-     * unscoped form, so the whole SUBSCRIBE suite errors out. Found by running this template, not by
-     * reading it. Filed as issue #209; until it is fixed, a scoped push source needs these three lines
-     * to be conformance-testable at all.
+     * <p>No longer required: since #209 the TCK calls the scoped overload, which is the only one the
+     * host ever calls ({@code SourceRuntime}). It is kept because the unscoped form remains public SPI
+     * surface an out-of-repo caller may use, and because the shipped {@code SystemInfoPlugin} does
+     * exactly this — so the template matches the production precedent rather than the minimum.
+     *
+     * <p>Note the delegation in the SPI runs the other way (the scoped default calls the unscoped one,
+     * which throws), so without these three lines an unscoped call throws even though this plugin
+     * supports SUBSCRIBE. Nothing in this template covers this method; it is three lines and its only
+     * in-repo counterpart is covered by {@code SystemInfoPluginTest}.
      */
     @Override
     public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {

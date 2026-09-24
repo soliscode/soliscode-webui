@@ -30,4 +30,11 @@ final class AdminServicePluginTckTest extends AbstractDataSourcePluginTck {
     protected TableSpec table() {
         return TableSpec.of("venues", List.of("id"));
     }
+
+    // `providesSnapshot()` is deliberately NOT overridden, although this plugin's whole job is
+    // `snapshot`. Since #209 the gate would let it run -- but `AdminServicePlugin.snapshot` is a
+    // skeleton that returns ZERO rows, and `snapshotRowsAreWellFormed` asserts inside its row loop, so
+    // the case would be vacuously green forever: a claim of coverage that does not exist, which is
+    // worse than the gap. Turn it on in the same commit that makes `snapshot` return real rows, and
+    // supply a `scopeParams()` with the `venue` those rows are under.
 }
