@@ -13,9 +13,11 @@ import com.soliscode.webui.datasource.spi.Scheduler;
 
 /**
  * Reference {@link PluginContext} wiring a source id, a {@link MapConfig}, a {@code System.Logger},
- * a {@link Scheduler}, and an optional notification raiser — used by the monolith and the plugin TCK.
+ * a {@link Scheduler}, and two optional sinks — used by the monolith and the plugin TCK.
  * {@code raiseNotification} forwards {@code (sourceId, spec)} to the injected raiser (the host's
- * rate-capped pipeline); the no-raiser constructor leaves it a no-op.
+ * rate-capped pipeline) and {@code invalidate} forwards {@code (sourceId, tableId, params)} to the
+ * injected {@link Invalidator} (the host's debounced re-read). The shorter constructors leave each a
+ * no-op, which is why a context built by a test can silently absorb an invalidation.
  */
 public final class SimplePluginContext implements PluginContext {
 

@@ -139,11 +139,19 @@ final class ScopeInvalidationTest {
      * silence is also what a feature that never worked looks like.
      */
     @Test
-    void paramsThatDoNotCompareEqualMatchNothing() {
+    void paramsThatDifferOnlyInVALUETYPEMatchNothing() {
         start(WatchingPullPlugin.class);
         demand("a");
         assertTrue(awaitReads("a", 1));
         final int before = WatchingPullPlugin.READS.get("a");
+
+        // A different VALUE would be the same case as "a scope nobody holds". This is the sharper one:
+        // `FieldMap.equals` compares with `Objects.equals`, so a source that rebuilds the number it was
+        // handed as an Integer where the host holds a Long matches nothing at all — and the specified
+        // behaviour for an unmatched scope is silence, which is also what a broken feature looks like.
+        final TableScope asLong = new TableScope(TABLE, FieldMap.builder().int64("n", 1).build());
+        final TableScope asInt = new TableScope(TABLE, FieldMap.builder().put("n", Integer.valueOf(1)).build());
+        assertFalse(asLong.equals(asInt), "1L and 1 are different scopes, which is the whole hazard");
 
         WatchingPullPlugin.instance.signalStaleRebuilt(TABLE, 1L);
 
@@ -205,7 +213,10 @@ final class ScopeInvalidationTest {
     @Test
     void aTrailingReadIsQueuedBehindARunningReadRatherThanSkipped() {
         start(WatchingPullPlugin.class);
-        host.setInvalidationFloor(Duration.ofMillis(100));
+        // Long, deliberately: with a short floor the second signal can fall OUTSIDE the window, take
+        // the leading edge, and be queued by `requestRead` anyway — the test still passes and proves
+        // nothing about the trailing path, which is the only thing it is for.
+        host.setInvalidationFloor(Duration.ofSeconds(2));
         demand("a");
         assertTrue(awaitReads("a", 1));
         final int before = WatchingPullPlugin.READS.get("a");
@@ -268,7 +279,9 @@ final class ScopeInvalidationTest {
     @Test
     void aSourcesSignalDoesNotSpendTheUsersRefreshBudget() {
         start(WatchingPullPlugin.class);
-        host.setInvalidationFloor(Duration.ofMillis(1));
+        // LONG enough that a shared stamp would visibly suppress the next read in either direction. A
+        // 1ms floor made the converse half unfalsifiable: everything is outside a 1ms window.
+        host.setInvalidationFloor(Duration.ofMillis(500));
         demand("a");
         assertTrue(awaitReads("a", 1));
         final int afterOpen = WatchingPullPlugin.READS.get("a");
@@ -278,11 +291,23 @@ final class ScopeInvalidationTest {
 
         assertTrue(host.allowManualRefresh(scope("a")),
                 "a click right after a source-signalled read must be served, not RATE_LIMITED");
+    }
 
-        // ...and the other direction: that manual read must not have spent the invalidation floor.
+    /** ...and the converse: a real manual READ must not spend the source's floor either. */
+    @Test
+    void aUsersRefreshDoesNotSpendTheSourcesFloor() {
+        start(WatchingPullPlugin.class);
+        host.setInvalidationFloor(Duration.ofMillis(500));
+        demand("a");
+        assertTrue(awaitReads("a", 1));
+
+        host.refresh(scope("a"));   // a REAL manual read, not merely a floor check
         final int afterManual = WatchingPullPlugin.READS.getOrDefault("a", 0);
+
         WatchingPullPlugin.instance.signalStale(TABLE, "a");
-        assertTrue(awaitReads("a", afterManual + 1), "the source can still signal after a user read");
+
+        assertTrue(awaitReads("a", afterManual + 1),
+                "a user's read must not push the source's next signal into the trailing window");
     }
 
     /**
@@ -314,8 +339,13 @@ final class ScopeInvalidationTest {
         demand.demand(Set.of());
         settle();
 
+        // The assertion above this one is what makes the one below mean anything: an earlier version of
+        // this test passed because the fixture had no `subscribe`, so the push open threw, no `open`
+        // entry existed, and nothing was ever released. It asserted a rule that was also unimplemented.
+        assertEquals(1, WatchingPullPlugin.SUBSCRIPTIONS_CLOSED.get(),
+                "the push scope really was opened and really was released");
         assertTrue(WatchingPullPlugin.RELEASED.isEmpty(),
-                "a push release is the Subscription close, and must not also come through here");
+                "a push release is the Subscription close, and must not ALSO come through here");
     }
 
     /**

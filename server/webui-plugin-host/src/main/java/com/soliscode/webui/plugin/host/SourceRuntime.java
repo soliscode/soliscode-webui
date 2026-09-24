@@ -248,11 +248,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      */
     boolean invalidate(final TableScope scope, final Duration floor) {
         final Materialisation driver = driverFor(scope);
-        if (driver == null) {
-            return false;
-        }
-        driver.invalidated(floor.toNanos());
-        return true;
+        // A FENCED materialisation is a scope that is going away, so `invalidated` declines it — and
+        // that must read as "not ours" here rather than as acceptance, or an invalidation arriving
+        // during a restart is counted as served and, worse, skips the DEBUG line that is the only way
+        // to tell a correct race from a feature that never worked.
+        return driver != null && driver.invalidated(floor.toNanos());
     }
 
     /** False when {@code scope} was read manually inside {@code floor} — or is not ours at all. */
@@ -633,11 +633,14 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             // holding a pending button for a scope that no longer exists.
             open.put(scope, new OpenStream(bridge, null, () -> {
                 handle.cancel();
-                // ...and the OTHER handle. A trailing read nobody cancels fires against a released
-                // scope — harmless, because the fenced branch answers CANCELLED, but a scheduled task
-                // outliving the thing it is about is how a leak starts.
-                driver.cancelTrailing();
+                // FENCE first, then cancel the trailing handle. The other order leaves a window:
+                // `cancelWaiters` is what sets `fenced`, so a concurrent `invalidated()` acquiring
+                // readLock between the two calls still sees an unfenced scope and schedules a NEW
+                // trailing read that nobody will cancel — exactly the task-outliving-its-scope this
+                // cancel exists to prevent. Benign either way (the fenced check in `trailingRead`
+                // swallows it), and free to get right.
                 driver.cancelWaiters();
+                driver.cancelTrailing();
             }, true));
             materialised.add(scope);
         } catch (final Throwable t) {
@@ -673,8 +676,16 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             return;
         }
         final Table table = tables.get(scope.tableId());
+        if (table == null || !table.spec.feed().isPull()) {
+            // PULL ONLY, and this guard is the rule rather than an optimisation. `open` holds both
+            // kinds of entry, so without it a PUSH release calls the plugin's own Subscription.close()
+            // AND this — telling a source twice about one release, which the SPI javadoc, plugin-spi.md
+            // and the ADR all say does not happen. The close of the Subscription a push plugin returned
+            // IS its release signal; this exists because the pull path has no such object.
+            return;
+        }
         final Plugin opened = active;
-        if (table == null || !(opened instanceof final DataSourcePlugin dataSource)) {
+        if (!(opened instanceof final DataSourcePlugin dataSource)) {
             return;
         }
         try {
@@ -785,12 +796,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
          * {@code fenced}: a release landing between "decided to schedule" and "stored the handle" would
          * otherwise leave a task the close callback has already run past.
          */
-        private void invalidated(final long floorNanos) {
+        private boolean invalidated(final long floorNanos) {
             final long now = System.nanoTime();
             final boolean readNow;
             synchronized (readLock) {
                 if (fenced) {
-                    return;   // the scope is gone; requestRead would answer CANCELLED anyway
+                    return false;   // the scope is gone; requestRead would answer CANCELLED anyway
                 }
                 readNow = lastInvalidationStart == null || now - lastInvalidationStart >= floorNanos;
                 if (readNow) {
@@ -810,6 +821,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             if (readNow) {
                 requestRead();
             }
+            return true;
         }
 
         /** The trailing half of a debounced burst: stamp, clear the slot, and ask. */

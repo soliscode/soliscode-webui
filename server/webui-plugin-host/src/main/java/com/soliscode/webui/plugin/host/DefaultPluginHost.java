@@ -1025,12 +1025,20 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * because otherwise "correct race" and "this never worked" are the same observation.
      */
     public void invalidate(final String sourceId, final String tableId, final FieldMap params) {
-        final SourceController controller = sources.get(sourceId);
-        if (controller == null) {
-            LOG.log(System.Logger.Level.DEBUG, () -> "invalidate from unknown source " + sourceId);
+        if (tableId == null || params == null) {
+            // Normalised to the same no-op as every other unusable argument. The SPI frames misuse here
+            // as ordinary rather than as a fault, and throwing back into plugin code for two arguments
+            // while silently ignoring every other bad one would make that framing false.
+            LOG.log(System.Logger.Level.DEBUG, () -> "invalidate from " + sourceId + " with no scope");
             return;
         }
+        final SourceController controller = sources.get(sourceId);
         final TableScope scope = new TableScope(tableId, params);
+        if (controller == null) {
+            LOG.log(System.Logger.Level.DEBUG,
+                    () -> "invalidate from unknown source " + sourceId + " for " + forLog(scope));
+            return;
+        }
         if (controller.runtime().invalidate(scope, invalidationFloor)) {
             invalidations.incrementAndGet();
             return;
@@ -1039,8 +1047,18 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 + " invalidated " + forLog(scope) + ", which it does not materialise");
     }
 
-    /** Source-signalled reads this host has served — see {@link #invalidations}. */
-    public long invalidationsServed() {
+    /**
+     * Source-signalled invalidations this host ACTED on — see {@link #invalidations}.
+     *
+     * <p>Acted on, not read count: a burst of five inside the floor is five here and two reads, which
+     * is the point of counting it separately from reads. What it excludes is every signal that reached
+     * no live materialisation, because those are the ones an operator would want to see as a problem
+     * rather than as work.
+     *
+     * <p>No caller yet, deliberately: the value it is here for is the Micrometer binding that reads
+     * counters like this one and {@code ThrottleMetrics}' once observability lands.
+     */
+    public long invalidationsAccepted() {
         return invalidations.get();
     }
 

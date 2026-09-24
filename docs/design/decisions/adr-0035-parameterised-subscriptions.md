@@ -3332,9 +3332,11 @@ Each fails when the property is removed, rather than restating it:
 25. A source's `invalidate` produces a **re-read of that scope and no other** — asserted by
     invalidating one of two open scopes and counting reads per scope, since a test on one scope cannot
     tell a targeted re-read from a whole-table one.
-26. Three no-ops, each for its own reason and each **logged at DEBUG naming the scope**: a scope that
-    is not open, a table this source does not serve (which must not reach another source that does),
-    and a scope whose params do not compare equal. The third is the one worth a test of its own —
+26. Four no-ops, each for its own reason and each **logged at DEBUG naming the scope**: a scope that
+    is not open, a table this source does not serve (which must not reach another source that does), a
+    scope whose params do not compare equal, and a scope whose materialisation is already fenced — the
+    last of which must read as "not ours" rather than as acceptance, or an invalidation during a
+    restart is counted as served and skips the very log line this case exists for. The third is the one worth a test of its own —
     `FieldMap` equality is by value *and value type*, so a source that rebuilds `1L` as `1` matches
     nothing, and without the log that is indistinguishable from the feature never having worked.
 27. **A burst inside ONE floor window is coalesced into exactly two reads** — one on the leading edge,
@@ -3366,8 +3368,12 @@ Each fails when the property is removed, rather than restating it:
     when the declaration is honest: a plugin that *under*-declares and calls new surface satisfies the
     policy and reaches a `NoSuchMethodError` the host contains. Nothing catches that, which the lockstep
     note states rather than this case pretending to cover it.
-31. **A plugin that does not override `scopeReleased` is never called** — asserted on a plugin that
-    records its invocations and is expected un-invoked across a demand drop, in case 21's shape. Without
-    it the short-circuit is invisible: being called and doing nothing is indistinguishable from not
-    being called, which is also what makes the slice's "unreachable for every source in the repo" claim
-    true or false.
+31. **A plugin that does not override `scopeReleased` is never called** — asserted on the DETECTION,
+    which is the only assertable half, and this case originally asked for the other one. A plugin that
+    records its invocations must override the method, which makes the flag true; a plugin that does not
+    override it inherits a body that does nothing, so being called and not being called produce the
+    same observation at every altitude. The case's own preamble said exactly that and then specified a
+    test that contradicts it. So: the reflection is tested directly, against one class that overrides
+    and one that does not, and the honest statement of the residual is that the flag's WIRING is
+    covered only by inspection — forcing it true for a non-overriding plugin changes nothing anyone
+    can see, which is also why doing so is harmless.

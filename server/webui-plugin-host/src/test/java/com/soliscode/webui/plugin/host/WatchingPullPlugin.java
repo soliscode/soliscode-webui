@@ -19,6 +19,8 @@ import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.SnapshotRequest;
 import com.soliscode.webui.datasource.spi.SnapshotResult;
+import com.soliscode.webui.datasource.spi.Subscription;
+import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
 
@@ -43,6 +45,8 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
     public static final Map<String, Integer> READS = new ConcurrentHashMap<>();
     /** Scopes released, in order. */
     public static final List<FieldMap> RELEASED = new CopyOnWriteArrayList<>();
+    /** Push subscriptions closed — the signal a push source ALREADY has for a release. */
+    public static final AtomicInteger SUBSCRIPTIONS_CLOSED = new AtomicInteger();
     /** What the last read observed — the half a read COUNT cannot see. */
     public static final AtomicInteger LAST_SEEN = new AtomicInteger();
 
@@ -72,6 +76,8 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
             held.countDown();
         }
         hold = null;
+        SUBSCRIPTIONS_CLOSED.set(0);
+        instance = null;   // ...so a stale instance's late release is dropped rather than recorded
     }
 
     @Override
@@ -82,7 +88,26 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
 
     @Override
     public void scopeReleased(final TableSpec table, final FieldMap params) {
+        if (this != instance) {
+            // A stale instance's late release must not be recorded against the next test. The host
+            // schedules this and closes its scheduler with shutdownNow(), which does not await, so a
+            // task already dispatched can outlive the reset that cleared these statics.
+            return;
+        }
         RELEASED.add(params);
+    }
+
+    /**
+     * A real push subscription, so a PUSH table can actually be opened.
+     *
+     * <p>Without it the host's push open throws {@code UnsupportedOperationException} from the SPI
+     * default, no {@code open} entry is created, and a test asserting "a push release does not signal"
+     * passes because nothing was ever released — which is how the rule went unimplemented and untested
+     * at the same time.
+     */
+    @Override
+    public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
+        return SUBSCRIPTIONS_CLOSED::incrementAndGet;
     }
 
     @Override
