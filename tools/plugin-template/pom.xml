@@ -43,10 +43,17 @@
   </properties>
 
   <dependencies>
-    <!-- The SPI you implement. PROVIDED, not compile: the host supplies it at runtime and the shade
-         config below excludes it from the jar, because a plugin links the HOST's copy of these
-         classes. A jar that bundles its own is shadowed by the host's child-first loader, which pins
-         com.soliscode.webui.datasource.spi / plugin.spi / common to the parent. -->
+    <!-- The SPI you implement. PROVIDED, not compile: the host supplies it at runtime, because a
+         plugin links the HOST's copy of these classes. A jar that bundles its own is shadowed by the
+         host's child-first loader, which pins com.soliscode.webui.datasource.spi / plugin.spi /
+         common to the parent.
+
+         Note this differs from the framework's own bundled plugins, which take the SPI at COMPILE
+         scope and rely on the shade `artifactSet/excludes` below to keep it out. Both work. Here
+         `provided` does the excluding and the shade excludes are a SECOND belt: maven-shade resolves
+         at runtime scope, so a provided dependency was never a shade candidate. Keep both — if you
+         ever change this to compile scope (a library that must travel with you), the excludes are
+         what then stops the SPI shipping. -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-spi</artifactId>
@@ -61,12 +68,26 @@
     </dependency>
 
     <!-- The plugin TCK. Run it: it pins the lifecycle and listener contracts the host relies on and
-         cannot check per call, including that nothing is delivered after stop() returns. -->
+         cannot check per call, including that nothing is delivered after stop() returns.
+
+         Most of its cases are gated on the SUBSCRIBE capability, so a PULL-only source gets three
+         cases and twelve skips. That is why this template subclasses it for BOTH plugins: without
+         FixMarketDataPluginTckTest the listener and stop-quiescence contracts are never exercised at
+         all, and the suite is green for the wrong reason. Check your skip count. -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-spi</artifactId>
       <version>${webui.version}</version>
       <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+
+    <!-- The real discovery code, so the packaging IT loads the built jar the way the host does
+         rather than reimplementing the checks. It is NOT in webui-bom, so pin it by hand. -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-plugin-host</artifactId>
+      <version>${webui.version}</version>
       <scope>test</scope>
     </dependency>
 

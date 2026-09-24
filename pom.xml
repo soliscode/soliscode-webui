@@ -84,9 +84,12 @@
     <maven-failsafe-plugin.version>3.5.4</maven-failsafe-plugin.version>
     <maven-enforcer-plugin.version>3.6.1</maven-enforcer-plugin.version>
     <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
-    <!-- Packages each data-source plugin as a self-contained, discoverable jar (#46). -->
+    <!-- Attached by the `consumer-artifacts` profile only (see below): a project outside this repo
+         reads the SPI's contracts from its javadoc, not from prose docs. -->
     <maven-source-plugin.version>3.3.1</maven-source-plugin.version>
     <maven-javadoc-plugin.version>3.11.2</maven-javadoc-plugin.version>
+
+    <!-- Packages each data-source plugin as a self-contained, discoverable jar (#46). -->
     <maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
     <license-maven-plugin.version>2.6.0</license-maven-plugin.version>
     <dependency-check-maven.version>12.1.3</dependency-check-maven.version>
@@ -255,39 +258,6 @@
              are bundled so they resolve child-first under isolation (plugin-host.md §discovery). -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
-          <artifactId>maven-source-plugin</artifactId>
-          <version>${maven-source-plugin.version}</version>
-          <executions>
-            <execution>
-              <id>attach-sources</id>
-              <goals><goal>jar-no-fork</goal></goals>
-            </execution>
-          </executions>
-        </plugin>
-
-        <plugin>
-          <groupId>org.apache.maven.plugins</groupId>
-          <artifactId>maven-javadoc-plugin</artifactId>
-          <version>${maven-javadoc-plugin.version}</version>
-          <configuration>
-            <!-- The CONTRACTS live in this javadoc — Plugin.stop()'s prompt-vs-synchronous rule,
-                 ScheduledHandle.cancel()'s non-interrupting note, refuseScope's don't-discriminate
-                 rule. A consumer reads them in an IDE, so they must ship. `none` doclint because the
-                 goal is delivering that prose, not enforcing tag completeness across 27 modules. -->
-            <doclint>none</doclint>
-            <quiet>true</quiet>
-            <notimestamp>true</notimestamp>
-          </configuration>
-          <executions>
-            <execution>
-              <id>attach-javadocs</id>
-              <goals><goal>jar</goal></goals>
-            </execution>
-          </executions>
-        </plugin>
-
-        <plugin>
-          <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-shade-plugin</artifactId>
           <version>${maven-shade-plugin.version}</version>
           <executions>
@@ -343,6 +313,39 @@
             </execution>
           </executions>
         </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-source-plugin</artifactId>
+          <version>${maven-source-plugin.version}</version>
+          <executions>
+            <execution>
+              <id>attach-sources</id>
+              <goals><goal>jar-no-fork</goal></goals>
+            </execution>
+          </executions>
+        </plugin>
+
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-javadoc-plugin</artifactId>
+          <version>${maven-javadoc-plugin.version}</version>
+          <configuration>
+            <!-- The CONTRACTS live in this javadoc — Plugin.stop()'s prompt-vs-synchronous rule,
+                 ScheduledHandle.cancel()'s non-interrupting note, refuseScope's don't-discriminate
+                 rule. A consumer reads them in an IDE, so they must ship. `none` doclint because the
+                 goal is delivering that prose, not enforcing tag completeness across 25 jar modules. -->
+            <doclint>none</doclint>
+            <quiet>true</quiet>
+            <notimestamp>true</notimestamp>
+          </configuration>
+          <executions>
+            <execution>
+              <id>attach-javadocs</id>
+              <goals><goal>jar</goal></goals>
+            </execution>
+          </executions>
+        </plugin>
+
         <!-- License allowlist (Q1/A2): enforced in the CI quality stage via the
              license-check profile below; allowlist lives in tools/license-check. -->
         <plugin>

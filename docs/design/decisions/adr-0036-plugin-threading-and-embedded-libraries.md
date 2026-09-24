@@ -147,7 +147,8 @@ status poll for the deadline, per source.
 - **`Scheduler` gains a stated requirement, binding IMPLEMENTORS and not plugins**: `execute` must not
   be starved by a task that waits on another `execute` task. No plugin implements `Scheduler`, so this
   adds no plugin-facing surface; there are **eight** implementations in the tree and the survey matters
-  because two of them need work:
+  because three of them need an answer (an earlier draft of this list counted eight and then described
+  seven — `RefusingScheduler` was the one missing, and it is the one that refuses `execute`):
   - `VirtualThreadScheduler` (the reference) satisfies it — unbounded thread-per-task.
   - `InlineScheduler` (`ScopeStateTest`) violates it by construction: `execute` runs on the caller's
     thread, so a task waiting on another deadlocks immediately. Its own javadoc calls it *"the worst
@@ -157,6 +158,10 @@ status poll for the deadline, per source.
     must abandon at its deadline"*. A §3 wait on a handle for a dropped task never completes, so every
     existing hung-stop test would burn the full deadline. It needs a deferring mode so the wait can be
     driven deterministically, and that is part of this slice rather than a consequence of it.
+  - **`RefusingScheduler`** (`ManualRefreshTest.java:291`) delegates until a test arms it, then throws
+    `RejectedExecutionException` from `execute` — *"a source closing underneath an ask"*. §3 routes
+    `stop()` through `scheduler.execute` and then awaits a handle for it, so a **rejected stop task is
+    a case §3 must answer**: the wait has nothing to wait for and must not hang on it.
   - The remaining four (`RecordingScheduler`, `CapturingScheduler`, `InertScheduler`,
     `ManualScheduler`) are recording or inert doubles that no stop path drives.
 

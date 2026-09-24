@@ -1,7 +1,11 @@
 package com.example.webuiplugin;
 
+import java.time.Duration;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.HealthStatus;
@@ -50,7 +54,9 @@ public final class FixMarketDataPlugin implements DataSourcePlugin {
     /** MUST EQUAL the POM's {@code solis.spi.version} — see {@link AdminServicePlugin}. */
     private static final Version SPI_VERSION = Version.of(0, 5, 0);
 
+    private final CopyOnWriteArrayList<ScheduledHandle> pumps = new CopyOnWriteArrayList<>();
     private PluginContext ctx;
+    private volatile boolean stopped;
 
     public FixMarketDataPlugin() {
     }
@@ -68,7 +74,23 @@ public final class FixMarketDataPlugin implements DataSourcePlugin {
 
     @Override
     public void start() {
+        stopped = false;
         // Connect here if the session is per-source rather than per-subscription.
+    }
+
+    /**
+     * The UNSCOPED overload, delegating to the scoped one with an empty scope.
+     *
+     * <p>Needed because the delegation in the SPI runs the other way: the scoped default calls the
+     * unscoped form, so a plugin that overrides only the scoped one throws
+     * {@code UnsupportedOperationException} from every unscoped call — and the TCK only ever calls the
+     * unscoped form, so the whole SUBSCRIBE suite errors out. Found by running this template, not by
+     * reading it. Filed as issue #209; until it is fixed, a scoped push source needs these three lines
+     * to be conformance-testable at all.
+     */
+    @Override
+    public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
+        return subscribe(table, SubscriptionRequest.unscoped(), listener);
     }
 
     /**
@@ -83,30 +105,54 @@ public final class FixMarketDataPlugin implements DataSourcePlugin {
     public Subscription subscribe(final TableSpec table, final SubscriptionRequest request,
             final SubscriptionListener listener) {
         final String symbol = request.params().has("symbol")
-                ? request.params().getString("symbol") : null;
+                ? request.params().getString("symbol") : "TEMPLATE";
+        final RecordKey key = RecordKey.of(symbol);
 
         // The duty cycle on the HOST's scheduler — one task, so per-key ordering holds. Use
         // scheduleAtFixedRate for a polled library, or execute(...) for a loop that blocks on the
         // socket; VirtualThreadScheduler.close() interrupts either.
+        //
+        // The body below is a stand-in for "poll the FIX library and publish what it gave you". It
+        // delivers rather than doing nothing on purpose: the TCK's listener contracts are only
+        // exercised by a source that actually emits, and a subscribe() that emits nothing makes the
+        // whole suite pass without testing anything.
         final ScheduledHandle pump = ctx.scheduler().scheduleAtFixedRate(() -> {
-            // poll the FIX library; for each update call listener.onRecord(key, fields)
-        }, java.time.Duration.ZERO, java.time.Duration.ofMillis(10));
+            if (stopped) {
+                return;   // the fence: an in-flight run may still be executing when stop() is called
+            }
+            listener.onRecord(key, FieldMap.builder()
+                    .put("symbol", symbol)
+                    .put("lastPrice", System.nanoTime() % 1000 / 10.0)
+                    .build());
+        }, Duration.ZERO, Duration.ofMillis(10));
+        pumps.add(pump);
 
         // The host closes this when demand for the scope goes away. It is also the ONLY release signal
         // a push source gets — `scopeReleased` is the pull path's equivalent and is not called here.
-        return pump::cancel;
+        return () -> {
+            pump.cancel();
+            pumps.remove(pump);
+        };
     }
 
     @Override
     public void stop() {
-        // Shut the session down. Nothing may reach a listener after this returns — that is the one
-        // threading property the TCK enforces.
+        // Set the fence BEFORE cancelling: cancel() stops future runs but lets an in-flight one
+        // finish, and nothing may reach a listener once stop() has returned. That ordering is the one
+        // threading property the TCK enforces, and it is the property a thread-owning library makes
+        // hard (ADR-0036).
+        stopped = true;
+        pumps.forEach(ScheduledHandle::cancel);
+        pumps.clear();
+        // Shut the session down here.
     }
 
     @Override
     public HealthStatus health() {
         // Report the SESSION's health honestly: a disconnected FIX session is `down`, and the host
-        // turns that into the table status a user sees.
-        return HealthStatus.up();
+        // turns that into the table status a user sees. It stays answerable AFTER stop() — the host
+        // may call it during or after teardown, and throwing there is the classic thread-owning-plugin
+        // defect (ADR-0036 section 5).
+        return stopped ? HealthStatus.down("stopped") : HealthStatus.up();
     }
 }

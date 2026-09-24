@@ -28,9 +28,11 @@ for value that is only realised elsewhere.
 promises about in-flight callbacks, why `ScheduledHandle.cancel()` is non-interrupting, what a
 refusal message may and may not say. With the javadoc jar attached your IDE shows all of it on hover.
 
-Coordinates: `com.soliscode.webui:*:0.1.0-SNAPSHOT`. A BOM exists (`webui-bom`) but covers 13 of the
-26 modules — `webui-plugin-host`, `webui-metadata`, `webui-command` and others are not in it, so pin
-those yourself. **Do not inherit `webui-parent`**: a module outside this tree resolves a *stale*
+Coordinates: `com.soliscode.webui:*:0.1.0-SNAPSHOT`. A BOM exists (`webui-bom`) but manages only
+**12** of the 26 modules — `webui-common`, `-protocol`, `-transport-spi`, `-transport-inproc`,
+`-datasource-spi`, `-datasource-simulator`, `-view-engine`, `-conflation`, `-observability`,
+`-repository-spi`, `-repository-sql`, `-audit`. Everything else, including `webui-plugin-host`,
+`webui-metadata`, `webui-expr` and `webui-command`, you pin yourself. **Do not inherit `webui-parent`**: a module outside this tree resolves a *stale*
 parent from `~/.m2` and builds against it silently. Import the BOM instead.
 
 ## 2. Choose a topology
@@ -98,9 +100,10 @@ decides *entitlement* must come from the session: declare it `provenance: princi
 refuses a client-supplied value rather than overriding it.
 
 `refuseScope` gives a user a reason instead of an empty table. It is advisory — the host may not call
-it, and it is never the boundary. And return **one reason per kind of refusal**: a message that
-distinguishes "you may not read that" from "that does not exist" tells a caller what exists where it
-may not look.
+it, and it is never the boundary. And return **the same single reason for every refusal, whatever its
+cause**: a message that distinguishes "you may not read that" from "that does not exist" is an
+existence oracle for everything the caller may not look at. Collapse them to one constant and put the
+detail in your log. The TCK enforces this by asserting two different refusals are *equal*.
 
 ### The packaging contract, which is enforced at load time
 
@@ -114,15 +117,34 @@ Four things, and a jar that misses any of them is refused:
 
 Plus: the SPI and `webui-common` are **shade-excluded** — you link the host's copy.
 
-The template's packaging IT checks all of these against the built jar. Keep it. Writing this
-framework's own filesystem plugin, an equivalent IT caught a missing services entry and a POM edit
-that silently produced no jar at all.
+The template's packaging IT checks all four by running the host's **real** `PluginDiscovery` over the
+built jar — one call, which also proves the classloader isolation. Keep it. Writing this framework's
+own filesystem plugin, an equivalent IT caught a missing services entry and a POM edit that silently
+produced no jar at all.
+
+(The first version of that IT hand-rolled the assertions and silently covered only two of the four:
+it compared the manifest against a constant in its own source tree, which relates nothing to the
+host. Running the real discovery is both shorter and strictly stronger — prefer it.)
 
 ### Run the TCK
 
 Subclass `AbstractDataSourcePluginTck`. It pins what the host relies on and cannot check per call —
 lifecycle idempotence, per-key listener ordering, error containment, and that nothing is delivered
 after `stop()` returns.
+
+**Read the skip count, not just the colour.** Most cases are gated on the `SUBSCRIBE` capability, so a
+pull-only source runs 3 of 15 and skips 12 — green, and it has tested almost nothing. The template
+subclasses the TCK for *both* its plugins for this reason.
+
+Two gaps to know about, because you will hit them in the first hour (**#209**):
+
+- The TCK calls only the **unscoped** `subscribe(table, listener)`, while the SPI's default delegation
+  runs *scoped → unscoped*. So a push source that overrides only the scoped overload — which is what a
+  parameterised source is supposed to do — throws `UnsupportedOperationException` out of every
+  SUBSCRIBE case. Override the unscoped form to delegate to your scoped one; the template shows the
+  three lines.
+- The snapshot cases are gated on `SUBSCRIBE && providesSnapshot()`, so a **pull-only** source gets no
+  snapshot coverage from the kit at all. Test `snapshot()` yourself.
 
 ## 4. Describe your UI
 
@@ -136,8 +158,12 @@ you. Publish a document and read the rejection message; they name the field and 
 ## 5. Deploy your plugin
 
 **Not yet possible without modifying this repo.** The monolith builds its plugin registry from a
-hardcoded list and never calls `loadPlugins`, so there is no supported way to introduce an external
-plugin. Issue **#206** wires a `webui.plugins.dir` and is designed and gate-approved but not built.
+hardcoded list and never calls `loadPlugins`, so there is no way to introduce an external plugin into
+the one deployment that serves a UI. Issue **#206** wires a `webui.plugins.dir` and is designed and
+gate-approved but not built.
+
+(`webui-adapter-app` *does* read `webui.plugins.dir` and load jars from it. It is not a way round
+this: its transport is Kafka-only, and per §2 there is no Kafka UI tier to serve what it loads.)
 
 Until it lands, a plugin can be developed and tested against the SPI and the TCK — which is most of
 the work — but not loaded into a running UI service.
