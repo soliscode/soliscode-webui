@@ -44,7 +44,10 @@ So the client half is largely built. What is missing is below it.
 version header (`SolisCode-SPI-Version`) and a child-first classloader. Any change here has to leave
 every existing plugin compiling and behaving exactly as before.
 
-**Demand is not a local ref-count.** It is a Kafka **compacted topic keyed `(uiServerId, tableId)`**,
+**Demand is not a local ref-count.** It is a Kafka **compacted topic keyed `(uiServerId)`** with the
+whole demanded set in the value (this line said `(uiServerId, tableId)` until slice 6 was written
+against the code; §3 below disproves it, and `KafkaTransport.publishDemand` has always keyed by
+`uiServerId` alone),
 with full-set semantics, tombstones on release, a liveness TTL, and a union the adapters materialise
 (transport-spi.md). Scoping demand changes that key, that union, and the expiry story.
 
@@ -215,10 +218,10 @@ would have been found in slice 6, in Kafka, at the worst possible altitude.
 
 | | today | with scopes |
 | --- | --- | --- |
-| key cardinality | one per (server, table) | **the same** — bounded, not unbounded |
+| key cardinality | one per SERVER (this cell read "one per (server, table)" until slice 6 was written against the code — the same leftover as the row below) | **the same** — bounded, not unbounded |
 | full-set semantics | the whole demanded table set | the whole demanded **scope** set, per table |
 | release | tombstone the key | publish the smaller set; tombstone when empty |
-| liveness TTL | expires a dead server's demand | **unchanged**, and still per (server, table) |
+| liveness TTL | expires a dead server's demand | **unchanged in kind, per SERVER** — which is what the key is; this row said "per (server, table)" until slice 6, a leftover from the key model the paragraph above rejects |
 | a table with no params | one key, presence | one key, one empty scope — **encoded as today's presence marker**, explicitly, so an existing deployment's bytes do not move |
 
 The cost is that every scope change republishes the whole set for that table, and the value grows with
@@ -869,7 +872,7 @@ ingest path agreeing and the port alone disagreeing, which is the hardest versio
 It already refuses to degrade to no filter when a column will not resolve, throwing instead; `matches`
 must not throw there either.
 
-The fifth does not exist yet and is named here **so that slice 6 does not write a fifth spelling of
+The fifth does not exist yet and is named here **so that #205 does not write a fifth spelling of
 "equalling a decimal"** in the one module nobody would think to look in.
 
 So the comparison gets **one implementation**: `ScopeValues.matches(rowValue, scopeValue)` in
@@ -1245,7 +1248,7 @@ to re-read.
 
    **And nobody fakes it — not Kafka, not a bare-table demand.** The default `demandedScopes()`
    derived from a binary union is honest only for a table that declares no params; inventing an empty
-   scope for one that does would hand a source a scope it never asked for. Until slice 6 carries scope
+   scope for one that does would hand a source a scope it never asked for. Until #205 carries scope
    sets, a Kafka deployment suppresses rather than approximates demand for a parameterised table — and
    the same rule applies to a caller that declares demand as bare table ids, wherever it lives. The
    filter belongs at the single point every demand path converges on, not at each caller: guarding one
@@ -1472,7 +1475,7 @@ to re-read.
    session. So the two answers are distinguished — "no such session" from "valid, but I cannot
    honour what it was promised" — and the second releases the old session's resources before the
    fresh `WELCOME` goes out. (Unreachable in a single-process deployment, where one server answers
-   every resume with the same capabilities; it is written down because slice 6 is where a resume can
+   every resume with the same capabilities; it is written down because #205 is where a resume can
    land on a different build.)
 
    **The GREETING becomes unconditional, for a capable client.** A client cannot wait for a positive
@@ -1558,11 +1561,11 @@ to re-read.
    below and is small; what it is worth is a saved teardown-and-re-open on navigation, in process,
    for pull sources.
    
-   **Resume it with slice 6**, which is where the payload limits §3 promises actually get built and
+   **Resume it with #205**, which is where the payload limits §3 promises actually get built and
    where the demand value starts carrying scopes across a broker — the two facts this slice kept
    having to assume. The design below is what three rounds converged on; the open decisions it still
    needs are the release-class carrier through the session's four call sites, and confirmation that
-   the trim rule above is the one slice 6 wants.
+   the trim rule above is the one #205 wants.
 
    *The design as it stood.* The grace is a bet: that a user who navigated away
    from a directory is coming back, and that tearing the source down and re-opening it in between
@@ -1582,7 +1585,7 @@ to re-read.
    immediately**, failing to the non-speculative side. The subscribe-time cap is untouched and keeps
    measuring exactly what it measures today.
 
-   When the payload limits §3 promises are built — slice 6, where the demand value actually crosses a
+   When the payload limits §3 promises are built — #205, where the demand value actually crosses a
    broker — the rule they inherit is already decided: **the publish path trims graces,
    earliest-deadline-first, until the payload fits, and only then may a subscribe be refused.** A bet
    nobody is waiting on must never cost a user a subscription they are. Stated here so that slice
@@ -1652,7 +1655,7 @@ to re-read.
    said a graced scope not currently materialised is dropped rather than re-opened; neither side can
    decide that. Graced-ness never reaches the adapter — the demand set is a flat set of scopes — and
    a restart re-seeds from the demand view and opens everything in it synchronously, before the
-   coordinator could intervene. Carrying graced-ness on the wire is a shape change slice 6 would have
+   coordinator could intervene. Carrying graced-ness on the wire is a shape change #205 would have
    to take across Kafka, which is not this slice's to spend. So the residual is stated: a restart may
    materialise a graced scope for the remainder of its grace, the cost is one read nobody looks at,
    and 3b-i is unaffected because such a scope truthfully reports `pending`.
@@ -1667,7 +1670,7 @@ to re-read.
    collapses a scope set to bare table ids and Kafka does not override it, so under that publisher a
    release grace would silently become a TABLE-level grace; it holds in process today only because
    the monolith wires the in-process transport, which is an accident of wiring rather than a rule.
-   Slice 6 owns re-deciding it.
+   #205 owns re-deciding it, and must, because it is the prerequisite for everything else there.
 
    **Configured**, as slice 4d's manual-refresh floor is and for the same reason — a property of how
    people navigate, not of a source's cadence. `webui.limits.release-grace-ms`, default a few
@@ -1708,7 +1711,7 @@ to re-read.
    it did; a slower default would be a behaviour change smuggled in under a refactor.
 
    **Not over Kafka yet.** The Kafka snapshot path drops the request's params when it invokes the
-   provider, so a parameterised pull table is a monolith capability until slice 6 carries scopes
+   provider, so a parameterised pull table is a monolith capability until #205 carries scopes
    across the transport. Stated here because the alternative is someone deploying it and finding out.
 
    **4b — wire the status path that already exists.** Before any new signal: **nothing on the server
@@ -1817,7 +1820,7 @@ to re-read.
 
    **Monolith-only, like 4a.** The materialisation runs in the adapter tier, so in a distributed
    deployment this state has to cross the bus — and §4 rejected scoped status records over Kafka.
-   Slice 6 owns that; until then a pull table is a single-process capability and this signal is too.
+   #205 owns that; until then a pull table is a single-process capability and this signal is too.
    Stated because the alternative is someone deploying it and finding out.
 
    **Where it renders is per VIEW, not per panel.** A panel can hold two views on two tables, so a
@@ -1983,7 +1986,7 @@ to re-read.
    **Deferred, explicitly.** A virtual table over a pull source is refused (`NOT_REFRESHABLE`) rather
    than silently doing nothing: the request would have to reach its physical inputs, which is slice
    5's `paramMap` territory. And like 4a and 4c this is monolith-only — the host is in-process, and
-   the request would otherwise have to cross the bus (slice 6).
+   the request would otherwise have to cross the bus (#205).
 
    Split from 4c because the signal is useful without the button — a cadence refresh is the trigger
    most subscriptions will ever see — and because the button is a protocol change, an action
@@ -2594,20 +2597,80 @@ to re-read.
    the greeting, gates the emit paths on the negotiated minor, and makes the resume re-assert
    unconditional for one pass.)
 
-6. **Distributed scoped demand.** The scope **set in the demand value** under today's unchanged
-   `(uiServerId)` key (§3 — two earlier drafts of this line were wrong in different ways: one said the
-   key gains a scope segment, which is the model §3 rejects, and the next said `(uiServerId, tableId)`,
-   which is what the docs claimed and not what `KafkaTransport` writes), the adapter-side union,
-   release, eviction and the limits — the same
-   lifecycle slice 2 builds in process, now across a transport, **plus the UI-server liveness TTL** —
-   which is specified in prose today and implemented nowhere: a publisher tombstones on `close()`, and
-   a server that *dies* writes nothing at all. A TTL also requires a periodic heartbeat republish of
-   the whole scope set, which nothing currently specifies. It belongs here rather than in slice 3
-   because slice 3 is in-process, where the equivalent concern is the session resume window: a
-   detached session keeps its views for its retention, so a closed tab holds its scopes — and a source
-   keeps enumerating a directory — for that whole window. Separated because it is the only part
-   that touches the distributed layer, and because slices 1–5 are already useful in a single-process
-   deployment.
+6. **Distributed scoped demand — DEFERRED, and the deferral is made safe rather than quiet.**
+   Filed as [#205](https://gitlab.com/soliscode/soliscode-webui/-/issues/205). What ships in its place
+   is one refusal, described at the end.
+
+   **Why it is deferred, and it is not the size.** Parameterised subscriptions target sources that do
+   not stream — a directory listing, a query, a REST resource — and those work today, where the feature
+   is aimed. The Kafka transport is not a data source; it is the UI-tier↔adapter-tier bus, whose
+   reason to exist is the high-volume push feeds this feature is deliberately *not* about. Slice 6
+   would spend the largest remaining piece of work in the issue teaching a distributed tier to serve a
+   capability whose target sources have no need of that tier.
+
+   **What the gate established while this was being designed**, which is worth more than the design
+   was:
+
+   - **No Kafka UI server exists.** `webui-monolith-app` has no dependency on `webui-transport-kafka`
+     and `MarketDataBackend` constructs `new InProcTransport()` unconditionally. The heartbeat, the cap
+     and the publisher all live in that module, so the entry as written placed every part of itself in
+     a process that only ever runs in process. The ADR already said so — "the monolith wires the
+     in-process transport, which is an accident of wiring rather than a rule. Slice 6 owns re-deciding
+     it" — and the entry did not mention it.
+   - **The mixed-version proof was wrong in the direction that matters.** The claim was that an old
+     adapter reading a new framed value yields tokens that cannot be table ids. It establishes only
+     the FIRST token: `decodeDemand` splits the whole value on `\n`, and protobuf's field-1 tag byte
+     **is** `0x0A`. Worse, demand is a full-set replace per server, so "demands nothing" actually means
+     **retracts that server's entire demand, including every unscoped table that works today** —
+     triggered by one user opening one scoped panel, and flapping back when they close it.
+   - **The limits do not compose.** The union grows without any SUBSCRIBE (a metadata activation can
+     turn one held virtual scope into several physical ones), the per-session cap counts
+     pre-translation scopes while the value is post-translation, and "keep the previous set" over the
+     bound freezes subscribe and release for **every** session on that server.
+
+   Three Criticals, none of them about effort. The first is decisive on its own: there is nothing to
+   run this on.
+
+   **What #205 carries besides the design.** Three obligations this ADR assigns to slice 6 elsewhere
+   and which a demand-plane-only reading silently drops: the Kafka snapshot path drops a request's
+   params, so a parameterised PULL table — §7's motivating source — stays monolith-only whatever demand
+   does; scoped `TABLE_STATUS` over the bus; and manual `REFRESH` across it. Those sites now point at
+   #205.
+
+   #### What ships instead: the failure becomes impossible to introduce silently
+
+   `DefaultPluginHost` refuses to start a source whose tables declare params when its transport's
+   `DemandView` leaves `demandedScopes()` on the SPI default. A descriptor is a claim and the override
+   is the capability — the same rule as `refuseUnwidenedPlugin` and `overridesRefuseScope`, for the
+   third time in that class, applied to the transport instead of the plugin.
+
+   **It guards a configuration that does not exist, and that is the point.** A parameterised table can
+   only be declared in metadata, which only the monolith reads, and the monolith is hardcoded to the
+   in-process transport; the adapter — the one process that runs Kafka — has no syntax for params at
+   all (`AdapterProperties.Table` is an id and key columns, and the module has no metadata dependency).
+   So no deployment can reach it today, and the guard cannot fire.
+
+   What makes it worth writing anyway is the shape of the failure it replaces. Not a crash: the SPI
+   defaults drop params on publish and fabricate unscoped ones on read, `SourceRuntime.applyDemanded`
+   then refuses the unscoped demand for a parameterised table, and the result is a panel that never
+   fills with a WARNING inside the host as its only trace. And it becomes reachable at exactly one
+   moment — when the UI-server transport is made selectable, which is the first thing #205 must do.
+   Whoever does that is reading transport wiring, not demand semantics, and has no reason to look here.
+   The guard is what finds them.
+
+   The accept direction is tested alongside it, which is what keeps it from being a check that always
+   fires.
+
+   **Three things it does not do, said here rather than left to be discovered.** It refuses the SOURCE,
+   not the table — a source serving five tables of which one declares params loses all five, where today
+   four would still be fed. That matches `refuseUnservableParams`, but there the fault is an operator's
+   declaration and here it is a property of the deployment, so the collateral is a different argument
+   and worth stating. It checks one half of a two-sided capability: `DemandPublisher.demandScopes` has a
+   lossy default too, and the host never creates a publisher, so a transport overriding the view's
+   accessor but not the publisher's would pass. And it buys no saving on the `demandView()` call — the
+   router asks for one on the first source whatever it declares; ordering the params check first avoids
+   a second call, not a first.
+
 7. **The filesystem source in demo-system.** The motivating case, where §6's boundary stops being an
    argument and becomes code — the source and the table, **not yet a panel**. A view param's only
    control kind is a `dropdown` populated `from` a table, and there is no table of directories; using
@@ -3378,3 +3441,43 @@ Each fails when the property is removed, rather than restating it:
     and one that does not, and the honest statement of the residual is that the flag's WIRING is
     covered only by inspection — forcing it true for a non-overriding plugin changes nothing anyone
     can see, which is also why doing so is harmless.
+
+32. **A scoped table is FED over Kafka** — the defect the slice closes, asserted end to end against a
+    real broker rather than on the codec: demand a scope, and the source's `snapshot` receives those
+    params. Today it receives nothing at all, so this is the one case that fails before the slice and
+    passes after it.
+33. **A demand set with no scopes is byte-identical to today's encoding**, asserted on the bytes. §3's
+    promise that an existing deployment's bytes do not move is a claim about bytes, and only a byte
+    comparison can check it.
+34. **An OLD decoder handed a NEW value yields no token that is a table id** — asserted over a
+    HOSTILE corpus (param values containing `\n`, `\n<a real table id>\n`, and lengths chosen to put a
+    `0x0A` protobuf tag mid-payload), not over one well-behaved framed value. About the decoder alone;
+    "demands nothing" is the next case, and is not the same claim.
+34a. **An old adapter's existing UNSCOPED demand SURVIVES a new server publishing a framed value.**
+    The one that matters, and the one the first framing hid: demand is a full-set replace per server,
+    so "demands nothing" is not the safe outcome — it retracts that server's whole demand, including
+    tables that work today, on one user opening one scoped panel. Asserted on what the adapter still
+    serves, not on what the decoder returned.
+35. **A scope's value TYPE survives the round trip.** `1` and `1L` are different scopes; a wire format
+    that lost the distinction would silently merge two scopes into one, which no row count reveals.
+36. **Over the publisher's byte bound, the PREVIOUS set stays published** and the failure is reported —
+    asserted on what a consumer reads, not on the log line. The alternative is a record Kafka rejects
+    asynchronously, which leaves the adapter on a stale set with nothing but an ERROR to say so.
+37. **A server that stops heartbeating is expired**, and one that keeps heartbeating is not, across
+    `T` — the two halves of a TTL, and the second is the one that catches a timer that evicts the live.
+38. **A heartbeat republishing an unchanged set reconciles nothing.** (Note for whoever builds it,
+    corrected after being written down wrong once: `KafkaTransport.pollOnce` fires the demand-change
+    listener **once per poll batch in which at least one demand record applied** — the `changed` flag is
+    set per record but `fireDemandChanged()` is called outside the loop. So a heartbeat window wakes
+    each adapter's router ONCE, not once per server, and the router then recomputes the union before the
+    equality check short-circuits. "Reconciles nothing" is the claim; "wakes nothing" is not; and "wakes
+    once per server" — the first version of this note — is not either.) Asserted on the source not
+    being re-subscribed, because a TTL that woke every adapter every `H` would be a cost this slice
+    added rather than a liveness property.
+39. **The shipped guard** — the only behaviour in this slice that exists, and it had no case while the
+    deferred work had seven. A source whose table declares params does not start on a transport whose
+    `DemandView` inherits the lossy default; the SAME source does start on one that overrides it; and an
+    unparameterised source is unaffected on either. The accept direction keeps it from being a check
+    that always fires, the refusal direction from being one that never does. Numbered rather than
+    lettered because a sub-letter in this list means a sub-case of its parent (10a–10f, 27a/b, 34a), and
+    this is not a case about heartbeats.

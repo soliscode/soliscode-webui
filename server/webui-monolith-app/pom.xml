@@ -173,6 +173,15 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <!-- Used DIRECTLY by MetadataSourceReconcilerTest's ListAppender. It arrives transitively via
+           spring-boot-starter-logging, so nothing fails today and no gate checks undeclared direct use
+           — but swapping the logging starter for log4j2 is a routine Boot change, and that would break
+           a test for a reason unrelated to what it tests. Version managed by spring-boot-dependencies. -->
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>

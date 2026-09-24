@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.metadata.AppDefinition;
@@ -19,6 +20,11 @@ import com.soliscode.webui.plugin.host.ReconcileResult;
 import com.soliscode.webui.plugin.host.SourceDefinition;
 import com.soliscode.webui.plugin.host.SourceHandle;
 import com.soliscode.webui.plugin.host.SourceStatus;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -153,10 +159,48 @@ class MetadataSourceReconcilerTest {
         assertNull(host.lastDesired, "a parse failure does not reconcile (sources left as-is)");
     }
 
+    /**
+     * A per-source reconcile failure reaches the log WITH ITS MESSAGE, not as a bare source id.
+     *
+     * <p>The refusals this class reports are the entire value of a start-time guard, and before this the
+     * branch logged {@code result.failed().keySet()} — so a diagnostic that named the plugin, the param,
+     * the table and the fix arrived as one id. A map nobody reads is the same as no diagnostic.
+     *
+     * <p><strong>This asserts the rendered text, and the first version of it did not.</strong> That one
+     * merely made the branch execute, and reverting the fix left it green — a test that could not fail,
+     * pinning the sentence this change's own claim rests on. There was no log-capture idiom in the server
+     * tests to copy; that is a reason to add fifteen lines, not a reason to assert less than the property.
+     */
+    @Test
+    void aPerSourceReconcileFailureIsLoggedWithItsMessageNotJustItsId() {
+        final CapturingHost host = new CapturingHost();
+        host.nextFailures = Map.of("fs",
+                new IllegalArgumentException("transport does not carry scopes"));
+        final Logger logger = (Logger) LoggerFactory.getLogger(MetadataSourceReconciler.class);
+        final ListAppender<ILoggingEvent> captured = new ListAppender<>();
+        captured.start();
+        logger.addAppender(captured);
+        try {
+            new MetadataSourceReconciler(host, "monolith").onActivated(def(JSON));
+        } finally {
+            logger.detachAppender(captured);
+        }
+
+        final String warned = captured.list.stream()
+                .filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .collect(Collectors.joining(" | "));
+        assertTrue(warned.contains("transport does not carry scopes"),
+                "the failure's own message must reach the log: " + warned);
+        assertTrue(warned.contains("fs"), "...and say which source it was about: " + warned);
+    }
+
     /** A PluginHost that only records the desired set passed to reconcile. */
     private static final class CapturingHost implements PluginHost {
 
         private List<SourceDefinition> lastDesired;
+        /** Set to make the next reconcile report a per-source failure, so that branch executes. */
+        private Map<String, Throwable> nextFailures = Map.of();
 
         @Override
         public void loadPlugins(final Path pluginDir) {
@@ -174,7 +218,7 @@ class MetadataSourceReconcilerTest {
         @Override
         public ReconcileResult reconcile(final Collection<SourceDefinition> desired) {
             this.lastDesired = new ArrayList<>(desired);
-            return new ReconcileResult(Set.of(), Set.of(), Set.of(), Set.of(), Map.of());
+            return new ReconcileResult(Set.of(), Set.of(), Set.of(), Set.of(), nextFailures);
         }
 
         @Override
