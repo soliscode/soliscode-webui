@@ -3471,13 +3471,13 @@ Each fails when the property is removed, rather than restating it:
     set per record but `fireDemandChanged()` is called outside the loop. So a heartbeat window wakes
     each adapter's router ONCE, not once per server, and the router then recomputes the union before the
     equality check short-circuits. "Reconciles nothing" is the claim; "wakes nothing" is not; and "wakes
-    once per server" — the first version of this note — is not either.)
+    once per server" — the first version of this note — is not either.) Asserted on the source not
+    being re-subscribed, because a TTL that woke every adapter every `H` would be a cost this slice
+    added rather than a liveness property.
 39. **The shipped guard** — the only behaviour in this slice that exists, and it had no case while the
     deferred work had seven. A source whose table declares params does not start on a transport whose
     `DemandView` inherits the lossy default; the SAME source does start on one that overrides it; and an
     unparameterised source is unaffected on either. The accept direction keeps it from being a check
     that always fires, the refusal direction from being one that never does. Numbered rather than
     lettered because a sub-letter in this list means a sub-case of its parent (10a–10f, 27a/b, 34a), and
-    this is not a case about heartbeats. Asserted on the source not being
-    re-subscribed, because a TTL that woke every adapter every `H` would be a cost this slice added
-    rather than a liveness property.
+    this is not a case about heartbeats.
