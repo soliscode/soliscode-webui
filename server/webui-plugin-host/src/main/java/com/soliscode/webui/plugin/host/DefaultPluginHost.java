@@ -50,6 +50,7 @@ import com.soliscode.webui.plugin.host.supervise.SourceSupervisor;
 import com.soliscode.webui.plugin.host.supervise.SupervisionConfig;
 import com.soliscode.webui.plugin.host.supervise.SupervisionState;
 import com.soliscode.webui.plugin.spi.Plugin;
+import com.soliscode.webui.transport.spi.DemandView;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.SourceLease;
 import com.soliscode.webui.transport.spi.TableScope;
@@ -294,6 +295,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                     + " cannot declare tables");
         }
         refuseUnservableParams(definition, discovered);
+        refuseScopelessTransport(definition);
         final boolean subscribeCapable = discovered.descriptor().supports(Capability.SUBSCRIBE);
         // Contend for the lease FIRST for a singleton source: this fails fast on a transport without group
         // leadership (e.g. Kafka today) before any scheduler/runtime is allocated, so nothing leaks.
@@ -645,6 +647,53 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 + discovered.descriptor().pluginId() + "' does not override the scoped subscribe"
                 + " — it would be delegated to the unscoped form and serve the whole table."
                 + " Override subscribe(TableSpec, SubscriptionRequest, SubscriptionListener)");
+    }
+
+    /**
+     * Refuse a source whose tables declare params when this host's TRANSPORT cannot carry a scope.
+     *
+     * <p><strong>This guards a configuration that does not exist yet, and that is the point.</strong>
+     * Today a parameterised table can only be declared in metadata, which only the monolith reads, and
+     * the monolith hardcodes the in-process transport — while the adapter, the one process that does
+     * run Kafka, has no syntax for params at all ({@code AdapterProperties.Table} is an id and key
+     * columns). So no deployment can currently reach this. What makes it worth having anyway is the
+     * failure it replaces, which is silent: the Transport SPI's {@code demandScopes}/
+     * {@code demandedScopes} are DEFAULTS that drop params on publish and fabricate unscoped ones on
+     * read, and {@code SourceRuntime.applyDemanded} then refuses the unscoped demand — so the source
+     * is never asked, the panel never fills, and the only trace is a WARNING inside the host.
+     *
+     * <p>It becomes reachable the moment the UI-server transport is made selectable (ADR-0035 slice 6,
+     * deferred). Whoever does that is looking at transport wiring, not at demand semantics, and has no
+     * reason to look here — which is precisely why the check is written now rather than then.
+     *
+     * <p>A descriptor is a claim and the override is the capability, for the third time in this class:
+     * the same rule as {@code refuseUnwidenedPlugin} and {@code overridesRefuseScope}, applied to the
+     * transport instead of the plugin. The view is only asked for when a table actually declares params
+     * — for Kafka that call would stand up demand infrastructure, and an unparameterised source must not
+     * pay for a question about it.
+     */
+    private void refuseScopelessTransport(final SourceDefinition definition) {
+        final List<String> scoped = definition.tables().stream()
+                .filter(table -> !table.params().isEmpty()).map(TableSpec::tableId).toList();
+        if (scoped.isEmpty() || carriesScopes(transport.demandView())) {
+            return;
+        }
+        throw new IllegalArgumentException("source " + definition.sourceId() + " serves table(s) "
+                + scoped + " which declare params, but this host's transport ("
+                + transport.getClass().getSimpleName() + ") does not carry scopes: its DemandView"
+                + " leaves demandedScopes() on the SPI default, which fabricates an UNSCOPED demand"
+                + " that the runtime then refuses. Such a table would never be fed and nothing above"
+                + " this would say so. Run this source under a scope-carrying transport, or serve the"
+                + " table without params.");
+    }
+
+    /** True when {@code view} overrides the scoped accessor rather than inheriting the lossy default. */
+    private static boolean carriesScopes(final DemandView view) {
+        try {
+            return !view.getClass().getMethod("demandedScopes").isDefault();
+        } catch (final NoSuchMethodException absent) {
+            return false;   // cannot answer ⇒ assume it cannot carry, which is the safe direction
+        }
     }
 
     /**
