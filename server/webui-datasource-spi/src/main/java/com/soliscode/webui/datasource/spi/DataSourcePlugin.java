@@ -14,9 +14,9 @@ import com.soliscode.webui.plugin.spi.Plugin;
  *
  * <p>Lifecycle is strictly {@code init → start → (serve) → stop}. {@code init} receives the
  * {@link PluginContext}, valid until {@code stop} returns; {@code stop} is idempotent and bounded.
- * Three methods are exempt and may be called concurrently with anything — including with each other,
- * and including {@link #refuseScope} during or after {@code stop}: {@link Plugin#health()},
- * {@link Plugin#stop()} and {@link #refuseScope}.
+ * Four methods are exempt and may be called concurrently with anything — including with each other,
+ * and including during or after {@code stop}: {@link Plugin#health()}, {@link Plugin#stop()},
+ * {@link #refuseScope} and {@link #scopeReleased}.
  *
  * <p>M1.5 defines the SUBSCRIBE slice; QUERY and COMMAND capabilities are added here as default
  * methods with the Plugin Host (M3/M5).
@@ -57,10 +57,14 @@ public interface DataSourcePlugin extends Plugin {
     }
 
     /**
-     * Capability {@link Capability#SUBSCRIBE}: a point-in-time snapshot of {@code table} consistent with
-     * what this plugin has already streamed (see {@link SnapshotResult}). A SUBSCRIBE plugin should
-     * implement this so the host can seed late subscribers directly; if it does not, the host falls back
-     * to its own snapshot cache of the live stream (plugin-host.md).
+     * A point-in-time snapshot of one scope of {@code table} (see {@link SnapshotResult}).
+     *
+     * <p>Two callers, which is why this is not labelled with one capability. Capability
+     * {@link Capability#SNAPSHOT} makes it the whole of a PULL source's contract (ADR-0035 §4): the
+     * framework drives it on the table's cadence, diffs the answer against what it holds, and the
+     * plugin keeps no timer, no prior state and no diff of its own. Capability
+     * {@link Capability#SUBSCRIBE} makes it the adjunct that seeds a late subscriber directly; a
+     * plugin that does not implement it there falls back to the host's cache of the live stream.
      */
     default SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
         throw new UnsupportedOperationException(
@@ -105,6 +109,35 @@ public interface DataSourcePlugin extends Plugin {
      */
     default Optional<String> refuseScope(final TableSpec table, final FieldMap params) {
         return Optional.empty();
+    }
+
+    /**
+     * That scope of {@code table} is no longer open — release anything held for it (ADR-0035 slice 9).
+     *
+     * <p>The counterpart to {@link PluginContext#invalidate}: a {@code snapshot} call tells a source a
+     * scope opened, and until this existed nothing told it one had closed, so a source that watched
+     * what was open accumulated one watch per scope ever visited. For a PUSH table the release is
+     * already the close of the {@link Subscription} this plugin returned, so this is not called for
+     * one; this is the pull path's equivalent.
+     *
+     * <p><strong>Make it idempotent, and safe after {@code stop()}.</strong> The host schedules this
+     * rather than calling it inline — the release runs under a lock it will not hold across plugin
+     * code — and the supervisor can deactivate in the gap, so it may land during or after
+     * {@code stop()}. The host skips a call whose instance has been replaced; the same-instance window
+     * it cannot close.
+     *
+     * <p><strong>It may also overlap an in-flight {@code snapshot} for the same scope</strong>, which
+     * runs to completion through the release. So do not arm per-scope state inside {@code snapshot}
+     * without re-checking that the scope is still yours, or a source will re-arm the very watch it was
+     * just told to drop.
+     *
+     * <p>Not called at all on a plugin that does not override it, which is what keeps it free.
+     *
+     * @param table  the table whose scope was released
+     * @param params the scope, as it was given to {@link #snapshot}
+     */
+    default void scopeReleased(final TableSpec table, final FieldMap params) {
+        // Nothing held by default: a source that keeps no per-scope state has nothing to release.
     }
 
     /**

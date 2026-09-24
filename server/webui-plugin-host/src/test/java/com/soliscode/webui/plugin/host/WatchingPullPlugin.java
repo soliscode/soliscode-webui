@@ -1,0 +1,213 @@
+package com.soliscode.webui.plugin.host;
+
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.HealthStatus;
+import com.soliscode.webui.datasource.spi.PluginContext;
+import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.datasource.spi.SnapshotRequest;
+import com.soliscode.webui.datasource.spi.SnapshotResult;
+import com.soliscode.webui.datasource.spi.Subscription;
+import com.soliscode.webui.datasource.spi.SubscriptionListener;
+import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.datasource.spi.Version;
+
+/**
+ * A pull source that WATCHES: it signals staleness and expects to be told when a scope closes
+ * (ADR-0035 slice 9).
+ *
+ * <p>No bundled source uses either method — the filesystem watch is deferred, and measured to be a
+ * poll on macOS — so this is the slice's exerciser, as 5c-ii's truncating fixture was for the read
+ * set. It is deliberately a REAL plugin driven through the REAL host: a hand-made call into the
+ * runtime would start one step downstream of the wiring this slice adds.
+ *
+ * <p>It keeps the {@link FieldMap} it was handed in {@code snapshot} and invalidates with THAT object,
+ * which is what the SPI tells an implementer to do — and what makes the round trip a test of scope
+ * identity rather than of two separately-built maps that happen to agree.
+ */
+public final class WatchingPullPlugin implements DataSourcePlugin {
+
+    public static final String PLUGIN_ID = "test.watching-pull";
+
+    /** Reads per scope key, so "that scope and no other" is assertable. */
+    public static final Map<String, Integer> READS = new ConcurrentHashMap<>();
+    /** Scopes released, in order. */
+    public static final List<FieldMap> RELEASED = new CopyOnWriteArrayList<>();
+    /** Push subscriptions closed — the signal a push source ALREADY has for a release. */
+    public static final AtomicInteger SUBSCRIPTIONS_CLOSED = new AtomicInteger();
+    /** What the last read observed — the half a read COUNT cannot see. */
+    public static final AtomicInteger LAST_SEEN = new AtomicInteger();
+
+    /** The value the next snapshot reports; a burst bumps it so the trailing read can be checked. */
+    static final AtomicInteger REPORTED = new AtomicInteger();
+
+    /** Non-null holds every read open, so a test can invalidate while one is running. */
+    static volatile CountDownLatch hold;
+    /** The live instance, so a test can make it signal. */
+    static volatile WatchingPullPlugin instance;
+
+    private static final Map<String, FieldMap> HANDED = new ConcurrentHashMap<>();
+
+    private PluginContext ctx;
+
+    public WatchingPullPlugin() {
+    }
+
+    static void reset() {
+        READS.clear();
+        RELEASED.clear();
+        HANDED.clear();
+        LAST_SEEN.set(0);
+        REPORTED.set(0);
+        final CountDownLatch held = hold;
+        if (held != null) {
+            held.countDown();
+        }
+        hold = null;
+        SUBSCRIPTIONS_CLOSED.set(0);
+        instance = null;   // ...so a stale instance's late release is dropped rather than recorded
+    }
+
+    @Override
+    public PluginDescriptor descriptor() {
+        return new PluginDescriptor(PLUGIN_ID, Version.of(1, 0, 0), Version.of(0, 5, 0),
+                Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of("dir"), Set.of());
+    }
+
+    @Override
+    public void scopeReleased(final TableSpec table, final FieldMap params) {
+        if (this != instance) {
+            // A stale instance's late release must not be recorded against the next test. The host
+            // schedules this and closes its scheduler with shutdownNow(), which does not await, so a
+            // task already dispatched can outlive the reset that cleared these statics.
+            return;
+        }
+        RELEASED.add(params);
+    }
+
+    /**
+     * A real push subscription, so a PUSH table can actually be opened.
+     *
+     * <p>Without it the host's push open throws {@code UnsupportedOperationException} from the SPI
+     * default, no {@code open} entry is created, and a test asserting "a push release does not signal"
+     * passes because nothing was ever released — which is how the rule went unimplemented and untested
+     * at the same time.
+     */
+    @Override
+    public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
+        return SUBSCRIPTIONS_CLOSED::incrementAndGet;
+    }
+
+    @Override
+    public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
+        final String dir = request.params().has("dir") ? request.params().getString("dir") : "?";
+        if (this != instance) {
+            // Same guard as scopeReleased, for the same reason: a read still in flight at teardown
+            // would otherwise bump these counters after reset() cleared them. Harmless today, because
+            // every assertion is relative to a locally-read baseline — which is exactly the kind of
+            // "harmless today" that stops being true when someone writes an absolute assertion.
+            return empty();
+        }
+        READS.merge(dir, 1, Integer::sum);
+        // Kept so the test can invalidate with the OBJECT the host gave, which is what the SPI says to
+        // do and what makes the scope compare equal.
+        HANDED.put(dir, request.params());
+        final CountDownLatch held = hold;
+        if (held != null) {
+            try {
+                held.await(10, TimeUnit.SECONDS);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        final int seen = REPORTED.get();
+        LAST_SEEN.set(seen);
+        final Iterator<Map.Entry<RecordKey, FieldMap>> rows = List.of(Map.entry(RecordKey.of(dir),
+                FieldMap.builder().put("dir", dir).put("v", (long) seen).build())).iterator();
+        return new SnapshotResult() {
+            @Override
+            public Iterator<Map.Entry<RecordKey, FieldMap>> rows() {
+                return rows;
+            }
+
+            @Override
+            public boolean truncated() {
+                return false;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    /** Signal staleness for a scope, with the exact params this plugin was handed for it. */
+    void signalStale(final String tableId, final String dir) {
+        final FieldMap asHanded = HANDED.get(dir);
+        ctx.invalidate(tableId, asHanded != null ? asHanded
+                : FieldMap.builder().put("dir", dir).build());
+    }
+
+    /** Signal with params REBUILT rather than remembered — the silent-mismatch case. */
+    void signalStaleRebuilt(final String tableId, final long dirAsNumber) {
+        ctx.invalidate(tableId, FieldMap.builder().put("dir", dirAsNumber).build());
+    }
+
+    @Override
+    public void init(final PluginContext context) {
+        this.ctx = context;
+        instance = this;
+    }
+
+    /**
+     * An answer that asserts NOTHING about the scope, for a read arriving after this instance retired.
+     *
+     * <p>Empty and {@code truncated() == false} would be a different claim: `SnapshotDiff` reads that
+     * as "these are all the rows", and emits a delete for every key the scope holds. A retirement
+     * answer has looked at nothing, and the ADR's first diff rule already names the form that says so
+     * — a truncated snapshot never generates deletes. Nothing observes it today, which is precisely
+     * the "harmless today" the guard above warns about.
+     */
+    private static SnapshotResult empty() {
+        return new SnapshotResult() {
+            @Override
+            public Iterator<Map.Entry<RecordKey, FieldMap>> rows() {
+                return List.<Map.Entry<RecordKey, FieldMap>>of().iterator();
+            }
+
+            @Override
+            public boolean truncated() {
+                return true;   // "I looked at nothing", not "the scope is empty"
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    @Override
+    public void start() {
+    }
+
+    @Override
+    public void stop() {
+    }
+
+    @Override
+    public HealthStatus health() {
+        return HealthStatus.up();
+    }
+}

@@ -44,7 +44,14 @@ public interface DataSourcePlugin extends Plugin {
   default Subscription subscribe(TableSpec t, SubscriptionRequest r, SubscriptionListener l) {
       return subscribe(t, l);
   }
+  // capability: SNAPSHOT (ADR-0035 §4). A PULL table is driven by the framework, which re-materialises
+  // and diffs; the plugin answers this and holds nothing. (It is also how a SUBSCRIBE plugin seeds a
+  // late subscriber, which is what the javadoc used to say it was FOR — one method, two callers.)
   default SnapshotResult snapshot(TableSpec table, SnapshotRequest req)   { throw unsupported(); }
+  // ADR-0035 slice 9: that scope is no longer open — release what you hold for it. The pull path's
+  // equivalent of closing the Subscription a push source returned, and the signal a watching source
+  // cannot be written without. Not called for a push scope, nor on a plugin that does not override it.
+  default void scopeReleased(TableSpec table, FieldMap params)            { }
   // ADR-0035 slice 8: why this scope cannot be served, asked once at SUBSCRIBE so a refused param is
   // a rejected subscription rather than a table that never fills. ADVISORY: best-effort, deadline-
   // bounded, skipped entirely for a plugin that does not override it, and NEVER a substitute for
@@ -175,12 +182,18 @@ Listener/callback rules: `SubscriptionListener` may be invoked from any schedule
 for the *same key* must not be concurrent (per-key ordering is the plugin's obligation; the host
 serializes downstream anyway but relies on call order for seq assignment). `CommandCallback` is
 thread-safe and idempotence-guarded by the host (second terminal call is logged + ignored).
-`health()`, `stop()` and `refuseScope()` may be called concurrently with anything — including with
-each other, and including `refuseScope` **during or after** `stop()`. The last is not a loosening for
-convenience: the host reads the active instance without the source's monitor (it cannot take it — the
-monitor is held across `subscribe`), and the supervisor deactivates before it schedules the stop, so a
-reader that captured the instance a moment earlier is already inside. A plugin that cannot answer once
-stopped returns empty; the host reads that as "nothing to say" and serves the subscription.
+`health()`, `stop()`, `refuseScope()` and `scopeReleased()` may be called concurrently with anything —
+including with each other, and including the last two **during or after** `stop()`. For `refuseScope`
+that is not a loosening for convenience: the host reads the active instance without the source's monitor
+(it cannot take it — the monitor is held across `subscribe`), and the supervisor deactivates before it
+schedules the stop, so a reader that captured the instance a moment earlier is already inside. A plugin
+that cannot answer once stopped returns empty; the host reads that as "nothing to say" and serves the
+subscription. `scopeReleased` is exempt for the same structural reason arrived at from the other end:
+the release runs under a lock the host will not hold across plugin code, so it is scheduled, and the
+supervisor can deactivate in the gap. The host skips a call whose instance has been replaced; the same-instance window
+it cannot close, so a source makes the method idempotent. It may also overlap an in-flight `snapshot`
+for that scope, which runs to completion through the release — so a source must not arm per-scope state
+inside `snapshot` without re-checking that the scope is still open.
 
 **Error containment.** Exceptions thrown from any SPI method or escaping a scheduler task are
 caught by the host: counted, logged with plugin/source tags, and mapped — subscribe-path errors
@@ -188,6 +201,14 @@ flip table status toward `STALE`/`ERROR`; command-path errors become `reject(INT
 repeated failures trigger the supervision restart policy (plugin-host.md). A plugin can degrade
 its sources; it can never take down the adapter (classloader isolation is fault containment, not
 a security sandbox — plugins are operator-installed, trusted artifacts per doc 09).
+
+**A plugin→host call makes the declared version load-bearing.** Everything above is host→plugin, where
+forgetting the bump costs nothing — the host simply never calls the new method. `PluginContext.invalidate`
+(ADR-0035 slice 9) is the other direction, and a plugin jar does **not** carry the SPI (it is
+shade-excluded), so the plugin links the host's copy at runtime. A plugin using new context surface while
+declaring an older version satisfies the load policy, loads, and throws `NoSuchMethodError` at the first
+call — contained, logged, and invisible. The refusal at load protects an *honest* declaration and nothing
+else.
 
 **SPI versioning.** The SPI carries its own semantic version, declared in the plugin jar
 manifest (`SolisCode-SPI-Version`, doc 12) and in the descriptor. Host policy: a plugin built

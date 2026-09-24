@@ -114,6 +114,18 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /** How much of a client-supplied scope reaches a log line. */
     private static final int MAX_LOGGED_PARAMS = 200;
 
+    /**
+     * The floor between two source-signalled reads of ONE scope (ADR-0035 slice 9).
+     *
+     * <p>Separate from {@link #manualRefreshFloor}, and shorter, because the two answer different
+     * questions: that one stops a user hammering a button, and a source reporting a real change should
+     * not be made to wait as long as a user is. 250ms is safe at both ends — the client's conflation
+     * flush runs at 10Hz healthy and degrades to 5Hz and 2Hz, so four reads a second per scope can
+     * never outrun the frame a client actually receives; and a slow source self-limits regardless,
+     * since a materialisation runs at most one read with at most one queued.
+     */
+    private static final Duration INVALIDATION_FLOOR = Duration.ofMillis(250);
+
 
     /** Distinguishes co-located host instances (one JVM) as adapter-group members contending for leases. */
     private static final AtomicLong MEMBER_SEQ = new AtomicLong();
@@ -156,6 +168,11 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     private volatile Duration reconcileActionTimeout = RECONCILE_ACTION_TIMEOUT;
     // The SUBSCRIBE-path scope-refusal deadline (defaults to SCOPE_REFUSAL_TIMEOUT); shortened by tests.
     private volatile Duration scopeRefusalTimeout = SCOPE_REFUSAL_TIMEOUT;
+    private volatile Duration invalidationFloor = INVALIDATION_FLOOR;
+    // Source-signalled reads that were served, for the aggregate nothing else bounds. An AtomicLong a
+    // Micrometer binding reads once observability lands, exactly as ThrottleMetrics' are — which is to
+    // say no operator can see it yet, and saying so beats implying otherwise.
+    private final AtomicLong invalidations = new AtomicLong();
     // Runs scope-refusal asks OFF the caller's thread so a deadline can fire on them. Shared rather
     // than per-call (unlike runActions', which serves a rare host-driven event): this one is
     // client-reachable, so an executor per SUBSCRIBE would be a per-request cost for what is usually
@@ -289,9 +306,14 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             // Concrete SimplePluginContext (not just PluginContext): the host updates its config on a
             // hot-patch so a later supervisor restart re-inits the plugin from the patched config (O7).
             final SimplePluginContext context = new SimplePluginContext(definition.sourceId(),
-                    definition.config(), sourceScheduler, (source, spec) -> notifications().raise(source, spec));
+                    definition.config(), sourceScheduler, (source, spec) -> notifications().raise(source, spec),
+                    this::invalidate);
             // The source's own scheduler also drives the inbound-throttle drain (per-source, isolated).
             runtime = SourceRuntime.create(transport, definition, subscribeCapable, clock, sourceScheduler);
+            // Decided from the plugin CLASS once, here, and handed to the runtime — whose release
+            // branch is the consumer. A default `scopeReleased` would otherwise cost a scheduled task
+            // on every pull-scope release of every bundled source, to reach a method that returns.
+            runtime.signalsRelease(overridesScopeReleased(discovered));
             // Indirect through the FIELD, not the value: the sink is wired by the tier that renders
             // the state, which may be set before or after a source starts (as the notification sink
             // is). Capturing it here would make the order load-bearing.
@@ -623,6 +645,24 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 + discovered.descriptor().pluginId() + "' does not override the scoped subscribe"
                 + " — it would be delegated to the unscoped form and serve the whole table."
                 + " Override subscribe(TableSpec, SubscriptionRequest, SubscriptionListener)");
+    }
+
+    /**
+     * Whether this plugin's class actually overrides {@code scopeReleased} (ADR-0035 slice 9).
+     *
+     * <p>Same reflection as {@link #overridesRefuseScope} and for the same reason; a different home for
+     * the answer, because a different thing consumes it.
+     */
+    static boolean overridesScopeReleased(final DiscoveredPlugin discovered) {
+        if (!DataSourcePlugin.class.isAssignableFrom(discovered.pluginClass())) {
+            return false;
+        }
+        try {
+            return !discovered.pluginClass()
+                    .getMethod("scopeReleased", TableSpec.class, FieldMap.class).isDefault();
+        } catch (final NoSuchMethodException absent) {
+            return false;
+        }
     }
 
     /**
@@ -969,6 +1009,70 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             throw new IllegalArgumentException("the scope-refusal deadline must be positive: " + timeout);
         }
         this.scopeRefusalTimeout = timeout;
+    }
+
+    /**
+     * A source says what we hold for one of ITS scopes is stale (ADR-0035 §4 trigger 4, slice 9).
+     *
+     * <p><strong>Routed by the calling source, not by the table.</strong> {@link #refresh} scans every
+     * controller for one that serves the id, which is right for a UI-originated refresh and wrong here:
+     * table ids are not source-private, so a scan would let one source drive reads on another's table.
+     * The context stamps the caller's own id for exactly this.
+     *
+     * <p>Every way of not matching is an ordinary race rather than a fault — an unknown source, a table
+     * it does not serve, a push table with nothing to re-materialise, a scope nobody holds, or params
+     * that do not compare equal to the ones the source was handed. Logged at DEBUG naming the scope,
+     * because otherwise "correct race" and "this never worked" are the same observation.
+     */
+    public void invalidate(final String sourceId, final String tableId, final FieldMap params) {
+        if (tableId == null || tableId.isBlank() || params == null || sourceId == null) {
+            // Normalised to the same no-op as every other unusable argument. The SPI frames misuse here
+            // as ordinary rather than as a fault, and throwing back into plugin code for two arguments
+            // while silently ignoring every other bad one would make that framing false.
+            LOG.log(System.Logger.Level.DEBUG, () -> "invalidate from " + sourceId + " with no scope");
+            return;
+        }
+        final SourceController controller = sources.get(sourceId);
+        final TableScope scope = new TableScope(tableId, params);
+        if (controller == null) {
+            LOG.log(System.Logger.Level.DEBUG,
+                    () -> "invalidate from unknown source " + sourceId + " for " + forLog(scope));
+            return;
+        }
+        if (controller.runtime().invalidate(scope, invalidationFloor)) {
+            invalidations.incrementAndGet();
+            return;
+        }
+        // "does not materialise" covers a push table, a table it does not serve, and a scope nobody
+        // holds — but ALSO a scope whose materialisation is fenced, which is a scope that is restarting
+        // rather than one that is absent. Worded for the reader chasing this line, who will otherwise
+        // conclude the source asked about something that never existed.
+        LOG.log(System.Logger.Level.DEBUG, () -> "source " + sourceId + " invalidated " + forLog(scope)
+                + ", which it does not currently materialise (not served, not open, or restarting)");
+    }
+
+    /**
+     * Source-signalled invalidations this host ACTED on — see {@link #invalidations}.
+     *
+     * <p>Acted on, not read count: a burst of five inside the floor is five here and two reads, which
+     * is the point of counting it separately from reads. What it excludes is every signal that reached
+     * no live materialisation, because those are the ones an operator would want to see as a problem
+     * rather than as work.
+     *
+     * <p>No caller yet, deliberately: the value it is here for is the Micrometer binding that reads
+     * counters like this one and {@code ThrottleMetrics}' once observability lands.
+     */
+    public long invalidationsAccepted() {
+        return invalidations.get();
+    }
+
+    /** Set the floor between two source-signalled reads of one scope (see {@link #INVALIDATION_FLOOR}). */
+    public void setInvalidationFloor(final Duration floor) {
+        Objects.requireNonNull(floor, "floor");
+        if (floor.isNegative()) {
+            throw new IllegalArgumentException("the invalidation floor must not be negative: " + floor);
+        }
+        this.invalidationFloor = floor;
     }
 
     /**

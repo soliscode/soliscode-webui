@@ -82,6 +82,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
 
     private final String sourceId;
     private final boolean subscribeCapable;
+    // Whether the plugin CLASS overrides scopeReleased, decided once at start (ADR-0035 slice 9).
+    // Here rather than on SourceController, unlike slice 8's refuseScope flag, because the consumer is
+    // the release branch in `reconcile` and a runtime holds no reference to a controller. Same reason
+    // `subscribeCapable` is here: a descriptor-derived fact the runtime is the one to act on.
+    private volatile boolean signalsRelease;
     private final Map<String, Table> tables;
     /** Per-source inbound throttle (token bucket + coalescing), or null when no policy is configured. */
     private final SourceThrottle throttle;
@@ -185,6 +190,18 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     }
 
     /**
+     * Whether this source's plugin overrides {@code scopeReleased}, so a release is worth signalling.
+     *
+     * <p>A descriptor is a claim and the override is the capability — the same rule slice 8 applied to
+     * {@code refuseScope}. It matters for the same reason: the default does nothing, which above this
+     * class is indistinguishable from never having been called, so without it every release of every
+     * pull scope would pay a scheduled task to reach a method that returns immediately.
+     */
+    void signalsRelease(final boolean overrides) {
+        this.signalsRelease = overrides;
+    }
+
+    /**
      * What {@code scope} is currently showing, or empty when this source does not materialise it.
      *
      * <p>Empty and {@link ScopeState#UNREAD} are different answers: empty means "not mine / never
@@ -216,6 +233,26 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     Optional<CompletionStage<RefreshOutcome>> refresh(final TableScope scope) {
         final Materialisation driver = driverFor(scope);
         return driver == null ? Optional.empty() : Optional.of(driver.requestRead());
+    }
+
+    /**
+     * The SOURCE says what we hold for {@code scope} is stale (ADR-0035 slice 9).
+     *
+     * <p>False when this source does not materialise that scope — a push table, a table it does not
+     * serve, a scope nobody holds, or params that do not compare equal to the ones it was given. All
+     * four are ordinary rather than faults, and the caller logs them; distinguishing them here would be
+     * inventing severity for a race.
+     *
+     * <p>Takes no monitor, like {@link #refresh}: a plugin calls this from its own thread, and the one
+     * lock it must not wait on is the one {@code reconcile} holds across plugin calls.
+     */
+    boolean invalidate(final TableScope scope, final Duration floor) {
+        final Materialisation driver = driverFor(scope);
+        // A FENCED materialisation is a scope that is going away, so `invalidated` declines it — and
+        // that must read as "not ours" here rather than as acceptance, or an invalidation arriving
+        // during a restart is counted as served and, worse, skips the DEBUG line that is the only way
+        // to tell a correct race from a feature that never worked.
+        return driver != null && driver.invalidated(floor.toNanos());
     }
 
     /** False when {@code scope} was read manually inside {@code floor} — or is not ours at all. */
@@ -456,6 +493,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             materialised.remove(entry.getKey());
             scopeStates.remove(entry.getKey());
             entry.getValue().close();
+            // ...and TELL the source, if it asked to be told (ADR-0035 slice 9). This branch and no
+            // other: the `materialised` sweep below runs when the instance is already down, the
+            // rollback in `openMaterialisation` releases something never opened, and `close()` is
+            // followed by the source's own scheduler closing, which ends every task a plugin runs.
+            signalRelease(entry.getKey());
             return true;
         });
         // ...and the scopes with no open entry AT ALL. A deactivate clears `open` on its own, so a
@@ -591,7 +633,14 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             // holding a pending button for a scope that no longer exists.
             open.put(scope, new OpenStream(bridge, null, () -> {
                 handle.cancel();
+                // FENCE first, then cancel the trailing handle. The other order leaves a window:
+                // `cancelWaiters` is what sets `fenced`, so a concurrent `invalidated()` acquiring
+                // readLock between the two calls still sees an unfenced scope and schedules a NEW
+                // trailing read that nobody will cancel — exactly the task-outliving-its-scope this
+                // cancel exists to prevent. Benign either way (the fenced check in `trailingRead`
+                // swallows it), and free to get right.
                 driver.cancelWaiters();
+                driver.cancelTrailing();
             }, true));
             materialised.add(scope);
         } catch (final Throwable t) {
@@ -605,6 +654,55 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             fenceOpen(bridge, null);
             LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start materialisation for "
                     + scope, t);
+        }
+    }
+
+    /**
+     * Tell the plugin a scope it was serving is no longer open (ADR-0035 slice 9).
+     *
+     * <p><strong>Scheduled, never inline.</strong> The caller holds this runtime's monitor, which is
+     * exactly where {@code openMaterialisation} refuses to call plugin code — and the price of that is
+     * a race the host cannot close: the supervisor can deactivate in the gap, so this can land during
+     * or after the plugin's {@code stop()}. What it CAN do is carry the instance the scope was opened
+     * on and check it is still the live one, so a REPLACED instance is never told about its
+     * predecessor's scopes. The rest is the SPI's contract, where it says to be idempotent.
+     *
+     * <p>Contained, because a throw out of {@code removeIf}'s predicate would abort the reconcile
+     * mid-iteration and leave demand unreconciled — the lesson {@code dispatchRead} already learned
+     * about a scheduler that will not take a task.
+     */
+    private void signalRelease(final TableScope scope) {
+        if (!signalsRelease) {
+            return;
+        }
+        final Table table = tables.get(scope.tableId());
+        if (table == null || !table.spec.feed().isPull()) {
+            // PULL ONLY, and this guard is the rule rather than an optimisation. `open` holds both
+            // kinds of entry, so without it a PUSH release calls the plugin's own Subscription.close()
+            // AND this — telling a source twice about one release, which the SPI javadoc, plugin-spi.md
+            // and the ADR all say does not happen. The close of the Subscription a push plugin returned
+            // IS its release signal; this exists because the pull path has no such object.
+            return;
+        }
+        final Plugin opened = active;
+        if (!(opened instanceof final DataSourcePlugin dataSource)) {
+            return;
+        }
+        try {
+            scheduler.execute(() -> {
+                if (currentPlugin().orElse(null) != opened) {
+                    return;   // the instance was replaced; its successor never opened this scope
+                }
+                try {
+                    dataSource.scopeReleased(table.spec, scope.params());
+                } catch (final Throwable t) {
+                    LOG.log(Level.WARNING, () -> "source " + sourceId
+                            + " scopeReleased threw for " + scope + "; contained", t);
+                }
+            });
+        } catch (final Throwable t) {
+            LOG.log(Level.WARNING, () -> "source " + sourceId
+                    + " could not schedule a release signal for " + scope, t);
         }
     }
 
@@ -631,6 +729,19 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         private boolean fenced;                                   // guarded by readLock
         /** When a MANUAL read of this scope last started (nanoTime), or null. Guarded by readLock. */
         private Long lastManualStart;
+        /**
+         * When an INVALIDATION-driven read of this scope last started (nanoTime), or null.
+         *
+         * <p>Its own field, and not a second argument to {@link #allowManualRead}, which is what the
+         * shape of that method invites. The two floors must be independent in BOTH directions: sharing
+         * a stamp would let a source's signal spend the USER's budget, so the next Refresh click comes
+         * back {@code RATE_LIMITED} because something the user did not do happened — and would let a
+         * click or a cadence tick spend the invalidation floor, making a burst's read count turn on an
+         * unrelated timer. Guarded by readLock.
+         */
+        private Long lastInvalidationStart;
+        /** A trailing read owed to a burst, or null. Guarded by readLock. */
+        private ScheduledHandle trailing;
         private CompletableFuture<RefreshOutcome> manual;         // the running read's waiter, if any
         private CompletableFuture<RefreshOutcome> queued;         // the next read's waiters
 
@@ -668,6 +779,75 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
          * answering from it is a button that lies about what it did. It joins a QUEUED one, which has
          * not touched the source yet and will therefore start after this call too.
          */
+        /**
+         * The source says this scope is stale — read it, debounced (ADR-0035 slice 9).
+         *
+         * <p>Leading edge plus one trailing read: an invalidation outside the floor reads now, and one
+         * inside it schedules a single read for when the floor expires. So a burst inside one window is
+         * two reads, and the second observes the LAST event — the one carrying the change. Dropping
+         * instead of coalescing would discard exactly that one.
+         *
+         * <p>Both go through {@link #requestRead}, never {@link #materialise}: that one opens
+         * {@code if (running) return;} and would silently drop the trailing read whenever a read is
+         * still going at expiry — a slow source, which is the case this whole class carries a
+         * generation for, and the case a fast test fixture never reaches.
+         *
+         * <p>The flag and the handle move under {@code readLock}, the monitor that also sets
+         * {@code fenced}: a release landing between "decided to schedule" and "stored the handle" would
+         * otherwise leave a task the close callback has already run past.
+         */
+        private boolean invalidated(final long floorNanos) {
+            final long now = System.nanoTime();
+            final boolean readNow;
+            synchronized (readLock) {
+                if (fenced) {
+                    return false;   // the scope is gone; requestRead would answer CANCELLED anyway
+                }
+                readNow = lastInvalidationStart == null || now - lastInvalidationStart >= floorNanos;
+                if (readNow) {
+                    lastInvalidationStart = now;
+                } else if (trailing == null) {
+                    final long delay = floorNanos - (now - lastInvalidationStart);
+                    // Contained for the reason `dispatchRead` already learned: a scheduler that rejects
+                    // must not leave the scope latched with a pending flag nothing will ever clear.
+                    try {
+                        trailing = scheduler.schedule(this::trailingRead, Duration.ofNanos(delay));
+                    } catch (final Throwable t) {
+                        LOG.log(Level.WARNING, () -> "source " + sourceId
+                                + " could not schedule a trailing read for " + scope, t);
+                    }
+                }
+            }
+            if (readNow) {
+                requestRead();
+            }
+            return true;
+        }
+
+        /** The trailing half of a debounced burst: stamp, clear the slot, and ask. */
+        private void trailingRead() {
+            synchronized (readLock) {
+                trailing = null;
+                if (fenced) {
+                    return;
+                }
+                lastInvalidationStart = System.nanoTime();
+            }
+            requestRead();
+        }
+
+        /** Cancel a trailing read, if one is owed. Called from the close callback. */
+        private void cancelTrailing() {
+            final ScheduledHandle owed;
+            synchronized (readLock) {
+                owed = trailing;
+                trailing = null;
+            }
+            if (owed != null) {
+                owed.cancel();
+            }
+        }
+
         private CompletionStage<RefreshOutcome> requestRead() {
             final CompletableFuture<RefreshOutcome> waiter;
             synchronized (readLock) {

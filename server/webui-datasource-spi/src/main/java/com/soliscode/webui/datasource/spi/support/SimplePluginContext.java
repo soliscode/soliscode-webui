@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.Config;
 import com.soliscode.webui.datasource.spi.NotificationSpec;
 import com.soliscode.webui.datasource.spi.PluginContext;
@@ -12,9 +13,11 @@ import com.soliscode.webui.datasource.spi.Scheduler;
 
 /**
  * Reference {@link PluginContext} wiring a source id, a {@link MapConfig}, a {@code System.Logger},
- * a {@link Scheduler}, and an optional notification raiser — used by the monolith and the plugin TCK.
+ * a {@link Scheduler}, and two optional sinks — used by the monolith and the plugin TCK.
  * {@code raiseNotification} forwards {@code (sourceId, spec)} to the injected raiser (the host's
- * rate-capped pipeline); the no-raiser constructor leaves it a no-op.
+ * rate-capped pipeline) and {@code invalidate} forwards {@code (sourceId, tableId, params)} to the
+ * injected {@link Invalidator} (the host's debounced re-read). The shorter constructors leave each a
+ * no-op, which is why a context built by a test can silently absorb an invalidation.
  */
 public final class SimplePluginContext implements PluginContext {
 
@@ -23,6 +26,20 @@ public final class SimplePluginContext implements PluginContext {
     private final Logger logger;
     private final Scheduler scheduler;
     private final BiConsumer<String, NotificationSpec> raiser;
+    private final Invalidator invalidator;
+
+    /**
+     * Where {@code invalidate} goes — {@code (sourceId, tableId, params)}.
+     *
+     * <p>Its own type rather than a {@code BiConsumer} because the SOURCE ID is not optional here: the
+     * host routes an invalidation to the calling source's own runtime, and a signature that could not
+     * carry it would invite routing by table id instead, which lets one source drive reads on another's
+     * table (table ids are not source-private).
+     */
+    @FunctionalInterface
+    public interface Invalidator {
+        void invalidate(String sourceId, String tableId, FieldMap params);
+    }
 
     public SimplePluginContext(final String id, final Map<String, String> configValues,
             final Scheduler taskScheduler) {
@@ -31,11 +48,24 @@ public final class SimplePluginContext implements PluginContext {
 
     public SimplePluginContext(final String id, final Map<String, String> configValues,
             final Scheduler taskScheduler, final BiConsumer<String, NotificationSpec> notificationRaiser) {
+        this(id, configValues, taskScheduler, notificationRaiser, (source, table, params) -> { });
+    }
+
+    public SimplePluginContext(final String id, final Map<String, String> configValues,
+            final Scheduler taskScheduler, final BiConsumer<String, NotificationSpec> notificationRaiser,
+            final Invalidator scopeInvalidator) {
         this.sourceId = Objects.requireNonNull(id, "id");
         this.config = new MapConfig(Objects.requireNonNull(configValues, "configValues"));
         this.scheduler = Objects.requireNonNull(taskScheduler, "taskScheduler");
         this.raiser = Objects.requireNonNull(notificationRaiser, "notificationRaiser");
+        this.invalidator = Objects.requireNonNull(scopeInvalidator, "scopeInvalidator");
         this.logger = System.getLogger("plugin." + id);
+    }
+
+    /** Forwards {@code (sourceId, tableId, params)} — the id is the host's routing key, not the table. */
+    @Override
+    public void invalidate(final String tableId, final FieldMap params) {
+        invalidator.invalidate(sourceId, tableId, params);
     }
 
     @Override

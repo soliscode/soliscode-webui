@@ -371,12 +371,18 @@ version is wrong:
    known. Absent means never: a table that only refreshes when asked is the default, because a cadence
    nobody chose is a poll nobody budgeted.
 4. **A source-signalled invalidation** (optional, and the reason §1 matters): a source that *can*
-   cheaply watch what is open may say so. It knows which scopes are open, because params told it.
+   cheaply watch what is open may say so. It learns a scope has OPENED because params told it — and
+   slice 9 is where it learns one has CLOSED, which nothing told it until then.
 
 ```java
 /** From the source, on the context it was given: "what you hold for this scope is stale." */
-void invalidate(String tableId, Map<String, FieldValue> params);
+void invalidate(String tableId, FieldMap params);
 ```
+
+`FieldMap`, not `Map<String, FieldValue>`: the latter was this section's first sketch and names a
+PROTOCOL type the SPI does not use. A plugin already receives its scope as a `FieldMap` in
+`SnapshotRequest.params`, so it hands back what it was given rather than converting it — which also
+makes the scope compare equal, since `FieldMap` equality is by value *and value type*.
 
 The source sends **no data** — just the fact. A filesystem source watches only the directories
 currently in view, which is a handful of watches rather than a filesystem crawl, and the framework does
@@ -2949,18 +2955,287 @@ to re-read.
    which is exactly the shape this repo has been bitten by, so it is written down here rather than
    trusted to a green build.
 
-9. **`invalidate`** (§4's fourth freshness trigger). Optional by §4's own words — "a source that
-   implements none of this is still correct; it is simply only as fresh as its triggers" — so the
-   filesystem source ships refreshing on cadence and on demand. Its real content is a **release
-   signal that does not exist**: a `snapshot` call tells a source a scope opened, nothing tells it a
-   scope closed, and the pull path's close callback never reaches the plugin. A watching source would
-   accumulate one watch per directory ever visited. Slice 9 names that signal, or the bounded-cache
-   rule that stands in for one, before it adds the watch.
+9. **`invalidate`, and the release signal it cannot exist without** (§4's fourth freshness trigger).
+   Optional by §4's own words — "a source that implements none of this is still correct; it is simply
+   only as fresh as its triggers" — so nothing bundled changes behaviour and the filesystem source
+   still refreshes on cadence and on demand.
 
-   Slice 9's new SPI method is additive on the same terms slice 8's is: an SPI minor bump, an edit to
-   the plugin-spi component doc (folding in its stale `Capability SUBSCRIBE` javadoc on `snapshot`),
-   and a TCK entry. Slice 8 sets out above what that lockstep actually involves, and what does not
-   enforce it.
+   **Shippable alone, leaving nothing worse**, and the sentence is owed because this is the one place
+   it is contestable. Both methods are `default` no-ops and no bundled source implements either — but
+   "no implementer" does not by itself make the new code unreachable, and an earlier draft claimed it
+   did. A default `scopeReleased` would still be scheduled and called on **every** pull-scope release,
+   and `files` and `threads` are both pull tables, so that is work on every navigation rather than a
+   dead branch.
+
+   What makes it true is the short-circuit slice 8 already built for exactly this:
+   `overridesRefuseScope` decides from the plugin CLASS, once at start, whether there is any point
+   asking. `scopeReleased` gets the same reflection — but **not the same home**: that flag lives on
+   `SourceController` because its consumer is the host's ask path, which iterates controllers, and this
+   one's consumer is `reconcile`'s release branch inside `SourceRuntime`, which holds no reference to a
+   controller at all. The precedent that fits is one line above it in the same method: `subscribeCapable`,
+   a descriptor-derived boolean computed in `startSourceLocked` and passed into `SourceRuntime.create`.
+   With it, the release path really is unreachable for every source in the repo, and the sentence above
+   is a fact rather than a hope. What the slice costs is two SPI methods
+   with no production user; what that buys is the prerequisite the watch cannot be built without,
+   exercised end to end by a fixture exactly as slice 5c-ii's read set was, and for the same reason
+   (#189).
+
+   **Two signals, in opposite directions, and the slice is both or neither.**
+
+   ```java
+   // PluginContext — plugin → host: "what you hold for this scope is stale"
+   default void invalidate(String tableId, FieldMap params) { }
+
+   // DataSourcePlugin — host → plugin: "that scope is no longer open"
+   default void scopeReleased(TableSpec table, FieldMap params) { }
+   ```
+
+   The asymmetry is deliberate: every host→plugin call takes the `TableSpec` (the plugin is being told
+   about a table it serves), and every plugin→host call names the table by id and is routed by the
+   caller's own source — see the routing rule below, which is why an id is enough there and would not
+   be enough anywhere else.
+
+   §4 sketched the first as `invalidate(String, Map<String, FieldValue>)`. `FieldValue` is a *protocol*
+   type and the SPI does not use it: a plugin already receives its scope as a `FieldMap`
+   (`SnapshotRequest.params`), so handing it back in another shape would make every source convert a
+   value it was just given. **§4's own code block is corrected by this slice** — leaving the normative
+   section contradicting the plan section is how the next reader implements the wrong one.
+
+   **Why the second is not a separate slice.** A source that watches must stop watching, and nothing
+   tells it when. Shipping `invalidate` alone hands every implementer a leak whose first symptom is a
+   watch per directory ever visited. A bounded cache was the alternative the ADR offered; the callback
+   wins because the push path already has exactly it — `Subscription.close()` — and a bounded cache
+   asks every source to invent an eviction policy for a fact the host already knows.
+
+   #### The facts this rests on
+
+   | Claim | Established by |
+   |---|---|
+   | The pull path's close **never reaches the plugin**: it cancels the scheduler handle, wakes waiters and FENCES, and that is all. | `SourceRuntime.openMaterialisation`'s `OpenStream`; `Materialisation.cancelWaiters` |
+   | Everything `invalidate` needs already exists, and none of it takes the runtime monitor. | `SourceRuntime.refresh` → `driverFor` → `Materialisation.requestRead` |
+   | **Concurrency is already bounded; RATE is not.** `requestRead` coalesces to one running plus one queued, so a flood cannot fan out — it can only keep the source reading back to back. | `Materialisation.requestRead` |
+   | ...and that one `queued` slot is **shared with the manual-refresh path**, and `finishRead` dispatches it *immediately* on purpose ("the queued read starts HERE — after the click that queued it"). So the existing queue cannot express a delayed coalesce, and the debounce cannot live in it. | `Materialisation.finishRead` |
+   | An invalidation for a released scope is already safe twice over: the state entry is gone, and the materialisation answers `CANCELLED` once fenced. | `SourceRuntime.driverFor`; `requestRead`'s `fenced` branch |
+   | A context can reach the host indirectly, because it is built **before** the runtime exists, and it already stamps its own `sourceId` into what it forwards. | `DefaultPluginHost.startSource`; `SimplePluginContext`'s raiser |
+   | `reconcile` has **two** release branches, and the second exists *because* the instance is down. | `SourceRuntime.reconcile`: the `open` removeIf, then the `materialised` removeIf |
+   | `stopInstance` calls `onDeactivate()` **synchronously** and then schedules `stop()` fire-and-forget, on a thread-per-task scheduler with no ordering between tasks. | `SourceSupervisor.stopInstance`; `VirtualThreadScheduler.execute` |
+   | A plugin jar does **not** carry the SPI: `webui-datasource-spi` and `webui-common` are shade-excluded, so a plugin links against the host's copy at runtime. | root `pom.xml`, the shade `artifactSet/excludes` |
+
+   #### `invalidate`: routing, identity, and what bounds it
+
+   **Routed to the calling source's own runtime, by `sourceId`.** Not by scanning every controller for
+   one that serves the table — which is what `DefaultPluginHost.refresh` does, and what an earlier
+   draft of this design pointed at. Table ids are not source-private (the runtime contemplates a shared
+   table), so a scan would let one source drive reads on another's table. Plugins are trusted
+   artifacts, so this is containment rather than a breach; it is also one line, and a wrong answer here
+   is invisible in testing. A table this source does not serve is a **no-op with a DEBUG line**, and so
+   is a **push** table — it has no materialisation to re-read, so `driverFor` finds nothing. That is
+   already the behaviour rather than a new rule, but it is the kind of already-true fact that stops
+   being true when nobody wrote it down.
+
+   **The scope is the `FieldMap` the source received**, by param id, compared by content *including
+   value type*. This needs pinning because `FieldMap.equals` compares values with `Objects.equals`, so
+   `1` (Integer) and `1L` (Long) are different scopes — a source that *rebuilds* its params instead of
+   handing back what it was given silently matches nothing. Silence is the specified behaviour for an
+   unknown scope (it is an ordinary race: a scope released while an event was in flight), which is
+   exactly why the unmatched case must be **logged at DEBUG naming the scope** — otherwise "correct
+   race" and "your feature never worked" are the same observation. This is the [#186] lesson applied
+   before it costs anything: normalise where a value is constructed, and compare what was constructed.
+
+   **The host debounces, for the same reason it diffs.** A watch does not fire once per logical change:
+   writing a file produces a burst, and an inotify consumer that re-reads per event re-reads dozens of
+   times for one edit. Every watching source needs a debounce, which is §4's argument for where diffing
+   belongs — left to sources, each re-implements it and gets it subtly different.
+
+   It lives in **`Materialisation`**, not beside the host: a floor kept in a host-side map would retain
+   an entry per scope ever invalidated, which for a parameterised table is per value a user ever
+   navigated to — the reason the manual floor's stamp already lives there. The `Duration` lives on the
+   host beside `manualRefreshFloor`, settable the same way and for the same two reasons (an operator
+   may need it; a test must control it — and note that this slice's burst test LENGTHENS it, which is
+   the opposite of what a deadline seam is usually shortened for). It is **250ms by default and separate from
+   `manualRefreshFloor`'s second**: that one exists to stop a user hammering a button, and a source
+   reporting a real change should not wait as long as a user is made to.
+
+   250ms is also safe at **both** ends, which is a better defence than that one. It cannot flood the
+   client: the conflation flush runs at 10Hz healthy and degrades to 5Hz and 2Hz under pressure, so a
+   floor admitting at most 4 reads/s per scope can never outrun the frame the client actually receives.
+   And it cannot flood the source, whatever it is set to, because `requestRead`'s one-running-plus-one-
+   queued makes the effective rate 1/snapshot-duration — fact-table row 3, read as a bound rather than
+   as a hazard.
+
+   Shape: an invalidation outside the floor reads **immediately** and stamps; one inside the floor sets
+   a pending flag and schedules **one** trailing read for when the floor expires. So a burst of N
+   arriving inside one floor window produces exactly **two** reads — leading and trailing — and the
+   trailing one observes the last event, which is the one that carries the change. Dropping instead of
+   coalescing would discard precisely that event.
+
+   **Both reads are requested through `requestRead()`, never `materialise()`**, and the distinction is
+   the one place a silent drop can hide. `Materialisation` has two entry points and they differ exactly
+   under the condition that matters: `materialise()` opens `if (running) return;` and skips, while
+   `requestRead()` queues. So an implementer who reads "the floor does not live in the queue" and
+   reaches for `materialise()` loses the trailing read whenever a read is still running at expiry —
+   a slow source, which is the case the generation counter exists for — and loses it silently, and a
+   fast test fixture never notices. The floor decides WHEN to ask; `requestRead` is HOW, and it queues
+   behind a running read rather than being skipped by it.
+
+   What row 4 of the fact table is about is the opposite error: expressing the floor as a *delay inside
+   `finishRead`*, which would hold a user's click behind a source's floor and break slice 4d's
+   "the queued read starts HERE" contract.
+
+   **The two floors are independent in BOTH directions, which means a second field and not a second
+   argument.** `allowManualRead` already takes its floor as a parameter and stamps `lastManualStart`
+   inside one critical section, so it is what an implementer reaches for — and reusing it would make an
+   invalidation spend the USER's floor, so the next Refresh click is answered `RATE_LIMITED` because a
+   source signalled a change. That is the wrong reason shown to someone for something they did not
+   cause. So: an invalidation-driven read does not stamp `lastManualStart`, and a manual or cadence
+   read does not stamp the invalidation floor.
+
+   The second half of that also makes the feature deterministic rather than merely tidy. If a cadence
+   tick spent the invalidation floor, whether a burst produced one read or two would turn on an
+   unrelated timer — a flaky test, and a flakier feature. And it is *correct* independently of
+   determinism: an invalidation says "what you hold is stale", and a cadence read that STARTED before
+   the change cannot answer it.
+
+   The trailing read's handle is cancelled by the materialisation's close callback, which cancels
+   exactly one handle today; a second one that nobody cancels fires against a released scope. The
+   pending flag and the handle move **under `readLock`** — the monitor `answerWaiters` already sets
+   `fenced` under — or a release landing between "decided to schedule" and "stored the handle" leaves a
+   task the close callback has already run past and can no longer cancel. That orphan is benign, since
+   it resolves `CANCELLED` through the fenced branch, but this design pins this class of ordering
+   everywhere else and it is cheaper to state than to find.
+
+   **What is NOT bounded, said rather than implied.** The floor is per scope, so N open scopes admit N
+   concurrent invalidation-driven reads, and pull materialisations bypass the per-source inbound
+   throttle entirely (their `OpenStream` carries a null `ThrottlingListener`). A source storming across
+   many scopes is therefore bounded only by its own scheduler. That is accepted — the same read can be
+   provoked by demand anyway, and a per-source cap is a second rate mechanism to keep in step with the
+   first — but it is accepted knowingly, and a counter is kept for it on the same terms as
+   `ThrottleMetrics`: an `AtomicLong` a Micrometer binding reads once observability lands, which is to
+   say **no operator can see it yet**, and saying so is better than implying otherwise.
+
+   #### `scopeReleased`: one branch, and one race that cannot be designed away
+
+   **Exactly one of `reconcile`'s four release paths signals**: the branch that drops an `open` entry no
+   longer demanded. The other three owe nothing, and each for its own reason —
+   the `materialised` branch exists *because* a deactivate cleared `open` while the source was down, so
+   there is no live instance to tell and the next one never opened the scope; `openMaterialisation`'s
+   rollback is releasing something that was never opened; and on `close()` the source's own scheduler is
+   closed, and plugins create no raw threads or timers of their own, so every TASK a plugin runs dies
+   with it however far its `stop()` got — a reason that cannot be raced, unlike "`stop()` will run".
+   (Every task, not every object: a `WatchService` is released when the discarded source is collected.
+   The claim that matters holds, because a watch loop must be a scheduler task.)
+
+   **Pull scopes only.** A push scope's release already calls the plugin's own `Subscription.close()` —
+   the very precedent this callback is modelled on — so firing both would tell a push source twice
+   about one release. An unscoped release (an empty `FieldMap`) is signalled like any other: a source
+   that watches one unscoped table is the degenerate case of the same thing.
+
+   The release path runs **under the runtime monitor**, where `openMaterialisation` already refuses to
+   call plugin code, so the callback is scheduled. And scheduling is where the honest part is:
+
+   > **`scopeReleased` may be called concurrently with `stop()`, and a source must make it
+   > idempotent.** The narrowing above does not prevent this and an earlier draft claimed it did.
+   > `stopInstance` deactivates synchronously and then schedules `stop()` on a scheduler with no
+   > ordering between tasks, so a release scheduled a moment earlier can land during or after it. The
+   > host does what it can — the task carries the instance the scope was actually OPENED on, which
+   > `Materialisation` already holds, and re-reads `currentPlugin()` before calling, skipping unless
+   > they are still the same. So a *replaced* instance is never told about its predecessor's scopes.
+   > The same-instance window cannot be closed from here.
+
+   So `scopeReleased` becomes the **fourth** method exempt from the strict `init → start → serve →
+   stop` lifecycle, alongside `health()`, `stop()` and slice 8's `refuseScope`, in both
+   `DataSourcePlugin`'s javadoc and `plugin-spi.md`. Slice 8 had to make exactly this edit; this slice
+   owes it too and an earlier draft omitted it.
+
+   **It may also overlap an in-flight `snapshot` for the same scope.** `runRead` re-checks `fenced` as
+   the last thing before the plugin call *because it is the last thing that can be*, so a read already
+   inside `snapshot` runs to completion through the release. A source that arms per-scope state inside
+   `snapshot` would therefore re-arm after being told to release — the leak this slice exists to
+   prevent, reintroduced by its own ordering. Stated on the SPI as an obligation: **do not arm
+   per-scope state inside `snapshot` without re-checking that the scope is still yours.**
+
+   **Neither a deadline nor a semaphore, and slice 8's two reasons have to be answered separately** —
+   an earlier draft answered one of them with the other's argument, which slice 8 says in terms does
+   not transfer ("what bounds it is a semaphore, because the thing that needs bounding is not
+   concurrency").
+
+   *No deadline*, because nothing waits. Slice 8 bounded its ask with one because a client's SUBSCRIBE
+   thread was blocked on it under a session lock; this runs on the source's own scheduler with no
+   caller holding anything.
+
+   *No semaphore*, and this is the part that needs its own argument rather than that one. Slice 8's
+   pool exists because leaked work outlives its deadline and accumulates. Here: only a plugin that
+   **overrides** the method is ever called at all, so nothing accumulates for any source in the repo;
+   the tasks run on that source's own scheduler and die with it; and exhaustion would have a safe
+   answer anyway — skipping is sound, because the callback is advisory and a source that must be told
+   is a source that will be told again on its next release.
+
+   The scheduling call is contained, because a throw out of `removeIf`'s predicate would abort the
+   reconcile mid-iteration and leave demand unreconciled — the lesson `dispatchRead` already learned
+   about a scheduler that rejects. **So is the trailing read's**, for the sharper version of the same
+   reason: if that schedule throws while a pending flag is set, the scope latches off and no later
+   invalidation can ever schedule another.
+
+   **The 3-arg `SourceRuntime.create` leaves `scheduler` null**, and the push release branch touches no
+   scheduler today. Unreachable **by construction** rather than by policy, which is the stronger form:
+   `openMaterialisation` already dereferences `scheduler` to schedule the first read, so a runtime that
+   can hold a pull materialisation at all necessarily has one. The implementation cannot accidentally
+   falsify that the way it could falsify a policy.
+
+   #### Two cases that need no design, carried so round 1 verifies rather than discovers
+
+   An invalidation **during a restart** is a no-op: `driverFor` returns the old, fenced materialisation,
+   which answers `CANCELLED`, and the re-opened scope reads at `Duration.ZERO` anyway. A table **removed
+   by a republish** cannot reach a live instance: `sameSource` and `isPatchOnly` both require
+   `tablesEqual`, so any table change restarts the source.
+
+   #### What this slice does NOT do: the filesystem watch
+
+   The motivating source keeps its cadence, and the reason is measured rather than assumed. On macOS
+   `FileSystems.getDefault().newWatchService()` returns `sun.nio.fs.PollingWatchService` — a probe on
+   this JDK observed a 2.1-second create latency — so on the platform this repo is developed on, a
+   filesystem "watch" **is a poll**, one scheduler task per watched directory inside the plugin. Adding
+   it would buy the `files` table 5s → ~2s on macOS while re-implementing inside a source exactly the
+   polling §4 puts in the framework; on Linux, where it is inotify, it is worth having. A
+   platform-dependent win of that shape is its own decision with its own gate, and it is not what makes
+   this slice useful — the SPI is, for the sources that genuinely can watch cheaply.
+
+   #### Lockstep — and it is NOT slice 8's, in the direction that matters
+
+   Host SPI 0.4.0 → 0.5.0. Slice 8 wrote that nothing fails if a plugin's declared version is left
+   behind, and for a **host→plugin** method that is true: the host simply never calls it.
+
+   **`invalidate` is plugin→host, and there the same mistake is a runtime failure.** A plugin jar does
+   not carry the SPI — `webui-datasource-spi` and `webui-common` are shade-excluded — so the plugin
+   links against the host's copy. A plugin built against 0.5.0 that declares 0.4.0 **loads** (policy is
+   host minor ≥ plugin minor) and then throws `NoSuchMethodError` at its first `invalidate`, which the
+   host contains and logs. The feature is then wired, declared, and silently absent: the exact shape
+   this repo keeps paying for.
+
+   So the declared version is load-bearing for anything a plugin *calls* — and it is worth being exact
+   about what protects it, because an earlier draft was not. Three cases, against the policy "same
+   major, host minor ≥ plugin minor":
+
+   | declared | host | outcome |
+   |---|---|---|
+   | 0.5.0 | 0.4.0 | **refused at load** — the policy working |
+   | 0.4.0, uses 0.5.0 surface | 0.5.0 | loads and works; the method is there |
+   | 0.4.0, uses 0.5.0 surface | 0.4.0 | **loads**, then a contained `NoSuchMethodError` |
+
+   The refusal is therefore sufficient **when the declaration is honest** — a correctly-declared 0.5.0
+   plugin can never reach a 0.4.0 host, so it can never call a method that is not there. It is **not** a
+   mitigation for mis-declaration: in the third row the declaration and the host agree, the policy is
+   satisfied, and nothing fires. Nothing in the repo catches that case — `PluginDiscovery` reconciles
+   class, descriptor and manifest against each other, and none of the three knows what surface the code
+   uses.
+
+   The honest position, rather than implying a test covers it: **no in-repo plugin calls `invalidate` in
+   this slice**, so the hazard is prospective, and the first plugin here to call it is the one that owes
+   a gate for it. Recorded in `plugin-spi.md`'s versioning paragraph beside the note slice 8 added.
+
+   Also owed, and dropped by an earlier draft of this entry: the **TCK entry**, and the `plugin-spi.md`
+   edit that folds in `snapshot`'s stale `Capability SUBSCRIBE:` javadoc — it still opens that way for
+   what is now the pull contract.
 
 ## Testing
 
@@ -3054,3 +3329,52 @@ Each fails when the property is removed, rather than restating it:
 24. The refusal reaches the source with the scope the client asked for, and a **second** subscription
     at a permitted scope still succeeds — the accept direction, which a refusal-only suite cannot
     distinguish from a source that refuses everything.
+25. A source's `invalidate` produces a **re-read of that scope and no other** — asserted by
+    invalidating one of two open scopes and counting reads per scope, since a test on one scope cannot
+    tell a targeted re-read from a whole-table one.
+26. Four no-ops, each for its own reason and each **logged at DEBUG naming the scope**: a scope that
+    is not open, a table this source does not serve (which must not reach another source that does), a
+    scope whose params do not compare equal, and a scope whose materialisation is already fenced — the
+    last of which must read as "not ours" rather than as acceptance, or an invalidation during a
+    restart is counted as served and skips the very log line this case exists for. The third is
+    the one worth a test of its own —
+    `FieldMap` equality is by value *and value type*, so a source that rebuilds `1L` as `1` matches
+    nothing, and without the log that is indistinguishable from the feature never having worked.
+27. **A burst inside ONE floor window is coalesced into exactly two reads** — one on the leading edge,
+    one when the floor expires — and the second **observes the last event's content**, asserted on what
+    that read returned rather than on a count. A count-only test passes against an implementation that
+    discards the last event of a burst, which is the one carrying the change. The window matters: a
+    burst spanning two floors is three reads, so the test **lengthens** the floor rather than shortening
+    it, which is the opposite of what a deadline seam is usually for. Deterministic because only
+    invalidation-driven reads stamp the invalidation floor.
+27a. **The trailing read is not skipped by a running one.** Asserted against a source still inside
+    `snapshot` when the floor expires — the case that separates `requestRead` (queues) from
+    `materialise` (returns silently), and the one a fast fixture cannot see.
+27b. **The two floors do not share a stamp**, in both directions: a Refresh click immediately after an
+    invalidation-driven read is served rather than `RATE_LIMITED`, and an invalidation immediately
+    after a manual read still reads. A source's signal must not spend a user's budget, and the
+    natural implementation — passing a different floor to the method that already takes one — does
+    exactly that.
+28. `scopeReleased` fires on a **demand drop for a pull scope, and on nothing else** — asserted on the
+    negatives too, because that is where the rule is: not on a deactivate, not on a restart, not on a
+    host close, and not for a **push** scope, whose release already calls `Subscription.close()`. A
+    callback that fired on all of them would look identical on the positive case.
+29. The **positive round trip**, which is what says the pair is wired at all: a fixture source stores
+    the `FieldMap` it was handed in `snapshot`, later calls `invalidate` with that same object, and the
+    read that follows is observed. Its counterpart — a plugin implementing neither method starts,
+    serves and stops unchanged — is a compile-and-run fact rather than a behavioural one, and is
+    recorded as such rather than dressed as a test that could fail.
+30. **The load policy refuses a plugin that declares more than the host offers** — a plugin declaring a
+    minor above the host's is refused at load. That is the whole of the protection, and it works only
+    when the declaration is honest: a plugin that *under*-declares and calls new surface satisfies the
+    policy and reaches a `NoSuchMethodError` the host contains. Nothing catches that, which the lockstep
+    note states rather than this case pretending to cover it.
+31. **A plugin that does not override `scopeReleased` is never called** — asserted on the DETECTION,
+    which is the only assertable half, and this case originally asked for the other one. A plugin that
+    records its invocations must override the method, which makes the flag true; a plugin that does not
+    override it inherits a body that does nothing, so being called and not being called produce the
+    same observation at every altitude. The case's own preamble said exactly that and then specified a
+    test that contradicts it. So: the reflection is tested directly, against one class that overrides
+    and one that does not, and the honest statement of the residual is that the flag's WIRING is
+    covered only by inspection — forcing it true for a non-overriding plugin changes nothing anyone
+    can see, which is also why doing so is harmless.
