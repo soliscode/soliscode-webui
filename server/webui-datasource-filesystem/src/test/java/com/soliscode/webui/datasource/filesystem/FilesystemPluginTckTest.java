@@ -6,12 +6,15 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * The reusable plugin TCK against the filesystem source (plugin-spi.md §TCK).
@@ -37,10 +40,31 @@ class FilesystemPluginTckTest extends AbstractDataSourcePluginTck {
             // A sibling that EXISTS outside the root, so the pair below differs only in whether the
             // outside path is there — which is the state a refusal must not reveal.
             Files.createDirectories(sandbox.resolve("outside"));
-            return Map.of(FilesystemPlugin.CONFIG_ROOT,
-                    Files.createDirectories(sandbox.resolve("root")).toString());
+            final Path root = Files.createDirectories(sandbox.resolve("root"));
+            // POPULATED on purpose. `snapshotRowsAreWellFormed` asserts inside `while (rows.hasNext())`,
+            // so an EMPTY root makes every one of its assertions unreachable and the case passes with the
+            // plugin deleted — the false coverage this class's old comment was written to refuse. One
+            // file and one subdirectory, because the rows differ (`sizeBytes` vs `directory`).
+            Files.writeString(root.resolve("a-file.txt"), "tck");
+            Files.createDirectories(root.resolve("a-dir"));
+            return Map.of(FilesystemPlugin.CONFIG_ROOT, root.toString());
         } catch (final IOException e) {
             throw new IllegalStateException("could not build the TCK sandbox", e);
+        }
+    }
+
+    /**
+     * The fixture above is non-empty — asserted, not assumed.
+     *
+     * <p>The mutation check that proved the snapshot case can fail was a one-time act at implementation
+     * time. Without this standing line, a later edit to {@link #config()} silently restores the vacuous
+     * coverage, and this time with no comment left to warn anyone.
+     */
+    @Test
+    void theSandboxIsPopulatedSoTheSnapshotCaseIsNotVacuous() throws IOException {
+        try (var entries = Files.list(sandbox.resolve("root"))) {
+            assertFalse(entries.toList().isEmpty(),
+                    "an empty root makes snapshotRowsAreWellFormed assert nothing");
         }
     }
 
@@ -49,12 +73,32 @@ class FilesystemPluginTckTest extends AbstractDataSourcePluginTck {
         return TableSpec.of("files", List.of("dir", "name"));
     }
 
-    // `providesSnapshot()` is deliberately NOT overridden, although this plugin's whole job is
-    // `snapshot`. The suite's two snapshot cases are gated on `supports(SUBSCRIBE) && providesSnapshot()`
-    // and this plugin declares SNAPSHOT alone, so the override would have been a knob that does
-    // nothing — a claim of coverage that does not exist, which is worse than the gap. (They would not
-    // pass anyway: `snapshotRowsAreWellFormed` asks with no `dir`, which this source refuses by
-    // design.) The gap is covered by FilesystemPluginTest, which drives `snapshot` directly.
+    /**
+     * The scope this source is meant to be read with. Its root, which `confine` accepts: relative,
+     * resolves, and lands inside the bound. Without it `snapshotRowsAreWellFormed` would ask with no
+     * `dir` and this source would refuse it by design.
+     */
+    @Override
+    protected FieldMap scopeParams() {
+        return FieldMap.builder().string(FilesystemPlugin.PARAM_DIR, ".").build();
+    }
+
+    /**
+     * Since #209 this is no longer a knob that does nothing.
+     *
+     * <p>It used to be: `snapshotRowsAreWellFormed` was gated on `supports(SUBSCRIBE) &&
+     * providesSnapshot()` and this plugin declares SNAPSHOT alone, so the one plugin whose whole job is
+     * `snapshot` got zero snapshot coverage from the kit. The gate is now `providesSnapshot()` alone and
+     * the case asks with `scopeParams()`.
+     *
+     * <p>`snapshotIsNonEmptyAfterDeliveries` still skips here, and correctly: it streams the data it then
+     * asserts on, and this source has no stream. Deeper coverage remains in FilesystemPluginTest, which
+     * drives `snapshot` directly.
+     */
+    @Override
+    protected boolean providesSnapshot() {
+        return true;
+    }
 
     @Override
     protected List<FieldMap> indistinguishableRefusals() {
