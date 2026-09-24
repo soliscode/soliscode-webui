@@ -32,8 +32,11 @@ public interface DataSourcePlugin extends Plugin {
      * until the returned {@link Subscription} is closed.
      */
     default Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
-        throw new UnsupportedOperationException(
-                "SUBSCRIBE not supported by plugin " + descriptor().pluginId());
+        // Not "SUBSCRIBE not supported": a plugin that overrode only the SCOPED overload below reaches
+        // here and DOES support SUBSCRIBE. The host never calls this form (SourceRuntime calls the
+        // scoped one), so this is what an out-of-repo caller of the legacy signature sees.
+        throw new UnsupportedOperationException("plugin " + descriptor().pluginId()
+                + " implements neither subscribe overload, or only the scoped one");
     }
 
     /**

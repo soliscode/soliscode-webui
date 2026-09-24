@@ -26,6 +26,7 @@ import com.soliscode.webui.datasource.spi.QuerySpec;
 import com.soliscode.webui.datasource.spi.SnapshotRequest;
 import com.soliscode.webui.datasource.spi.SnapshotResult;
 import com.soliscode.webui.datasource.spi.Subscription;
+import com.soliscode.webui.datasource.spi.SubscriptionRequest;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
@@ -66,10 +67,37 @@ public abstract class AbstractDataSourcePluginTck {
     /** Config for the source instance under test. */
     protected abstract Map<String, String> config();
 
-    /** A table the plugin can serve (used only when SUBSCRIBE is declared). */
+    /**
+     * A table the plugin can serve. Used by the SUBSCRIBE suite and, since #209, by
+     * {@code snapshotRowsAreWellFormed} — so a plugin declaring SNAPSHOT alone must supply one too.
+     */
     protected abstract TableSpec table();
 
-    /** Override to {@code true} when the plugin implements {@code snapshot()} (runs the snapshot suite). */
+    /**
+     * The scope {@link #table()} is meant to be read with — the ACCEPTED counterpart to
+     * {@link #indistinguishableRefusals()}, which supplies refused ones. Empty by default, which is
+     * right for a source whose table declares no params.
+     *
+     * <p>It feeds all four scoped call sites: both {@code subscribe} suites and both {@code snapshot}
+     * cases. The suite asserts the plugin ACCEPTS it ({@code refuseScope} answers empty), so a scope
+     * this plugin's own refusal path would reject cannot be used to pin behaviour production rejects.
+     *
+     * <p><strong>What this does NOT assert:</strong> that the rows coming back actually belong to the
+     * scope. ADR-0035 §"the trust half" says the TCK makes that true; it does not yet — a plugin can
+     * override the scoped {@code subscribe}, ignore {@code request.params()} and pass every case here.
+     * Not covered; filed as <strong>#210</strong>.
+     */
+    protected FieldMap scopeParams() {
+        return FieldMap.empty();
+    }
+
+    /**
+     * Override to {@code true} when the plugin implements {@code snapshot()}.
+     *
+     * <p>Runs {@code snapshotRowsAreWellFormed} for any plugin; {@code snapshotIsNonEmptyAfterDeliveries}
+     * additionally needs SUBSCRIBE, because it streams the data it then asserts on. So a pull-only
+     * source sees one of the two, not both — that is the design, not a fault.
+     */
     protected boolean providesSnapshot() {
         return false;
     }
@@ -139,7 +167,7 @@ public abstract class AbstractDataSourcePluginTck {
         plugin.init(context);
         plugin.start();
         final RecordingListener listener = new RecordingListener();
-        final Subscription subscription = plugin.subscribe(table(), listener);
+        final Subscription subscription = plugin.subscribe(table(), SubscriptionRequest.of(scopeParams()), listener);
         try {
             assertTrue(listener.awaitTotal(5, 5_000),
                     "expected at least 5 deliveries within 5s, got " + listener.totalDeliveries());
@@ -159,7 +187,7 @@ public abstract class AbstractDataSourcePluginTck {
         plugin.init(context);
         plugin.start();
         final RecordingListener listener = new RecordingListener(true);
-        final Subscription subscription = plugin.subscribe(table(), listener);
+        final Subscription subscription = plugin.subscribe(table(), SubscriptionRequest.of(scopeParams()), listener);
         try {
             // The first delivery throws; the host contains it and later deliveries still arrive.
             assertTrue(listener.awaitTotal(3, 5_000),
@@ -175,7 +203,7 @@ public abstract class AbstractDataSourcePluginTck {
         plugin.init(context);
         plugin.start();
         final RecordingListener listener = new RecordingListener();
-        plugin.subscribe(table(), listener);
+        plugin.subscribe(table(), SubscriptionRequest.of(scopeParams()), listener);
         assertTrue(listener.awaitTotal(3, 5_000), "expected deliveries before stop");
         plugin.stop();
         // stop() cancels future runs but an in-flight run may complete (SPI contract), so drain to
@@ -209,7 +237,8 @@ public abstract class AbstractDataSourcePluginTck {
         assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE), "no SUBSCRIBE capability");
         plugin.init(context);
         plugin.start();
-        final Subscription subscription = plugin.subscribe(table(), new RecordingListener());
+        final Subscription subscription = plugin.subscribe(
+                table(), SubscriptionRequest.of(scopeParams()), new RecordingListener());
         subscription.close();
         // A second close must not throw.
         subscription.close();
@@ -221,7 +250,7 @@ public abstract class AbstractDataSourcePluginTck {
         plugin.init(context);
         plugin.start();
         final ConcurrencyDetectingListener listener = new ConcurrencyDetectingListener();
-        final Subscription subscription = plugin.subscribe(table(), listener);
+        final Subscription subscription = plugin.subscribe(table(), SubscriptionRequest.of(scopeParams()), listener);
         try {
             assertTrue(listener.awaitTotal(20, 5_000), "expected a run of deliveries");
             assertFalse(listener.sawConcurrentSameKey(),
@@ -235,11 +264,13 @@ public abstract class AbstractDataSourcePluginTck {
 
     @Test
     void snapshotRowsAreWellFormed() {
-        assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE) && providesSnapshot(), "no snapshot");
+        // NOT gated on SUBSCRIBE: this case calls only init/start/snapshot, so the gate was gratuitous
+        // and it excluded the one shape whose whole contract is snapshot — a pull source (#209).
+        assumeTrue(providesSnapshot(), "no snapshot");
         plugin.init(context);
         plugin.start();
         final Set<RecordKey> keys = new HashSet<>();
-        try (SnapshotResult snapshot = plugin.snapshot(table(), SnapshotRequest.of(10_000))) {
+        try (SnapshotResult snapshot = plugin.snapshot(table(), SnapshotRequest.of(scopeParams(), 10_000))) {
             final Iterator<Map.Entry<RecordKey, FieldMap>> rows = snapshot.rows();
             while (rows.hasNext()) {
                 final Map.Entry<RecordKey, FieldMap> row = rows.next();
@@ -263,18 +294,21 @@ public abstract class AbstractDataSourcePluginTck {
      */
     @Test
     void snapshotIsNonEmptyAfterDeliveries() throws InterruptedException {
+        // The SUBSCRIBE half of this gate is STRUCTURAL, not left over from before #209: the case
+        // streams the data it then asserts on, and a pull-only source has no "after deliveries".
+        // Removing it turns this red for every SNAPSHOT-alone plugin.
         assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE) && providesSnapshot(), "no snapshot");
         plugin.init(context);
         plugin.start();
         final RecordingListener listener = new RecordingListener();
-        final Subscription subscription = plugin.subscribe(table(), listener);
+        final Subscription subscription = plugin.subscribe(table(), SubscriptionRequest.of(scopeParams()), listener);
         try {
             assertTrue(listener.awaitTotal(5, 5_000), "expected deliveries before snapshot");
         } finally {
             subscription.close();
         }
         int rowCount = 0;
-        try (SnapshotResult snapshot = plugin.snapshot(table(), SnapshotRequest.of(10_000))) {
+        try (SnapshotResult snapshot = plugin.snapshot(table(), SnapshotRequest.of(scopeParams(), 10_000))) {
             final Iterator<Map.Entry<RecordKey, FieldMap>> rows = snapshot.rows();
             while (rows.hasNext()) {
                 rows.next();
@@ -342,6 +376,11 @@ public abstract class AbstractDataSourcePluginTck {
      * <p>The host contains a throw, so this is not about safety — it is about the plugin having an
      * answer at all. A plugin whose refusal path throws produces a subscription that is silently
      * served, which is the state this whole seam exists to replace.
+     *
+     * <p>It also pins a second property, because this is the only case with no {@code assumeTrue} and so
+     * the only one that runs for every plugin: <strong>{@link #scopeParams()} must name a scope this
+     * plugin ACCEPTS</strong>. Without it a subclass could supply a scope its own {@code refuseScope}
+     * refuses, and the snapshot case would pin behaviour production rejects at SUBSCRIBE.
      */
     @Test
     void refuseScopeAnswersRatherThanThrowing() {
@@ -350,6 +389,8 @@ public abstract class AbstractDataSourcePluginTck {
 
         assertNotNull(plugin.refuseScope(table(), FieldMap.builder().build()),
                 "refuseScope must return an Optional, never null");
+        assertTrue(plugin.refuseScope(table(), scopeParams()).isEmpty(),
+                "scopeParams() must name a scope this plugin accepts, not one it refuses");
         for (final FieldMap params : refusalCases()) {
             assertNotNull(plugin.refuseScope(table(), params), "a null answer is not an answer");
         }
