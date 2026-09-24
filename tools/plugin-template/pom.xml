@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!-- Deliberately NO <parent>. This template is for a project outside this repo, which inherits
+       nothing — so everything the in-repo modules get from webui-parent is written out here. That is
+       the point of the template: the packaging contract below is enforced at load time and documented
+       nowhere an external author would look (see issue #208). -->
+  <groupId>com.example</groupId>
+  <artifactId>example-webui-plugin</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+
+  <properties>
+    <maven.compiler.release>25</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+    <!-- The version of the framework you build against. -->
+    <webui.version>0.1.0-SNAPSHOT</webui.version>
+
+    <!-- THE DATA-SOURCE SPI VERSION, AND THE ONE THING MOST LIKELY TO BITE YOU.
+         Two separate checks run at load time and they are NOT the same check:
+
+           1. This value is written into the jar manifest as SolisCode-SPI-Version, and discovery
+              requires it to EQUAL what your descriptor() returns — PluginDiscovery does
+              `!declared.equals(manifest)`, equality, not compatibility. So this property and the
+              Version.of(...) in your plugin class must agree exactly. They live in two files, and
+              nothing in your build checks that they match. The packaging IT below is what checks it.
+
+           2. Separately, the plugin must be LOADABLE on the host: same major, host minor >= plugin
+              minor. So you may build against an older SPI than the host runs, but never a newer one.
+
+         Host SPI is currently 0.5.0 (webui-plugin-host HostSpi.VERSION). -->
+    <solis.spi.version>0.5.0</solis.spi.version>
+
+    <!-- Pinned rather than defaulted: an unpinned plugin version resolves to whatever the running
+         Maven prefers, which differs per machine and is the classic "works here" build. -->
+    <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
+    <maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
+    <maven-surefire-plugin.version>3.5.4</maven-surefire-plugin.version>
+    <maven-failsafe-plugin.version>3.5.4</maven-failsafe-plugin.version>
+  </properties>
+
+  <dependencies>
+    <!-- The SPI you implement. PROVIDED, not compile: the host supplies it at runtime, because a
+         plugin links the HOST's copy of these classes. A jar that bundles its own is shadowed by the
+         host's child-first loader, which pins com.soliscode.webui.datasource.spi / plugin.spi /
+         common to the parent.
+
+         Note this differs from the framework's own bundled plugins, which take the SPI at COMPILE
+         scope and rely on the shade `artifactSet/excludes` below to keep it out. Both work. Here
+         `provided` does the excluding and the shade excludes are a SECOND belt: maven-shade resolves
+         at runtime scope, so a provided dependency was never a shade candidate. Keep both — if you
+         ever change this to compile scope (a library that must travel with you), the excludes are
+         what then stops the SPI shipping. -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-datasource-spi</artifactId>
+      <version>${webui.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-common</artifactId>
+      <version>${webui.version}</version>
+      <scope>provided</scope>
+    </dependency>
+
+    <!-- The plugin TCK. Run it: it pins the lifecycle and listener contracts the host relies on and
+         cannot check per call, including that nothing is delivered after stop() returns.
+
+         Most of its cases are gated on the SUBSCRIBE capability, so a PULL-only source gets three
+         cases and twelve skips. That is why this template subclasses it for BOTH plugins: without
+         FixMarketDataPluginTckTest the listener and stop-quiescence contracts are never exercised at
+         all, and the suite is green for the wrong reason. Check your skip count. -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-datasource-spi</artifactId>
+      <version>${webui.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+
+    <!-- The real discovery code, so the packaging IT loads the built jar the way the host does
+         rather than reimplementing the checks. It is NOT in webui-bom, so pin it by hand. -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-plugin-host</artifactId>
+      <version>${webui.version}</version>
+      <scope>test</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>6.0.3</version>
+      <scope>test</scope>
+    </dependency>
+
+    <!-- Your source's own libraries go here at COMPILE scope so they are shaded INTO the jar: an
+         isolated plugin jar is not on the host's classpath, so anything you need must travel with
+         you. A FIX engine, an HTTP client, a JDBC driver.
+
+         Two cautions:
+           - a JDBC driver is NOT auto-discovered under child-first isolation; load it explicitly
+             with Class.forName (see webui-plugin-sql);
+           - a library with NATIVE code needs the host launched with the enable-native-access flag,
+             only the demo-system launch sets today. -->
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>${maven-compiler-plugin.version}</version>
+      </plugin>
+
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+        <version>${maven-shade-plugin.version}</version>
+        <executions>
+          <execution>
+            <id>plugin-bundle</id>
+            <phase>package</phase>
+            <goals><goal>shade</goal></goals>
+            <configuration>
+              <!-- Attached under the `plugin` classifier: the main jar stays an ordinary library. -->
+              <shadedArtifactAttached>true</shadedArtifactAttached>
+              <shadedClassifierName>plugin</shadedClassifierName>
+              <createDependencyReducedPom>false</createDependencyReducedPom>
+              <artifactSet>
+                <excludes>
+                  <exclude>com.soliscode.webui:webui-datasource-spi</exclude>
+                  <exclude>com.soliscode.webui:webui-common</exclude>
+                </excludes>
+              </artifactSet>
+              <filters>
+                <filter>
+                  <artifact>*:*</artifact>
+                  <excludes>
+                    <!-- A classpath plugin jar is not a JPMS module; drop bundled module-info and
+                         signatures so overlapping deps shade cleanly. -->
+                    <exclude>module-info.class</exclude>
+                    <exclude>META-INF/versions/*/module-info.class</exclude>
+                    <exclude>META-INF/*.SF</exclude>
+                    <exclude>META-INF/*.DSA</exclude>
+                    <exclude>META-INF/*.RSA</exclude>
+                  </excludes>
+                </filter>
+              </filters>
+              <transformers>
+                <!-- Merges ServiceLoader files: yours plus any bundled driver's. -->
+                <transformer
+                    implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                <!-- Discovery requires this header if and only if the matching service file is
+                     present, and requires it to EQUAL your descriptor's spiVersion. -->
+                <transformer
+                    implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <manifestEntries>
+                    <SolisCode-SPI-Version>${solis.spi.version}</SolisCode-SPI-Version>
+                  </manifestEntries>
+                </transformer>
+              </transformers>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>${maven-surefire-plugin.version}</version>
+      </plugin>
+      <!-- The packaging IT runs at `verify`, AFTER the shaded jar exists. It is the only thing that
+           checks the manifest/descriptor agreement, so do not skip it. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <version>${maven-failsafe-plugin.version}</version>
+        <executions>
+          <execution>
+            <goals><goal>integration-test</goal><goal>verify</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
