@@ -54,9 +54,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>The fixture is a DELEGATE over the real {@link InProcTransport} that differs in exactly one
  * respect — its {@link DemandView} inherits the lossy default rather than overriding it. That is the
- * difference the host looks for, and no descriptor reports it. Every other method forwards, INCLUDING
- * the defaulted ones: four of those defaults throw and one drops a lease epoch, so a fixture that
- * inherited them would differ in ways this sentence denies.
+ * difference the host looks for, and no descriptor reports it. Every method where {@link InProcTransport}
+ * differs from the SPI default forwards — four of those defaults throw and one drops a lease epoch, so a
+ * fixture that inherited them would differ in ways this sentence denies. The two it does NOT forward are
+ * the ones the real transport inherits too, which is what makes "exactly one respect" literal.
  */
 final class ScopelessTransportRefusalTest {
 

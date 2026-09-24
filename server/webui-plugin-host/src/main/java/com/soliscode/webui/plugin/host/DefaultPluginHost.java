@@ -676,7 +676,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * source on the host whatever its tables declare, so a Kafka host stands up its demand
      * infrastructure either way. Ordering the condition this way avoids a second call, not a first one.
      *
-     * <p><strong>One half of a two-sided capability.</strong> {@link DemandPublisher#demandScopes} has a
+     * <p><strong>One half of a two-sided capability.</strong> {@code DemandPublisher.demandScopes} has a
      * lossy default too, and a transport overriding the view's accessor but not the publisher's would
      * pass this and fail exactly as before. The host never creates a publisher, so it cannot see that
      * half — the placement is right and the coverage is partial, which is worth knowing before anyone
