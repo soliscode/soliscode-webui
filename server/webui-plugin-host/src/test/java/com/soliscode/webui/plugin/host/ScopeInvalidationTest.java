@@ -256,6 +256,69 @@ final class ScopeInvalidationTest {
     }
 
     /**
+     * <strong>The two floors do not share a stamp, in either direction.</strong>
+     *
+     * <p>The finding this exists for: {@code allowManualRead} already takes a floor as a PARAMETER and
+     * stamps {@code lastManualStart}, so passing it a different number is what an implementer reaches
+     * for — and then a source's signal spends the USER's budget, and their next Refresh click comes
+     * back {@code RATE_LIMITED} because of something they did not do. The converse matters too: a
+     * manual read must not spend the invalidation floor, or a burst's read count turns on whether
+     * somebody happened to click.
+     */
+    @Test
+    void aSourcesSignalDoesNotSpendTheUsersRefreshBudget() {
+        start(WatchingPullPlugin.class);
+        host.setInvalidationFloor(Duration.ofMillis(1));
+        demand("a");
+        assertTrue(awaitReads("a", 1));
+        final int afterOpen = WatchingPullPlugin.READS.get("a");
+
+        WatchingPullPlugin.instance.signalStale(TABLE, "a");
+        assertTrue(awaitReads("a", afterOpen + 1), "the source's read happened");
+
+        assertTrue(host.allowManualRefresh(scope("a")),
+                "a click right after a source-signalled read must be served, not RATE_LIMITED");
+
+        // ...and the other direction: that manual read must not have spent the invalidation floor.
+        final int afterManual = WatchingPullPlugin.READS.getOrDefault("a", 0);
+        WatchingPullPlugin.instance.signalStale(TABLE, "a");
+        assertTrue(awaitReads("a", afterManual + 1), "the source can still signal after a user read");
+    }
+
+    /**
+     * A PUSH scope's release does not signal: closing the {@link
+     * com.soliscode.webui.datasource.spi.Subscription} the plugin returned already is the signal, and
+     * firing both would tell a push source twice about one release.
+     */
+    @Test
+    void aPushScopeReleaseDoesNotSignal() {
+        final PluginDescriptor descriptor = new PluginDescriptor(WatchingPullPlugin.PLUGIN_ID,
+                Version.of(1, 0, 0), Version.of(0, 5, 0),
+                Set.of(Capability.SUBSCRIBE, Capability.SNAPSHOT), Set.of(), null, Set.of(), Set.of());
+        host = new DefaultPluginHost(
+                PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, WatchingPullPlugin.class))),
+                transport, Clock.systemUTC(), RestartPolicy::defaults, SupervisionConfig.defaults(),
+                Duration.ofMillis(20));
+        // No `Feed.polled`, so this table is PUSH — the runtime opens a subscription rather than a
+        // materialisation, and there is nothing here for the pull release path to signal about. Also
+        // UNSCOPED, because a scoped push table needs the widened `subscribe` this fixture does not
+        // override, and the host refuses such a source at start (slice 1) — correctly, and for a reason
+        // that has nothing to do with what this test is asking.
+        final TableSpec pushed = TableSpec.of(TABLE, List.of("dir"));
+        host.startSource(new SourceDefinition(SOURCE, WatchingPullPlugin.PLUGIN_ID, Map.of(),
+                List.of(pushed)));
+        demand = transport.demandPublisher("ui-1");
+
+        demand.demand(Set.of(TABLE));
+        settle();
+        demand.demand(Set.of());
+        settle();
+
+        assertTrue(WatchingPullPlugin.RELEASED.isEmpty(),
+                "a push release is the Subscription close, and must not also come through here");
+    }
+
+    /**
      * A plugin that does not OVERRIDE `scopeReleased` is never called.
      *
      * <p>Without this the short-circuit is invisible — being called and doing nothing is
