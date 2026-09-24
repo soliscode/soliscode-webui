@@ -19,8 +19,15 @@ import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.plugin.host.supervise.RestartPolicy;
 import com.soliscode.webui.plugin.host.supervise.SupervisionConfig;
 import com.soliscode.webui.transport.inproc.InProcTransport;
+import com.soliscode.webui.transport.spi.CommandClient;
+import com.soliscode.webui.transport.spi.CommandHandler;
+import com.soliscode.webui.transport.spi.CommandServer;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.DemandView;
+import com.soliscode.webui.transport.spi.LeaseManager;
+import com.soliscode.webui.transport.spi.NotificationHandler;
+import com.soliscode.webui.transport.spi.NotificationPublisher;
+import com.soliscode.webui.transport.spi.NotificationSubscription;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.RecordSubscription;
@@ -47,7 +54,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>The fixture is a DELEGATE over the real {@link InProcTransport} that differs in exactly one
  * respect — its {@link DemandView} inherits the lossy default rather than overriding it. That is the
- * difference the host looks for, and no descriptor reports it.
+ * difference the host looks for, and no descriptor reports it. Every other method forwards, INCLUDING
+ * the defaulted ones: four of those defaults throw and one drops a lease epoch, so a fixture that
+ * inherited them would differ in ways this sentence denies.
  */
 final class ScopelessTransportRefusalTest {
 
@@ -103,6 +112,49 @@ final class ScopelessTransportRefusalTest {
             return delegate::demandedTables;
         }
 
+        // The DEFAULTED methods, delegated too. Not tidiness: four of the Transport defaults throw
+        // UnsupportedOperationException, and `snapshotServer(String, long, SnapshotProvider)` silently
+        // drops the lease epoch — which `SourceRuntime` calls on the path one of these tests starts a
+        // source through. A fixture whose fidelity is its reason to be trusted has to be faithful; an
+        // earlier version claimed "differs in exactly one respect" while differing in eight.
+
+        @Override
+        public SnapshotServer snapshotServer(final String tableId, final long leaseEpoch,
+                final SnapshotProvider provider) {
+            return real.snapshotServer(tableId, leaseEpoch, provider);
+        }
+
+        @Override
+        public NotificationPublisher notificationPublisher(final String adapterGroup) {
+            return real.notificationPublisher(adapterGroup);
+        }
+
+        @Override
+        public NotificationSubscription subscribeNotifications(final String uiServerId,
+                final String adapterGroup, final NotificationHandler handler) {
+            return real.subscribeNotifications(uiServerId, adapterGroup, handler);
+        }
+
+        @Override
+        public CommandClient commandClient() {
+            return real.commandClient();
+        }
+
+        @Override
+        public CommandServer commandServer(final String adapterGroup, final CommandHandler handler) {
+            return real.commandServer(adapterGroup, handler);
+        }
+
+        @Override
+        public LeaseManager leaseManager() {
+            return real.leaseManager();
+        }
+
+        @Override
+        public boolean isConnected() {
+            return real.isConnected();
+        }
+
         @Override
         public void close() {
             // The real transport is closed by the test.
@@ -154,10 +206,12 @@ final class ScopelessTransportRefusalTest {
     }
 
     /**
-     * An UNPARAMETERISED source is unaffected, and is not even asked the question.
+     * An UNPARAMETERISED source is unaffected on the same scopeless transport.
      *
-     * <p>Not only tidiness: for Kafka, {@code demandView()} stands up demand infrastructure, so a
-     * source with nothing to ask about must not pay for the asking.
+     * <p>What this pins is the params gate: drop {@code scoped.isEmpty() ||} from the guard and it
+     * fails. It does NOT pin "the view is never asked for" — an earlier javadoc here claimed that, and
+     * the host asks for the view anyway via {@code ensureDemandRouter} on the first source it starts,
+     * whatever that source declares.
      */
     @Test
     void anUnparameterisedSourceIsUnaffectedOnAScopelessTransport() {

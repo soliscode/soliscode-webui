@@ -666,11 +666,21 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * deferred). Whoever does that is looking at transport wiring, not at demand semantics, and has no
      * reason to look here — which is precisely why the check is written now rather than then.
      *
-     * <p>A descriptor is a claim and the override is the capability, for the third time in this class:
-     * the same rule as {@code refuseUnwidenedPlugin} and {@code overridesRefuseScope}, applied to the
-     * transport instead of the plugin. The view is only asked for when a table actually declares params
-     * — for Kafka that call would stand up demand infrastructure, and an unparameterised source must not
-     * pay for a question about it.
+     * <p>A descriptor is a claim and the override is the capability, for the fourth time in this class:
+     * the same rule as {@code refuseUnwidenedPlugin}, {@code overridesRefuseScope} and
+     * {@code overridesScopeReleased}, applied to the transport instead of the plugin.
+     *
+     * <p>The params check comes first so the GUARD adds no {@code demandView()} call of its own — but
+     * that is all it buys, and an earlier version of this comment claimed more. {@code startSourceLocked}
+     * reaches {@code ensureDemandRouter()} on this same call, which asks for the view for the first
+     * source on the host whatever its tables declare, so a Kafka host stands up its demand
+     * infrastructure either way. Ordering the condition this way avoids a second call, not a first one.
+     *
+     * <p><strong>One half of a two-sided capability.</strong> {@link DemandPublisher#demandScopes} has a
+     * lossy default too, and a transport overriding the view's accessor but not the publisher's would
+     * pass this and fail exactly as before. The host never creates a publisher, so it cannot see that
+     * half — the placement is right and the coverage is partial, which is worth knowing before anyone
+     * reads this as making the failure impossible.
      */
     private void refuseScopelessTransport(final SourceDefinition definition) {
         final List<String> scoped = definition.tables().stream()
@@ -692,7 +702,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         try {
             return !view.getClass().getMethod("demandedScopes").isDefault();
         } catch (final NoSuchMethodException absent) {
-            return false;   // cannot answer ⇒ assume it cannot carry, which is the safe direction
+            // Unreachable: `getMethod` resolves the interface default for any DemandView. Kept for the
+            // same shape as its three siblings, and because "cannot answer ⇒ cannot carry" is the safe
+            // direction if the surface ever moves.
+            return false;
         }
     }
 

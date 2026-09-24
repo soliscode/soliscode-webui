@@ -63,8 +63,14 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
                 definition.appId(), definition.version(), adapterGroup, result.started(), result.stopped(),
                 result.patched(), result.restarted());
         if (!result.allSucceeded()) {
-            log.warn("source reconcile for {} {} had failures: {}",
-                    definition.appId(), definition.version(), result.failed().keySet());
+            // The MESSAGES, not the ids. `ReconcileResult.failed()` is a map to Throwables and nothing
+            // read them, so a refusal that went to some trouble to say WHY — which plugin, which
+            // param, which table, what to change — arrived as a source id and nothing else. A
+            // diagnostic thrown into a value with no reader is the same as no diagnostic, and it is
+            // the whole reason a start-time refusal is worth more than a log line further in.
+            result.failed().forEach((sourceId, failure) -> log.warn(
+                    "source {} failed to reconcile for {} {}: {}",
+                    sourceId, definition.appId(), definition.version(), failure.toString()));
         }
     }
 

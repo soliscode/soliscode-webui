@@ -46,7 +46,8 @@ every existing plugin compiling and behaving exactly as before.
 
 **Demand is not a local ref-count.** It is a Kafka **compacted topic keyed `(uiServerId)`** with the
 whole demanded set in the value (this line said `(uiServerId, tableId)` until slice 6 was written
-against the code; §3 below disproves it and `KafkaTransport.publishDemand` always did),
+against the code; §3 below disproves it, and `KafkaTransport.publishDemand` has always keyed by
+`uiServerId` alone),
 with full-set semantics, tombstones on release, a liveness TTL, and a union the adapters materialise
 (transport-spi.md). Scoping demand changes that key, that union, and the expiry story.
 
@@ -217,7 +218,7 @@ would have been found in slice 6, in Kafka, at the worst possible altitude.
 
 | | today | with scopes |
 | --- | --- | --- |
-| key cardinality | one per (server, table) | **the same** — bounded, not unbounded |
+| key cardinality | one per SERVER (this cell read "one per (server, table)" until slice 6 was written against the code — the same leftover as the row below) | **the same** — bounded, not unbounded |
 | full-set semantics | the whole demanded table set | the whole demanded **scope** set, per table |
 | release | tombstone the key | publish the smaller set; tombstone when empty |
 | liveness TTL | expires a dead server's demand | **unchanged in kind, per SERVER** — which is what the key is; this row said "per (server, table)" until slice 6, a leftover from the key model the paragraph above rejects |
@@ -871,7 +872,7 @@ ingest path agreeing and the port alone disagreeing, which is the hardest versio
 It already refuses to degrade to no filter when a column will not resolve, throwing instead; `matches`
 must not throw there either.
 
-The fifth does not exist yet and is named here **so that slice 6 does not write a fifth spelling of
+The fifth does not exist yet and is named here **so that #205 does not write a fifth spelling of
 "equalling a decimal"** in the one module nobody would think to look in.
 
 So the comparison gets **one implementation**: `ScopeValues.matches(rowValue, scopeValue)` in
@@ -1474,7 +1475,7 @@ to re-read.
    session. So the two answers are distinguished — "no such session" from "valid, but I cannot
    honour what it was promised" — and the second releases the old session's resources before the
    fresh `WELCOME` goes out. (Unreachable in a single-process deployment, where one server answers
-   every resume with the same capabilities; it is written down because slice 6 is where a resume can
+   every resume with the same capabilities; it is written down because #205 is where a resume can
    land on a different build.)
 
    **The GREETING becomes unconditional, for a capable client.** A client cannot wait for a positive
@@ -1654,7 +1655,7 @@ to re-read.
    said a graced scope not currently materialised is dropped rather than re-opened; neither side can
    decide that. Graced-ness never reaches the adapter — the demand set is a flat set of scopes — and
    a restart re-seeds from the demand view and opens everything in it synchronously, before the
-   coordinator could intervene. Carrying graced-ness on the wire is a shape change slice 6 would have
+   coordinator could intervene. Carrying graced-ness on the wire is a shape change #205 would have
    to take across Kafka, which is not this slice's to spend. So the residual is stated: a restart may
    materialise a graced scope for the remainder of its grace, the cost is one read nobody looks at,
    and 3b-i is unaffected because such a scope truthfully reports `pending`.
@@ -2658,9 +2659,17 @@ to re-read.
    The guard is what finds them.
 
    The accept direction is tested alongside it, which is what keeps it from being a check that always
-   fires; and the view is only asked for when a table actually declares params, because for Kafka that
-   call stands up demand infrastructure and an unparameterised source must not pay for a question
-   about it.
+   fires.
+
+   **Three things it does not do, said here rather than left to be discovered.** It refuses the SOURCE,
+   not the table — a source serving five tables of which one declares params loses all five, where today
+   four would still be fed. That matches `refuseUnservableParams`, but there the fault is an operator's
+   declaration and here it is a property of the deployment, so the collateral is a different argument
+   and worth stating. It checks one half of a two-sided capability: `DemandPublisher.demandScopes` has a
+   lossy default too, and the host never creates a publisher, so a transport overriding the view's
+   accessor but not the publisher's would pass. And it buys no saving on the `demandView()` call — the
+   router asks for one on the first source whatever it declares; ordering the params check first avoids
+   a second call, not a first.
 
 7. **The filesystem source in demo-system.** The motivating case, where §6's boundary stops being an
    argument and becomes code — the source and the table, **not yet a panel**. A view param's only
@@ -3423,27 +3432,6 @@ Each fails when the property is removed, rather than restating it:
     when the declaration is honest: a plugin that *under*-declares and calls new surface satisfies the
     policy and reaches a `NoSuchMethodError` the host contains. Nothing catches that, which the lockstep
     note states rather than this case pretending to cover it.
-32. **A scoped table is FED over Kafka** — the defect the slice closes, asserted end to end against a
-    real broker rather than on the codec: demand a scope, and the source's `snapshot` receives those
-    params. Today it receives nothing at all, so this is the one case that fails before the slice and
-    passes after it.
-33. **A demand set with no scopes is byte-identical to today's encoding**, asserted on the bytes. §3's
-    promise that an existing deployment's bytes do not move is a claim about bytes, and only a byte
-    comparison can check it.
-34. **An OLD decoder handed a NEW value demands NOTHING**, not something wrong — asserted by running
-    the pre-slice decoder over a framed value and expecting every token it yields to fail the table-id
-    grammar. The property is about the direction of failure, so a test that only checked "does not
-    crash" would pass against a decoder that produced a plausible id.
-35. **A scope's value TYPE survives the round trip.** `1` and `1L` are different scopes; a wire format
-    that lost the distinction would silently merge two scopes into one, which no row count reveals.
-36. **Over the publisher's byte bound, the PREVIOUS set stays published** and the failure is reported —
-    asserted on what a consumer reads, not on the log line. The alternative is a record Kafka rejects
-    asynchronously, which leaves the adapter on a stale set with nothing but an ERROR to say so.
-37. **A server that stops heartbeating is expired**, and one that keeps heartbeating is not, across
-    `T` — the two halves of a TTL, and the second is the one that catches a timer that evicts the live.
-38. **A heartbeat republishing an unchanged set reconciles nothing.** Asserted on the source not being
-    re-subscribed, because a TTL that woke every adapter every `H` would be a cost this slice added
-    rather than a liveness property.
 31. **A plugin that does not override `scopeReleased` is never called** — asserted on the DETECTION,
     which is the only assertable half, and this case originally asked for the other one. A plugin that
     records its invocations must override the method, which makes the flag true; a plugin that does not
@@ -3453,3 +3441,38 @@ Each fails when the property is removed, rather than restating it:
     and one that does not, and the honest statement of the residual is that the flag's WIRING is
     covered only by inspection — forcing it true for a non-overriding plugin changes nothing anyone
     can see, which is also why doing so is harmless.
+
+32. **A scoped table is FED over Kafka** — the defect the slice closes, asserted end to end against a
+    real broker rather than on the codec: demand a scope, and the source's `snapshot` receives those
+    params. Today it receives nothing at all, so this is the one case that fails before the slice and
+    passes after it.
+33. **A demand set with no scopes is byte-identical to today's encoding**, asserted on the bytes. §3's
+    promise that an existing deployment's bytes do not move is a claim about bytes, and only a byte
+    comparison can check it.
+34. **An OLD decoder handed a NEW value yields no token that is a table id** — asserted over a
+    HOSTILE corpus (param values containing `\n`, `\n<a real table id>\n`, and lengths chosen to put a
+    `0x0A` protobuf tag mid-payload), not over one well-behaved framed value. About the decoder alone;
+    "demands nothing" is the next case, and is not the same claim.
+34a. **An old adapter's existing UNSCOPED demand SURVIVES a new server publishing a framed value.**
+    The one that matters, and the one the first framing hid: demand is a full-set replace per server,
+    so "demands nothing" is not the safe outcome — it retracts that server's whole demand, including
+    tables that work today, on one user opening one scoped panel. Asserted on what the adapter still
+    serves, not on what the decoder returned.
+35. **A scope's value TYPE survives the round trip.** `1` and `1L` are different scopes; a wire format
+    that lost the distinction would silently merge two scopes into one, which no row count reveals.
+36. **Over the publisher's byte bound, the PREVIOUS set stays published** and the failure is reported —
+    asserted on what a consumer reads, not on the log line. The alternative is a record Kafka rejects
+    asynchronously, which leaves the adapter on a stale set with nothing but an ERROR to say so.
+37. **A server that stops heartbeating is expired**, and one that keeps heartbeating is not, across
+    `T` — the two halves of a TTL, and the second is the one that catches a timer that evicts the live.
+38a. **The shipped guard**, which had seven cases for deferred work and none for itself: a source whose
+    table declares params does not start on a transport whose `DemandView` inherits the lossy default,
+    the SAME source does start on one that overrides it, and an unparameterised source is unaffected on
+    either. The accept direction is what keeps it from being a check that always fires, and the refusal
+    direction is what keeps it from being one that never does.
+38. **A heartbeat republishing an unchanged set reconciles nothing.** (Note for whoever builds it: the
+    Kafka materializer fires a demand-change listener per RECORD, so every heartbeat does wake every
+    adapter's router to recompute the union before the equality check short-circuits. "Reconciles
+    nothing" is the claim; "wakes nothing" is not.) Asserted on the source not being
+    re-subscribed, because a TTL that woke every adapter every `H` would be a cost this slice added
+    rather than a liveness property.
