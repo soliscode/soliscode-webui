@@ -16,6 +16,7 @@ import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
+import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.plugin.host.supervise.RestartPolicy;
@@ -109,10 +110,27 @@ final class ScopeInvalidationTest {
     }
 
     private static void settle() {
-        final long until = System.nanoTime() + 400_000_000L;
+        settleFor(400);
+    }
+
+    /** Spin for {@code millis} — used where the WAIT ITSELF is the condition under test. */
+    private static void settleFor(final long millis) {
+        final long until = System.nanoTime() + millis * 1_000_000L;
         while (System.nanoTime() < until) {
             Thread.onSpinWait();
         }
+    }
+
+    /** Poll until {@code dir} has been read {@code times}, bounded BELOW a floor under test. */
+    private static boolean awaitReadsWithin(final String dir, final int times, final long nanos) {
+        final long deadline = System.nanoTime() + nanos;
+        while (System.nanoTime() < deadline) {
+            if (WatchingPullPlugin.READS.getOrDefault(dir, 0) >= times) {
+                return true;
+            }
+            Thread.onSpinWait();
+        }
+        return false;
     }
 
     /** An invalidation re-reads THAT scope, and leaves the other alone. */
@@ -139,20 +157,16 @@ final class ScopeInvalidationTest {
      * silence is also what a feature that never worked looks like.
      */
     @Test
-    void paramsThatDifferOnlyInVALUETYPEMatchNothing() {
+    void paramsTheSourceRebuiltRatherThanRememberedMatchNothing() {
         start(WatchingPullPlugin.class);
         demand("a");
         assertTrue(awaitReads("a", 1));
         final int before = WatchingPullPlugin.READS.get("a");
 
-        // A different VALUE would be the same case as "a scope nobody holds". This is the sharper one:
-        // `FieldMap.equals` compares with `Objects.equals`, so a source that rebuilds the number it was
-        // handed as an Integer where the host holds a Long matches nothing at all — and the specified
-        // behaviour for an unmatched scope is silence, which is also what a broken feature looks like.
-        final TableScope asLong = new TableScope(TABLE, FieldMap.builder().int64("n", 1).build());
-        final TableScope asInt = new TableScope(TABLE, FieldMap.builder().put("n", Integer.valueOf(1)).build());
-        assertFalse(asLong.equals(asInt), "1L and 1 are different scopes, which is the whole hazard");
-
+        // The specified behaviour for an unmatched scope is silence, which is also what a feature that
+        // never worked looks like — which is why the DEBUG line exists and why this is pinned. The
+        // sharpest form of the hazard, a scope differing only in value TYPE, is pinned as a unit fact
+        // in `FieldMapTest`; what this asserts is the end-to-end consequence.
         WatchingPullPlugin.instance.signalStaleRebuilt(TABLE, 1L);
 
         settle();
@@ -213,10 +227,13 @@ final class ScopeInvalidationTest {
     @Test
     void aTrailingReadIsQueuedBehindARunningReadRatherThanSkipped() {
         start(WatchingPullPlugin.class);
-        // Long, deliberately: with a short floor the second signal can fall OUTSIDE the window, take
-        // the leading edge, and be queued by `requestRead` anyway — the test still passes and proves
-        // nothing about the trailing path, which is the only thing it is for.
-        host.setInvalidationFloor(Duration.ofSeconds(2));
+        // Two numbers that have to hold at once, and an earlier version of this test held one at a
+        // time. The floor must be LONG enough that the second signal is certainly inside the window —
+        // otherwise it takes the leading edge and `requestRead` queues it for reasons that have
+        // nothing to do with the trailing path. And the read must still be IN FLIGHT when the floor
+        // expires — otherwise `materialise()` would serve the trailing read perfectly well, and this
+        // test, which exists for exactly that distinction, cannot see it. 500ms plus a 900ms hold.
+        host.setInvalidationFloor(Duration.ofMillis(500));
         demand("a");
         assertTrue(awaitReads("a", 1));
         final int before = WatchingPullPlugin.READS.get("a");
@@ -226,7 +243,7 @@ final class ScopeInvalidationTest {
         assertTrue(awaitReads("a", before + 1), "the leading read started");
         WatchingPullPlugin.REPORTED.set(9);
         WatchingPullPlugin.instance.signalStale(TABLE, "a");     // inside the floor: schedules trailing
-        settle();                                                 // ...and the floor expires while held
+        settleFor(900);                                           // ...and the floor expires while HELD
         WatchingPullPlugin.hold.countDown();
 
         assertTrue(awaitReads("a", before + 2),
@@ -297,16 +314,20 @@ final class ScopeInvalidationTest {
     @Test
     void aUsersRefreshDoesNotSpendTheSourcesFloor() {
         start(WatchingPullPlugin.class);
-        host.setInvalidationFloor(Duration.ofMillis(500));
+        host.setInvalidationFloor(Duration.ofSeconds(2));
         demand("a");
-        assertTrue(awaitReads("a", 1));
+        assertTrue(awaitReads("a", 1), "the scope opened");
 
-        host.refresh(scope("a"));   // a REAL manual read, not merely a floor check
-        final int afterManual = WatchingPullPlugin.READS.getOrDefault("a", 0);
+        host.refresh(scope("a"));                       // a REAL manual read, not a floor check
+        assertTrue(awaitReads("a", 2), "the manual read happened");   // waited for, not raced
 
         WatchingPullPlugin.instance.signalStale(TABLE, "a");
 
-        assertTrue(awaitReads("a", afterManual + 1),
+        // Bounded BELOW the floor, which is the whole assertion: with a 10s wait against a 2s floor,
+        // "read immediately" and "pushed into the trailing window and read 2s later" are the same
+        // observation, and the regression this case names — every read stamping the invalidation
+        // floor — passes. A test about a rate floor cannot wait longer than the floor.
+        assertTrue(awaitReadsWithin("a", 3, 1_000_000_000L),
                 "a user's read must not push the source's next signal into the trailing window");
     }
 
@@ -346,6 +367,53 @@ final class ScopeInvalidationTest {
                 "the push scope really was opened and really was released");
         assertTrue(WatchingPullPlugin.RELEASED.isEmpty(),
                 "a push release is the Subscription close, and must not ALSO come through here");
+    }
+
+    /**
+     * The short-circuit BRANCH, not just the predicate that feeds it.
+     *
+     * <p>ADR case 31 says a non-overriding plugin is never called, and that combination is not
+     * observable: such a plugin inherits a body that does nothing, so called and not-called look
+     * identical. The branch itself IS observable from the other side — an OVERRIDING fixture with the
+     * flag forced false must see no callback — which shrinks what is covered only by inspection from
+     * "the flag and its wiring" to the single line that computes it.
+     */
+    @Test
+    void theFlagGatesTheCallback() {
+        final VirtualThreadScheduler runtimeScheduler = new VirtualThreadScheduler();
+        final TableSpec pulled = new TableSpec(TABLE, List.of("dir"),
+                TableSpec.of(TABLE, List.of("dir")).schema(), Map.of(),
+                List.of(TableSpec.Param.of("dir")), TableSpec.Feed.polled(Duration.ZERO));
+        final SourceRuntime runtime = SourceRuntime.create(transport,
+                new SourceDefinition(SOURCE, WatchingPullPlugin.PLUGIN_ID, Map.of(), List.of(pulled)),
+                false, Clock.systemUTC(), runtimeScheduler);
+        try {
+            final WatchingPullPlugin plugin = new WatchingPullPlugin();
+            plugin.init(new com.soliscode.webui.datasource.spi.support.SimplePluginContext(
+                    SOURCE, Map.of(), runtimeScheduler));
+            runtime.start();
+            runtime.onActivate(plugin);
+
+            runtime.signalsRelease(false);
+            runtime.demandScopes(Set.of(scope("a")));
+            assertTrue(awaitReads("a", 1), "the scope opened");
+            runtime.demandScopes(Set.of());
+            settle();
+            assertTrue(WatchingPullPlugin.RELEASED.isEmpty(), "flag false: no callback");
+
+            runtime.signalsRelease(true);
+            runtime.demandScopes(Set.of(scope("b")));
+            assertTrue(awaitReads("b", 1), "the second scope opened");
+            runtime.demandScopes(Set.of());
+            final long deadline = System.nanoTime() + AWAIT_NANOS;
+            while (WatchingPullPlugin.RELEASED.isEmpty() && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertEquals(1, WatchingPullPlugin.RELEASED.size(), "flag true: exactly one callback");
+        } finally {
+            runtime.close();
+            runtimeScheduler.close();
+        }
     }
 
     /**

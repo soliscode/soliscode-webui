@@ -113,6 +113,13 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
     @Override
     public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
         final String dir = request.params().has("dir") ? request.params().getString("dir") : "?";
+        if (this != instance) {
+            // Same guard as scopeReleased, for the same reason: a read still in flight at teardown
+            // would otherwise bump these counters after reset() cleared them. Harmless today, because
+            // every assertion is relative to a locally-read baseline — which is exactly the kind of
+            // "harmless today" that stops being true when someone writes an absolute assertion.
+            return empty();
+        }
         READS.merge(dir, 1, Integer::sum);
         // Kept so the test can invalidate with the OBJECT the host gave, which is what the SPI says to
         // do and what makes the scope compare equal.
@@ -162,6 +169,25 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
     public void init(final PluginContext context) {
         this.ctx = context;
         instance = this;
+    }
+
+    /** An answer with no rows, for a read that arrives after this instance was retired. */
+    private static SnapshotResult empty() {
+        return new SnapshotResult() {
+            @Override
+            public Iterator<Map.Entry<RecordKey, FieldMap>> rows() {
+                return List.<Map.Entry<RecordKey, FieldMap>>of().iterator();
+            }
+
+            @Override
+            public boolean truncated() {
+                return false;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
     }
 
     @Override

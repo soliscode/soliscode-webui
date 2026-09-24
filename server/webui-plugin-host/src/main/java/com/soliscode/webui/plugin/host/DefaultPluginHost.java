@@ -1025,7 +1025,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * because otherwise "correct race" and "this never worked" are the same observation.
      */
     public void invalidate(final String sourceId, final String tableId, final FieldMap params) {
-        if (tableId == null || params == null) {
+        if (tableId == null || tableId.isBlank() || params == null || sourceId == null) {
             // Normalised to the same no-op as every other unusable argument. The SPI frames misuse here
             // as ordinary rather than as a fault, and throwing back into plugin code for two arguments
             // while silently ignoring every other bad one would make that framing false.
@@ -1043,8 +1043,12 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             invalidations.incrementAndGet();
             return;
         }
-        LOG.log(System.Logger.Level.DEBUG, () -> "source " + sourceId
-                + " invalidated " + forLog(scope) + ", which it does not materialise");
+        // "does not materialise" covers a push table, a table it does not serve, and a scope nobody
+        // holds — but ALSO a scope whose materialisation is fenced, which is a scope that is restarting
+        // rather than one that is absent. Worded for the reader chasing this line, who will otherwise
+        // conclude the source asked about something that never existed.
+        LOG.log(System.Logger.Level.DEBUG, () -> "source " + sourceId + " invalidated " + forLog(scope)
+                + ", which it does not currently materialise (not served, not open, or restarting)");
     }
 
     /**

@@ -107,4 +107,27 @@ class FieldMapTest {
         assertEquals(entries.size(), fm.size());
         entries.forEach((k, v) -> assertEquals(v, fm.getLong(k)));
     }
+
+    /**
+     * Two maps differing only in the TYPE of a numeric value are not equal.
+     *
+     * <p>Pinned because a caller can express both — {@code put(String, Object)} takes an
+     * {@code Integer}, {@code int64} makes a {@code Long} — and because ADR-0035 slice 9 turns this
+     * into a silent no-op: a data source that REBUILDS the scope it was handed rather than passing it
+     * back matches nothing, and the specified behaviour for an unmatched scope is silence.
+     */
+    @Test
+    void mapsDifferingOnlyInNUMERICTYPEAreNotEqual() {
+        final FieldMap asLong = FieldMap.builder().int64("n", 1).build();
+        final FieldMap asInt = FieldMap.builder().put("n", Integer.valueOf(1)).build();
+
+        assertNotEquals(asLong, asInt, "1L and 1 are different values to Objects.equals");
+        // ...and they HASH THE SAME, because Integer(1) and Long(1) both hash to 1. That is legal and
+        // it is why the mismatch is silent rather than loud: a keyed lookup finds the right bucket and
+        // then fails equals, so the caller sees a miss with nothing to distinguish it from an absent
+        // key. Asserted, because an earlier version of this test assumed the opposite.
+        assertEquals(asLong.hashCode(), asInt.hashCode(),
+                "a collision here is expected; it is the equals that separates them");
+    }
+
 }

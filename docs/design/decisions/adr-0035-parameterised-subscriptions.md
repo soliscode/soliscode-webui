@@ -3336,7 +3336,8 @@ Each fails when the property is removed, rather than restating it:
     is not open, a table this source does not serve (which must not reach another source that does), a
     scope whose params do not compare equal, and a scope whose materialisation is already fenced — the
     last of which must read as "not ours" rather than as acceptance, or an invalidation during a
-    restart is counted as served and skips the very log line this case exists for. The third is the one worth a test of its own —
+    restart is counted as served and skips the very log line this case exists for. The third is
+    the one worth a test of its own —
     `FieldMap` equality is by value *and value type*, so a source that rebuilds `1L` as `1` matches
     nothing, and without the log that is indistinguishable from the feature never having worked.
 27. **A burst inside ONE floor window is coalesced into exactly two reads** — one on the leading edge,
