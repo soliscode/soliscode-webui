@@ -183,15 +183,14 @@ for the *same key* must not be concurrent (per-key ordering is the plugin's obli
 serializes downstream anyway but relies on call order for seq assignment). `CommandCallback` is
 thread-safe and idempotence-guarded by the host (second terminal call is logged + ignored).
 `health()`, `stop()`, `refuseScope()` and `scopeReleased()` may be called concurrently with anything —
-including with each other, and including the last two **during or after** `stop()`. The last is not a loosening for
-convenience: the host reads the active instance without the source's monitor (it cannot take it — the
-monitor is held across `subscribe`), and the supervisor deactivates before it schedules the stop, so a
-reader that captured the instance a moment earlier is already inside. A plugin that cannot answer once
-stopped returns empty; the host reads that as "nothing to say" and serves the subscription.
-`scopeReleased` is exempt for the same structural reason arrived at from the other end:
-For `refuseScope` that is not a loosening for convenience: the release runs
-under a lock the host will not hold across plugin code, so it is scheduled, and the supervisor can
-deactivate in the gap. The host skips a call whose instance has been replaced; the same-instance window
+including with each other, and including the last two **during or after** `stop()`. For `refuseScope`
+that is not a loosening for convenience: the host reads the active instance without the source's monitor
+(it cannot take it — the monitor is held across `subscribe`), and the supervisor deactivates before it
+schedules the stop, so a reader that captured the instance a moment earlier is already inside. A plugin
+that cannot answer once stopped returns empty; the host reads that as "nothing to say" and serves the
+subscription. `scopeReleased` is exempt for the same structural reason arrived at from the other end:
+the release runs under a lock the host will not hold across plugin code, so it is scheduled, and the
+supervisor can deactivate in the gap. The host skips a call whose instance has been replaced; the same-instance window
 it cannot close, so a source makes the method idempotent. It may also overlap an in-flight `snapshot`
 for that scope, which runs to completion through the release — so a source must not arm per-scope state
 inside `snapshot` without re-checking that the scope is still open.

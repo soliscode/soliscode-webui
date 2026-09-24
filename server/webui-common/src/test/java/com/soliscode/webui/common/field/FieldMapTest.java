@@ -126,8 +126,11 @@ class FieldMapTest {
         // it is why the mismatch is silent rather than loud: a keyed lookup finds the right bucket and
         // then fails equals, so the caller sees a miss with nothing to distinguish it from an absent
         // key. Asserted, because an earlier version of this test assumed the opposite.
+        // An OBSERVATION about why the miss is silent, not a contract: a `hashCode` that mixed the
+        // carrier type in would separate the buckets and change nothing anyone can see, because the
+        // lookup would still miss. Asserted only so the reasoning above is checked rather than assumed.
         assertEquals(asLong.hashCode(), asInt.hashCode(),
-                "a collision here is expected; it is the equals that separates them");
+                "today they collide, which is why only equals separates them");
     }
 
 }

@@ -16,6 +16,7 @@ import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
+import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
@@ -389,8 +390,7 @@ final class ScopeInvalidationTest {
                 false, Clock.systemUTC(), runtimeScheduler);
         try {
             final WatchingPullPlugin plugin = new WatchingPullPlugin();
-            plugin.init(new com.soliscode.webui.datasource.spi.support.SimplePluginContext(
-                    SOURCE, Map.of(), runtimeScheduler));
+            plugin.init(new SimplePluginContext(SOURCE, Map.of(), runtimeScheduler));
             runtime.start();
             runtime.onActivate(plugin);
 

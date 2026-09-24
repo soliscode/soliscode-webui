@@ -171,7 +171,15 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
         instance = this;
     }
 
-    /** An answer with no rows, for a read that arrives after this instance was retired. */
+    /**
+     * An answer that asserts NOTHING about the scope, for a read arriving after this instance retired.
+     *
+     * <p>Empty and {@code truncated() == false} would be a different claim: `SnapshotDiff` reads that
+     * as "these are all the rows", and emits a delete for every key the scope holds. A retirement
+     * answer has looked at nothing, and the ADR's first diff rule already names the form that says so
+     * — a truncated snapshot never generates deletes. Nothing observes it today, which is precisely
+     * the "harmless today" the guard above warns about.
+     */
     private static SnapshotResult empty() {
         return new SnapshotResult() {
             @Override
@@ -181,7 +189,7 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
 
             @Override
             public boolean truncated() {
-                return false;
+                return true;   // "I looked at nothing", not "the scope is empty"
             }
 
             @Override
