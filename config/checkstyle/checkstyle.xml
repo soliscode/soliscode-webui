@@ -68,13 +68,19 @@
          this repo has paid for.
 
          Checkstyle has only SUPPRESSION filters and they are OR-combined, so there is no way to add a
-         re-inclusion — narrowing this regex is the only thing that works. Note `(?!.*...)` and NOT
-         `(?![\s\S]*...)`: inside a character class those are the three literals \, s, S, so the
-         negative lookahead never matches, the build stays green, and the kit stays unguarded. That
-         near-miss is indistinguishable from a working guard, which is why it is called out here. -->
+         re-inclusion — narrowing this regex is the only thing that works.
+
+         Note the lookahead is ANCHORED and covers the whole path: the module name appears BEFORE
+         `/src/main/`, so a lookahead placed after it (`[\\/]src[\\/]main[\\/](?!...tck...)`) scans only
+         the remainder and never sees the module — green, and useless. Written the wrong way round once
+         while adding this very comment, which is the point: every near-miss here looks exactly like a
+         working guard, so change it only with the canary below.
+
+         Verify by mutation, both ways: a `Thread.sleep` planted in webui-datasource-tck/src/main must
+         FAIL checkstyle, and one planted in any other src/main must still be suppressed. -->
     <module name="SuppressionSingleFilter">
         <property name="id" value="NoThreadSleepInTests"/>
-        <property name="files" value="[\\/]src[\\/]main[\\/](?!.*[\\/]spi[\\/]tck[\\/])"/>
+        <property name="files" value="^(?!.*[\\/]webui-datasource-tck[\\/]).*[\\/]src[\\/]main[\\/]"/>
     </module>
 
     <!-- Suppress NoSpringAnnotationsOutsideApp for the Spring Boot assemblies (the only

@@ -34,13 +34,13 @@
          one named, justified place instead of two SPIs that handed it to everybody (#213). -->
     <ban-test-frameworks.skip>true</ban-test-frameworks.skip>
 
-    <!-- The coverage ratio of a conformance kit measures which capabilities its reference doubles happen
-         to declare, not how well it is tested — and it drops every time the kit gains a case, so the gate
-         would penalise extending it. Precedent: webui-transport-spi does the same for its contract suite.
-         Deliberately the PROPERTY, not <configuration><skip>: `-Djacoco.skip=false` re-enables it for a
-         one-off measurement, which a <configuration> block cannot. The kit's own four self-tests are what
-         actually hold it, and they run on every build. -->
-    <jacoco.skip>true</jacoco.skip>
+    <!-- No jacoco.skip. An earlier draft skipped the gate on the theory that a conformance kit's ratio
+         measures which capabilities its reference doubles declare rather than how well it is tested. That
+         is a real effect, but it was a forward-looking hypothesis and the measurement says otherwise: the
+         module clears the floor today at LINE 0.8252 (288/349), 2.5 points of margin. Switching the gate
+         off on day one would mean never hearing about the exact regression that theory worries about — a
+         capability added to the kit with no reference double declaring it. If it ever bites, lower
+         jacoco.line.min HERE with the measured number recorded, rather than turning the check off. -->
   </properties>
 
   <dependencies>

@@ -9,7 +9,7 @@ mvn verify
 ```
 
 Prerequisite: `mvn -P consumer-artifacts install` in the framework repo first, so the SPI, the TCK
-TCK (`webui-datasource-tck`) and `webui-plugin-host` are in your `~/.m2`. See [`docs/consuming`](../../docs/consuming/).
+(`webui-datasource-tck`) and `webui-plugin-host` are in your `~/.m2`. See [`docs/consuming`](../../docs/consuming/).
 
 ## What is in here
 

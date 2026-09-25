@@ -1,6 +1,8 @@
 # ADR-0009 — Unified Capability-Based Data-Source Plugin SPI
 
-**Status**: Accepted (amended by [ADR-0037](adr-0037-tck-ships-as-its-own-artifact.md))
+**Status**: Accepted (amended by [ADR-0036](adr-0036-plugin-threading-and-embedded-libraries.md) and
+[ADR-0037](adr-0037-tck-ships-as-its-own-artifact.md) — ADR-0036's own strike of the "plugins never
+create raw threads" bullet below is still outstanding with #207, so that bullet reads as live and is not)
 **Date**: 2026-06-12
 
 ## Context

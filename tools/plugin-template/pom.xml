@@ -90,13 +90,6 @@
       <scope>test</scope>
     </dependency>
 
-    <!-- REQUIRED, and its absence is silent. The TCK test-jar no longer brings JUnit with it (#213),
-         and a TCK subclass imports no JUnit type of its own — so without this the subclass still
-         compiles, surefire finds no engine, and the build is GREEN with `Tests run: 0` and the kit never
-         run. Check the number, not the colour.
-
-         6.0.3 is what the kit is compiled against; 5.9+ also works, since it uses only the common
-         jupiter.api surface. -->
     <!-- NO junit-jupiter here. Since #214 it arrives with webui-datasource-tck, which carries it at
          compile scope so that adding the kit gives you a working engine. That is the demonstration:
          nothing below declares JUnit and the conformance suites still run.

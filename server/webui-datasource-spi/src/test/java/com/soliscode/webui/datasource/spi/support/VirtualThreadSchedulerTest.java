@@ -2,15 +2,17 @@ package com.soliscode.webui.datasource.spi.support;
 
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -80,38 +82,44 @@ class VirtualThreadSchedulerTest {
     }
 
     /**
-     * A throwing task is CONTAINED and the scheduler survives it.
+     * A PERIODIC task that throws keeps running — containment.
      *
-     * <p>The class's documented safety property, and the one the whole plugin host rests on: a plugin task
-     * that throws must not take the scheduler down with it. Covered only by the TCK until now, which means
-     * it was inside the coverage the move takes away — so this case is the reason the donor lands at ~0.85
-     * rather than exactly where it started.
+     * <p>Deliberately the periodic path, and the first version of this case got that wrong. It used
+     * {@code execute}, which hands every task its own virtual thread: an escaping throwable kills that one
+     * thread and nothing else, so "a later task still runs" is true whether or not
+     * {@code contained(...)} exists. Mutation-verified — deleting containment entirely left that version
+     * green.
+     *
+     * <p>{@code ScheduledThreadPoolExecutor} is where it is observable: it SUPPRESSES all subsequent runs
+     * of a periodic task that throws. So a plugin whose poll throws once would go silent forever, which is
+     * the property the whole ingest path rests on and the reason {@code contained} exists.
      */
     @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
-    void aThrowingTaskIsContainedAndLaterTasksStillRun() throws InterruptedException {
+    void aThrowingPeriodicTaskKeepsRunning() throws InterruptedException {
         try (VirtualThreadScheduler scheduler = new VirtualThreadScheduler(1)) {
-            final CountDownLatch threw = new CountDownLatch(1);
-            scheduler.execute(() -> {
-                threw.countDown();
+            final CountDownLatch twice = new CountDownLatch(2);
+            final ScheduledHandle handle = scheduler.scheduleAtFixedRate(() -> {
+                twice.countDown();
                 throw new IllegalStateException("induced: the scheduler must contain this");
-            });
-            assertTrue(threw.await(AWAIT.toSeconds(), TimeUnit.SECONDS), "the throwing task ran");
-
-            final CountDownLatch after = new CountDownLatch(1);
-            scheduler.execute(after::countDown);
-            assertTrue(after.await(AWAIT.toSeconds(), TimeUnit.SECONDS),
-                    "a task that threw must not stop the scheduler");
+            }, Duration.ZERO, Duration.ofMillis(1));
+            assertTrue(twice.await(AWAIT.toSeconds(), TimeUnit.SECONDS),
+                    "a periodic task that throws must keep running — without containment the executor "
+                            + "suppresses every later run and the source goes silent");
+            handle.cancel();
         }
     }
 
+    /** {@code close} is idempotent AND stops scheduling — the second half asserted, not just named. */
     @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     void closeIsIdempotentAndStopsScheduling() {
-        final AtomicInteger ignored = new AtomicInteger();
         final VirtualThreadScheduler scheduler = new VirtualThreadScheduler(1);
-        scheduler.execute(ignored::incrementAndGet);
         scheduler.close();
-        scheduler.close();   // idempotent
+        assertDoesNotThrow(scheduler::close, "close must be idempotent");
+        assertThrows(RejectedExecutionException.class,
+                () -> scheduler.schedule(() -> { }, Duration.ofMillis(1)),
+                "close must stop scheduling — an earlier version of this case asserted nothing and "
+                        + "passed with close() mutated to a no-op");
     }
 }

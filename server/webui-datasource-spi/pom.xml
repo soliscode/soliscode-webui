@@ -26,24 +26,11 @@
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
 
-    <!-- TEST scope. The reusable TCK lives in src/test and is published as a test-jar, and a test-jar
-         does not carry test-scoped dependencies — so this was compile scope, to hand JUnit to the TCK's
-         consumers.
-
-         What that actually cost, stated precisely because an earlier version of this comment got it
-         wrong: a consumer that does NOT declare JUnit itself inherits it at compile scope and shades it
-         into their plugin jar. Every in-repo consumer happens to declare it directly at test scope, and
-         Maven's nearest-definition-wins (depth 1 beats depth 2) then suppresses the transitive edge
-         entirely — which is exactly why this build never showed it, and why no shaded `-plugin` jar here
-         ever contained JUnit. The victim was the out-of-repo author writing `implements
-         DataSourcePlugin`, who found @Test on their production classpath with no indication why (#213).
-
-         src/main references no JUnit type, so test scope is what this always was semantically. A TCK
-         consumer now supplies its own — and if they forget, the failure is SILENT: the subclass imports
-         no JUnit type of its own, so it compiles, surefire finds no engine, and the build is green with
-         `Tests run: 0` and the kit never run. Documented in docs/consuming; the durable fix is a separate
-         `webui-datasource-tck` module, which as an ordinary jar CAN carry a compile-scope JUnit and keep
-         the hand-off without the leak (#214). -->
+    <!-- TEST scope: src/main references no JUnit type, so this is what it always was semantically.
+         It was COMPILE scope until #213, to hand JUnit to the TCK test-jar's consumers, which handed it
+         to every consumer of this module's main artifact as well. The kit and that hand-off both moved
+         to webui-datasource-tck (ADR-0037), which as an ordinary jar can carry JUnit without leaking it
+         here. -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
@@ -54,7 +41,7 @@
   <build>
     <plugins>
       <!-- No test-jar. The TCK moved to webui-datasource-tck (ADR-0037, #214), and keeping the
-           execution would publish a jar containing this module's six unrelated unit tests and NO
+           execution would publish a jar containing this module's seven unrelated unit tests and NO
            AbstractDataSourcePluginTck — so an unmigrated consumer either fails to compile or, worse,
            goes green with `Tests run: 0`. A half-empty kit is more dangerous than a missing one. -->
     </plugins>

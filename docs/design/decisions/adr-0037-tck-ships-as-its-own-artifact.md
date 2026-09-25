@@ -15,7 +15,7 @@ So the only way to hand JUnit to the kit's consumers was to declare JUnit at **c
 — which handed it to every consumer of the SPI's *main* artifact too. A plugin author writing
 `implements DataSourcePlugin` found `@Test` on their production classpath with no indication why.
 
-The leak cost this repo nothing, which is why it lasted: all nine in-repo consumers declare JUnit
+The leak cost this repo nothing, which is why it lasted: all nine in-repo consumers declared JUnit
 themselves, and Maven's nearest-definition-wins then suppresses the transitive edge entirely. The only
 victim was outside, where nobody had built anything yet (#213).
 
