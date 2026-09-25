@@ -84,8 +84,14 @@ POMEOF
 # means an unresolvable dependency — an empty ~/.m2 under `-o`, a network-less CI box — makes every
 # "is banned" assertion pass without the rule doing anything at all. The verdict is therefore taken
 # from the rule's own output, not from the exit code alone.
+# The execution to probe. Parameterised because this script grew a second rule (#213) and the first
+# version ran every new probe against `ban-native-deps` — which accepts JUnit, so the JUnit checks
+# reported confidently about a rule they never invoked. A probe that names the wrong target looks
+# exactly like a rule that does not work.
+RULE_EXEC="${RULE_EXEC:-ban-native-deps}"
+
 run_rule() {
-  if mvn -o -q enforcer:enforce@ban-native-deps -f "$WORK/pom.xml" > "$WORK/out.log" 2>&1; then
+  if mvn -o -q "enforcer:enforce@${RULE_EXEC}" -f "$WORK/pom.xml" > "$WORK/out.log" 2>&1; then
     return 0
   fi
   if grep -qF 'BannedDependencies failed' "$WORK/out.log"; then
@@ -195,6 +201,41 @@ write_pom "$g" "$a" "$v" '
       <scope>test</scope>'
 expect allowed "TRANSITIVE test-scope JNA (via $a) — the exact #129 shape"
 
+# --- 2b. JUnit is confined to test scope (#213) ---------------------------------------------------
+# The sibling ban, and it exists for the same reason: two modules published a reusable suite as a
+# test-jar and raised JUnit to COMPILE scope so that jar's consumers would get it, which handed JUnit
+# to every consumer of the MAIN artifact as well. Nothing in this repo failed when that was wrong --
+# every in-repo consumer declares its own JUnit and Maven's nearest-wins then suppresses the
+# transitive edge -- so the mistake lived in two modules at once and was only visible from outside.
+#
+# Same failure modes as the ban above. TOO NARROW is the dangerous one: someone "fixes" a build break
+# by widening the include to all scopes, and a test framework walks back into a shipped artifact while
+# `mvn verify` stays green.
+JUNIT_MARKER='JUnit belongs in TEST scope only'
+note "ban-test-frameworks-outside-test-scope selftest (#213)"
+
+if ! grep -qF "$JUNIT_MARKER" "$ROOT/pom.xml"; then
+  fail "the JUnit marker phrase is missing from pom.xml — update JUNIT_MARKER alongside the rule"
+else
+  RULE_EXEC=ban-test-frameworks-outside-test-scope
+  write_pom org.junit.jupiter junit-jupiter 6.0.3 ''
+  expect banned "COMPILE-scope JUnit (the #213 shape: a test-jar's JUnit reaching the main artifact)"
+
+  write_pom org.junit.jupiter junit-jupiter 6.0.3 '<scope>test</scope>'
+  expect allowed "TEST-scope JUnit"
+
+  write_pom org.junit.jupiter junit-jupiter 6.0.3 '<scope>provided</scope>'
+  expect banned "PROVIDED-scope JUnit (provided can still land on a runtime classpath)"
+
+  write_pom org.junit.platform junit-platform-commons 6.0.3 ''
+  expect banned "COMPILE-scope junit-platform (the ban covers the platform, not just jupiter)"
+
+  # And the OTHER rule must not have started banning JUnit — the two are independent.
+  RULE_EXEC=ban-native-deps
+  write_pom org.junit.jupiter junit-jupiter 6.0.3 ''
+  expect allowed "COMPILE-scope JUnit under ban-native-deps (the two rules stay independent)"
+fi
+
 # --- 3. The skip property still exists as the documented escape hatch ------------------------------
 if grep -qF '<ban-native-deps.skip>' "$ROOT/pom.xml"; then
   pass "ban-native-deps.skip is still the per-module escape hatch"
@@ -203,8 +244,8 @@ else
 fi
 
 if [ "$FAILURES" -eq 0 ]; then
-  note "ban-native-deps selftest: all checks passed"
+  note "enforcer selftest: all checks passed"
   exit 0
 fi
-note "ban-native-deps selftest: $FAILURES check(s) failed"
+note "enforcer selftest: $FAILURES check(s) failed"
 exit 1

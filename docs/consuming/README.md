@@ -128,7 +128,9 @@ host. Running the real discovery is both shorter and strictly stronger — prefe
 
 ### Run the TCK
 
-Add the test-jar **and JUnit** — the kit is compiled against **JUnit Jupiter 6.0.3**, and you supply it:
+Add the test-jar **and JUnit** — you supply it. The kit is compiled against **6.0.3**, but it uses only
+nine long-stable `org.junit.jupiter.api` symbols (`@Test`, `@Timeout`, `@BeforeEach`, `@AfterEach`, four
+`Assertions`, one `Assumptions`), so **5.9+ works too** — you do not need a major upgrade for it:
 
 ```xml
 <dependency>
@@ -146,9 +148,14 @@ Add the test-jar **and JUnit** — the kit is compiled against **JUnit Jupiter 6
 </dependency>
 ```
 
+**If you forget it, nothing fails loudly.** Your subclass imports no JUnit type of its own — only
+`AbstractDataSourcePluginTck` — so it compiles, surefire finds no engine, and the build is **green with
+`Tests run: 0`** and the kit never run. Check that number.
+
 It used to arrive transitively, because the SPI declared JUnit at compile scope so the test-jar's
-consumers would get it. That also put JUnit on the **production** classpath of every plugin, whether or
-not it ran the kit (#213), so it is yours to declare now.
+consumers would get it. That put JUnit on the production classpath of any plugin that did *not* declare
+its own — which is every out-of-repo one, and none of the in-repo ones, which is why it went unnoticed
+for so long (#213).
 
 Subclass `AbstractDataSourcePluginTck`. It pins what the host relies on and cannot check per call —
 lifecycle idempotence, per-key listener ordering, error containment, and that delivery **ceases and does

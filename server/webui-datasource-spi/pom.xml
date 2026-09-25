@@ -27,16 +27,22 @@
 
     <!-- TEST scope. The reusable TCK lives in src/test and is published as a test-jar, and a test-jar
          does not carry test-scoped dependencies — so this was compile scope, to hand JUnit to the TCK's
-         consumers. The cost of that was invisible in this repo and not outside it: EVERY consumer of the
-         MAIN artifact inherited JUnit at compile scope, including a plugin that never runs the TCK, and
-         including its shaded production jar. An out-of-repo author writing `implements DataSourcePlugin`
-         found @Test on their production classpath with no indication why (#213).
+         consumers.
 
-         src/main references no JUnit type, so test scope is what it always was semantically. A TCK
-         consumer supplies its own JUnit — every in-repo one already declares it, and anyone running a
-         conformance kit necessarily has one. The TCK is compiled against 6.0.3 (managed by
-         spring-boot-dependencies, not by the root pom's unused `junit.version`); that requirement is now
-         stated in docs/consuming and the plugin template instead of arriving by accident. -->
+         What that actually cost, stated precisely because an earlier version of this comment got it
+         wrong: a consumer that does NOT declare JUnit itself inherits it at compile scope and shades it
+         into their plugin jar. Every in-repo consumer happens to declare it directly at test scope, and
+         Maven's nearest-definition-wins (depth 1 beats depth 2) then suppresses the transitive edge
+         entirely — which is exactly why this build never showed it, and why no shaded `-plugin` jar here
+         ever contained JUnit. The victim was the out-of-repo author writing `implements
+         DataSourcePlugin`, who found @Test on their production classpath with no indication why (#213).
+
+         src/main references no JUnit type, so test scope is what this always was semantically. A TCK
+         consumer now supplies its own — and if they forget, the failure is SILENT: the subclass imports
+         no JUnit type of its own, so it compiles, surefire finds no engine, and the build is green with
+         `Tests run: 0` and the kit never run. Documented in docs/consuming; the durable fix is a separate
+         `webui-datasource-tck` module, which as an ordinary jar CAN carry a compile-scope JUnit and keep
+         the hand-off without the leak (#214). -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
