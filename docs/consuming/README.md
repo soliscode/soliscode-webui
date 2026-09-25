@@ -128,6 +128,28 @@ host. Running the real discovery is both shorter and strictly stronger — prefe
 
 ### Run the TCK
 
+Add the test-jar **and JUnit** — the kit is compiled against **JUnit Jupiter 6.0.3**, and you supply it:
+
+```xml
+<dependency>
+  <groupId>com.soliscode.webui</groupId>
+  <artifactId>webui-datasource-spi</artifactId>
+  <version>${webui.version}</version>   <!-- the BOM manages the jar, not the test-jar -->
+  <type>test-jar</type>
+  <scope>test</scope>
+</dependency>
+<dependency>
+  <groupId>org.junit.jupiter</groupId>
+  <artifactId>junit-jupiter</artifactId>
+  <version>6.0.3</version>
+  <scope>test</scope>
+</dependency>
+```
+
+It used to arrive transitively, because the SPI declared JUnit at compile scope so the test-jar's
+consumers would get it. That also put JUnit on the **production** classpath of every plugin, whether or
+not it ran the kit (#213), so it is yours to declare now.
+
 Subclass `AbstractDataSourcePluginTck`. It pins what the host relies on and cannot check per call —
 lifecycle idempotence, per-key listener ordering, error containment, and that delivery **ceases and does
 not resume** after `stop()`. (Not that it is fenced at `stop()`: the SPI lets an in-flight run finish, so

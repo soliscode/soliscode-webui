@@ -25,11 +25,22 @@
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
 
-    <!-- The TCK (test-jar) is reusable by plugin modules, so JUnit is a compile-scope dependency
-         of the test-jar's classes (same pattern as the transport contract suite). -->
+    <!-- TEST scope. The reusable TCK lives in src/test and is published as a test-jar, and a test-jar
+         does not carry test-scoped dependencies — so this was compile scope, to hand JUnit to the TCK's
+         consumers. The cost of that was invisible in this repo and not outside it: EVERY consumer of the
+         MAIN artifact inherited JUnit at compile scope, including a plugin that never runs the TCK, and
+         including its shaded production jar. An out-of-repo author writing `implements DataSourcePlugin`
+         found @Test on their production classpath with no indication why (#213).
+
+         src/main references no JUnit type, so test scope is what it always was semantically. A TCK
+         consumer supplies its own JUnit — every in-repo one already declares it, and anyone running a
+         conformance kit necessarily has one. The TCK is compiled against 6.0.3 (managed by
+         spring-boot-dependencies, not by the root pom's unused `junit.version`); that requirement is now
+         stated in docs/consuming and the plugin template instead of arriving by accident. -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
     </dependency>
   </dependencies>
 

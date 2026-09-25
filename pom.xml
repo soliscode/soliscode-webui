@@ -62,7 +62,6 @@
     <!-- Keep in lockstep with the pinned buf protocolbuffers/java plugin (buf.gen.yaml). -->
     <protobuf.version>4.35.1</protobuf.version>
     <jackson.version>2.19.0</jackson.version>
-    <junit.version>5.13.4</junit.version>
     <mockito.version>5.20.0</mockito.version>
     <testcontainers.version>1.21.3</testcontainers.version>
     <jqwik.version>1.9.3</jqwik.version>

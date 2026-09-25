@@ -91,6 +91,10 @@
       <scope>test</scope>
     </dependency>
 
+    <!-- Required, not optional: the TCK test-jar is compiled against JUnit Jupiter 6.0.3 and does not
+         bring it with it. (It used to, because the SPI declared JUnit at COMPILE scope so the test-jar's
+         consumers would inherit it — which also put JUnit on the production classpath of every plugin,
+         whether or not it ran the kit. Fixed in #213; supplying it is now yours.) -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
