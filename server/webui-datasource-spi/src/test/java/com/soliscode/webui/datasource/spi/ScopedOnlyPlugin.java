@@ -23,9 +23,14 @@ import com.soliscode.webui.common.record.RecordKey;
  * unscoped→scoped shim that hides the defect, which is precisely why it went unnoticed.
  *
  * <p>It also REQUIRES its scope on both paths, so the inherited cases themselves prove the scope reaches
- * the plugin rather than being silently dropped — for {@code snapshot} as well as {@code subscribe},
- * because the snapshot request is a second site that nothing else in the tree can see fail (every other
- * suite leaves {@code scopeParams()} empty). No extra case, so the suite's size does not move.
+ * the plugin rather than being silently dropped. No extra case, so the suite's size does not move.
+ *
+ * <p>Exactly what this covers, since the enumeration is what a later audit will work from: the kit has
+ * <strong>eight</strong> scoped call sites, six {@code subscribe} and two {@code snapshot}. This double is
+ * the only thing in the tree that can see any of the <em>six subscribe</em> sites fail. The two
+ * {@code snapshot} sites are also covered by {@code FilesystemPluginTckTest}, whose source refuses a
+ * scope with no {@code dir}. Three suites carry a non-empty {@code scopeParams()}: this one, the
+ * filesystem one, and the plugin template's FIX source.
  */
 public final class ScopedOnlyPlugin implements DataSourcePlugin {
 
@@ -55,7 +60,11 @@ public final class ScopedOnlyPlugin implements DataSourcePlugin {
 
     @Override
     public PluginDescriptor descriptor() {
-        return new PluginDescriptor("test.scoped-only", Version.of(0, 1, 0), Version.of(0, 1, 0),
+        // SPI 0.5.0, not 0.1.0: this double uses supportedParams and the scoped subscribe, both of
+        // which arrived long after 0.1.0. It is never discovered, so the version is inert — but this
+        // class is the repo's reference for "the shape ADR-0035 §2 asks for", and a reference should not
+        // model a declaration inconsistent with what it implements.
+        return new PluginDescriptor("test.scoped-only", Version.of(0, 1, 0), Version.of(0, 5, 0),
                 Set.of(Capability.SUBSCRIBE), Set.of(), null, Set.of(PARAM_VENUE), Set.of());
     }
 

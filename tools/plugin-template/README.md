@@ -48,4 +48,7 @@ passes it. (`AdminServicePluginTckTest` deliberately leaves `providesSnapshot()`
 before turning it on.)
 
 **Scope your tables with `scopeParams()`.** `FixMarketDataPluginTckTest` shows it. Since **#209** the kit
-calls the scoped `subscribe` the host actually calls, so a parameterised source is tested as it runs.
+calls the scoped `subscribe` the host actually calls, so a parameterised source is tested as it runs — but
+only if your source actually **requires** the param. `FixMarketDataPlugin` throws without its `symbol`
+for that reason: with a fallback, the suite passes identically whether the scope is carried or dropped,
+and the override teaches nothing.

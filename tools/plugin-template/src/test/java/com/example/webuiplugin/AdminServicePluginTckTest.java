@@ -10,8 +10,9 @@ import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
 /**
  * The reusable conformance suite, run against your plugin.
  *
- * <p>It pins what the host relies on and cannot check per call: lifecycle idempotence, that no work
- * outlives {@code stop()}, listener ordering per key, and error containment. Subclass it for every
+ * <p>It pins what the host relies on and cannot check per call: lifecycle idempotence, that delivery
+ * ceases and does not resume after {@code stop()} (an in-flight run may finish — the kit drains first),
+ * listener ordering per key, and error containment. Subclass it for every
  * plugin you ship — it is cheap, and it is the only place the threading contract is actually enforced.
  */
 final class AdminServicePluginTckTest extends AbstractDataSourcePluginTck {

@@ -78,9 +78,11 @@ public abstract class AbstractDataSourcePluginTck {
      * {@link #indistinguishableRefusals()}, which supplies refused ones. Empty by default, which is
      * right for a source whose table declares no params.
      *
-     * <p>It feeds all four scoped call sites: both {@code subscribe} suites and both {@code snapshot}
-     * cases. The suite asserts the plugin ACCEPTS it ({@code refuseScope} answers empty), so a scope
-     * this plugin's own refusal path would reject cannot be used to pin behaviour production rejects.
+     * <p>It feeds all <strong>eight</strong> scoped call sites: six {@code subscribe} and two
+     * {@code snapshot}. If the plugin overrides {@code refuseScope}, the suite also asserts it does not
+     * refuse this scope — so a fixture cannot pin behaviour the plugin's own refusal path rejects. (For
+     * the nine subclasses that leave {@code refuseScope} on its default, which answers empty
+     * unconditionally, that check is vacuous.)
      *
      * <p><strong>What this does NOT assert:</strong> that the rows coming back actually belong to the
      * scope. ADR-0035 §"the trust half" says the TCK makes that true; it does not yet — a plugin can
@@ -377,10 +379,11 @@ public abstract class AbstractDataSourcePluginTck {
      * answer at all. A plugin whose refusal path throws produces a subscription that is silently
      * served, which is the state this whole seam exists to replace.
      *
-     * <p>It also pins a second property, because this is the only case with no {@code assumeTrue} and so
-     * the only one that runs for every plugin: <strong>{@link #scopeParams()} must name a scope this
-     * plugin ACCEPTS</strong>. Without it a subclass could supply a scope its own {@code refuseScope}
-     * refuses, and the snapshot case would pin behaviour production rejects at SUBSCRIBE.
+     * <p>It also pins a second property: <strong>{@link #scopeParams()} must name a scope this plugin
+     * ACCEPTS</strong>. Without it a subclass could supply a scope its own {@code refuseScope} refuses,
+     * and the snapshot case would pin behaviour production rejects. It lives here because this is one of
+     * the three ungated cases and the one already holding the scope-refusal contract — note a failure
+     * therefore reports as a {@code refuseScope} problem when it is really a fixture one.
      */
     @Test
     void refuseScopeAnswersRatherThanThrowing() {

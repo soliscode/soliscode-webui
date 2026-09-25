@@ -54,17 +54,31 @@ class FilesystemPluginTckTest extends AbstractDataSourcePluginTck {
     }
 
     /**
-     * The fixture above is non-empty — asserted, not assumed.
+     * The directory {@code snapshotRowsAreWellFormed} will actually list is non-empty — asserted, not
+     * assumed.
      *
      * <p>The mutation check that proved the snapshot case can fail was a one-time act at implementation
-     * time. Without this standing line, a later edit to {@link #config()} silently restores the vacuous
-     * coverage, and this time with no comment left to warn anyone.
+     * time. Without this standing line, a later edit silently restores the vacuous coverage, and this
+     * time with no comment left to warn anyone.
+     *
+     * <p><strong>It resolves {@link #scopeParams()}, not the root.</strong> A first version read
+     * {@code root} directly and could not see the knob two methods below it: pointing
+     * {@code scopeParams()} at {@code a-dir} — the EMPTY subdirectory {@link #config()} itself creates —
+     * left this green while the case it guards iterated zero rows and asserted nothing. A guard has to
+     * be able to see the rule's input, and the input here is which directory the case lists.
+     *
+     * <p>This is per-subclass rather than a non-empty assertion inside the kit, because that is not free:
+     * {@code KafkaConsumerPlugin.snapshot} reads a cache its subscribe loop fills, so with no prior
+     * subscribe it legitimately returns zero rows and a blanket assertion would redden
+     * {@code KafkaConsumerPluginTckTest}.
      */
     @Test
-    void theSandboxIsPopulatedSoTheSnapshotCaseIsNotVacuous() throws IOException {
-        try (var entries = Files.list(sandbox.resolve("root"))) {
+    void theScopedDirectoryIsPopulatedSoTheSnapshotCaseIsNotVacuous() throws IOException {
+        final String dir = scopeParams().getString(FilesystemPlugin.PARAM_DIR);
+        try (var entries = Files.list(sandbox.resolve("root").resolve(dir))) {
             assertFalse(entries.toList().isEmpty(),
-                    "an empty root makes snapshotRowsAreWellFormed assert nothing");
+                    "scopeParams() names '" + dir + "', which is empty — snapshotRowsAreWellFormed would "
+                            + "iterate zero rows and assert nothing");
         }
     }
 

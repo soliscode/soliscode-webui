@@ -14,10 +14,11 @@ import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
  * {@code UnsupportedOperationException: SUBSCRIBE not supported}, because the kit called the unscoped
  * overload — a call path {@code SourceRuntime} never makes.
  *
- * <p>It is also the only suite in the tree with a NON-EMPTY {@code scopeParams()}, and the plugin REQUIRES
- * that scope on both its paths. So the inherited cases are themselves the falsifier: drop the scope at any
- * of the kit's four scoped call sites and the case using it goes red here, while everywhere else the scope
- * is empty and passing it or dropping it is indistinguishable.
+ * <p>The plugin REQUIRES its scope on both paths, so the inherited cases are themselves the falsifier:
+ * drop the scope at any of the kit's <strong>eight</strong> scoped call sites and the case using it goes
+ * red here. It is the only suite that can see the <em>six subscribe</em> sites fail — verified by
+ * mutation, one error per site. The two {@code snapshot} sites are also visible to
+ * {@code FilesystemPluginTckTest}.
  */
 class ScopedOnlyPluginTckTest extends AbstractDataSourcePluginTck {
 

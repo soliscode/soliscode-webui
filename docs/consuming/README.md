@@ -129,8 +129,9 @@ host. Running the real discovery is both shorter and strictly stronger — prefe
 ### Run the TCK
 
 Subclass `AbstractDataSourcePluginTck`. It pins what the host relies on and cannot check per call —
-lifecycle idempotence, per-key listener ordering, error containment, and that nothing is delivered
-after `stop()` returns.
+lifecycle idempotence, per-key listener ordering, error containment, and that delivery **ceases and does
+not resume** after `stop()`. (Not that it is fenced at `stop()`: the SPI lets an in-flight run finish, so
+the kit drains to quiescence first and then requires the stream to stay stopped.)
 
 **Read the skip count, not just the colour.** Most cases are gated on the `SUBSCRIBE` capability, so a
 pull-only source runs 3 of 15 and skips 12 — green, and it has tested almost nothing. The template
@@ -138,8 +139,10 @@ subclasses the TCK for *both* its plugins for this reason.
 
 Scope it with **`scopeParams()`**. The kit calls the **scoped** `subscribe` — the overload the host
 actually calls — and asks `snapshot()` with the same scope, so a parameterised source is tested the way
-it will be run. It also checks your plugin *accepts* that scope, so you cannot pin behaviour production
-would refuse. (Both were broken until **#209**: the kit called the unscoped overload, so a source
+it will be run. If you override `refuseScope`, it also checks you do not refuse that scope.
+
+**A pull source must also override `providesSnapshot()` to `true`** — it defaults to off, so announcing
+the fix above changes nothing on its own. That takes a `SNAPSHOT`-only source from 3 of 15 to 4. (Both were broken until **#209**: the kit called the unscoped overload, so a source
 overriding only the scoped one — what a parameterised source is supposed to do — errored out of every
 SUBSCRIBE case; and the snapshot cases were gated on SUBSCRIBE, so a pull-only source got none.)
 

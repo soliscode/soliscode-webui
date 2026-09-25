@@ -234,7 +234,7 @@ A reusable JUnit 5 kit (`webui-datasource-spi` test-jar) every plugin module run
    empty. **It does not yet assert that the rows come back scoped**: a plugin can override the scoped
    overload, ignore `request.params()` and pass. Filed as **#210**; §ADR-0035's "the TCK is what makes
    it true" is not discharged until it lands.
-3b. **Snapshot** (if `providesSnapshot()`): rows are full rows, carry every key column, and are unique
+   **Snapshot** (if `providesSnapshot()`): rows are full rows, carry every key column, and are unique
    per key — asked with `scopeParams()`, and **not** gated on SUBSCRIBE, so a pull-only source is
    covered. The liveness companion (a snapshot after deliveries is non-empty) *is* gated on SUBSCRIBE,
    structurally: it streams the data it asserts on.
