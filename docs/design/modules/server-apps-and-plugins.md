@@ -39,7 +39,8 @@ here (libraries use APIs only). Actuator exposure is limited to `/health/live`,
   `webui-metadata` (read-only source definitions), `webui-observability`, `webui-audit`
   (plugin command outcomes). Image `webui-adapter`.
 - **Configuration surface**: `webui.adapter.group=${WEBUI_ADAPTER_GROUP}` (static source
-  assignment, doc 04), `webui.plugins.dir=/opt/webui/plugins`, `webui.kafka.bootstrap=…`,
+  assignment, doc 04), `webui.plugins.dir=/opt/webui/plugins` (an image's value, not a code default),
+  `webui.kafka.bootstrap=…`,
   `webui.adapter.sources[n].singleton=true` to opt a source into single-active election across
   the group (default `false` — runs on every member; needs the Kafka transport's lease),
   per-source secrets resolved from env via metadata `${...}` placeholders (doc 07 — secrets
@@ -55,7 +56,9 @@ here (libraries use APIs only). Actuator exposure is limited to `/health/live`,
 - **Wires**: everything from both apps but with `webui-transport-inproc` and no Kafka; H2 by
   default. Image `webui-monolith`. Used for dev, CI, and small deployments (ADR-0002).
 - **Configuration surface**: same keys; `webui.transport=inproc`, `webui.db.url` defaults to
-  embedded H2; `webui.plugins.dir` optional (simulator can be compiled-in for dev profile).
+  embedded H2; `webui.plugins.dir` optional — **unset means no discovery**, and when it is set the
+  discovered plugins are MERGED with the compiled-in ones rather than replacing them (#206). A
+  `pluginId` claimed by both refuses at boot: the bundled set cannot be overridden.
   Also compiles in `webui-datasource-system` (OSHI, demo-system app — active only when the
   bundled metadata declares its source; [demo-system-app](demo-system-app.md), ADR-0024).
 - **Health**: union of both readiness conditions minus the bus.
@@ -83,9 +86,15 @@ and version come from the descriptor, not the manifest. A JDBC plugin registers 
 explicitly (`DriverManager` auto-discovery does not scan an isolated plugin jar).
 
 **Deployment wiring**: the built `*-plugin.jar` artifacts are staged into an adapter/monolith's
-`webui.plugins.dir` (default `/opt/webui/plugins`) by the container image build (a distribution assembly of
-the selected plugin jars); the host then discovers them at startup via `PluginDiscovery`. The monolith may
-instead preload a compiled-in plugin (the simulator) for dev without a directory.
+`webui.plugins.dir` by the container image build (a distribution assembly of the selected plugin jars); the
+host then discovers them at startup via `PluginDiscovery`. `/opt/webui/plugins` is what a container image
+**sets**, not what the code defaults to — the code's default is unset, i.e. no discovery, in both apps.
+
+The monolith compiles in the simulator, the system source and the filesystem source, and **also** discovers,
+when the property is set: the two sets are merged, bundled first. It is not an either/or, and an earlier
+version of this document said it was. Discovery runs as the first thing the backend does, before the
+transport and the table feeds exist, so a refusal cannot leak them. Note `PluginDiscovery` matches `*.jar`
+non-recursively; the `-plugin` classifier is a build convention, not a load rule.
 
 ### webui-plugin-sql
 

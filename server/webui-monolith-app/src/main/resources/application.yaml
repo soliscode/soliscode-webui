@@ -25,6 +25,13 @@ server:
 # is rejected at startup under the 'prod' profile — so a default or production boot is never
 # silently unauthenticated.
 webui:
+  plugins:
+    # A directory of shaded plugin jars, discovered at startup and MERGED with the sources compiled into
+    # this server (simulator, system, filesystem). Blank or unset ⇒ no discovery, which is the default:
+    # the monolith is usable with no directory at all. A pluginId claimed by both a jar and the bundled
+    # set refuses at boot — the bundled one cannot be overridden. Matches `*.jar` non-recursively; the
+    # `-plugin` classifier is a build convention, not a load rule.
+    dir: ${WEBUI_PLUGINS_DIR:}
   oidc:
     # issuer: https://idp.example/realms/webui
     # audience: webui-api

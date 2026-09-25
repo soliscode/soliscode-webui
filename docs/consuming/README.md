@@ -161,13 +161,27 @@ you. Publish a document and read the rejection message; they name the field and 
 
 ## 5. Deploy your plugin
 
-**Not yet possible without modifying this repo.** The monolith builds its plugin registry from a
-hardcoded list and never calls `loadPlugins`, so there is no way to introduce an external plugin into
-the one deployment that serves a UI. Issue **#206** wires a `webui.plugins.dir` and is designed and
-gate-approved but not built.
+Put the shaded `-plugin` jar in a directory and point the server at it:
 
-(`webui-adapter-app` *does* read `webui.plugins.dir` and load jars from it. It is not a way round
-this: its transport is Kafka-only, and per §2 there is no Kafka UI tier to serve what it loads.)
+```bash
+java -jar webui-monolith-app.jar --webui.plugins.dir=/opt/webui/plugins
+```
+
+or `WEBUI_PLUGINS_DIR=/opt/webui/plugins`. Four things worth knowing:
+
+- discovered plugins are **merged** with the ones compiled into the server, never replacing them. A
+  `pluginId` claimed by both refuses at boot and names which side is which — you cannot override a
+  bundled source;
+- the directory is matched `*.jar` **non-recursively**. The `-plugin` classifier is a build convention,
+  not a load rule;
+- **a bad plugin set refuses at boot** — a missing directory, an unreadable jar, a collision. That is
+  deliberate: a plugin you installed and that never loaded is a configuration error, not a degraded
+  state. A *source* that later fails to start only warns, because that is one source among many;
+- blank or unset means no discovery, so the server runs perfectly well with no directory.
+
+Loading a plugin is not the same as running it: a source only starts when the **application definition**
+declares a `dataSource` naming your plugin id. Until it does, a discovered plugin is registered and
+inert — which is also how you stage one safely.
 
 Until it lands, a plugin can be developed and tested against the SPI and the TCK — which is most of
 the work — but not loaded into a running UI service.
@@ -179,7 +193,6 @@ the work — but not loaded into a running UI service.
 | | issue |
 |---|---|
 | The SPI is not published anywhere | #208 |
-| The monolith cannot load an external plugin | #206 |
 | The threading rule is unenforced and partly incoherent | #207 / ADR-0036 |
 | No Kafka UI server, so no distributed topology | #205 |
 | No JSON schema for the application definition | — |
