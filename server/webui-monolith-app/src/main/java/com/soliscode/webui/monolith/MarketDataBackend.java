@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,6 +37,7 @@ import com.soliscode.webui.plugin.host.DefaultPluginHost;
 import com.soliscode.webui.plugin.host.RefreshOutcome;
 import com.soliscode.webui.plugin.host.ScopeState;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
+import com.soliscode.webui.plugin.host.discovery.PluginDiscovery;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.transport.inproc.InProcTransport;
@@ -86,8 +88,12 @@ public final class MarketDataBackend {
     /**
      * Extra plugins a test asked this backend to preload, registered BEFORE the context starts.
      *
-     * <p>A seam, because there is nowhere else to hang one: the monolith preloads a fixed registry
-     * rather than discovering jars, so a test cannot introduce a source the way a deployment would.
+     * <p>A seam. Its original rationale — "there is nowhere else to hang one", because the monolith
+     * preloaded a fixed registry rather than discovering jars — stopped being true with #206: a test
+     * CAN now introduce a source the way a deployment does, by writing a jar and setting
+     * {@code webui.plugins.dir}. The seam stays anyway, because compiling and packaging a jar per test
+     * is worse than a list; what changes is that it is a convenience rather than the only option, and
+     * {@code PluginDirectoryDiscoveryTest} takes the other route deliberately.
      * What it buys is a test that drives the REAL path — a real plugin, a real materialisation, a
      * real truncation, the real session — rather than one that starts downstream of the wiring and
      * cannot see it break. The bundled definition decides what actually runs; a plugin nobody
@@ -149,6 +155,17 @@ public final class MarketDataBackend {
 
     @PostConstruct
     public void start() {
+        // FIRST, before anything is allocated. Not at the registry-building line below, which is where
+        // it naturally belongs: by then start() has created the transport, a SourceTableFeed per served
+        // table (each with its own subscription and recovery executor), the demand coordinator and
+        // publisher, and a live metadata listener. A PluginLoadException there aborts @PostConstruct, so
+        // the bean is never registered as initialised and @PreDestroy stop() -- the only thing that
+        // closes any of it -- never runs. The refusal would leak all of it.
+        //
+        // Absent or blank means no discovery, matching the adapter's Plugins.configured(). The feature
+        // is inert until an operator asks for it.
+        final PluginRegistry discovered = discoverPlugins();
+
         transport = new InProcTransport();
         // The served set is DERIVED from the active Application Definition at startup (demo-system-app.md):
         // every in-group source table gets a feed, a demand entry, and a TableHandle whose schema comes from
@@ -228,7 +245,11 @@ public final class MarketDataBackend {
                 new DiscoveredPlugin(new SystemInfoPlugin().descriptor(), SystemInfoPlugin.class),
                 new DiscoveredPlugin(new FilesystemPlugin().descriptor(), FilesystemPlugin.class)));
         preloaded.addAll(TEST_PLUGINS);
-        host = DefaultPluginHost.create(transport, PluginRegistry.of(preloaded));
+        // MERGE, not loadPlugins(): that method REPLACES the host's registry (DefaultPluginHost:262-264),
+        // so calling it after construction would drop every bundled plugin. Bundled first; a pluginId
+        // claimed by both sides refuses, naming which side is which.
+        host = DefaultPluginHost.create(transport,
+                PluginRegistry.merge(PluginRegistry.of(preloaded), discovered));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
         host.setNotificationSink(notifications::raiseFromSource);
         // The floor between MANUAL reads of one scope (ADR-0035 slice 4d). Configured rather than
@@ -517,6 +538,31 @@ public final class MarketDataBackend {
      */
     void publishStatusForTest(final String tableRef, final TableStatus status) {
         transport.recordPublisher(tableRef).status(status);
+    }
+
+    /**
+     * The plugins in {@code webui.plugins.dir}, or an empty registry when the property is unset.
+     *
+     * <p>A failure of the plugin SET refuses at boot; a failure of one SOURCE degrades and is reported
+     * ({@code MetadataSourceReconciler} warns and continues). The line is not arbitrary: discovery runs
+     * once, before anything else, and a failure there means the operator's plugin set is not what they
+     * believe it is, so nothing downstream can be trusted to mean what it says. One source failing later
+     * is one among many, and the reconciler names it.
+     *
+     * <p>This is inherited policy, not a new one: {@code PluginLoadException}'s javadoc already rules a
+     * bad plugin set "an operator error surfaced at boot, not at first use", the monolith already aborts
+     * boot on a broken metadata definition, and the adapter already fails the process on a set-but-
+     * missing plugin directory.
+     */
+    private PluginRegistry discoverPlugins() {
+        final String configured = environment.getProperty("webui.plugins.dir", "");
+        if (configured.isBlank()) {
+            return PluginRegistry.of(List.of());
+        }
+        final Path pluginDir = Path.of(configured);
+        final PluginRegistry registry = PluginDiscovery.discover(pluginDir);
+        log.info("loaded {} plugin(s) from webui.plugins.dir={}", registry.size(), pluginDir);
+        return registry;
     }
 
     /** Preload {@code plugin} for the next backend start (see {@link #TEST_PLUGINS}). */

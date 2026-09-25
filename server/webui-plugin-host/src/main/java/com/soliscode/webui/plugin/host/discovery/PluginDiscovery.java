@@ -102,7 +102,12 @@ public final class PluginDiscovery {
 
     private static List<Path> listJars(final Path pluginDir) {
         if (!Files.isDirectory(pluginDir)) {
-            throw new PluginLoadException("plugin directory does not exist: " + pluginDir);
+            // Two different operator mistakes, and "does not exist" sent the second one looking in the
+            // wrong place: a path that IS there but is a file is a misconfigured property, not a
+            // missing deployment step.
+            throw new PluginLoadException(Files.exists(pluginDir)
+                    ? "plugin directory is not a directory: " + pluginDir
+                    : "plugin directory does not exist: " + pluginDir);
         }
         try (Stream<Path> entries = Files.list(pluginDir)) {
             return entries.filter(p -> p.getFileName().toString().endsWith(".jar")).sorted().toList();
