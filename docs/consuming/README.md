@@ -29,8 +29,8 @@ promises about in-flight callbacks, why `ScheduledHandle.cancel()` is non-interr
 refusal message may and may not say. With the javadoc jar attached your IDE shows all of it on hover.
 
 Coordinates: `com.soliscode.webui:*:0.1.0-SNAPSHOT`. A BOM exists (`webui-bom`) but manages only
-**12** of the 26 modules — `webui-common`, `-protocol`, `-transport-spi`, `-transport-inproc`,
-`-datasource-spi`, `-datasource-simulator`, `-view-engine`, `-conflation`, `-observability`,
+**13** of the 27 modules — `webui-common`, `-protocol`, `-transport-spi`, `-transport-inproc`,
+`-datasource-spi`, `-datasource-tck`, `-datasource-simulator`, `-view-engine`, `-conflation`, `-observability`,
 `-repository-spi`, `-repository-sql`, `-audit`. Everything else, including `webui-plugin-host`,
 `webui-metadata`, `webui-expr` and `webui-command`, you pin yourself. **Do not inherit `webui-parent`**: a module outside this tree resolves a *stale*
 parent from `~/.m2` and builds against it silently. Import the BOM instead.
@@ -128,34 +128,32 @@ host. Running the real discovery is both shorter and strictly stronger — prefe
 
 ### Run the TCK
 
-Add the test-jar **and JUnit** — you supply it. The kit is compiled against **6.0.3**, but it uses only
-nine long-stable `org.junit.jupiter.api` symbols (`@Test`, `@Timeout`, `@BeforeEach`, `@AfterEach`, four
-`Assertions`, one `Assumptions`), so **5.9+ works too** — you do not need a major upgrade for it:
+Add the kit. **JUnit comes with it** — you declare nothing:
 
 ```xml
 <dependency>
   <groupId>com.soliscode.webui</groupId>
-  <artifactId>webui-datasource-spi</artifactId>
-  <version>${webui.version}</version>   <!-- the BOM manages the jar, not the test-jar -->
-  <type>test-jar</type>
-  <scope>test</scope>
-</dependency>
-<dependency>
-  <groupId>org.junit.jupiter</groupId>
-  <artifactId>junit-jupiter</artifactId>
-  <version>6.0.3</version>
-  <scope>test</scope>
+  <artifactId>webui-datasource-tck</artifactId>
+  <version>${webui.version}</version>
+  <scope>test</scope>          <!-- ← this matters; see below -->
 </dependency>
 ```
 
-**If you forget it, nothing fails loudly.** Your subclass imports no JUnit type of its own — only
-`AbstractDataSourcePluginTck` — so it compiles, surefire finds no engine, and the build is **green with
-`Tests run: 0`** and the kit never run. Check that number.
+The kit carries `junit-jupiter` 6.0.3 at compile scope, so adding it gives you a working API **and
+engine**. If you already pin a JUnit of your own, yours wins — a depth-1 declaration beats the kit's
+depth-2 edge — and 5.9+ is fine: the kit uses only nine long-stable `org.junit.jupiter.api` symbols
+(`@Test`, `@Timeout`, `@BeforeEach`, `@AfterEach`, four `Assertions`, one `Assumptions`).
 
-It used to arrive transitively, because the SPI declared JUnit at compile scope so the test-jar's
-consumers would get it. That put JUnit on the production classpath of any plugin that did *not* declare
-its own — which is every out-of-repo one, and none of the in-repo ones, which is why it went unnoticed
-for so long (#213).
+**Do not omit `<scope>test</scope>`.** It is a plain jar, so the default is compile — and that would put
+JUnit on your production classpath, which is the thing this arrangement exists to prevent. In-repo
+modules have an enforcer rule that fails the build if they forget; you do not.
+
+*History, because the shape recurs:* the kit used to be the SPI's test-jar, and a test-jar cannot carry
+test-scoped dependencies — so JUnit sat at **compile** scope on the SPI and reached every consumer of the
+SPI's main artifact (#213). Moving it to test scope fixed that and made the failure **silent**: a TCK
+subclass imports no JUnit type of its own, so without JUnit it still compiled, surefire found no engine,
+and the build went green with `Tests run: 0` and the kit never run. ADR-0037 gave the kit its own jar,
+which keeps the hand-off without the leak.
 
 Subclass `AbstractDataSourcePluginTck`. It pins what the host relies on and cannot check per call —
 lifecycle idempotence, per-key listener ordering, error containment, and that delivery **ceases and does

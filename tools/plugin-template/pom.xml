@@ -76,9 +76,8 @@
          all, and the suite is green for the wrong reason. Check your skip count. -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
-      <artifactId>webui-datasource-spi</artifactId>
+      <artifactId>webui-datasource-tck</artifactId>
       <version>${webui.version}</version>
-      <type>test-jar</type>
       <scope>test</scope>
     </dependency>
 
@@ -98,12 +97,13 @@
 
          6.0.3 is what the kit is compiled against; 5.9+ also works, since it uses only the common
          jupiter.api surface. -->
-    <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter</artifactId>
-      <version>6.0.3</version>
-      <scope>test</scope>
-    </dependency>
+    <!-- NO junit-jupiter here. Since #214 it arrives with webui-datasource-tck, which carries it at
+         compile scope so that adding the kit gives you a working engine. That is the demonstration:
+         nothing below declares JUnit and the conformance suites still run.
+
+         Note PluginPackagingIT does use JUnit directly and rides that transitive edge, which is the one
+         place this template departs from "declare what you use" — deliberately, because showing the
+         hand-off to the audience that most needs it is this file's job. -->
 
     <!-- Your source's own libraries go here at COMPILE scope so they are shaded INTO the jar: an
          isolated plugin jar is not on the host's classpath, so anything you need must travel with

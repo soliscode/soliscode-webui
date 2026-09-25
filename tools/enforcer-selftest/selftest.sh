@@ -234,6 +234,21 @@ else
   RULE_EXEC=ban-native-deps
   write_pom org.junit.jupiter junit-jupiter 6.0.3 ''
   expect allowed "COMPILE-scope JUnit under ban-native-deps (the two rules stay independent)"
+  RULE_EXEC=ban-test-frameworks-outside-test-scope
+
+  # The exemption exists and is NARROW. A whole-execution skip is a big hammer, so what is asserted is
+  # that the escape hatch is still there AND that the default is still "banned" -- the probes above run
+  # with the property unset, so their `banned` verdicts are the second half of this.
+  if grep -qF '<ban-test-frameworks.skip>' "$ROOT/pom.xml"; then
+    pass "ban-test-frameworks.skip is still the per-module escape hatch (webui-datasource-tck, ADR-0037)"
+  else
+    fail "ban-test-frameworks.skip is gone -- webui-datasource-tck cannot carry the kit's JUnit without it"
+  fi
+  if grep -qE '<ban-test-frameworks.skip>false</ban-test-frameworks.skip>' "$ROOT/pom.xml"; then
+    pass "the default is still false, so the exemption is opt-in per module"
+  else
+    fail "the DEFAULT of ban-test-frameworks.skip is not false -- the ban is exempt everywhere"
+  fi
 fi
 
 # --- 3. The skip property still exists as the documented escape hatch ------------------------------

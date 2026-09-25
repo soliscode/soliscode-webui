@@ -22,7 +22,8 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
   `com.github.oshi:oshi-core`. The version is pinned in the **parent POM** properties +
   `dependencyManagement` (like `postgresql.version`), NOT in `webui-bom` — the BOM's surface
   is SPI-exposed third-party versions only. Per the plugin layering rule
-  ([modules/README](README.md) §Layering), the module depends on `webui-datasource-spi` +
+  ([modules/README](README.md) §Layering), the module depends on `webui-datasource-spi` (plus
+  `webui-datasource-tck` at test scope, ADR-0037) +
   `webui-common` only; its external surface is the SPI plus OSHI. The name deliberately
   follows `webui-datasource-simulator` (compiled-in-capable source modules) rather than
   `webui-plugin-*` (external-integration plugins).

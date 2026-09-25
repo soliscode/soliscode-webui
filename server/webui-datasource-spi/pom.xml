@@ -16,7 +16,8 @@
   <name>SolisCode WebUI — Data-Source Plugin SPI</name>
   <description>Unified, capability-based data-source plugin contract (ADR-0009, plugin-spi.md):
     subscribe/query/command in one interface family plus host-provided context services. Depends
-    only on webui-common (SPI rule, doc 12). Ships the plugin TCK as a reusable test-jar.</description>
+    only on webui-common (SPI rule, doc 12). The plugin TCK ships separately as webui-datasource-tck
+    (ADR-0037); this module publishes no test-jar.</description>
 
   <dependencies>
     <dependency>
@@ -52,18 +53,10 @@
 
   <build>
     <plugins>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-jar-plugin</artifactId>
-        <executions>
-          <execution>
-            <id>tck-test-jar</id>
-            <goals>
-              <goal>test-jar</goal>
-            </goals>
-          </execution>
-        </executions>
-      </plugin>
+      <!-- No test-jar. The TCK moved to webui-datasource-tck (ADR-0037, #214), and keeping the
+           execution would publish a jar containing this module's six unrelated unit tests and NO
+           AbstractDataSourcePluginTck — so an unmigrated consumer either fails to compile or, worse,
+           goes green with `Tests run: 0`. A half-empty kit is more dangerous than a missing one. -->
     </plugins>
   </build>
 </project>

@@ -59,10 +59,22 @@
         <property name="message" value="Thread.sleep is not allowed in test classes."/>
     </module>
 
-    <!-- Suppress NoThreadSleepInTests for main (non-test) source files -->
+    <!-- Suppress NoThreadSleepInTests for main (non-test) source files — EXCEPT the plugin TCK.
+
+         The kit lived in src/test until #214 moved it to webui-datasource-tck/src/main, where a blanket
+         main-source suppression would have quietly stopped covering it. It is a test kit whichever
+         directory it sits in, and it avoids sleeping deliberately (LockSupport.parkNanos, latches,
+         drainToQuiescence); a guard silently ceasing to cover the code it was written for is a shape
+         this repo has paid for.
+
+         Checkstyle has only SUPPRESSION filters and they are OR-combined, so there is no way to add a
+         re-inclusion — narrowing this regex is the only thing that works. Note `(?!.*...)` and NOT
+         `(?![\s\S]*...)`: inside a character class those are the three literals \, s, S, so the
+         negative lookahead never matches, the build stays green, and the kit stays unguarded. That
+         near-miss is indistinguishable from a working guard, which is why it is called out here. -->
     <module name="SuppressionSingleFilter">
         <property name="id" value="NoThreadSleepInTests"/>
-        <property name="files" value="[\\/]src[\\/]main[\\/]"/>
+        <property name="files" value="[\\/]src[\\/]main[\\/](?!.*[\\/]spi[\\/]tck[\\/])"/>
     </module>
 
     <!-- Suppress NoSpringAnnotationsOutsideApp for the Spring Boot assemblies (the only

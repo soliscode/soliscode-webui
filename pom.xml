@@ -31,6 +31,7 @@
     <module>server/webui-transport-inproc</module>
     <module>server/webui-transport-kafka</module>
     <module>server/webui-datasource-spi</module>
+    <module>server/webui-datasource-tck</module>
     <module>server/webui-datasource-simulator</module>
     <module>server/webui-datasource-filesystem</module>
     <module>server/webui-datasource-system</module>
@@ -107,6 +108,9 @@
     <oshi.version>6.8.0</oshi.version>
     <!-- Modules that legitimately carry OSHI/JNA (ADR-0024) set this true to skip the ban. -->
     <ban-native-deps.skip>false</ban-native-deps.skip>
+    <!-- Only webui-datasource-tck sets this true (ADR-0037): it is the one module whose job is to hand
+         JUnit to its consumers, and having exactly one named place for that is the point of the rule. -->
+    <ban-test-frameworks.skip>false</ban-test-frameworks.skip>
 
     <!-- Coverage gates (Q2, doc 03): ≥ 80% line everywhere; critical-path modules
          (view engine, conflation, protocol) override jacoco.branch.min to 0.90 in
@@ -332,7 +336,7 @@
             <!-- The CONTRACTS live in this javadoc — Plugin.stop()'s prompt-vs-synchronous rule,
                  ScheduledHandle.cancel()'s non-interrupting note, refuseScope's don't-discriminate
                  rule. A consumer reads them in an IDE, so they must ship. `none` doclint because the
-                 goal is delivering that prose, not enforcing tag completeness across 25 jar modules. -->
+                 goal is delivering that prose, not enforcing tag completeness across 26 jar modules. -->
             <doclint>none</doclint>
             <quiet>true</quiet>
             <notimestamp>true</notimestamp>
@@ -463,21 +467,30 @@
           </execution>
           <!-- A test framework must not reach a consumer's PRODUCT classpath (#213).
                webui-datasource-spi and webui-transport-spi both declared JUnit at COMPILE scope on
-               purpose — each publishes a reusable suite as a test-jar, and a test-jar carries no
+               purpose — each published a reusable suite as a test-jar, and a test-jar carries no
                test-scoped dependencies, so compile scope was how their consumers got JUnit. Both leaked
                it to every consumer of the MAIN artifact that did not already declare its own, which
                in-repo was nobody and out-of-repo was everybody.
 
                The scope fix is one word per module and nothing failed when it was wrong, which is why
                it was wrong in two places at once. This is the guard: the 5th pattern segment is the
-               scope, and an <include> is an exception, so ONLY test scope is allowed. Same shape as
-               ban-native-deps below, and tools/enforcer-selftest/selftest.sh covers it. -->
+               scope, and an <include> is an exception, so test scope is the only one allowed — EXCEPT
+               in the single module named by ban-test-frameworks.skip.
+
+               That exemption is webui-datasource-tck (ADR-0037, #214), and it is what lets the rule be
+               this strict everywhere else: the kit ships as an ordinary jar carrying compile-scope
+               JUnit, so a consumer adding the kit gets a working engine with it, and nobody else needs
+               to raise JUnit anywhere. Note the skip is per-EXECUTION, so that module also loses the
+               junit-platform half — acceptable, it legitimately carries the whole stack.
+
+               Same shape as ban-native-deps below, and tools/enforcer-selftest/selftest.sh covers it. -->
           <execution>
             <id>ban-test-frameworks-outside-test-scope</id>
             <goals>
               <goal>enforce</goal>
             </goals>
             <configuration>
+              <skip>${ban-test-frameworks.skip}</skip>
               <rules>
                 <bannedDependencies>
                   <excludes>
@@ -488,10 +501,13 @@
                     <include>org.junit.jupiter:*:*:*:test</include>
                     <include>org.junit.platform:*:*:*:test</include>
                   </includes>
-                  <message>JUnit belongs in TEST scope only. A module publishing a reusable suite as a
-                    test-jar must not raise JUnit to compile scope to hand it to that jar's consumers:
-                    it reaches every consumer of the MAIN artifact too, and shades into their product
-                    (#213). The consumer declares its own JUnit; say so in the docs instead.</message>
+                  <message>JUnit belongs in TEST scope only. A module must not raise JUnit to compile
+                    scope to hand it to a test-jar's consumers: it reaches every consumer of the MAIN
+                    artifact too, and shades into their product (#213). Depend on
+                    webui-datasource-tck at TEST scope instead — it is the one module allowed to carry
+                    JUnit at compile scope (ADR-0037), so the kit brings its own engine. If you are
+                    seeing this on a plugin module, you probably left &lt;scope&gt;test&lt;/scope&gt;
+                    off that dependency.</message>
                 </bannedDependencies>
               </rules>
             </configuration>

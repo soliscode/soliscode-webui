@@ -56,7 +56,9 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
 - **Public API vs internal**: everything is API — this is the plugin authors' contract;
   versioned as the **SPI version** declared in plugin manifests.
 - **Dependencies**: `webui-common` only (SPI rule); TCK adds JUnit 5 in test-jar scope.
-- **Testing**: the TCK tests itself against an in-module reference plugin; every plugin module
+- **Testing**: the TCK tests itself against reference plugins that live **with it** in
+  `webui-datasource-tck` (ADR-0037) — they had to move together, since a module cannot depend on the kit
+  that depends on it; every plugin module
   must run the TCK (doc 12).
 
 ### webui-view-engine

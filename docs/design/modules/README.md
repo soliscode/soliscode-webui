@@ -50,6 +50,7 @@ flowchart TB
         protocol["webui-protocol"]
         transportspi["webui-transport-spi"]
         datasourcespi["webui-datasource-spi"]
+        datasourcetck["webui-datasource-tck"]
         repositoryspi["webui-repository-spi"]
         security["webui-security"]
         observability["webui-observability"]
@@ -69,7 +70,9 @@ flowchart TB
 Notable intra-layer edges (each justified on its card): `webui-session → webui-security`
 (token re-validation on refresh) is layer-crossing and downward; within the services layer,
 `webui-command → webui-metadata` (command declarations) and
-`webui-transport-kafka → webui-protocol` (bus encoding) are the only allowed same/cross edges.
+`webui-transport-kafka → webui-protocol` (bus encoding); and within contracts,
+`webui-datasource-tck → webui-datasource-spi` (the conformance kit tests the contract it ships beside,
+ADR-0037). Those are the only allowed same/cross edges.
 
 ## Layering rules (server)
 
@@ -79,13 +82,19 @@ Enforced by ArchUnit tests in each module plus Maven enforcer rules in the paren
 1. **SPI rule** — `webui-transport-spi`, `webui-datasource-spi`, `webui-repository-spi` depend
    on `webui-common` and nothing else in the repo. Their external surface is JDK + `jakarta`
    annotations only.
+   **One named exception: `webui-datasource-tck`** (ADR-0037) depends on `webui-datasource-spi` and
+   `webui-common`, and its external surface includes **JUnit at compile scope** — deliberately, because
+   handing the kit's engine to its consumers is the module's whole purpose. It is the only module exempt
+   from `ban-test-frameworks-outside-test-scope`, and having exactly one such place is what lets that
+   rule be absolute everywhere else.
 2. **Assembly rule** — only `webui-server-app`, `webui-adapter-app`, `webui-monolith-app`
    depend on Spring Boot starters. Library modules use plain Spring (`spring-context`,
    `spring-jdbc`) and `jakarta` APIs so they stay framework-light.
 3. **No cycles** — the module graph is a DAG; ArchUnit `slices().beCycleFree()` over
    `com.soliscode.webui.*`.
 4. **Plugins** — plugin modules depend on `webui-datasource-spi` (+ `webui-common`
-   transitively) only; everything else is shaded (see
+   transitively) only, plus `webui-datasource-tck` at **test** scope for the conformance kit
+   (ADR-0037); everything else is shaded (see
    [server-apps-and-plugins.md](server-apps-and-plugins.md)).
 5. **Generated code** — only `webui-protocol` contains generated Protobuf Java; no other module
    may declare a protobuf compile step.
