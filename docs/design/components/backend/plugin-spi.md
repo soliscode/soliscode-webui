@@ -221,7 +221,9 @@ a convention, not a gate.
 
 ## Plugin TCK (outline)
 
-A reusable JUnit 5 kit (`webui-datasource-spi` test-jar) every plugin module runs (doc 12):
+A reusable JUnit kit (`webui-datasource-spi` test-jar) every plugin module runs (doc 12). It is compiled
+against Jupiter 6 and uses only the common `jupiter.api` surface, so 5.9+ runs it too; **the consumer
+supplies JUnit** — the test-jar does not carry it (#213), and its absence is silent (`Tests run: 0`):
 
 1. **Descriptor**: id format, capabilities non-empty, config schema valid + rejects bad config.
 2. **Lifecycle**: init→start→stop idempotence; stop within deadline; no scheduler leaks; no raw

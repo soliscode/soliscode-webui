@@ -128,6 +128,35 @@ host. Running the real discovery is both shorter and strictly stronger — prefe
 
 ### Run the TCK
 
+Add the test-jar **and JUnit** — you supply it. The kit is compiled against **6.0.3**, but it uses only
+nine long-stable `org.junit.jupiter.api` symbols (`@Test`, `@Timeout`, `@BeforeEach`, `@AfterEach`, four
+`Assertions`, one `Assumptions`), so **5.9+ works too** — you do not need a major upgrade for it:
+
+```xml
+<dependency>
+  <groupId>com.soliscode.webui</groupId>
+  <artifactId>webui-datasource-spi</artifactId>
+  <version>${webui.version}</version>   <!-- the BOM manages the jar, not the test-jar -->
+  <type>test-jar</type>
+  <scope>test</scope>
+</dependency>
+<dependency>
+  <groupId>org.junit.jupiter</groupId>
+  <artifactId>junit-jupiter</artifactId>
+  <version>6.0.3</version>
+  <scope>test</scope>
+</dependency>
+```
+
+**If you forget it, nothing fails loudly.** Your subclass imports no JUnit type of its own — only
+`AbstractDataSourcePluginTck` — so it compiles, surefire finds no engine, and the build is **green with
+`Tests run: 0`** and the kit never run. Check that number.
+
+It used to arrive transitively, because the SPI declared JUnit at compile scope so the test-jar's
+consumers would get it. That put JUnit on the production classpath of any plugin that did *not* declare
+its own — which is every out-of-repo one, and none of the in-repo ones, which is why it went unnoticed
+for so long (#213).
+
 Subclass `AbstractDataSourcePluginTck`. It pins what the host relies on and cannot check per call —
 lifecycle idempotence, per-key listener ordering, error containment, and that delivery **ceases and does
 not resume** after `stop()`. (Not that it is fenced at `stop()`: the SPI lets an in-flight run finish, so

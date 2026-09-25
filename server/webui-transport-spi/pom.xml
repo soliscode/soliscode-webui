@@ -25,11 +25,17 @@
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
 
-    <!-- The contract suite (test-jar) is reusable by implementations, so JUnit is a
-         compile-scope dependency of the test-jar's classes. -->
+    <!-- TEST scope, for the reason webui-datasource-spi gives at length (#213). This module had the
+         IDENTICAL leak and the identical comment — it was the "same pattern as the transport contract
+         suite" that one cited as precedent, so fixing one and leaving the other would have left the
+         repudiated rationale standing next door, presented as current practice.
+
+         Both consumers of this test-jar (webui-transport-inproc, webui-transport-kafka) already declare
+         JUnit at test scope, so nothing here relied on the transitive edge either. -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
     </dependency>
   </dependencies>
 

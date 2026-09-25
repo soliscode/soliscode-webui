@@ -25,11 +25,28 @@
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
 
-    <!-- The TCK (test-jar) is reusable by plugin modules, so JUnit is a compile-scope dependency
-         of the test-jar's classes (same pattern as the transport contract suite). -->
+    <!-- TEST scope. The reusable TCK lives in src/test and is published as a test-jar, and a test-jar
+         does not carry test-scoped dependencies — so this was compile scope, to hand JUnit to the TCK's
+         consumers.
+
+         What that actually cost, stated precisely because an earlier version of this comment got it
+         wrong: a consumer that does NOT declare JUnit itself inherits it at compile scope and shades it
+         into their plugin jar. Every in-repo consumer happens to declare it directly at test scope, and
+         Maven's nearest-definition-wins (depth 1 beats depth 2) then suppresses the transitive edge
+         entirely — which is exactly why this build never showed it, and why no shaded `-plugin` jar here
+         ever contained JUnit. The victim was the out-of-repo author writing `implements
+         DataSourcePlugin`, who found @Test on their production classpath with no indication why (#213).
+
+         src/main references no JUnit type, so test scope is what this always was semantically. A TCK
+         consumer now supplies its own — and if they forget, the failure is SILENT: the subclass imports
+         no JUnit type of its own, so it compiles, surefire finds no engine, and the build is green with
+         `Tests run: 0` and the kit never run. Documented in docs/consuming; the durable fix is a separate
+         `webui-datasource-tck` module, which as an ordinary jar CAN carry a compile-scope JUnit and keep
+         the hand-off without the leak (#214). -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
     </dependency>
   </dependencies>
 

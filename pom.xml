@@ -62,7 +62,6 @@
     <!-- Keep in lockstep with the pinned buf protocolbuffers/java plugin (buf.gen.yaml). -->
     <protobuf.version>4.35.1</protobuf.version>
     <jackson.version>2.19.0</jackson.version>
-    <junit.version>5.13.4</junit.version>
     <mockito.version>5.20.0</mockito.version>
     <testcontainers.version>1.21.3</testcontainers.version>
     <jqwik.version>1.9.3</jqwik.version>
@@ -459,6 +458,41 @@
                     <dependency>org.testcontainers:*</dependency>
                   </dependencies>
                 </requireSameVersions>
+              </rules>
+            </configuration>
+          </execution>
+          <!-- A test framework must not reach a consumer's PRODUCT classpath (#213).
+               webui-datasource-spi and webui-transport-spi both declared JUnit at COMPILE scope on
+               purpose — each publishes a reusable suite as a test-jar, and a test-jar carries no
+               test-scoped dependencies, so compile scope was how their consumers got JUnit. Both leaked
+               it to every consumer of the MAIN artifact that did not already declare its own, which
+               in-repo was nobody and out-of-repo was everybody.
+
+               The scope fix is one word per module and nothing failed when it was wrong, which is why
+               it was wrong in two places at once. This is the guard: the 5th pattern segment is the
+               scope, and an <include> is an exception, so ONLY test scope is allowed. Same shape as
+               ban-native-deps below, and tools/enforcer-selftest/selftest.sh covers it. -->
+          <execution>
+            <id>ban-test-frameworks-outside-test-scope</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <excludes>
+                    <exclude>org.junit.jupiter:*</exclude>
+                    <exclude>org.junit.platform:*</exclude>
+                  </excludes>
+                  <includes>
+                    <include>org.junit.jupiter:*:*:*:test</include>
+                    <include>org.junit.platform:*:*:*:test</include>
+                  </includes>
+                  <message>JUnit belongs in TEST scope only. A module publishing a reusable suite as a
+                    test-jar must not raise JUnit to compile scope to hand it to that jar's consumers:
+                    it reaches every consumer of the MAIN artifact too, and shades into their product
+                    (#213). The consumer declares its own JUnit; say so in the docs instead.</message>
+                </bannedDependencies>
               </rules>
             </configuration>
           </execution>
