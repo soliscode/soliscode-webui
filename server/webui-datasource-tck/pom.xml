@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.soliscode.webui</groupId>
+    <artifactId>webui-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>webui-datasource-tck</artifactId>
+  <name>webui-datasource-tck</name>
+  <description>
+    The reusable conformance kit for data-source and action plugins, as an ORDINARY jar rather than the
+    data-source SPI's test-jar (ADR-0037, #214).
+
+    Why its own module: a test-jar does not carry test-scoped dependencies, so the only way to hand JUnit
+    to the kit's consumers was to declare it at compile scope on the SPI — which handed it to every
+    consumer of the SPI's MAIN artifact too (#213). Moving JUnit to test scope fixed that and made the
+    kit's absence SILENT: a subclass imports no JUnit type of its own, so without JUnit it still compiles,
+    surefire finds no engine, and the build is green with `Tests run: 0` and the kit never run.
+
+    A normal jar CAN carry compile-scope dependencies. So this module keeps the hand-off — add the kit and
+    JUnit comes with it — without the SPI carrying a test framework. Add it at TEST scope; the enforcer
+    rule below will fail your build if you forget, which is a guard in-repo consumers get and out-of-repo
+    ones do not.
+  </description>
+
+  <properties>
+    <!-- The one module in the repo allowed compile-scope JUnit, which is the whole point of it existing:
+         one named, justified place instead of two SPIs that handed it to everybody (#213). -->
+    <ban-test-frameworks.skip>true</ban-test-frameworks.skip>
+
+    <!-- No jacoco.skip. An earlier draft skipped the gate on the theory that a conformance kit's ratio
+         measures which capabilities its reference doubles declare rather than how well it is tested. That
+         is a real effect, but it was a forward-looking hypothesis and the measurement says otherwise: the
+         module clears the floor today at LINE 0.8252 (288/349), 2.5 points of margin. Switching the gate
+         off on day one would mean never hearing about the exact regression that theory worries about — a
+         capability added to the kit with no reference double declaring it. If it ever bites, lower
+         jacoco.line.min HERE with the measured number recorded, rather than turning the check off. -->
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-datasource-spi</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <!-- Declared explicitly, not inherited: the kit imports common.field and common.record directly, so
+         it is a direct dependency. Every sibling module declares it the same way. -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-common</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+
+    <!-- COMPILE scope, and this module is the only place in the repo where that is correct. The kit's
+         classes reference JUnit in their signatures, and a consumer adding the kit must get a usable API
+         AND engine with it — that is the whole reason this module exists. -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+    </dependency>
+  </dependencies>
+</project>

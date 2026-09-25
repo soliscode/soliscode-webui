@@ -45,19 +45,38 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
 ### webui-datasource-spi
 
 - **Purpose**: the unified data-source plugin SPI (ADR-0009) — capabilities `SUBSCRIBE`,
-  `QUERY`, `COMMAND` — plus the plugin TCK.
+  `QUERY`, `COMMAND`. The plugin TCK used to live here; it ships as `webui-datasource-tck` since
+  ADR-0037.
 - **Key packages**: `com.soliscode.webui.datasource.spi` (`DataSourcePlugin`,
   `PluginDescriptor`, `PluginContext` — namespaced metrics, logger, validated config,
   virtual-thread scheduler — `TableSpec`, listeners, callbacks, `HealthStatus`),
   `..datasource.spi.codec` (helper codecs: source JSON/Avro → `FieldMap`),
-  `..datasource.tck` (**TCK**, published as the `webui-datasource-spi` test-jar artifact:
-  JUnit 5 base classes covering lifecycle, health transitions, listener-error containment,
-  per-capability semantics).
+  and `..plugin.spi` (`ActionPlugin`). The TCK's packages are listed on its own card below.
 - **Public API vs internal**: everything is API — this is the plugin authors' contract;
   versioned as the **SPI version** declared in plugin manifests.
-- **Dependencies**: `webui-common` only (SPI rule); TCK adds JUnit 5 in test-jar scope.
-- **Testing**: the TCK tests itself against an in-module reference plugin; every plugin module
-  must run the TCK (doc 12).
+- **Dependencies**: `webui-common` only (SPI rule). **No JUnit and no test-jar** since ADR-0037 — the
+  kit and the JUnit it hands to its consumers both moved out.
+- **Testing**: its own unit tests, plus `VirtualThreadSchedulerTest` — which exists because the TCK's
+  departure revealed that a *production* support class had been covered only incidentally, through the
+  `SimplePluginContext` the kit constructs. Every plugin module must run the TCK (doc 12).
+
+### webui-datasource-tck
+
+- **Purpose**: the reusable conformance kit every plugin module runs (ADR-0037). Its own artifact rather
+  than the SPI's test-jar, because a test-jar carries no test-scoped dependencies — so handing JUnit to
+  the kit's consumers meant putting it on the SPI's compile scope, where it reached every consumer of the
+  SPI's main artifact (#213).
+- **Key packages**: `com.soliscode.webui.datasource.spi.tck` — `AbstractDataSourcePluginTck`,
+  `AbstractActionPluginTck`, and the listener/callback doubles they drive. Package unchanged by the move,
+  so migrating is a coordinate swap, not a source edit.
+- **Dependencies**: `webui-datasource-spi`, `webui-common`, and **`junit-jupiter` at COMPILE scope** — the
+  one module in the repo allowed that, and the reason the `ban-test-frameworks-outside-test-scope`
+  enforcer rule can stay absolute everywhere else. Add it at **test** scope; a plain jar defaults to
+  compile, and in-repo the enforcer fails the build if you forget.
+- **Testing**: four self-tests against conformant reference plugins — `FakeSubscribePlugin`,
+  `FakeFullPlugin`, `ScopedOnlyPlugin` (a scoped-only source, the shape #209 showed the kit could not
+  run) and `FakeActionPlugin`. A kit with no reference plugin can fail a good implementation and nobody
+  finds out until an author does.
 
 ### webui-view-engine
 

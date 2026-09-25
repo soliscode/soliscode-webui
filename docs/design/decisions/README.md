@@ -41,6 +41,11 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0030](adr-0030-open-icon-set.md) | The whole Phosphor icon set, generated + lazily chunked | Accepted |
 | [ADR-0031](adr-0031-direct-panel-links.md) | Direct panel-to-panel links replace user-facing color channels (amends ADR-0016) | Accepted |
 | [ADR-0032](adr-0032-panel-events.md) | Panel events as a non-retained delivery class on the link bus (amends ADR-0016, ADR-0031) | Accepted |
+| [ADR-0033](adr-0033-view-parameters-and-record-views.md) | View parameters and record views | Accepted |
+| [ADR-0034](adr-0034-value-formatting.md) | Value formatting: ICU patterns, LDML dates, an `intl` escape hatch | Accepted |
+| [ADR-0035](adr-0035-parameterised-subscriptions.md) | Parameterised subscriptions and pull-based data sources | Accepted |
+| [ADR-0036](adr-0036-plugin-threading-and-embedded-libraries.md) | Plugin threading and embedded libraries (amends ADR-0009) | Proposed |
+| [ADR-0037](adr-0037-tck-ships-as-its-own-artifact.md) | The plugin TCK ships as its own artifact (amends ADR-0009) | Accepted |
 
 ## Format
 

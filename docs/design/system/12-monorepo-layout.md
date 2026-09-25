@@ -25,7 +25,8 @@ soliscode-webui/
 │   ├── webui-transport-spi/         # bus abstraction
 │   ├── webui-transport-inproc/
 │   ├── webui-transport-kafka/
-│   ├── webui-datasource-spi/        # plugin SPI + plugin TCK
+│   ├── webui-datasource-spi/        # plugin SPI
+│   ├── webui-datasource-tck/        # plugin conformance kit (ADR-0037)
 │   ├── webui-datasource-simulator/  # market simulator source (compiled into monolith/adapter)
 │   ├── webui-datasource-system/     # OSHI host-system source (demo-system app; ADR-0024)
 │   ├── webui-view-engine/           # tables, virtual tables, views, windowing
@@ -86,7 +87,9 @@ soliscode-webui/
   TS into `client/packages/protocol/src/gen` — run via Maven plugin and pnpm script
   respectively, both invoked from CI before compile; generated code is not committed.
 - Plugins build as shaded plugin jars with a manifest declaring SPI version; the plugin TCK
-  (in `webui-datasource-spi`) is a reusable test kit every plugin module runs.
+  (**`webui-datasource-tck`**, its own artifact since ADR-0037) is a reusable test kit every plugin
+  module runs, added at test scope. It carries JUnit at compile scope so the kit brings its own engine —
+  the one module in the repo allowed to do that, and the reason the `*-spi` rule below can stay absolute.
 
 ## Client build
 

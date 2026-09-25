@@ -91,7 +91,8 @@ POMEOF
 RULE_EXEC="${RULE_EXEC:-ban-native-deps}"
 
 run_rule() {
-  if mvn -o -q "enforcer:enforce@${RULE_EXEC}" -f "$WORK/pom.xml" > "$WORK/out.log" 2>&1; then
+  # shellcheck disable=SC2086  # EXTRA_ARGS is a deliberate word-split of -D flags
+  if mvn -o -q "enforcer:enforce@${RULE_EXEC}" ${EXTRA_ARGS:-} -f "$WORK/pom.xml" > "$WORK/out.log" 2>&1; then
     return 0
   fi
   if grep -qF 'BannedDependencies failed' "$WORK/out.log"; then
@@ -234,6 +235,39 @@ else
   RULE_EXEC=ban-native-deps
   write_pom org.junit.jupiter junit-jupiter 6.0.3 ''
   expect allowed "COMPILE-scope JUnit under ban-native-deps (the two rules stay independent)"
+  RULE_EXEC=ban-test-frameworks-outside-test-scope
+
+  # The exemption (ADR-0037) is exercised, not grepped. An earlier version of this block asserted the
+  # property's TEXT in pom.xml, which stays green if someone moves <skip> up to the plugin-level
+  # <configuration> -- at which point one flag disables BOTH rules. That is the "correctly SCOPED"
+  # failure this script's header says it exists to catch, so it has to be a probe.
+  RULE_EXEC=ban-test-frameworks-outside-test-scope
+  EXTRA_ARGS=-Dban-test-frameworks.skip=true
+  write_pom org.junit.jupiter junit-jupiter 6.0.3 ''
+  expect allowed "COMPILE-scope JUnit WITH the ADR-0037 exemption on"
+
+  # ...and the exemption must not reach the other rule.
+  RULE_EXEC=ban-native-deps
+  write_pom net.java.dev.jna jna 5.13.0 ''
+  expect banned "JNA with ban-test-frameworks.skip=true (the skip is per-EXECUTION, not global)"
+  EXTRA_ARGS=
+
+  if grep -qE '<ban-test-frameworks.skip>false</ban-test-frameworks.skip>' "$ROOT/pom.xml"; then
+    pass "the default is still false, so the exemption stays opt-in per module"
+  else
+    fail "the DEFAULT of ban-test-frameworks.skip is not false -- the ban is exempt everywhere"
+  fi
+fi
+
+# --- 2c. The in-reactor proof of the ADR-0037 hand-off is still in place --------------------------
+# webui-datasource-filesystem declares NO junit-jupiter on purpose: it is the only module in the
+# reactor whose TCK subclass proves the kit hands JUnit across. Re-adding a declaration there is an
+# entirely reasonable-looking tidy-up ("declare what you use"), every gate stays green, and the proof
+# is gone. A comment in that pom says so; this is what enforces it.
+if grep -qE '<artifactId>junit-jupiter</artifactId>' "$ROOT/server/webui-datasource-filesystem/pom.xml"; then
+  fail "webui-datasource-filesystem declares JUnit again -- the in-reactor proof of the hand-off is gone"
+else
+  pass "webui-datasource-filesystem still takes JUnit only through webui-datasource-tck (the hand-off proof)"
 fi
 
 # --- 3. The skip property still exists as the documented escape hatch ------------------------------

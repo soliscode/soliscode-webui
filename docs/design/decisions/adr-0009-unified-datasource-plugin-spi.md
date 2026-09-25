@@ -1,6 +1,8 @@
 # ADR-0009 — Unified Capability-Based Data-Source Plugin SPI
 
-**Status**: Accepted
+**Status**: Accepted (amended by [ADR-0036](adr-0036-plugin-threading-and-embedded-libraries.md) and
+[ADR-0037](adr-0037-tck-ships-as-its-own-artifact.md) — ADR-0036's own strike of the "plugins never
+create raw threads" bullet below is still outstanding with #207, so that bullet reads as live and is not)
 **Date**: 2026-06-12
 
 ## Context
@@ -31,9 +33,13 @@ separate subscribe/query/command SPIs ([06-backend-architecture](../system/06-ba
   clients as staleness.
 - `PluginContext` provides namespaced Micrometer metrics, an SLF4J logger, schema-validated
   config, and a virtual-thread scheduler — plugins never create raw threads.
-- A **plugin TCK** ships inside `webui-datasource-spi`: a reusable test kit every plugin module
-  runs, asserting the SPI contract (capability behavior, lifecycle ordering, listener threading,
-  failure containment) so third-party plugins can self-certify.
+- ~~A **plugin TCK** ships inside `webui-datasource-spi`~~ **— amended by
+  [ADR-0037](adr-0037-tck-ships-as-its-own-artifact.md): the TCK ships as its own artifact,
+  `webui-datasource-tck`, and this module publishes no test-jar.** The kit itself is unchanged: a
+  reusable test kit every plugin module runs, asserting the SPI contract (capability behavior, lifecycle
+  ordering, listener threading, failure containment) so third-party plugins can self-certify. Only where
+  it ships moved, because a test-jar cannot carry the JUnit its consumers need without leaking it to
+  everyone who depends on the SPI.
 
 ## Alternatives considered
 

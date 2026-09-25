@@ -38,7 +38,8 @@ Manager or Notification Service; they live where their state lives).
 | View Engine | `webui-view-engine` |
 | Conflation Scheduler | `webui-conflation` |
 | Command Router | `webui-command` |
-| Data-Source Plugin SPI + TCK | `webui-datasource-spi` |
+| Data-Source Plugin SPI | `webui-datasource-spi` |
+| Data-Source Plugin TCK | `webui-datasource-tck` (ADR-0037) |
 | Plugin Host | `webui-plugin-host` (adapter role; bundled plugins under `server/plugins/`) |
 | Transport SPI | `webui-transport-spi`, impls `webui-transport-kafka`, `webui-transport-inproc` |
 | Metadata Service | `webui-metadata` |

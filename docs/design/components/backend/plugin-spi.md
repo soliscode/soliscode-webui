@@ -221,9 +221,12 @@ a convention, not a gate.
 
 ## Plugin TCK (outline)
 
-A reusable JUnit kit (`webui-datasource-spi` test-jar) every plugin module runs (doc 12). It is compiled
-against Jupiter 6 and uses only the common `jupiter.api` surface, so 5.9+ runs it too; **the consumer
-supplies JUnit** — the test-jar does not carry it (#213), and its absence is silent (`Tests run: 0`):
+A reusable JUnit kit — **`webui-datasource-tck`, its own artifact since ADR-0037** (it was the
+`webui-datasource-spi` test-jar; a test-jar cannot carry the JUnit its consumers need without leaking it
+to everyone who depends on the SPI) — that every plugin module runs (doc 12). Add it at **test** scope and
+JUnit comes with it. It is compiled
+against Jupiter 6 and uses only the common `jupiter.api` surface, so 5.9+ runs it too (a version you pin
+yourself wins — nearest definition):
 
 1. **Descriptor**: id format, capabilities non-empty, config schema valid + rejects bad config.
 2. **Lifecycle**: init→start→stop idempotence; stop within deadline; no scheduler leaks; no raw
@@ -285,6 +288,6 @@ and cannot complete a command twice.
 
 ## Testing notes
 
-The TCK *is* the testing strategy for implementors; the SPI module itself tests the TCK against
+The TCK *is* the testing strategy for implementors; **the TCK module** tests the TCK against
 reference good/bad plugin doubles (a conformant fake and a deliberately misbehaving one), plus
 version-compatibility loading tests (manifest matrix).

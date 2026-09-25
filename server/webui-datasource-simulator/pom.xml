@@ -46,9 +46,8 @@
     <!-- The reusable plugin TCK. -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
-      <artifactId>webui-datasource-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
-      <type>test-jar</type>
+      <artifactId>webui-datasource-tck</artifactId>
+      <version>${project.version}</version>
       <scope>test</scope>
     </dependency>
     <!-- The real host discovery, to prove the shaded jar is discoverable (packaging IT). -->

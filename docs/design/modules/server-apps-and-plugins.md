@@ -2,7 +2,8 @@
 
 The three assemblies are the **only** modules depending on Spring Boot starters
 ([../system/12-monorepo-layout.md](../system/12-monorepo-layout.md)). They contain wiring and
-configuration only — no domain logic. Plugins depend only on `webui-datasource-spi`.
+configuration only — no domain logic. Plugins depend only on `webui-datasource-spi` (plus `webui-datasource-tck` at test scope for the
+conformance kit, ADR-0037).
 
 ## Assemblies
 
