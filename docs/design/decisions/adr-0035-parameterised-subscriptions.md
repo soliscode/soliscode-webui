@@ -169,6 +169,10 @@ half-finished migration looks like. So the real contract is declared, not inferr
   capabilities, and the host checks the declaration against the metadata;
 - a **TCK** — a small harness a plugin author runs — asserts the behaviour: given a required param, the
   rows come back scoped. Declaring is cheap to get wrong; the TCK is what makes it true.
+  **Not covered yet, stated here because this paragraph is where the claim is read.** #209 gave the kit
+  a `scopeParams()` hook and made it call the scoped overload the host actually calls, but nothing
+  asserts the rows belong to the scope — a plugin can override the scoped `subscribe`, ignore
+  `request.params()`, and pass every case. Filed as **#210**, which deletes this note when it lands.
 
 The reflection check stays as the first line, because a plugin built against the old SPI cannot declare
 anything and should fail early with a clear message rather than at the first subscription:

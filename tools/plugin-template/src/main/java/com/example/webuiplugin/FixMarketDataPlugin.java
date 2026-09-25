@@ -81,12 +81,16 @@ public final class FixMarketDataPlugin implements DataSourcePlugin {
     /**
      * The UNSCOPED overload, delegating to the scoped one with an empty scope.
      *
-     * <p>Needed because the delegation in the SPI runs the other way: the scoped default calls the
-     * unscoped form, so a plugin that overrides only the scoped one throws
-     * {@code UnsupportedOperationException} from every unscoped call — and the TCK only ever calls the
-     * unscoped form, so the whole SUBSCRIBE suite errors out. Found by running this template, not by
-     * reading it. Filed as issue #209; until it is fixed, a scoped push source needs these three lines
-     * to be conformance-testable at all.
+     * <p>No longer required: since #209 the TCK calls the scoped overload, which is the only one the
+     * host ever calls ({@code SourceRuntime}). It is kept because the unscoped form remains public SPI
+     * surface an out-of-repo caller may use, and because the shipped {@code SystemInfoPlugin} does
+     * exactly this — so the template matches the production precedent rather than the minimum.
+     *
+     * <p>Since {@code subscribe} now REQUIRES its {@code symbol}, this turns an unscoped call into
+     * "'symbol' is required" rather than "does not serve the unscoped subscribe" — which is the more
+     * useful of the two, and is why the shim earns its place even though the host never calls it.
+     * Nothing in this template covers this method; its only in-repo counterpart is covered by
+     * {@code SystemInfoPluginTest}.
      */
     @Override
     public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
@@ -104,8 +108,15 @@ public final class FixMarketDataPlugin implements DataSourcePlugin {
     @Override
     public Subscription subscribe(final TableSpec table, final SubscriptionRequest request,
             final SubscriptionListener listener) {
-        final String symbol = request.params().has("symbol")
-                ? request.params().getString("symbol") : "TEMPLATE";
+        // REQUIRED, not defaulted. ADR-0035 §1's test for whether something is a param is "would the
+        // source have to invent a value to proceed?" — and a quote feed would. A fallback here would
+        // also make the TCK's scopeParams() inert: the suite would pass identically with the scope
+        // dropped, which is the "looks wired and isn't" shape this template warns about elsewhere.
+        if (!request.params().has("symbol")) {
+            throw new IllegalArgumentException("'symbol' is required: this source serves one instrument "
+                    + "per subscription and cannot invent one");
+        }
+        final String symbol = request.params().getString("symbol");
         final RecordKey key = RecordKey.of(symbol);
 
         // The duty cycle on the HOST's scheduler — one task, so per-key ordering holds. Use
