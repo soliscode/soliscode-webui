@@ -22,11 +22,20 @@ public final class DiscoverableTestPlugin implements DataSourcePlugin {
     public static final String PLUGIN_ID = "test.discovered";
 
     /**
-     * Inlined rather than referencing {@code PluginJarFixture.SPI_VERSION}, and the reason is the
-     * feature under test: this class is loaded from the JAR by the host's child-first loader, so it can
-     * only see what the jar contains. Referencing a classpath-only helper produced
-     * {@code IllegalAccessError: ... is in unnamed module of loader 'app'} at discovery — the isolation
-     * working exactly as designed. A plugin must be self-contained; that is what shading is for.
+     * Inlined rather than referencing {@code PluginJarFixture.SPI_VERSION}, and the reason is worth
+     * stating precisely because an earlier version of this comment got it wrong.
+     *
+     * <p>It is NOT that a plugin can only see what its jar contains — this class implements
+     * {@code DataSourcePlugin} and names {@code Version}, {@code Capability}, {@code HealthStatus} and
+     * {@code PluginDescriptor}, all resolved from the PARENT, because {@code …datasource.spi} is
+     * parent-pinned by design (plugin-host.md §Discovery).
+     *
+     * <p>The actual cause is package access: {@code PluginJarFixture} and its field are package-private,
+     * and a class in {@code com.soliscode.webui.monolith} loaded by a different loader is in a different
+     * RUNTIME package — which is what {@code IllegalAccessError: ... in unnamed module of loader 'app'}
+     * reports. The lesson is narrower than "shade everything": a plugin may reference the pinned SPI
+     * freely, and must not reach for package-private members of classes that merely share its package
+     * name on another loader.
      *
      * <p>It must EQUAL the jar manifest's {@code SolisCode-SPI-Version}: discovery compares them with
      * {@code equals}, not for compatibility.

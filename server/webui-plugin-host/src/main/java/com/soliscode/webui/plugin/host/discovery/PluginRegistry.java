@@ -37,10 +37,13 @@ public final class PluginRegistry {
     /**
      * Bundled plugins plus discovered ones, bundled first, refusing a {@code pluginId} claimed by both.
      *
-     * <p>Here rather than in the caller because the monolith is not the only host that combines two
-     * sources of plugins, and a rule implemented once per caller is the drift this repo has paid for
-     * before. The adapter reaches discovery by its own route with its own policy (replace, nothing
-     * bundled); this is the other policy, stated once.
+     * <p>Here rather than in the caller so the rule has one implementation and one message. Today the
+     * monolith is its only caller — the adapter reaches discovery by its own route with its own policy
+     * (replace, nothing bundled) — so this is placement for the second host rather than a claim that one
+     * already exists.
+     *
+     * <p><strong>The argument order carries meaning and the types do not enforce it.</strong> Swap them and
+     * the refusal confidently tells an operator their jar "is bundled with this server".
      *
      * <p>The message names <strong>which side each id came from</strong>. {@link #of} says only
      * {@code duplicate pluginId 'x'}, which is enough when an operator controls both sides — and is not

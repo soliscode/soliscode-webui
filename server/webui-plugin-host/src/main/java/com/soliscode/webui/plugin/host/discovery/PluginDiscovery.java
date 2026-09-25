@@ -101,6 +101,15 @@ public final class PluginDiscovery {
     }
 
     private static List<Path> listJars(final Path pluginDir) {
+        if (pluginDir.toString().isEmpty()) {
+            // Path.of("") is the process WORKING DIRECTORY, and Files.isDirectory(Path.of("")) is true —
+            // so without this an empty configured value silently scans wherever the server happens to have
+            // been started from and loads whatever *.jar is lying there. Refused here rather than only in
+            // each caller: the monolith and the adapter both guard their own property, and a guard every
+            // caller must remember is one a new caller will not.
+            throw new PluginLoadException(
+                    "plugin directory is empty: an empty path resolves to the working directory");
+        }
         if (!Files.isDirectory(pluginDir)) {
             // Two different operator mistakes, and "does not exist" sent the second one looking in the
             // wrong place: a path that IS there but is a file is a misconfigured property, not a

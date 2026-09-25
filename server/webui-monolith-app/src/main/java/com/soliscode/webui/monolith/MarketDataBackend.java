@@ -53,8 +53,8 @@ import com.soliscode.webui.view.MaterializedTable;
  * subscription on bus demand, normalizes emissions onto the in-process transport, and serves snapshots.
  * The UI-server side declares demand for the table and drains the bus into a keyed
  * {@link MaterializedTable} that subscriptions view. One shared source table ({@code prices}); the
- * Metadata Service (M4) replaces the hardcoded table + schema, and a discovered jar replaces the
- * classpath-bundled simulator.
+ * Metadata Service (M4) replaces the hardcoded table + schema, and discovered jars are MERGED with the
+ * classpath-bundled sources (#206) rather than replacing them.
  */
 @Component
 public final class MarketDataBackend {
@@ -144,6 +144,21 @@ public final class MarketDataBackend {
     // Injected so Spring initializes it (publishes the bundled metadata) BEFORE this bean starts — the
     // source reconciler subscribed in start() then reconciles the active definition immediately.
     private final MetadataService metadataService;
+    /**
+     * The plugins in {@code webui.plugins.dir}, read during CONSTRUCTION.
+     *
+     * <p>In the constructor rather than at the top of {@code start()} so the ordering is structural
+     * instead of a comment a later edit can quietly undo — and the first version of this was exactly
+     * that comment, with nothing able to tell if the call moved. A refusal now happens during bean
+     * instantiation, strictly before {@code start()} allocates the transport, the table feeds, the
+     * demand coordinator or the metadata subscription.
+     *
+     * <p>Spring destroys the beans initialised before a failed one, so failing late is untidy rather
+     * than a leak — an earlier draft of this comment overstated it, and cited a per-feed recovery
+     * executor that does not exist ({@code SourceTableFeed.DEFAULT_RECOVERY_EXECUTOR} is one static
+     * daemon executor shared by every feed). There is still no reason to do the work before refusing.
+     */
+    private final PluginRegistry discoveredPlugins;
 
     public MarketDataBackend(final NotificationGateway notificationGateway, final CommandAudit audit,
             final MetadataService metadata, final Environment env) {
@@ -151,21 +166,11 @@ public final class MarketDataBackend {
         this.commandAudit = audit;
         this.metadataService = metadata;
         this.environment = env;
+        this.discoveredPlugins = discoverPlugins(env);
     }
 
     @PostConstruct
     public void start() {
-        // FIRST, before anything is allocated. Not at the registry-building line below, which is where
-        // it naturally belongs: by then start() has created the transport, a SourceTableFeed per served
-        // table (each with its own subscription and recovery executor), the demand coordinator and
-        // publisher, and a live metadata listener. A PluginLoadException there aborts @PostConstruct, so
-        // the bean is never registered as initialised and @PreDestroy stop() -- the only thing that
-        // closes any of it -- never runs. The refusal would leak all of it.
-        //
-        // Absent or blank means no discovery, matching the adapter's Plugins.configured(). The feature
-        // is inert until an operator asks for it.
-        final PluginRegistry discovered = discoverPlugins();
-
         transport = new InProcTransport();
         // The served set is DERIVED from the active Application Definition at startup (demo-system-app.md):
         // every in-group source table gets a feed, a demand entry, and a TableHandle whose schema comes from
@@ -237,7 +242,8 @@ public final class MarketDataBackend {
         metadataService.subscribe(virtualTableService);
 
         // Adapter side: run the bundled sources under the plugin host (supervision + demand-driven ingest +
-        // snapshot serving) over a preloaded registry rather than discovered jars: the market simulator and
+        // snapshot serving) over a preloaded registry MERGED with any jars discovered at
+        // construction (#206): the market simulator and
         // the demo-system OSHI source (inert unless the active metadata declares a soliscode.system
         // dataSource — the ADR-0024 lazy-native invariant keeps this preload native-free).
         final List<DiscoveredPlugin> preloaded = new ArrayList<>(List.of(
@@ -249,7 +255,7 @@ public final class MarketDataBackend {
         // so calling it after construction would drop every bundled plugin. Bundled first; a pluginId
         // claimed by both sides refuses, naming which side is which.
         host = DefaultPluginHost.create(transport,
-                PluginRegistry.merge(PluginRegistry.of(preloaded), discovered));
+                PluginRegistry.merge(PluginRegistry.of(preloaded), discoveredPlugins));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
         host.setNotificationSink(notifications::raiseFromSource);
         // The floor between MANUAL reads of one scope (ADR-0035 slice 4d). Configured rather than
@@ -554,9 +560,12 @@ public final class MarketDataBackend {
      * boot on a broken metadata definition, and the adapter already fails the process on a set-but-
      * missing plugin directory.
      */
-    private PluginRegistry discoverPlugins() {
-        final String configured = environment.getProperty("webui.plugins.dir", "");
+    private static PluginRegistry discoverPlugins(final Environment env) {
+        final String configured = env.getProperty("webui.plugins.dir", "");
         if (configured.isBlank()) {
+            // Not merely "nothing to do": Path.of("") is the process WORKING DIRECTORY and
+            // Files.isDirectory(Path.of("")) is true, so without this guard a blank property would make
+            // the server scan its own working directory for *.jar and load whatever it found.
             return PluginRegistry.of(List.of());
         }
         final Path pluginDir = Path.of(configured);

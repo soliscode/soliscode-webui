@@ -12,6 +12,7 @@ import java.util.jar.Manifest;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.Version;
+import com.soliscode.webui.plugin.host.discovery.HostSpi;
 
 /**
  * Builds a loadable plugin jar in a temp directory, for the {@code webui.plugins.dir} tests.
@@ -27,8 +28,12 @@ import com.soliscode.webui.datasource.spi.Version;
  */
 final class PluginJarFixture {
 
-    /** Must EQUAL each descriptor's {@code spiVersion()} — discovery compares with {@code equals}. */
-    static final Version SPI_VERSION = Version.of(0, 5, 0);
+    /**
+     * Must EQUAL each descriptor's {@code spiVersion()} — discovery compares with {@code equals}, not for
+     * compatibility. Taken from {@link HostSpi#VERSION} rather than written out, because this side is
+     * host-side and has the real value; the two plugin classes cannot, since they are loaded from the jar.
+     */
+    static final Version SPI_VERSION = HostSpi.VERSION;
 
     private PluginJarFixture() {
     }

@@ -22,16 +22,39 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Asserted by booting a real context, not against {@code PluginDiscovery}. A unit test at that
  * altitude is green with this feature unimplemented — {@code PluginDiscoveryTest} already covers the
  * discovery machinery, and it covered it before anything called it. What is under test here is the
- * call, its placement, and the merge.
+ * call and the merge.
+ *
+ * <p><strong>Not the placement.</strong> An earlier version of this javadoc claimed it was, and that was
+ * wrong: every refusal is raised inside the discovery call or inside {@code PluginRegistry.merge}, so
+ * moving the call later left all of these green. The ordering is structural instead — discovery happens in
+ * {@code MarketDataBackend}'s CONSTRUCTOR — which is a guarantee a test does not have to make.
+ *
+ * <p>This class closes several raw Spring contexts in the shared test JVM, which is new in this module.
+ * Several services set a static {@code instance} in {@code @PostConstruct} without clearing it in
+ * {@code @PreDestroy}, so a later test reusing a cached context could in principle read a static pointing
+ * at a closed one. Not reproducible in any run order tried — filed rather than guessed at.
  *
  * <p>Each case starts its own context rather than using {@code @SpringBootTest}, because the property
  * has to differ per case and a refusal must be observable as a failed startup.
  */
 class PluginDirectoryDiscoveryTest {
 
+    /**
+     * A blank property means no discovery — and the guard is load-bearing, not tidiness.
+     *
+     * <p>{@code Path.of("")} is the process WORKING DIRECTORY and {@code Files.isDirectory(Path.of(""))}
+     * returns {@code true}, so without the {@code isBlank()} check the server would scan its own working
+     * directory for {@code *.jar} and load whatever it found.
+     *
+     * <p>Passed explicitly rather than omitted, and that is not pedantry: {@code Environment} resolves
+     * {@code webui.plugins.dir} from {@code WEBUI_PLUGINS_DIR} through relaxed binding — which the
+     * adapter's own {@code application.yaml} binds — so on a machine with that variable exported, omitting
+     * the argument made this case fail for a reason unrelated to the code under test. A command-line arg
+     * outranks the environment.
+     */
     @Test
-    void anUnsetPropertyTouchesNoDirectoryAndStartsNormally() {
-        try (ConfigurableApplicationContext context = boot()) {
+    void aBlankPropertyTouchesNoDirectoryAndStartsNormally() {
+        try (ConfigurableApplicationContext context = boot("webui.plugins.dir=")) {
             assertNotNull(context.getBean(MarketDataBackend.class), "the backend started");
         }
     }
@@ -108,7 +131,7 @@ class PluginDirectoryDiscoveryTest {
     void aMalformedJarRefusesAndNamesTheJar(@TempDir final Path pluginDir) throws IOException {
         final Path jar = PluginJarFixture.writeCorruptJar(pluginDir, "broken.jar");
         final String message = refusalMessage(pluginDir);
-        assertTrue(message.contains("broken.jar") || message.contains(jar.toString()),
+        assertTrue(message.contains(jar.getFileName().toString()),
                 "names the jar the operator must fix: " + message);
     }
 
