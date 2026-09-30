@@ -2,6 +2,10 @@ import { defineConfig, devices } from '@playwright/test';
 
 // Builds AND starts the monolith (#164) — see tools/e2e-monolith.sh.
 const MONOLITH = '../../../tools/e2e-monolith.sh';
+// The gateway port, so a suite can follow a monolith moved off 8080 (#219). VITE_SWP_URL goes to the
+// client BUILD below, not to preview: Vite substitutes import.meta.env at bundle time.
+const SWP_PORT = process.env.SC_E2E_SWP_PORT ?? '8080';
+const SWP_URL = `ws://localhost:${SWP_PORT}/swp`;
 
 // The demo-system suite (demo-system-app.md): starts the monolith under the `demo-system` profile
 // (SWP server on :8080 serving demo-system.json — the OSHI host-info app; --enable-native-access
@@ -23,7 +27,7 @@ export default defineConfig({
   webServer: [
     {
       command: `${MONOLITH} dev,demo-system --enable-native-access=ALL-UNNAMED`,
-      url: 'http://localhost:8080/',
+      url: `http://localhost:${SWP_PORT}/`,
       reuseExistingServer: false,
       // The script builds the jar first; the OSHI app then skips the 10k-instrument simulator.
       timeout: 240_000,
@@ -35,6 +39,7 @@ export default defineConfig({
       // (not this app's) because a change in `@soliscode/app-shell` is the usual case; Turbo makes an
       // unchanged workspace a cache hit in seconds.
       command: 'pnpm -w run build && pnpm preview',
+      env: { VITE_SWP_URL: SWP_URL },
       url: 'http://localhost:4174/',
       // Never reused, like the monolith beside it: the build above runs only when Playwright starts
       // the preview, and a reused one serves whatever `dist/` and CSP header it booted with.

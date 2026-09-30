@@ -1,4 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
+const SWP_PORT = process.env.SC_E2E_SWP_PORT ?? '8080';
+const SWP_URL = `ws://localhost:${SWP_PORT}/swp`;
 
 // Builds AND starts the monolith; see the script for why the build is not a documented manual step
 // (#164: `mvn -pl … package` bundles siblings from ~/.m2, so the jar can be silently stale).
@@ -24,7 +26,7 @@ export default defineConfig({
       // The shipped default is fail-closed auth (doc 09); the dev profile enables accept-all so the
       // harness has an authenticated session without an IdP (application-dev.yaml).
       command: `${MONOLITH} dev`,
-      url: 'http://localhost:8080/',
+      url: `http://localhost:${SWP_PORT}/`,
       // NEVER reuse. The build above only runs when Playwright starts the server, so reusing one it
       // did not start hands the suite back exactly the stale jar this config exists to rule out —
       // a guarantee with a hole in it reads, from the failure, like no guarantee at all. A leftover
@@ -40,6 +42,7 @@ export default defineConfig({
       // (not this app's) because a change in `@soliscode/app-shell` is the usual case; Turbo makes an
       // unchanged workspace a cache hit in seconds.
       command: 'pnpm -w run build && pnpm preview',
+      env: { VITE_SWP_URL: SWP_URL },
       url: 'http://localhost:4173/',
       // Same rule for the same reason, plus one older trap: `vite preview` reads its config once at
       // startup, so a reused preview also serves the CSP header of whatever policy was current when

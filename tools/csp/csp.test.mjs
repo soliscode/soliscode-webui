@@ -11,6 +11,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCsp, securityHeaders, toOrigin, SECURITY_HEADERS } from './csp.mjs';
+import { securityHeadersForHost } from './vite.mjs';
 
 const WS = ['ws://localhost:8080'];
 const IDP = ['https://idp.example.com/realms/webui/protocol/openid-connect/token'];
@@ -286,4 +287,35 @@ describe('securityHeaders', () => {
       !Object.keys(SECURITY_HEADERS).some((k) => k.toLowerCase() === 'strict-transport-security')
     );
   });
+});
+
+test('the CSP port follows VITE_SWP_URL, so one variable moves app and policy together', () => {
+  // Two knobs would be a trap: the app dials 8090 from VITE_SWP_URL while a policy still naming 8080
+  // makes the browser block the socket -- the "block with no explanation" this module warns about.
+  const d = parse(
+    securityHeadersForHost({
+      mode: 'dev',
+      host: 'localhost:4173',
+      env: { VITE_SWP_URL: 'ws://localhost:8090/swp' },
+    })['Content-Security-Policy']
+  );
+  assert.ok(d['connect-src'].includes('ws://localhost:8090'), d['connect-src'].join(' '));
+  assert.ok(d['connect-src'].includes('wss://localhost:8090'), d['connect-src'].join(' '));
+  assert.ok(
+    !d['connect-src'].includes('ws://localhost:8080'),
+    'the old port must be GONE, or the policy allows both and proves nothing'
+  );
+});
+
+test('an unparseable VITE_SWP_URL falls back rather than taking down the dev server', () => {
+  // It runs in a Vite config hook, so a throw here surfaces far from the typo. The app's own resolver
+  // throws on the same input, which is where the mistake is actionable.
+  const d = parse(
+    securityHeadersForHost({
+      mode: 'dev',
+      host: 'localhost:4173',
+      env: { VITE_SWP_URL: '%%%' },
+    })['Content-Security-Policy']
+  );
+  assert.ok(d['connect-src'].includes('ws://localhost:8080'), d['connect-src'].join(' '));
 });

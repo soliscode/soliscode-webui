@@ -5,8 +5,34 @@
 // the "where do the origins come from" half.
 import { buildCsp, SECURITY_HEADERS } from './csp.mjs';
 
-/** The SWP endpoint's port (doc 11 / the monolith's default). */
-const SWP_PORT = 8080;
+/** The SWP endpoint's port when nothing says otherwise (doc 11 / the monolith's default). */
+const DEFAULT_SWP_PORT = 8080;
+
+/**
+ * The gateway port for this build, from the same `VITE_SWP_URL` the app itself uses (#219).
+ *
+ * <p>Deriving it rather than adding a second knob, because two would be a trap: an operator moving the
+ * monolith to 8090 sets `VITE_SWP_URL`, the app dials 8090, and a CSP still naming 8080 makes the
+ * browser block the socket — which is precisely the "block with no explanation" failure the comment
+ * below is about. One variable moves the app, its origin allowlist and this policy together.
+ *
+ * <p>An unparseable value falls back to the default rather than throwing: this runs inside a Vite config
+ * hook, where throwing takes down the dev server with a stack trace far from the typo. The app's own
+ * `resolveSwpGateway` throws on the same input, so the mistake is still reported — once, where it is
+ * actionable.
+ */
+function swpPortFrom(env) {
+  const configured = env.VITE_SWP_URL;
+  if (!configured) {
+    return DEFAULT_SWP_PORT;
+  }
+  try {
+    const { port } = new URL(configured.trim());
+    return port === '' ? DEFAULT_SWP_PORT : Number(port);
+  } catch {
+    return DEFAULT_SWP_PORT;
+  }
+}
 
 /**
  * SWP websocket origins for a page served from `host`.
@@ -30,7 +56,8 @@ function wsOriginsFor(host, env) {
       .filter(Boolean);
   }
   const { hostname } = parseAuthority(host);
-  return [`ws://${hostname}:${String(SWP_PORT)}`, `wss://${hostname}:${String(SWP_PORT)}`];
+  const port = String(swpPortFrom(env));
+  return [`ws://${hostname}:${port}`, `wss://${hostname}:${port}`];
 }
 
 /** Longest legal DNS name. A Host longer than this is not a host; it is a way to inflate the header. */

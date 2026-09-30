@@ -1,3 +1,5 @@
+import { MONOLITH_BASE } from './gateway.js';
+
 import { type APIRequestContext, test as base, expect } from '@playwright/test';
 
 // One worker shares the single monolith server and one owner-scoped workspace document, so any
@@ -5,7 +7,7 @@ import { type APIRequestContext, test as base, expect } from '@playwright/test';
 // under the demo-system profile (demo-system-app.md) precisely so this suite gets the per-test
 // reset the demo suite lacks — every spec starts from the first-run default layout.
 async function resetWorkspace(request: APIRequestContext): Promise<void> {
-  const res = await request.post('http://localhost:8080/dev/workspace/reset');
+  const res = await request.post(`${MONOLITH_BASE}/dev/workspace/reset`);
   if (!res.ok()) {
     throw new Error(`workspace reset failed: ${String(res.status())}`);
   }

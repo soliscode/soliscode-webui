@@ -3,13 +3,13 @@
 import { runConnectionWorker, type HostScope } from '@soliscode/connection';
 
 import { readOidcConfig } from './oidc-env.js';
+import { readSwpGateway } from './swp-env.js';
 
 // Build-time trusted config (NOT window-supplied): the OIDC endpoints used for the token exchange
-// and the origins the access token may be sent to. The SWP gateway is the monolith on :8080, same
+// and the origins the access token may be sent to. The gateway address comes from build-time
+// VITE_SWP_URL (#219), same
 // host as the page.
-const host = self.location.hostname;
-
 runConnectionWorker(self as unknown as HostScope, {
   oidc: readOidcConfig(),
-  allowedWsOrigins: [`ws://${host}:8080`, `wss://${host}:8080`],
+  allowedWsOrigins: [...readSwpGateway().allowedOrigins],
 });

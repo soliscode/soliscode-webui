@@ -2,6 +2,7 @@ import { createConnectionClient, PanelStore, selectConnectionHost } from '@solis
 import { SolisGrid } from '@soliscode/components';
 
 import { readOidcConfig } from './oidc-env.js';
+import { readSwpGateway } from './swp-env.js';
 
 const stateEl = document.querySelector('[data-testid="state"]');
 const sessionEl = document.querySelector('[data-testid="session"]');
@@ -11,8 +12,10 @@ const loginBtn = document.querySelector<HTMLButtonElement>('[data-testid="login"
 const logoutBtn = document.querySelector<HTMLButtonElement>('[data-testid="logout"]');
 const gridEl = document.querySelector<HTMLElement>('[data-testid="grid"]');
 
-// The monolith terminates the WebSocket on port 8080 (the page is served separately by Vite).
-const wsUrl = `ws://${location.hostname}:8080/swp`;
+// The monolith terminates the WebSocket on the gateway address (the page is served separately by Vite);
+// build-time VITE_SWP_URL moves it, default :8080 (#219).
+const gateway = readSwpGateway();
+const wsUrl = gateway.url;
 
 // OIDC is opt-in via VITE_OIDC_* (a real IdP); the worker entry reads the SAME config. With nothing
 // configured the harness runs in dev mode against the dev-profile server (accept-all) — the default
@@ -28,7 +31,7 @@ const host = selectConnectionHost({
     new SharedWorker(new URL('./swp.worker.ts', import.meta.url), { type: 'module', name: 'swp' }),
   workerOptions: {
     oidc,
-    allowedWsOrigins: [`ws://${location.hostname}:8080`, `wss://${location.hostname}:8080`],
+    allowedWsOrigins: [...gateway.allowedOrigins],
   },
   forceFallback: new URLSearchParams(location.search).has('fallback'),
 });

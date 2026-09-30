@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import 'dockview/dist/styles/dockview.css';
 
 import { readOidcConfig } from './oidc-env.js';
+import { readSwpGateway } from './swp-env.js';
 
 const stateEl = document.querySelector('[data-testid="state"]');
 const authEl = document.querySelector('[data-testid="auth"]');
@@ -15,7 +16,8 @@ const loginBtn = document.querySelector<HTMLButtonElement>('[data-testid="login"
 const logoutBtn = document.querySelector<HTMLButtonElement>('[data-testid="logout"]');
 const rootEl = document.getElementById('root');
 
-const wsUrl = `ws://${location.hostname}:8080/swp`;
+const gateway = readSwpGateway();
+const wsUrl = gateway.url;
 const oidc = readOidcConfig();
 
 // Connection-host selection ladder (ADR-0005): SharedWorker → leader fallback → solo. `?fallback`
@@ -25,7 +27,7 @@ const host = selectConnectionHost({
     new SharedWorker(new URL('./swp.worker.ts', import.meta.url), { type: 'module', name: 'swp' }),
   workerOptions: {
     oidc,
-    allowedWsOrigins: [`ws://${location.hostname}:8080`, `wss://${location.hostname}:8080`],
+    allowedWsOrigins: [...gateway.allowedOrigins],
   },
   forceFallback: new URLSearchParams(location.search).has('fallback'),
 });
