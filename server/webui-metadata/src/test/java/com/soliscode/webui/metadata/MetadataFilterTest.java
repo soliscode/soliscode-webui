@@ -186,4 +186,41 @@ class MetadataFilterTest {
         assertFalse(MetadataFilter.permitted(gated, Set.of("viewer")));
         assertTrue(MetadataFilter.permitted(gated, Set.of("viewer", "trader")));
     }
+
+    /**
+     * A delivered definition carries NO {@code sourceOptions} (#217).
+     *
+     * <p>Asserted for a session whose roles the table DOES permit, because that is the case where the
+     * leak would have looked acceptable: role filtering prunes affordances, and by this class's own
+     * javadoc the {@code tables[]} section itself is retained — so a permitted table would have shipped
+     * the operator's option map to that browser.
+     *
+     * <p>For {@code SqlPlugin} that value is the operator's SQL statement, and for the Kafka consumer it
+     * names internal infrastructure. The client reads the field nowhere, so stripping costs nothing and
+     * is the fail-closed answer. <strong>Role-passing does not entitle you to how the data is fetched.</strong>
+     */
+    @Test
+    void sourceOptionsNeverReachTheClientEvenForAPermittedTable() {
+        final String json = """
+                {
+                  "metadataVersion": "1.18",
+                  "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "md", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ {
+                    "id": "book", "type": "source", "source": "md", "key": [ "sym" ],
+                    "requiredRoles": [ "trader" ],
+                    "columns": [ { "id": "sym", "type": "string" } ],
+                    "sourceOptions": { "query": "select * from positions where desk = 'x'" }
+                  } ]
+                }
+                """;
+        final JsonNode permitted = filter(json, Set.of("trader"));
+        final JsonNode table = permitted.path("tables").path(0);
+
+        assertEquals("book", table.path("id").asText(), "the table itself is still delivered");
+        assertTrue(table.path("sourceOptions").isMissingNode(),
+                "sourceOptions is stripped for every session: " + table);
+        assertFalse(MetadataFilter.filter(json, Set.of("trader")).contains("positions"),
+                "the operator's SQL does not appear anywhere in the delivered document");
+    }
 }

@@ -49,6 +49,14 @@ class MetadataSourceReconcilerTest {
                {"id":"tree","type":"source","source":"src.static","key":["id"],
                 "columns":[{"id":"id","type":"string"}]}]}""";
 
+    private static final String OPTIONS_JSON = """
+            {"metadataVersion":"1.18","app":{"id":"a","title":"A"},
+             "dataSources":[{"id":"md","plugin":"soliscode.kafka-consumer","adapterGroup":"monolith",
+                             "config":{"bootstrapServers":"localhost:9092"}}],
+             "tables":[{"id":"book","type":"source","source":"md","key":["sym"],
+                        "sourceOptions":{"topic":"market.${VENUE_ID}.state.book","format":"json"},
+                        "columns":[{"id":"sym","type":"string"}]}]}""";
+
     private static AppDefinition def(final String json) {
         return new AppDefinition("a", "1", "etag", json);
     }
@@ -69,6 +77,43 @@ class MetadataSourceReconcilerTest {
         assertEquals(Set.of("prices", "blotter"),
                 prices.tables().stream().map(TableSpec::tableId).collect(Collectors.toSet()));
         assertEquals(10, prices.throttle().maxUpdatesPerSecPerKey());
+    }
+
+    /**
+     * The point of #217: a table's {@code sourceOptions} reach the plugin, with {@code ${ENV}} resolved.
+     *
+     * <p>Asserted on the {@link TableSpec} the HOST receives, not on the validator accepting the
+     * document — those are different claims, and only this one is what
+     * {@code KafkaConsumerPlugin.requireTopic} actually reads.
+     */
+    @Test
+    void sourceOptionsReachThePluginWithEnvResolved() {
+        final CapturingHost host = new CapturingHost();
+        new MetadataSourceReconciler(host, "monolith", name -> "XLON".equals(name) ? null : "XLON")
+                .onActivated(def(OPTIONS_JSON));
+
+        final TableSpec book = host.lastDesired.get(0).tables().get(0);
+        assertEquals("market.XLON.state.book", book.sourceOptions().get("topic"),
+                "the plugin sees the resolved topic; before #217 this map was always empty");
+        assertEquals("json", book.sourceOptions().get("format"), "a literal value survives untouched");
+    }
+
+    /**
+     * An unset variable resolves to EMPTY, which is why the reconciler warns.
+     *
+     * <p>Without the warning the operator sees {@code "table 'book' has no sourceOptions[topic]"} from the
+     * plugin — naming the wrong cause — or, for {@code "venue-${UNSET}"}, a silently wrong non-empty
+     * value. The trigger is the unresolved placeholder rather than an empty result, because the second
+     * case is not empty at all.
+     */
+    @Test
+    void anUnsetPlaceholderResolvesToEmptyRatherThanTheLiteral() {
+        final CapturingHost host = new CapturingHost();
+        new MetadataSourceReconciler(host, "monolith", name -> null).onActivated(def(OPTIONS_JSON));
+
+        final TableSpec book = host.lastDesired.get(0).tables().get(0);
+        assertEquals("market..state.book", book.sourceOptions().get("topic"),
+                "unset resolves to empty, so the placeholder does not survive into the topic name");
     }
 
     /**

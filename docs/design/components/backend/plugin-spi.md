@@ -121,7 +121,8 @@ public interface Scheduler {                        // virtual-thread backed, ho
 }
 
 record TableSpec(String tableId, List<String> keyColumns, TableSchema schema,
-                 Map<String,String> sourceOptions) {}   // from metadata table definition
+                 Map<String,String> sourceOptions,      // from the metadata table's sourceOptions (#217)
+                 List<Param> params, Feed feed) {}      // ...or from webui.adapter.sources[].tables[]
 
 public interface SubscriptionListener {            // plugin → host; host assigns seq downstream
   void onRecord(RecordKey key, FieldMap fields);   // upsert (full row)
@@ -131,7 +132,7 @@ public interface SubscriptionListener {            // plugin → host; host assi
 }
 public interface Subscription extends AutoCloseable { void close(); }
 
-record SnapshotRequest(Optional<FilterExpr> filter, int maxRows) {}
+record SnapshotRequest(FieldMap params, Optional<FilterExpr> filter, int maxRows) {}
 public interface SnapshotResult extends AutoCloseable {
   TableSchema schema();
   Iterator<Map.Entry<RecordKey, FieldMap>> rows();  // streamed; host chunks toward the bus
@@ -283,7 +284,7 @@ and cannot complete a command twice.
   side; heavy normalization belongs in scheduler tasks before emit, and helper codecs in this
   module (FieldMap builders, JSON/Avro converters per doc 06 multi-format note) are
   allocation-conscious.
-- C4: per-source inbound throttling is host-side; plugins should still honor `sourceOptions`
+- C4: per-source inbound throttling is host-side; plugins honor `sourceOptions`
   hints to avoid producing work the throttle discards.
 
 ## Testing notes
