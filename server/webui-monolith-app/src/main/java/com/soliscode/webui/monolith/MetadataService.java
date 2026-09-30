@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -42,6 +44,8 @@ import com.soliscode.webui.protocol.v1.MsgType;
 public final class MetadataService {
 
     private static final Logger log = LoggerFactory.getLogger(MetadataService.class);
+    /** The prefix that makes {@code webui.metadata.bundled} a filesystem path rather than a resource. */
+    private static final String FILE_PREFIX = "file:";
     /** The default bundled definition; overridden by `webui.metadata.bundled` (e.g. the `demo` profile). */
     private static final String DEFAULT_BUNDLED = "/metadata/dev-harness.json";
     /** The leading `major.minor` of an app version — the two parts the derived "v2" version bumps. */
@@ -263,12 +267,47 @@ public final class MetadataService {
         }
     }
 
+    /**
+     * The definition named by {@code webui.metadata.bundled} — from the classpath, or from a FILE.
+     *
+     * <p>The file form exists because an application supplying its own panels could not supply its own
+     * definition (#218): this only ever read {@code getResourceAsStream}, so the property could name a
+     * resource inside the monolith jar and nothing else, and a plugin jar is isolated and cannot
+     * contribute one. Rebuilding the monolith was the only route.
+     *
+     * <p>A bare path keeps the classpath behaviour exactly, so the default and every existing profile are
+     * untouched. Both forms log which source was loaded, because "it silently used the bundled one" is
+     * the failure an operator would otherwise debug by guessing — and the three callers (startup, the dev
+     * republish, the dev reset) all go through here, so a file-backed definition works for all of them.
+     */
+    static String readDefinition(final String resource) {
+        return read(resource);
+    }
+
     private static String read(final String resource) {
+        if (resource.startsWith(FILE_PREFIX)) {
+            final Path path = Path.of(resource.substring(FILE_PREFIX.length()));
+            if (!Files.isRegularFile(path)) {
+                // Fail startup rather than fall back to the bundled definition: an operator who named a
+                // file meant it, and quietly serving different panels is worse than not starting.
+                throw new IllegalStateException("missing metadata file: " + path.toAbsolutePath()
+                        + " (from webui.metadata.bundled=" + resource + ")");
+            }
+            try {
+                final String json = Files.readString(path, StandardCharsets.UTF_8);
+                log.info("loaded metadata from file {}", path.toAbsolutePath());
+                return json;
+            } catch (final IOException e) {
+                throw new UncheckedIOException("failed to read metadata file " + path.toAbsolutePath(), e);
+            }
+        }
         try (InputStream in = MetadataService.class.getResourceAsStream(resource)) {
             if (in == null) {
                 throw new IllegalStateException("missing bundled metadata: " + resource);
             }
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            final String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            log.info("loaded metadata from classpath resource {}", resource);
+            return json;
         } catch (final IOException e) {
             throw new UncheckedIOException("failed to read " + resource, e);
         }
