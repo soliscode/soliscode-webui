@@ -50,7 +50,7 @@ class MetadataSourceReconcilerTest {
                 "columns":[{"id":"id","type":"string"}]}]}""";
 
     private static final String OPTIONS_JSON = """
-            {"metadataVersion":"1.18","app":{"id":"a","title":"A"},
+            {"metadataVersion":"1.18","app":{"id":"a","version":"1","title":"A"},
              "dataSources":[{"id":"md","plugin":"soliscode.kafka-consumer","adapterGroup":"monolith",
                              "config":{"bootstrapServers":"localhost:9092"}}],
              "tables":[{"id":"book","type":"source","source":"md","key":["sym"],
@@ -88,9 +88,19 @@ class MetadataSourceReconcilerTest {
      */
     @Test
     void sourceOptionsReachThePluginWithEnvResolved() {
+        // The fixture must be PUBLISHABLE, or "publish accepts sourceOptions" and "the reconciler
+        // delivers sourceOptions" are proven over two different documents with nothing pinning that one
+        // document does both. The first version of this had no `app.version` and could never have
+        // reached onActivated -- the guard idiom for exactly this is 120 lines below.
+        assertTrue(new MetadataValidator().validate(OPTIONS_JSON).isEmpty(),
+                "the fixture must be a document publish accepts: "
+                        + new MetadataValidator().validate(OPTIONS_JSON));
+
         final CapturingHost host = new CapturingHost();
-        new MetadataSourceReconciler(host, "monolith", name -> "XLON".equals(name) ? null : "XLON")
-                .onActivated(def(OPTIONS_JSON));
+        // Answers for VENUE_ID and nothing else. A stub returning a value for every OTHER name passes
+        // even if the code looks up `${VENUE_ID}` rather than `VENUE_ID` -- group(0) vs group(1).
+        new MetadataSourceReconciler(host, "monolith",
+                name -> "VENUE_ID".equals(name) ? "XLON" : null).onActivated(def(OPTIONS_JSON));
 
         final TableSpec book = host.lastDesired.get(0).tables().get(0);
         assertEquals("market.XLON.state.book", book.sourceOptions().get("topic"),
@@ -114,6 +124,64 @@ class MetadataSourceReconcilerTest {
         final TableSpec book = host.lastDesired.get(0).tables().get(0);
         assertEquals("market..state.book", book.sourceOptions().get("topic"),
                 "unset resolves to empty, so the placeholder does not survive into the topic name");
+    }
+
+    /**
+     * ...AND IT IS WARNED ABOUT, which is the whole reason the lookup is a constructor seam.
+     *
+     * <p>The first version of these tests asserted only the resolved value — already the behaviour
+     * before this change — so deleting the warning entirely left the suite green. The idiom is 120
+     * lines below, and its own javadoc reads: "that is a reason to add fifteen lines, not a reason to
+     * assert less than the property." I wrote that sentence, then did the opposite here.
+     */
+    @Test
+    void anUnsetPlaceholderIsWarnedAboutNamingTheTableTheKeyAndTheVariable() {
+        final CapturingHost host = new CapturingHost();
+        final Logger logger = (Logger) LoggerFactory.getLogger(MetadataSourceReconciler.class);
+        final ListAppender<ILoggingEvent> captured = new ListAppender<>();
+        captured.start();
+        logger.addAppender(captured);
+        try {
+            new MetadataSourceReconciler(host, "monolith", name -> null).onActivated(def(OPTIONS_JSON));
+        } finally {
+            logger.detachAppender(captured);
+        }
+
+        final String warned = captured.list.stream()
+                .filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .collect(Collectors.joining(" | "));
+        assertTrue(warned.contains("book/sourceOptions/topic"),
+                "the warning names the table and the key: " + warned);
+        assertTrue(warned.contains("VENUE_ID"), "...and the variable: " + warned);
+    }
+
+    /**
+     * The trigger is the unresolved PLACEHOLDER, not an empty result — claimed in prose until now.
+     *
+     * <p>{@code "venue-${VENUE_ID}"} unset resolves to {@code "venue-"}: not empty, equally wrong, and a
+     * rule keyed on emptiness would have said nothing about it at all.
+     */
+    @Test
+    void aPartiallyResolvedValueIsStillWarnedAbout() {
+        final String json = OPTIONS_JSON.replace("market.${VENUE_ID}.state.book", "venue-${VENUE_ID}");
+        final Logger logger = (Logger) LoggerFactory.getLogger(MetadataSourceReconciler.class);
+        final ListAppender<ILoggingEvent> captured = new ListAppender<>();
+        captured.start();
+        logger.addAppender(captured);
+        final CapturingHost host = new CapturingHost();
+        try {
+            new MetadataSourceReconciler(host, "monolith", name -> null).onActivated(def(json));
+        } finally {
+            logger.detachAppender(captured);
+        }
+
+        assertEquals("venue-", host.lastDesired.get(0).tables().get(0).sourceOptions().get("topic"),
+                "non-empty, and wrong");
+        assertTrue(captured.list.stream()
+                        .filter(event -> event.getLevel() == Level.WARN)
+                        .anyMatch(event -> event.getFormattedMessage().contains("VENUE_ID")),
+                "an emptiness-keyed rule would have said nothing here");
     }
 
     /**

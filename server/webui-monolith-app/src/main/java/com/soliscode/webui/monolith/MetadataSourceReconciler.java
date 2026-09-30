@@ -3,8 +3,10 @@ package com.soliscode.webui.monolith;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -92,7 +94,18 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
     /** Build the desired {@link SourceDefinition}s for this host's group from the definition JSON. */
     private List<SourceDefinition> parseSources(final AppDefinition definition) {
         final JsonNode root = read(definition.json());
-        final Map<String, List<TableSpec>> tablesBySource = tablesBySource(root);
+        // The in-group source ids FIRST, so tablesBySource resolves ${ENV} only for tables this
+        // process will actually run. Resolving every table's options here would warn about an unset
+        // variable for a source belonging to another adapter group — a variable that is not this
+        // process's business and that nobody in this deployment can act on. That is "naming the wrong
+        // cause", which is the exact defect the warning was added to remove.
+        final Set<String> inGroup = new LinkedHashSet<>();
+        for (final JsonNode dataSource : root.path("dataSources")) {
+            if (adapterGroup.equals(dataSource.path("adapterGroup").asText(""))) {
+                inGroup.add(dataSource.path("id").asText(""));
+            }
+        }
+        final Map<String, List<TableSpec>> tablesBySource = tablesBySource(root, inGroup);
         final List<SourceDefinition> sources = new ArrayList<>();
         for (final JsonNode dataSource : root.path("dataSources")) {
             if (!adapterGroup.equals(dataSource.path("adapterGroup").asText(""))) {
@@ -110,7 +123,8 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
     }
 
     /** Source tables ({@code type == source}) grouped by their bound {@code source} id → key-only specs. */
-    private Map<String, List<TableSpec>> tablesBySource(final JsonNode root) {
+    private Map<String, List<TableSpec>> tablesBySource(final JsonNode root,
+            final Set<String> inGroupSources) {
         final Map<String, List<TableSpec>> bySource = new LinkedHashMap<>();
         for (final JsonNode table : root.path("tables")) {
             if (!"source".equals(table.path("type").asText())) {
@@ -120,7 +134,8 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
             final String id = table.path("id").asText("");
             final List<String> key = new ArrayList<>();
             table.path("key").forEach(node -> key.add(node.asText()));
-            if (source.isEmpty() || id.isEmpty() || key.isEmpty()) {
+            if (source.isEmpty() || id.isEmpty() || key.isEmpty()
+                    || !inGroupSources.contains(source)) {
                 continue;
             }
             // The table's declared params (ADR-0035) travel with the spec, and without this line

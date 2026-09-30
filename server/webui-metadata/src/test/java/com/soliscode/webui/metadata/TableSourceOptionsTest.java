@@ -114,6 +114,38 @@ final class TableSourceOptionsTest {
         rejects(doc("1.18", "virtual", "{ \"topic\": \"t\" }"), "only valid on a source table");
     }
 
+    /**
+     * A non-object is rejected — and this is the check that matters most.
+     *
+     * <p>Without it the reader returns an empty map for a non-object, so the document publishes clean and
+     * the plugin then reports "no sourceOptions[topic]": the "publishes clean, serves nothing" failure
+     * this class exists to prevent, with the author's own array sitting in the document looking correct.
+     */
+    @Test
+    void rejectsANonObject() {
+        rejects(doc("1.18", "source", "[ ]"), "must be an object");
+        rejects(doc("1.18", "source", "\"topic=x\""), "must be an object");
+    }
+
+    /** A JSON null for the whole field is "absent", which is the one reading that costs nothing. */
+    @Test
+    void acceptsAnExplicitNullAsAbsent() {
+        accepts(doc("1.18", "source", "null"));
+    }
+
+    /**
+     * A blank VALUE is rejected, the symmetric twin of the blank-key rule.
+     *
+     * <p>Both bundled readers test {@code isBlank}, so a blank option is a MISSING option to them — the
+     * table publishes, reconciles, starts healthy and fails on the first subscribe. Statically
+     * detectable, unlike the {@code ${ENV}} case that only the reconcile-time warning can catch.
+     */
+    @Test
+    void rejectsABlankValue() {
+        rejects(doc("1.18", "source", "{ \"topic\": \"\" }"), "must not be blank");
+        rejects(doc("1.18", "source", "{ \"topic\": \"   \" }"), "must not be blank");
+    }
+
     @Test
     void isFencedAtMetadataVersion118() {
         rejects(doc("1.17", "source", "{ \"topic\": \"t\" }"), "requires metadataVersion 1.18");

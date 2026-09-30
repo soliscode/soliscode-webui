@@ -54,8 +54,10 @@ public final class MetadataFilter {
         if (!(parsed instanceof final ObjectNode root)) {
             return json;
         }
-        // Server-only fields go before anything else, including the app gate: they must not survive on
-        // ANY path out of here.
+        // Server-only fields go before anything else, including the app gate, so they cannot survive on
+        // any path that returns a PARSED document. The two raw-string returns above are deliberate
+        // fail-open ("never fail delivery on a filter error") and are unreachable for a published
+        // definition, since the validator parses it and requires an object root.
         stripServerOnly(root);
         // App gate: an app whose roles the session lacks delivers a minimal, interpreter-valid doc — the
         // metadataVersion + app survive; every affordance catalog is emptied.
@@ -124,6 +126,16 @@ public final class MetadataFilter {
 
     /** The command ids whose {@code requiredRoles} the session does NOT satisfy — a command-target action to
      *  one of these is hidden (else a no-role user sees a button for a command the server would reject). */
+    private static Set<String> forbiddenCommands(final ObjectNode root, final Set<String> roles) {
+        final Set<String> forbidden = new HashSet<>();
+        for (final JsonNode command : root.path("commands")) {
+            if (!permitted(command, roles)) {
+                forbidden.add(command.path("id").asText(""));
+            }
+        }
+        return forbidden;
+    }
+
     /**
      * Remove fields the client never reads and the server must not disclose.
      *
@@ -143,23 +155,13 @@ public final class MetadataFilter {
      * field, and removing something absent is free.
      */
     private static void stripServerOnly(final ObjectNode root) {
-        if (root.get("tables") instanceof final com.fasterxml.jackson.databind.node.ArrayNode tables) {
+        if (root.get("tables") instanceof final ArrayNode tables) {
             tables.forEach(table -> {
                 if (table instanceof final ObjectNode t) {
                     t.remove("sourceOptions");
                 }
             });
         }
-    }
-
-    private static Set<String> forbiddenCommands(final ObjectNode root, final Set<String> roles) {
-        final Set<String> forbidden = new HashSet<>();
-        for (final JsonNode command : root.path("commands")) {
-            if (!permitted(command, roles)) {
-                forbidden.add(command.path("id").asText(""));
-            }
-        }
-        return forbidden;
     }
 
     /** Prune a panel's panel-scope actions + every view's view-scope actions + row actions (through a layout). */

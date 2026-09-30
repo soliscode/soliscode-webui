@@ -25,7 +25,7 @@ final class MetadataSourceTest {
 
     @Test
     void aBarePathStillReadsFromTheClasspath() {
-        assertTrue(MetadataService.readDefinition("/metadata/demo.json").contains("\"app\""),
+        assertTrue(MetadataService.read("/metadata/demo.json").contains("\"app\""),
                 "the default form is unchanged");
     }
 
@@ -33,7 +33,7 @@ final class MetadataSourceTest {
     void aFilePrefixReadsFromTheFilesystem(@TempDir final Path dir) throws IOException {
         final Path definition = Files.writeString(dir.resolve("app.json"), "{\"app\":{\"id\":\"mine\"}}");
 
-        assertTrue(MetadataService.readDefinition("file:" + definition).contains("\"mine\""),
+        assertTrue(MetadataService.read("file:" + definition).contains("\"mine\""),
                 "an application's own definition, from outside the jar");
     }
 
@@ -48,7 +48,7 @@ final class MetadataSourceTest {
         final Path missing = dir.resolve("not-there.json");
 
         final IllegalStateException failure = assertThrows(IllegalStateException.class,
-                () -> MetadataService.readDefinition("file:" + missing));
+                () -> MetadataService.read("file:" + missing));
 
         assertTrue(failure.getMessage().contains(missing.toAbsolutePath().toString()),
                 "the message names the path an operator has to fix: " + failure.getMessage());
@@ -59,6 +59,6 @@ final class MetadataSourceTest {
     /** A directory is not a definition, and reading one would fail much later and less clearly. */
     @Test
     void aDirectoryIsRejectedLikeAMissingFile(@TempDir final Path dir) {
-        assertThrows(IllegalStateException.class, () -> MetadataService.readDefinition("file:" + dir));
+        assertThrows(IllegalStateException.class, () -> MetadataService.read("file:" + dir));
     }
 }

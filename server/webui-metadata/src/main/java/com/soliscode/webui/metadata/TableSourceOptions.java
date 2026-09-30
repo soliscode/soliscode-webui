@@ -43,7 +43,19 @@ final class TableSourceOptions {
      *
      * @param allowed false for a virtual table, which has no plugin to read options
      */
-    static void check(final JsonNode table, final String base, final String version,
+    /** On a source table, where a plugin will read the options. */
+    static void checkOnSource(final JsonNode table, final String base, final String version,
+            final BiConsumer<String, String> err) {
+        check(table, base, version, true, err);
+    }
+
+    /** On a virtual table, where the field is refused: there is no plugin to read it. */
+    static void refuseOnVirtual(final JsonNode table, final String base, final String version,
+            final BiConsumer<String, String> err) {
+        check(table, base, version, false, err);
+    }
+
+    private static void check(final JsonNode table, final String base, final String version,
             final boolean allowed, final BiConsumer<String, String> err) {
         final JsonNode options = table.path(FIELD);
         if (options.isMissingNode() || options.isNull()) {
@@ -71,6 +83,15 @@ final class TableSourceOptions {
                 err.accept(path + "/" + name,
                         "must be a string (a number, object, array or null is rejected rather than "
                                 + "coerced; unlike dataSources[].config, see doc 07)");
+            } else if (value.asText().isBlank()) {
+                // The symmetric twin of the blank-key rule, and statically detectable where the ${ENV}
+                // warning's case is not: BOTH bundled readers treat a blank value as MISSING
+                // (requireTopic/requireQuery test isBlank), so such a table publishes clean, reconciles,
+                // starts healthy and fails on the first subscribe -- the "publishes clean, serves
+                // nothing" shape this class exists to prevent.
+                err.accept(path + "/" + name,
+                        "must not be blank; a plugin reads a blank option as a missing one, so the "
+                                + "table would publish clean and fail on the first subscribe");
             }
         });
     }

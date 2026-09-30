@@ -454,7 +454,7 @@ public final class MetadataValidator {
             final List<String> key = new ArrayList<>();
             node.path("key").forEach(k -> key.add(k.asText("")));
             TableFeed.check(node, base, root.path("metadataVersion").asText(""), this::err);
-            TableSourceOptions.check(node, base, root.path("metadataVersion").asText(""), true, this::err);
+            TableSourceOptions.checkOnSource(node, base, root.path("metadataVersion").asText(""), this::err);
             final List<TableParams.Declared> params = TableParams.check(node, base, colTypes, key,
                     root.path("metadataVersion").asText(""), this::err);
             if (!params.isEmpty()) {
@@ -532,7 +532,7 @@ public final class MetadataValidator {
             // schema-dependent half of the contract belongs to reconcile; `null` says so.
             final List<String> virtualKey = new ArrayList<>();
             node.path("key").forEach(k -> virtualKey.add(k.asText("")));
-            TableSourceOptions.check(node, base, root.path("metadataVersion").asText(""), false, this::err);
+            TableSourceOptions.refuseOnVirtual(node, base, root.path("metadataVersion").asText(""), this::err);
             final List<TableParams.Declared> params = TableParams.check(node, base, null, virtualKey,
                     root.path("metadataVersion").asText(""), this::err);
             if (!params.isEmpty()) {

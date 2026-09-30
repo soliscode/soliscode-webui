@@ -284,7 +284,7 @@ and cannot complete a command twice.
   side; heavy normalization belongs in scheduler tasks before emit, and helper codecs in this
   module (FieldMap builders, JSON/Avro converters per doc 06 multi-format note) are
   allocation-conscious.
-- C4: per-source inbound throttling is host-side; plugins honor `sourceOptions`
+- C4: per-source inbound throttling is host-side; plugins should still honor `sourceOptions`
   hints to avoid producing work the throttle discards.
 
 ## Testing notes

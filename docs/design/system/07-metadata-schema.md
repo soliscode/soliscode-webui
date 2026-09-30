@@ -926,8 +926,9 @@ contrast lint (Q5).
   action names — ADR-0029 §5/§5b/§6/§9b; **1.10** a `row-inline` action must declare an `icon`, #158;
   **1.11** the `record` view type, view `params`, and the `parameter` consume reaction, and **1.12** a
   param's `control` — ADR-0033, #180; **1.13** a column `format` as an ICU decimal pattern — ADR-0034,
-  #182; **1.14** a source table's `params`, and **1.17** a virtual table's `params` plus a stage's
-  `paramMap` — ADR-0035, #184 — each extends ADR-0015): the server
+  #182; **1.14** a source table's `params`, **1.15** a table view's `params` and **1.16** a source
+  table's `mode`/`refreshMs`, and **1.17** a virtual table's `params` plus a stage's `paramMap` —
+  ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

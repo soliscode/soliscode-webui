@@ -280,11 +280,7 @@ public final class MetadataService {
      * the failure an operator would otherwise debug by guessing — and the three callers (startup, the dev
      * republish, the dev reset) all go through here, so a file-backed definition works for all of them.
      */
-    static String readDefinition(final String resource) {
-        return read(resource);
-    }
-
-    private static String read(final String resource) {
+    static String read(final String resource) {
         if (resource.startsWith(FILE_PREFIX)) {
             final Path path = Path.of(resource.substring(FILE_PREFIX.length()));
             if (!Files.isRegularFile(path)) {
