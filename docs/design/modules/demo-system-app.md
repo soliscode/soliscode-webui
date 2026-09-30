@@ -288,7 +288,9 @@ rows, `pid`/`name`/`cpuPercent` columns present, and rows update across a sample
 non-increasing `cpuPercent` within a single rendered frame — never across ticks. Both configs'
 monolith `webServer` entries set **`reuseExistingServer: false`** (a leftover server from the
 *other* profile must be a fast failure, in both directions); the suites share ports (the shell
-hardcodes `:8080`) and run sequentially.
+share a gateway port) and run sequentially. The port itself is no longer hardcoded: it comes from
+`SC_E2E_SWP_PORT` (default 8080), which the harness passes to the server and both Playwright configs
+pass to the client build (#219).
 
 ## Failure modes
 

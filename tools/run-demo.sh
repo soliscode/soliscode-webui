@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# The gateway port, same variable the e2e harness and the client build use (#219): the dev loop
+# must be able to follow a monolith moved off 8080 like everything else.
+SWP_PORT="${SC_E2E_SWP_PORT:-8080}"
 # Run the SolisCode demo: the monolith (demo profile) + the demo client dev server. Ctrl-C stops both.
 #
 #   pnpm demo          # from the repo root
@@ -14,8 +18,8 @@ echo "› building the monolith jar…"
 mvn -q -pl server/webui-monolith-app -am clean package -DskipTests
 JAR="$(ls server/webui-monolith-app/target/webui-monolith-app-*.jar | grep -v sources | head -1)"
 
-echo "› starting the monolith (profiles: dev,demo) on :8080…"
-java -jar "$JAR" --spring.profiles.active=dev,demo &
+echo "› starting the monolith (profiles: dev,demo) on :${SWP_PORT}…"
+java -jar "$JAR" --server.port="${SWP_PORT}" --spring.profiles.active=dev,demo &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT INT TERM
 

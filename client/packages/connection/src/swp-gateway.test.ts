@@ -61,10 +61,11 @@ describe('resolveSwpGateway', () => {
    * agree and the failure is a loud DNS error rather than a token going anywhere unintended.
    */
   it('keeps the allowlist consistent with the url even for a malformed authority', () => {
+    // Stated as literals. A first version asserted a ternary whose two arms were identical, and which
+    // recomputed the implementation's own formula -- it could not have caught `hostname` for `host`.
     const { url, allowedOrigins } = resolveSwpGateway('ws:///swp', 'http:', 'localhost');
-    expect(
-      new URL(url).origin === 'null' ? `ws://${new URL(url).host}` : `ws://${new URL(url).host}`
-    ).toBe(allowedOrigins[0]);
+    expect(url).toBe('ws:///swp');
+    expect(allowedOrigins).toEqual(['ws://swp', 'wss://swp']);
   });
 
   it('rejects a non-WebSocket scheme', () => {

@@ -61,7 +61,14 @@ Built both apps and read the output; traced the runtime paths.
 3. **The SharedWorker is a real same-origin file** (`assets/swp.worker-*.js`), not a `blob:`.
    `worker-src 'self'` is required and sufficient. Load-bearing: the whole connection layer lives
    there, so a wrong `worker-src` kills the app outright.
-4. **The WebSocket is cross-origin by port.** Shell on 4173/4174, SWP on `ws://<host>:8080/swp`.
+4. **The WebSocket is cross-origin by port.** Shell on 4173/4174, SWP on `ws://<host>:8080/swp` by
+   default. Since #219 the address comes from build-time `VITE_SWP_URL`, and the policy's
+   `connect-src` derives its origin from that **same** variable — one value moves the app, its origin
+   allowlist and this policy together, because two knobs meant a moved gateway the browser then
+   blocked. `SWP_WS_ORIGINS` still overrides both, and still wins. With nothing configured the origin
+   is computed per request from the Host header, which is what keeps `vite --host`, `127.0.0.1` and a
+   LAN IP working — that derivation matters precisely when nothing is set, since a configured gateway
+   is dialled verbatim however the page was reached.
    `connect-src 'self'` is **not** sufficient; the WS origins must be named. The client already
    models this (`allowedWsOrigins`).
 5. **Sound assets need two directives.** `new Audio(ref).play()`

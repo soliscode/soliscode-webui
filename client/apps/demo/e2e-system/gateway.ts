@@ -6,7 +6,7 @@
  * left every fixture calling `/dev/...` on 8080. A knob that works for some of a suite is worse than
  * one that does not exist — the failure looks like a product bug.
  */
-export const SWP_PORT = process.env.SC_E2E_SWP_PORT ?? '8080';
+const SWP_PORT = process.env.SC_E2E_SWP_PORT ?? '8080';
 
 /** e.g. `http://localhost:8080` — no trailing slash. */
 export const MONOLITH_BASE = `http://localhost:${SWP_PORT}`;

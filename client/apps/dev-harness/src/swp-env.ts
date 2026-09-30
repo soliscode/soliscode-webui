@@ -11,6 +11,10 @@ import { resolveSwpGateway, type SwpGateway } from '@soliscode/connection';
  * from one trusted build-time value. That is the property `worker-core` depends on: it refuses a
  * window-supplied URL whose origin is not on the list, which is what stops page or XSS code pointing
  * the socket — and the OIDC access token — somewhere else.
+ *
+ * <p><strong>Changing this needs every tab closed, not a reload.</strong> A SharedWorker left over from
+ * the previous build keeps the old allowlist, so in OIDC mode the reloaded page's new URL is refused
+ * with `connection endpoint not allowed` — a diagnostic that names the check rather than the staleness.
  */
 export function readSwpGateway(): SwpGateway {
   return resolveSwpGateway(

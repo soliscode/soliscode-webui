@@ -1,9 +1,9 @@
 /**
  * Where the SWP gateway is, and which origins the access token may be sent to.
  *
- * The address used to be hard-coded to `:8080` in seven places across three entry points, so an
- * application whose own services use 8080 could not move the monolith without the shell losing the
- * ability to connect (#219).
+ * The address used to be hard-coded at eight assignment sites across five entry files — eleven literal
+ * `8080`s, plus the CSP's own — so an application whose own services use 8080 could not move the
+ * monolith without the shell losing the ability to connect (#219).
  *
  * **The derivation lives here, in one place, because it is a security control rather than a
  * convenience.** `worker-core.ts` only honours a window-supplied URL whose origin is on this list —

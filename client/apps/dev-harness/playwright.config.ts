@@ -42,7 +42,11 @@ export default defineConfig({
       // (not this app's) because a change in `@soliscode/app-shell` is the usual case; Turbo makes an
       // unchanged workspace a cache hit in seconds.
       command: 'pnpm -w run build && pnpm preview',
-      env: { VITE_SWP_URL: SWP_URL },
+      // Only when the port was actually MOVED. Passing it unconditionally would mean every suite
+      // builds the CONFIGURED path, leaving the shipped default -- derive ws/wss and host from
+      // `location` at runtime -- with no e2e coverage at all; and it splits the turbo cache, so an
+      // e2e run and a plain `pnpm build` stop sharing an entry.
+      ...(process.env.SC_E2E_SWP_PORT !== undefined ? { env: { VITE_SWP_URL: SWP_URL } } : {}),
       url: 'http://localhost:4173/',
       // Same rule for the same reason, plus one older trap: `vite preview` reads its config once at
       // startup, so a reused preview also serves the CSP header of whatever policy was current when

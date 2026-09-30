@@ -307,6 +307,61 @@ test('the CSP port follows VITE_SWP_URL, so one variable moves app and policy to
   );
 });
 
+test('a gateway on ANOTHER HOST is named in full, not re-attached to the page host', () => {
+  // The first version took only the port, so this produced `ws://localhost:9000` and the browser
+  // blocked a socket the app was dialling correctly.
+  const d = parse(
+    securityHeadersForHost({
+      mode: 'dev',
+      host: 'localhost:4173',
+      env: { VITE_SWP_URL: 'wss://gateway.internal:9000/swp' },
+    })['Content-Security-Policy']
+  );
+  assert.ok(d['connect-src'].includes('wss://gateway.internal:9000'), d['connect-src'].join(' '));
+  assert.ok(!d['connect-src'].some((o) => o.includes('localhost:9000')), d['connect-src'].join(' '));
+});
+
+test('a gateway on a SCHEME-DEFAULT port keeps that, rather than gaining :8080', () => {
+  // `wss://app.example/swp` is the canonical TLS shape -- same proxy as the shell -- and therefore the
+  // likeliest non-default value anyone sets. The port-only version emitted `:8080` for it.
+  const d = parse(
+    securityHeadersForHost({
+      mode: 'dev',
+      host: 'app.example',
+      env: { VITE_SWP_URL: 'wss://app.example/swp' },
+    })['Content-Security-Policy']
+  );
+  assert.ok(d['connect-src'].includes('wss://app.example'), d['connect-src'].join(' '));
+  assert.ok(!d['connect-src'].some((o) => o.includes('8080')), d['connect-src'].join(' '));
+});
+
+test('SWP_WS_ORIGINS still wins over VITE_SWP_URL', () => {
+  // The only new interaction this change creates, and the one an operator hits. Unpinned, a future
+  // reorder of the two branches is a silent widening.
+  const d = parse(
+    securityHeadersForHost({
+      mode: 'dev',
+      host: 'localhost:4173',
+      env: { SWP_WS_ORIGINS: 'wss://gw.example:9000', VITE_SWP_URL: 'ws://localhost:8090/swp' },
+    })['Content-Security-Policy']
+  );
+  assert.ok(d['connect-src'].includes('wss://gw.example:9000'), d['connect-src'].join(' '));
+  assert.ok(!d['connect-src'].some((o) => o.includes('8090')), d['connect-src'].join(' '));
+});
+
+test('a non-WebSocket VITE_SWP_URL falls back rather than naming its port', () => {
+  // The app's own resolver throws on this; the policy must not quietly half-honour it.
+  const d = parse(
+    securityHeadersForHost({
+      mode: 'dev',
+      host: 'localhost:4173',
+      env: { VITE_SWP_URL: 'http://localhost:8090/swp' },
+    })['Content-Security-Policy']
+  );
+  assert.ok(d['connect-src'].includes('ws://localhost:8080'), d['connect-src'].join(' '));
+  assert.ok(!d['connect-src'].some((o) => o.includes('8090')), d['connect-src'].join(' '));
+});
+
 test('an unparseable VITE_SWP_URL falls back rather than taking down the dev server', () => {
   // It runs in a Vite config hook, so a throw here surfaces far from the typo. The app's own resolver
   // throws on the same input, which is where the mistake is actionable.
