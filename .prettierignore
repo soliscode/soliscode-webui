@@ -20,5 +20,7 @@ tools/semgrep/rules/*.tsx
 # the next line. Pinning a DOCUMENT SHAPE does not qualify, however deliberately malformed the
 # document is. #220 weighed metadata/bad-principal.json (an invalid definition that must refuse at
 # publish) on those grounds and formatted it instead: its parsed content is identical after
-# reformatting — keys, order and values — and its only consumer asserts that publish throws, not
-# any text or position.
+# reformatting — keys, order and values — so the refusal it exercises is unreachable by layout. Its
+# consumer does assert the refusal MESSAGE, and that is the same argument rather than a counter to
+# it: the message is built from the parsed document (it names the JSON pointer
+# /tables/files/params/tenant), never from the file's indentation.

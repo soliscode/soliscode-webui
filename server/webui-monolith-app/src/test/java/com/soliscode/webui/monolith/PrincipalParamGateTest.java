@@ -156,9 +156,20 @@ final class PrincipalParamGateTest {
     @Test
     void publishBundledFailsFastOnAPrincipalParamTheSessionCannotSupply() {
         final MetadataService service = service(SUBJECT_ONLY);
-        assertThrows(MetadataValidationException.class, () -> new MetadataService(
-                "/metadata/bad-principal.json", SUBJECT_ONLY).publishBundled(),
+        final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
+                () -> new MetadataService("/metadata/bad-principal.json", SUBJECT_ONLY).publishBundled(),
                 "a bundled document with an unserveable principal param must not boot");
+        // WHICH rule refused, not merely that something did. The fixture's only job is to be invalid in
+        // this one way, and an assertion on the exception TYPE alone cannot tell that from a fixture
+        // that became invalid for an unrelated reason -- which is exactly the doubt #220 had to settle
+        // by hand before reformatting it.
+        //
+        // The phrase, not just the param name: `tenant` is this fixture's table key, its only column AND
+        // its param, so `contains("tenant")` is satisfied by a missing-key-column refusal, by the
+        // type-mismatch branch of this very rule, and by several others. This phrase is emitted at one
+        // place (MetadataService's `supplied == null` branch) and so names the rule and the param both.
+        assertTrue(refused.getMessage().contains("cannot supply a claim named 'tenant'"),
+                refused.getMessage());
         assertDoesNotThrow(service::publishBundled, "...and a clean one still boots");
     }
 }
