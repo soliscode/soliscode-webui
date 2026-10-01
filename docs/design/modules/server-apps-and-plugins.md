@@ -37,10 +37,12 @@ here (libraries use APIs only). Actuator exposure is limited to `/health/live`,
 ### webui-adapter-app (adapter role)
 
 - **Wires**: `webui-plugin-host`, `webui-datasource-spi`, `webui-transport-kafka`,
-  `webui-metadata` (read-only source definitions), `webui-observability`, `webui-audit`
+  `webui-observability`, `webui-audit`
   (plugin command outcomes). Image `webui-adapter`.
 - **Configuration surface**: `webui.adapter.group=${WEBUI_ADAPTER_GROUP}` (static source
   assignment, doc 04), `webui.plugins.dir=/opt/webui/plugins` (an image's value, not a code default),
+  `webui.adapter.sources[n].tables[m].source-options` (the per-table plugin options — `topic` for the
+  Kafka consumer, `query` for SQL; relaxed kebab-case like its `key-columns` sibling, #217),
   `webui.kafka.bootstrap=…`,
   `webui.adapter.sources[n].singleton=true` to opt a source into single-active election across
   the group (default `false` — runs on every member; needs the Kafka transport's lease),

@@ -105,7 +105,7 @@ public final class MetadataValidator {
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
-                    "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17");
+                    "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -454,6 +454,7 @@ public final class MetadataValidator {
             final List<String> key = new ArrayList<>();
             node.path("key").forEach(k -> key.add(k.asText("")));
             TableFeed.check(node, base, root.path("metadataVersion").asText(""), this::err);
+            TableSourceOptions.checkOnSource(node, base, root.path("metadataVersion").asText(""), this::err);
             final List<TableParams.Declared> params = TableParams.check(node, base, colTypes, key,
                     root.path("metadataVersion").asText(""), this::err);
             if (!params.isEmpty()) {
@@ -531,6 +532,7 @@ public final class MetadataValidator {
             // schema-dependent half of the contract belongs to reconcile; `null` says so.
             final List<String> virtualKey = new ArrayList<>();
             node.path("key").forEach(k -> virtualKey.add(k.asText("")));
+            TableSourceOptions.refuseOnVirtual(node, base, root.path("metadataVersion").asText(""), this::err);
             final List<TableParams.Declared> params = TableParams.check(node, base, null, virtualKey,
                     root.path("metadataVersion").asText(""), this::err);
             if (!params.isEmpty()) {

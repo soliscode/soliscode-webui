@@ -581,9 +581,10 @@ own domain. What the framework owes is to make that responsibility **explicit an
   source's `config` — static configuration an operator sets, not a value a session supplies — and
   resolves every `dir` beneath it, rejecting anything that escapes after normalisation. The bound is
   the operator's; the navigation within it is the user's. (An earlier draft said `sourceOptions`, the
-  per-table map. That is wrong and was wrong silently: nothing populates it, it is absent from the
-  metadata schema, and it resolves no environment placeholders — so a root read from there would be
-  empty everywhere while the source still ran, which is the worst way for a security bound to fail.)
+  per-table map. **Its three stated reasons stopped being true with #217** — the metadata schema has the
+  field at 1.18, the reconciler populates it, and it resolves `${ENV}`. The conclusion survives on the
+  reason that always mattered: a confinement root is per-**source**, one root an operator sets for the
+  source, not one per table. It stays in `config` regardless.)
 - **Roles still gate the table.** A session that cannot subscribe to `files` cannot reach the source at
   all, whatever it puts in `dir`. That remains necessary and — per the provenance rule above — is no
   longer assumed to be sufficient.
@@ -2651,7 +2652,8 @@ to re-read.
    **It guards a configuration that does not exist, and that is the point.** A parameterised table can
    only be declared in metadata, which only the monolith reads, and the monolith is hardcoded to the
    in-process transport; the adapter — the one process that runs Kafka — has no syntax for params at
-   all (`AdapterProperties.Table` is an id and key columns, and the module has no metadata dependency).
+   all (`AdapterProperties.Table` has no params syntax, and the module has no metadata
+   dependency — since #217 it does carry `sourceOptions`).
    So no deployment can reach it today, and the guard cannot fire.
 
    What makes it worth writing anyway is the shape of the failure it replaces. Not a crash: the SPI
@@ -2688,9 +2690,9 @@ to re-read.
 
    **The confinement is the whole of it.** A **root** from the data source's `config` — the per-source
    map the reconciler populates and resolves `${ENV}` in, read at `init`, with **no default**, so an
-   operator names a directory or the source does not start. (§6 said `sourceOptions`; that is corrected
-   above — nothing populates it, it is absent from the schema, and a root read from there would be
-   empty everywhere while the source still ran, which is the worst way for a security bound to fail.)
+   operator names a directory or the source does not start. (§6 said `sourceOptions`; corrected above. Since
+   #217 that map IS populated and DOES resolve `${ENV}`, so the original reasons are gone — the root
+   stays in `config` because a confinement bound is per-SOURCE, not per-table.)
    `snapshot` resolves every `dir` beneath the root and refuses anything that escapes **after**
    normalisation, on **every read** — not once at subscribe, because symlinks move between one read and
    the next, and because two paths reach a materialisation without any subscribe of their own: a

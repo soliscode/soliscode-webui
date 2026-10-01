@@ -44,21 +44,28 @@
 
 ## Data sources
 
-A source instantiates a plugin with configuration (validated against the plugin's config schema).
+A source instantiates a plugin with configuration. **There is no config-schema validation** — publish
+checks only that a data source has an `id` and a `plugin`; an earlier version of this line claimed
+otherwise, and nothing has ever implemented it. A wrong key is discovered by the plugin at start.
 
 ```json
 {
   "id": "src.marketdata",
   "plugin": "soliscode.kafka-consumer",
   "adapterGroup": "md-adapters",
-  "config": { "bootstrap": "${KAFKA_MD_BOOTSTRAP}", "topic": "md.quotes", "format": "json" },
+  "config": { "bootstrapServers": "${KAFKA_MD_BOOTSTRAP}", "groupId": "webui-md" },
   "inboundThrottle": { "maxUpdatesPerSecPerKey": 10, "coalesce": true }
 }
 ```
 
 `adapterGroup` assigns the source to an adapter-server group (static assignment, doc 04).
 `${...}` placeholders resolve from server environment at instantiation — secrets never live in
-metadata. Publishing a changed `dataSources[]` **reconciles the running Plugin Host at runtime**
+metadata. An **unset** variable resolves to empty and the reconciler logs a warning naming the source,
+the key and the variable: without it the plugin reports a missing option, which names the wrong cause.
+
+Note the keys above are the Kafka consumer's real ones. An earlier version of this example used
+`bootstrap`/`topic`/`format`, none of which the plugin reads — and `topic` belongs on the **table**, not
+here: see `sourceOptions` under Tables. Publishing a changed `dataSources[]` **reconciles the running Plugin Host at runtime**
 (ADR-0021, O7): an added source starts, a removed one drains and stops, and a config change
 hot-patches the source for keys the plugin descriptor marks `patchable`, else restarts that one
 source — no adapter restart, peers undisturbed.
@@ -66,6 +73,53 @@ source — no adapter restart, peers undisturbed.
 ## Tables
 
 Source tables declare schema + origin; virtual tables declare an operator pipeline.
+
+### `sourceOptions` (source tables, metadataVersion 1.18)
+
+Optional per-table options the source's plugin reads — a string → string map. The two bundled plugins
+that use it **refuse a table without theirs**:
+
+| plugin | key | value |
+|---|---|---|
+| `soliscode.kafka-consumer` | `topic` | the compacted topic backing this table |
+| `soliscode.sql` | `query` | the statement whose rows are this table |
+
+```json
+{ "id": "table.book", "type": "source", "source": "src.md", "key": ["sym"],
+  "sourceOptions": { "topic": "market.${VENUE_ID}.state.book" },
+  "columns": [ { "id": "sym", "type": "string" } ] }
+```
+
+Four things worth knowing, because each is a rule rather than a convention:
+
+- **`${...}` resolves from the server environment**, as `dataSources[].config` does, so one definition
+  serves every environment. An **unset** variable resolves to empty and the reconciler warns, naming the
+  table, the key and the variable — the plugin would otherwise report a missing option, which names the
+  wrong cause.
+- **Values must be JSON strings.** `{ "maxPollRecords": 500 }` is a publish **error**, not a coercion to
+  `"500"`. This is deliberately stricter than `dataSources[].config`, which does coerce and gets no
+  publish validation at all: a plugin reads these by key, and a silently reshaped value surfaces much
+  later as a plugin failure.
+- **Source tables only.** A virtual table has no plugin, so the field is refused there rather than
+  ignored.
+- **Changing it restarts the source**, dropping its open subscriptions — the table set is compared as a
+  whole, and a table change restarts rather than hot-patches.
+
+It is fenced at 1.18 although it is optional and server-only, and the reason is the failure being
+avoided: an N−1 server would otherwise accept the document, ignore the field, and leave every Kafka or
+SQL table unsubscribable for its users. Refusing at activation is the louder half of that choice. A
+document already carrying `sourceOptions` at ≤1.17 publishes clean today and is ignored; after the fence
+it is refused, so bump to 1.18 when you adopt it.
+
+**`sourceOptions` never reaches a client.** It is stripped from every delivered definition regardless of
+roles — the client reads it nowhere, and for the SQL plugin the value is the operator's statement.
+
+**A note for whoever builds the RBAC publish API.** `${...}` expansion in `sourceOptions` and in
+`dataSources[].config` lets a definition's author read any environment variable the server process holds.
+And because `sourceOptions["query"]` is executed unaltered as the configured JDBC user, with its rows
+delivered to entitled viewers, the publish role is an arbitrary-read capability against the source
+database. So: the publish role must be an operator role, or expansion must be restricted to an
+allow-listed prefix — and the JDBC credential should be least-privilege regardless.
 
 ```json
 {
@@ -864,7 +918,7 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.10** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.18** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -872,8 +926,9 @@ contrast lint (Q5).
   action names — ADR-0029 §5/§5b/§6/§9b; **1.10** a `row-inline` action must declare an `icon`, #158;
   **1.11** the `record` view type, view `params`, and the `parameter` consume reaction, and **1.12** a
   param's `control` — ADR-0033, #180; **1.13** a column `format` as an ICU decimal pattern — ADR-0034,
-  #182; **1.14** a source table's `params`, and **1.17** a virtual table's `params` plus a stage's
-  `paramMap` — ADR-0035, #184 — each extends ADR-0015): the server
+  #182; **1.14** a source table's `params`, **1.15** a table view's `params` and **1.16** a source
+  table's `mode`/`refreshMs`, and **1.17** a virtual table's `params` plus a stage's `paramMap` —
+  ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

@@ -655,8 +655,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * <p><strong>This guards a configuration that does not exist yet, and that is the point.</strong>
      * Today a parameterised table can only be declared in metadata, which only the monolith reads, and
      * the monolith hardcodes the in-process transport — while the adapter, the one process that does
-     * run Kafka, has no syntax for params at all ({@code AdapterProperties.Table} is an id and key
-     * columns). So no deployment can currently reach this. What makes it worth having anyway is the
+     * run Kafka, declares no {@code params} at all ({@code AdapterProperties.Table} has no params
+     * syntax — it does carry {@code sourceOptions} since #217, but that is not a scope). So no
+     * deployment can currently reach this. What makes it worth having anyway is the
      * failure it replaces, which is silent: the Transport SPI's {@code demandScopes}/
      * {@code demandedScopes} are DEFAULTS that drop params on publish and fabricate unscoped ones on
      * read, and {@code SourceRuntime.applyDemanded} then refuses the unscoped demand — so the source

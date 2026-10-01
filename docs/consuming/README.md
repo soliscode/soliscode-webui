@@ -186,6 +186,33 @@ The admin UI is metadata-driven: tables, panels, views, params, actions and comm
 There is **no JSON schema** — validation is a hand-written validator, so your editor will not help
 you. Publish a document and read the rejection message; they name the field and the rule.
 
+**Ship your own definition without rebuilding the server.** `webui.metadata.bundled` takes a `file:`
+path as well as a classpath resource (#218):
+
+```bash
+java -jar webui-monolith-app.jar --webui.metadata.bundled=file:/etc/myapp/app.json
+```
+
+A bare path still means a classpath resource, so the default is unchanged. A named-but-missing file
+**fails startup** naming the path — deliberately, because quietly falling back to the bundled definition
+would leave a healthy-looking server showing someone else's UI. Both forms log which source they loaded.
+
+**Name your topics and queries per table.** A source table takes `sourceOptions` (metadataVersion
+**1.18**, #217) — the per-table map its plugin reads: `topic` for `soliscode.kafka-consumer`, `query` for
+`soliscode.sql`. Both plugins refuse a table without theirs, and before 1.18 there was no way to supply
+it from metadata at all.
+
+```json
+{ "id": "table.book", "type": "source", "source": "src.md", "key": ["sym"],
+  "sourceOptions": { "topic": "market.${VENUE_ID}.state.book" },
+  "columns": [ { "id": "sym", "type": "string" } ] }
+```
+
+`${...}` resolves from the server environment, so one definition serves every environment; an unset
+variable resolves to empty and the server warns, naming the table and the key. Values must be JSON
+**strings** — `{ "maxPollRecords": 500 }` is a publish error, not a coercion. It is stripped from every
+definition delivered to a browser, so the client never sees your topics or your SQL.
+
 ## 5. Deploy your plugin
 
 Put the shaded `-plugin` jar in a directory and point the server at it:

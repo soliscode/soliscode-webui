@@ -54,6 +54,11 @@ public final class MetadataFilter {
         if (!(parsed instanceof final ObjectNode root)) {
             return json;
         }
+        // Server-only fields go before anything else, including the app gate, so they cannot survive on
+        // any path that returns a PARSED document. The two raw-string returns above are deliberate
+        // fail-open ("never fail delivery on a filter error") and are unreachable for a published
+        // definition, since the validator parses it and requires an object root.
+        stripServerOnly(root);
         // App gate: an app whose roles the session lacks delivers a minimal, interpreter-valid doc — the
         // metadataVersion + app survive; every affordance catalog is emptied.
         if (!permitted(root.get("app"), roles)) {
@@ -129,6 +134,34 @@ public final class MetadataFilter {
             }
         }
         return forbidden;
+    }
+
+    /**
+     * Remove fields the client never reads and the server must not disclose.
+     *
+     * <p>Today that is {@code tables[].sourceOptions} (#217): the per-table option map a plugin reads.
+     * For {@code SqlPlugin} its {@code query} value is the operator's **SQL statement** — table names,
+     * columns, predicates — and for {@code KafkaConsumerPlugin} its {@code topic} names internal
+     * infrastructure.
+     *
+     * <p><strong>This is not role filtering, and that distinction is the point.</strong> The rest of this
+     * class hides affordances a session's roles do not permit; the {@code tables[]} section itself is
+     * retained by design (see the class javadoc), so a `requiredRoles` a session DOES satisfy would
+     * otherwise have delivered the operator's SQL to that browser. Role-passing does not entitle you to
+     * how the data is fetched. Stripped unconditionally, for every session, because the client has no use
+     * for it at all — `sourceOptions` appears nowhere in the client.
+     *
+     * <p>Unconditional also means no metadataVersion fence: a pre-1.18 document cannot legally carry the
+     * field, and removing something absent is free.
+     */
+    private static void stripServerOnly(final ObjectNode root) {
+        if (root.get("tables") instanceof final ArrayNode tables) {
+            tables.forEach(table -> {
+                if (table instanceof final ObjectNode t) {
+                    t.remove("sourceOptions");
+                }
+            });
+        }
     }
 
     /** Prune a panel's panel-scope actions + every view's view-scope actions + row actions (through a layout). */

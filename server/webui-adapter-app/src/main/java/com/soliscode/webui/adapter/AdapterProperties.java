@@ -110,11 +110,28 @@ public record AdapterProperties(
     /**
      * @param id         table id
      * @param keyColumns the table's key columns (at least one)
+     * @param sourceOptions per-table options the plugin reads — {@code topic} for the Kafka consumer,
+     *                      {@code query} for SQL. Both plugins REFUSE a table without theirs, so before
+     *                      #217 no adapter table could serve either. Relaxed binding makes the operator
+     *                      key {@code source-options}, like its {@code key-columns} sibling.
+     *                      <p>Unlike the monolith's metadata path, {@code ${...}} here is <b>Spring's</b>
+     *                      property placeholder with Spring's semantics — this module has no
+     *                      {@code webui-metadata} dependency and so no {@code resolveEnv}, and the
+     *                      unresolved-placeholder warning the reconciler emits does not exist here.
      */
-    public record Table(String id, @DefaultValue List<String> keyColumns) {
+    public record Table(String id, @DefaultValue List<String> keyColumns,
+            @DefaultValue Map<String, String> sourceOptions) {
+
+        // NO 2-arg convenience constructor. One was added to keep older call sites compiling and it
+        // broke binding outright: Spring's value-object binder needs an unambiguous constructor for a
+        // record, so with two it bound nothing and reported every property "left unbound" — a failure
+        // that compiles clean and only appears when a real context starts. Call sites pass Map.of().
 
         TableSpec toSpec() {
-            return TableSpec.of(id, keyColumns);
+            // The 4-arg constructor with the schema trick, because there is no
+            // TableSpec.of(id, keys, options) overload and keyOnlySchema is private — the same line the
+            // metadata reconciler writes.
+            return new TableSpec(id, keyColumns, TableSpec.of(id, keyColumns).schema(), sourceOptions);
         }
     }
 }

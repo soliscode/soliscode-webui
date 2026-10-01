@@ -3,8 +3,11 @@ package com.soliscode.webui.monolith;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -16,6 +19,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.DeclaredFeed;
+import com.soliscode.webui.metadata.DeclaredSourceOptions;
 import com.soliscode.webui.metadata.MetadataChangeListener;
 import com.soliscode.webui.plugin.host.PluginHost;
 import com.soliscode.webui.plugin.host.ReconcileResult;
@@ -40,10 +44,23 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
     private final PluginHost host;
     private final String adapterGroup;
     private final ObjectMapper mapper = new ObjectMapper();
+    /**
+     * How {@code ${NAME}} is resolved. A seam, because {@code System.getenv} cannot be stubbed and both
+     * the resolution and the unresolved-placeholder warning below are otherwise untestable — and there
+     * was no test of either anywhere. A parameter on the private static helper would not have reached a
+     * test: the whole chain is only enterable through the public constructor.
+     */
+    private final UnaryOperator<String> env;
 
     MetadataSourceReconciler(final PluginHost pluginHost, final String group) {
+        this(pluginHost, group, System::getenv);
+    }
+
+    MetadataSourceReconciler(final PluginHost pluginHost, final String group,
+            final UnaryOperator<String> envLookup) {
         this.host = pluginHost;
         this.adapterGroup = group;
+        this.env = envLookup;
     }
 
     @Override
@@ -77,7 +94,18 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
     /** Build the desired {@link SourceDefinition}s for this host's group from the definition JSON. */
     private List<SourceDefinition> parseSources(final AppDefinition definition) {
         final JsonNode root = read(definition.json());
-        final Map<String, List<TableSpec>> tablesBySource = tablesBySource(root);
+        // The in-group source ids FIRST, so tablesBySource resolves ${ENV} only for tables this
+        // process will actually run. Resolving every table's options here would warn about an unset
+        // variable for a source belonging to another adapter group — a variable that is not this
+        // process's business and that nobody in this deployment can act on. That is "naming the wrong
+        // cause", which is the exact defect the warning was added to remove.
+        final Set<String> inGroup = new LinkedHashSet<>();
+        for (final JsonNode dataSource : root.path("dataSources")) {
+            if (adapterGroup.equals(dataSource.path("adapterGroup").asText(""))) {
+                inGroup.add(dataSource.path("id").asText(""));
+            }
+        }
+        final Map<String, List<TableSpec>> tablesBySource = tablesBySource(root, inGroup);
         final List<SourceDefinition> sources = new ArrayList<>();
         for (final JsonNode dataSource : root.path("dataSources")) {
             if (!adapterGroup.equals(dataSource.path("adapterGroup").asText(""))) {
@@ -88,14 +116,15 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
             if (id.isEmpty() || plugin.isEmpty()) {
                 continue;
             }
-            sources.add(new SourceDefinition(id, plugin, config(dataSource.path("config")),
+            sources.add(new SourceDefinition(id, plugin, config(dataSource.path("config"), id),
                     tablesBySource.getOrDefault(id, List.of()), throttle(dataSource.path("inboundThrottle"))));
         }
         return sources;
     }
 
     /** Source tables ({@code type == source}) grouped by their bound {@code source} id → key-only specs. */
-    private static Map<String, List<TableSpec>> tablesBySource(final JsonNode root) {
+    private Map<String, List<TableSpec>> tablesBySource(final JsonNode root,
+            final Set<String> inGroupSources) {
         final Map<String, List<TableSpec>> bySource = new LinkedHashMap<>();
         for (final JsonNode table : root.path("tables")) {
             if (!"source".equals(table.path("type").asText())) {
@@ -105,7 +134,8 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
             final String id = table.path("id").asText("");
             final List<String> key = new ArrayList<>();
             table.path("key").forEach(node -> key.add(node.asText()));
-            if (source.isEmpty() || id.isEmpty() || key.isEmpty()) {
+            if (source.isEmpty() || id.isEmpty() || key.isEmpty()
+                    || !inGroupSources.contains(source)) {
                 continue;
             }
             // The table's declared params (ADR-0035) travel with the spec, and without this line
@@ -122,9 +152,16 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
                             node.path("column").asText(paramId), provenance(node)));
                 }
             });
+            // The table's sourceOptions (#217), which is what lets a metadata-bound Kafka or SQL table
+            // name its topic or its query at all: both plugins read this map and refuse without it, and
+            // this argument was Map.of() — so the SPI field existed, the plugins read it, and
+            // plugin-spi.md documented it as coming from metadata while nothing populated it.
+            final Map<String, String> options = new LinkedHashMap<>();
+            DeclaredSourceOptions.of(table).forEach((name, value) ->
+                    options.put(name, resolveEnv(value, id + "/sourceOptions/" + name)));
             bySource.computeIfAbsent(source, s -> new ArrayList<>())
-                    .add(new TableSpec(id, key, TableSpec.of(id, key).schema(), Map.of(), params,
-                            feedOf(table)));
+                    .add(new TableSpec(id, key, TableSpec.of(id, key).schema(), Map.copyOf(options),
+                            params, feedOf(table)));
         }
         return bySource;
     }
@@ -167,10 +204,11 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
     }
 
     /** Stringify a config object's values (numbers/booleans → text), resolving {@code ${ENV}} placeholders. */
-    private static Map<String, String> config(final JsonNode configNode) {
+    private Map<String, String> config(final JsonNode configNode, final String sourceId) {
         final Map<String, String> config = new LinkedHashMap<>();
         configNode.fieldNames().forEachRemaining(name ->
-                config.put(name, resolveEnv(configNode.path(name).asText(""))));
+                config.put(name, resolveEnv(configNode.path(name).asText(""),
+                        sourceId + "/config/" + name)));
         return config;
     }
 
@@ -183,12 +221,39 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
         return ThrottleConfig.perKey(perKey, throttleNode.path("coalesce").asBoolean(true));
     }
 
-    private static String resolveEnv(final String value) {
+    /**
+     * Resolve {@code ${NAME}} placeholders, WARNING when the variable is unset.
+     *
+     * <p>The warning is the point. An unset variable resolves to empty, so {@code "${VENUE_ID}"} yields
+     * {@code ""} and the plugin then reports "table 't' has no sourceOptions[topic]" — naming the wrong
+     * cause — while {@code "venue-${VENUE_ID}"} yields {@code "venue-"}, which is equally wrong and not
+     * empty at all. So the trigger is the UNRESOLVED PLACEHOLDER, not an empty result: it catches both,
+     * and it always has a name to print.
+     *
+     * <p>A warning rather than a throw, and the reason is structural: {@code onActivated} catches
+     * {@code RuntimeException} from {@code parseSources} and leaves the running sources untouched, so
+     * throwing here would be fail-SILENT — the operator would see one line about a parse failure and the
+     * old sources still running.
+     *
+     * <p>Applied to {@code dataSources[].config} as well as to {@code sourceOptions}. Both are resolved
+     * by this one helper, and {@code config} has the identical defect today — an unset
+     * {@code ${KAFKA_MD_BOOTSTRAP}} yields a present-but-empty {@code bootstrapServers}, so the source
+     * starts against nothing instead of refusing.
+     *
+     * @param where table/source and key, for the warning — this helper cannot see either otherwise
+     */
+    private String resolveEnv(final String value, final String where) {
         final Matcher matcher = ENV_PLACEHOLDER.matcher(value);
         final StringBuilder resolved = new StringBuilder();
         while (matcher.find()) {
-            final String env = System.getenv(matcher.group(1));
-            matcher.appendReplacement(resolved, Matcher.quoteReplacement(env == null ? "" : env));
+            final String name = matcher.group(1);
+            final String found = env.apply(name);
+            if (found == null) {
+                log.warn("{}: ${{}} is not set in the server environment; it resolves to empty, which "
+                        + "the plugin will report as a missing option rather than an unset variable",
+                        where, name);
+            }
+            matcher.appendReplacement(resolved, Matcher.quoteReplacement(found == null ? "" : found));
         }
         matcher.appendTail(resolved);
         return resolved.toString();
