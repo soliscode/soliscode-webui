@@ -1,6 +1,6 @@
 # ADR-0035 — Parameterised subscriptions and pull-based data sources
 
-**Status**: Accepted
+**Status**: Accepted (§2's `repoint` claim amended by [ADR-0039](adr-0039-repoint-is-not-host-driven.md))
 **Fixes**: #184 (a source must produce its whole table before anything narrows it, and must push to
 stay fresh)
 **Extends**: [ADR-0009](adr-0009-unified-datasource-plugin-spi.md) (the plugin SPI it widens),
@@ -148,7 +148,7 @@ public interface DataSourcePlugin {
 }
 
 public interface Subscription extends AutoCloseable {
-    /** Re-point to new params without teardown. Default: closed and reopened by the host. */
+    /** Re-point to new params without teardown. The host NEVER calls this — amended by ADR-0039. */
     default void repoint(Map<String, FieldValue> params) { throw new UnsupportedOperationException(); }
     @Override void close();
 }
@@ -189,9 +189,19 @@ plugin class or in an abstract base inside its own jar — reports the plugin's 
 child-first classloader does not interfere: the SPI package is parent-pinned, so there is exactly one
 `DataSourcePlugin` to compare against.
 
-`repoint` has a default that throws, and the host catches it: a plugin that cannot re-point gets
+~~`repoint` has a default that throws, and the host catches it: a plugin that cannot re-point gets
 close-then-reopen, which is correct for any source and free for a stateless one. Only a plugin with an
-expensive connection needs to implement it.
+expensive connection needs to implement it.~~
+
+> **Struck — amended by [ADR-0039](adr-0039-repoint-is-not-host-driven.md)** (#222). The host never
+> called it, and cannot: it reconciles a *set* of scopes, so a scope change at the plugin boundary
+> already IS close-then-reopen, and there is no "same subscription, re-pointed" to hand a plugin — the
+> reason this ADR's own slice list gives for per-scope demand. `repoint` stays on the SPI, deprecated,
+> because removing published SPI surface is a major bump plus a dual-support cycle. A plugin with an
+> expensive connection has no way to avoid the reopen today; implementing `repoint` does not give it
+> one. Mind the two tiers: §4's `repoint` and the slice list's "told to the client so it drops selection
+> and scroll" are the CLIENT's `PanelStore.repoint()`, which is live and correct; slice 1's
+> `Subscription.repoint` in that same list is this SPI method, and is what ADR-0039 amends.
 
 ### 3. Scoped demand, and what that costs
 

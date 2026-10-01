@@ -43,10 +43,11 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0032](adr-0032-panel-events.md) | Panel events as a non-retained delivery class on the link bus (amends ADR-0016, ADR-0031) | Accepted |
 | [ADR-0033](adr-0033-view-parameters-and-record-views.md) | View parameters and record views | Accepted |
 | [ADR-0034](adr-0034-value-formatting.md) | Value formatting: ICU patterns, LDML dates, an `intl` escape hatch | Accepted |
-| [ADR-0035](adr-0035-parameterised-subscriptions.md) | Parameterised subscriptions and pull-based data sources | Accepted |
+| [ADR-0035](adr-0035-parameterised-subscriptions.md) | Parameterised subscriptions and pull-based data sources (§2's `repoint` claim amended by ADR-0039) | Accepted |
 | [ADR-0036](adr-0036-plugin-threading-and-embedded-libraries.md) | Plugin threading and embedded libraries (amends ADR-0009) | Proposed |
 | [ADR-0037](adr-0037-tck-ships-as-its-own-artifact.md) | The plugin TCK ships as its own artifact (amends ADR-0009) | Accepted |
 | [ADR-0038](adr-0038-plugin-context-class-loader.md) | The host installs a plugin's own class loader while plugin code runs (amends ADR-0009) | Accepted |
+| [ADR-0039](adr-0039-repoint-is-not-host-driven.md) | `Subscription.repoint` is not host-driven, and the host has nowhere to drive it from (amends ADR-0035) | Accepted |
 
 ## Format
 

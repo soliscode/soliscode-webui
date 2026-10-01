@@ -175,7 +175,16 @@ class SubscriptionParamsTest {
         assertEquals(0, new SnapshotRequest(Optional.empty(), 100).params().size());
     }
 
-    /** `repoint` is optional, and its default says so rather than silently doing nothing. */
+    /**
+     * `repoint` refuses rather than silently doing nothing — which is now its WHOLE behaviour, because
+     * nothing calls it (#222, ADR-0039).
+     *
+     * <p>Kept, not deleted with the claim it used to support. The method is still on the published SPI,
+     * so what its default does is still a contract: a plugin author who implements it against the
+     * default's shape should find the default honest. What changed is only the surrounding story — the
+     * host was never on the other end.
+     */
+    @SuppressWarnings("deprecation")   // deprecated BECAUSE nothing calls it; this is what asserts that
     @Test
     void repointDefaultsToRefusingRatherThanIgnoring() {
         final Subscription subscription = () -> { };
