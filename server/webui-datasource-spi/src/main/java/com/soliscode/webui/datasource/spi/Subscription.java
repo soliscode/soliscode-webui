@@ -6,17 +6,36 @@ public interface Subscription extends AutoCloseable {
     /**
      * Re-point this subscription at a new scope without tearing it down (ADR-0035 §2).
      *
-     * <p>Optional. The default throws, and the host catches it and does close-then-reopen — which is
-     * correct for any source and free for a stateless one. Implement it only where reopening costs
-     * something worth avoiding, such as a connection or a login.
+     * <p><strong>THE HOST DOES NOT CALL THIS. Implementing it buys nothing</strong> (#222, ADR-0039).
+     * This javadoc used to say the host calls it and catches the default's throw; it never did, and
+     * {@code adr-0035:192} said the same thing. Both were wrong from the day the method landed.
      *
-     * <p>A re-point is <strong>not</strong> a refresh: the listener should see the new scope's rows
-     * replace the old scope's, not merge with them. The host issues the clear; a plugin implementing
-     * this need only begin producing the new scope.
+     * <p>It is not an oversight that can be wired, which is why the method is discouraged rather than
+     * removed. The host reconciles a <em>set</em> of scopes — {@code SourceRuntime.applyDemanded(Set&lt;
+     * TableScope&gt;)} opens the scopes that appeared and closes the ones that went away — so a scope
+     * change at this boundary already IS close-then-reopen. ADR-0035's own slice list rejected the
+     * alternative on its merits: "two viewers on two directories need both scopes live at once, which
+     * one stream cannot represent", and "a router that tried to infer a re-point from a set difference
+     * would be guessing which of two scope changes was the same viewer." Aggregated demand has no
+     * viewer identity to re-point, and never will.
+     *
+     * <p><strong>Not to be confused with the client's {@code PanelStore.repoint()}</strong> (ADR-0016),
+     * which is live, correct and unrelated: it is how a browser drops the old scope's rows on a
+     * re-scope. ADR-0035 §4's "a re-point CLEARS; it does not diff" is about that one. The two share a
+     * name across two tiers, and conflating them is easy enough that the review which found this method
+     * dead did it in its own issue report.
+     *
+     * <p>Kept rather than deleted because removing a published SPI method is a breaking change under
+     * plugin-spi.md §SPI versioning — a major bump plus a dual-support release cycle — and every plugin
+     * declares SPI 0.x, so a major bump would stop them all loading. That is a steep price for deleting
+     * surface that costs nothing to leave in place, now that it says what it does.
      *
      * @param params the new scope's params
-     * @throws UnsupportedOperationException if this source cannot re-point (the default)
+     * @throws UnsupportedOperationException always, in the default — and nothing calls it
+     * @deprecated the host never invokes this; a source needing to avoid an expensive reopen has no way
+     *     to ask for that today, and should say so on #222 rather than implement this
      */
+    @Deprecated
     default void repoint(final com.soliscode.webui.common.field.FieldMap params) {
         throw new UnsupportedOperationException("this subscription cannot be re-pointed");
     }
