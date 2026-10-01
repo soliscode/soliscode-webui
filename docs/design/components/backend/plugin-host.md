@@ -40,7 +40,19 @@ enum SupervisionState { NEW, STARTING, RUNNING, DEGRADED, RESTARTING, FAILED, ST
 **child-first classloader** (plugin classes win over host classes except for BOTH SPI packages —
 `…datasource.spi` and `…plugin.spi` — and `webui-common`, which are parent-pinned so SPI types are
 shared; an unpinned copy of `ActionPlugin` bundled by a badly shaded jar would make
-`instanceof ActionPlugin` false for a plugin that plainly is one). A jar may register
+`instanceof ActionPlugin` false for a plugin that plainly is one).
+
+**The host installs a plugin's own loader as the thread context class loader while plugin code runs**,
+and restores the host's for host code a plugin calls back into (ADR-0038). Isolation alone is not enough
+for a bundled library that resolves a class *by name* — `ServiceLoader`, a class-typed config default,
+`DriverManager` — because by-name resolution asks the context loader, and the host's threads carry the
+host's. That is what stopped `soliscode.kafka-consumer` subscribing inside the monolith at all (#221).
+The guarantee covers class-by-name resolution and the moment of the call: **resources** are still
+host-first (`getResource` is not overridden, and the `getResources` override covers only
+`META-INF/services/`), and a one-shot static initialiser that already ran — `DriverManager`'s driver scan
+— is past caring, which is why `SqlPlugin` still loads its bundled driver explicitly.
+
+A jar may register
 `DataSourcePlugin` providers, `ActionPlugin` providers, or both; each SPI's manifest header
 (`SolisCode-SPI-Version` / `SolisCode-Action-SPI-Version`) is checked against that SPI's own host
 version (plugin-spi.md) **before any class is touched**, and a header is required if and only if the

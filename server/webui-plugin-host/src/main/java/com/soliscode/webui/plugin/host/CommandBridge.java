@@ -78,7 +78,18 @@ public final class CommandBridge implements AutoCloseable {
                         .map(e -> new CommandReply.CommandFieldError(e.field(), e.message())).toList()));
             }
 
+            /**
+             * The INBOUND edge for commands (#221): a plugin calls this from a thread carrying the
+             * plugin's loader, and everything from here is host code — reply building and the bus
+             * emit. One place covers both terminals; {@code ack()} runs no host code at all.
+             */
             private void build(final Supplier<CommandReply> builder) {
+                try (PluginCall.Scope host = PluginCall.hostScope()) {
+                    buildUnderHostLoader(builder);
+                }
+            }
+
+            private void buildUnderHostLoader(final Supplier<CommandReply> builder) {
                 final CommandReply built;
                 try {
                     built = builder.get();                  // build BEFORE claiming the terminal
@@ -96,14 +107,15 @@ public final class CommandBridge implements AutoCloseable {
             // thing as being allowed to serve it. Implementing `ActionPlugin` IS the declaration;
             // a data source still declares `Capability.COMMAND`. Anything else never reaches the
             // plugin's default, which would throw and read as a plugin fault rather than a config one.
-            if (!(plugin instanceof ActionPlugin) && !plugin.descriptor().supports(Capability.COMMAND)) {
+            if (!(plugin instanceof ActionPlugin)
+                    && !PluginCall.call(plugin, plugin::descriptor).supports(Capability.COMMAND)) {
                 emit(replied, reply, reject(envelope, "UNSUPPORTED",
                         "source '" + envelope.sourceId() + "' does not support commands"));
                 return;
             }
             final CommandRequest request = new CommandRequest(envelope.commandId(), envelope.routeId(),
                     envelope.params(), envelope.traceContext(), envelope.timeout());
-            plugin.execute(request, callback);
+            PluginCall.run(plugin, () -> plugin.execute(request, callback));
         } catch (final Throwable t) {                       // descriptor()/execute() faults are contained
             LOG.log(Level.WARNING, () -> "command execution failed for route " + envelope.routeId(), t);
             emit(replied, reply, internal(envelope));

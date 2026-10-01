@@ -437,7 +437,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         if (closed || active == null) {
             return;
         }
-        active.reconfigure(newConfig);
+        final Plugin reconfiguring = active;
+        PluginCall.run(reconfiguring, () -> reconfiguring.reconfigure(newConfig));
     }
 
     /** Close open subscriptions and deregister snapshot providers. Idempotent. */
@@ -546,15 +547,17 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             if (throttleListener != null) {
                 throttleListener.start(scheduler);
             }
-            final SubscriptionListener listener = throttleListener != null ? throttleListener : bridge;
+            final SubscriptionListener listener = onHostLoader(
+                    throttleListener != null ? throttleListener : bridge);
             try {
                 // The SCOPED overload (ADR-0035 §2). For an unscoped table this carries empty params
                 // and the SPI default delegates to the old signature, so a plugin nobody rebuilt sees
                 // exactly what it saw before; for a scoped one this is the only call that tells the
                 // source which data to load, and until it existed no plugin ever received params.
-                final Subscription subscription = dataSource.subscribe(table.spec,
-                        new SubscriptionRequest(scope.params(), Optional.empty(),
-                                SubscriptionRequest.UNBOUNDED), listener);
+                final Subscription subscription = PluginCall.call(dataSource,
+                        () -> dataSource.subscribe(table.spec,
+                                new SubscriptionRequest(scope.params(), Optional.empty(),
+                                        SubscriptionRequest.UNBOUNDED), listener));
                 if (subscription == null) {
                     // A misbehaving plugin: treat as a failed open rather than storing a null we'd later
                     // NPE on. Fence the bridge in case the plugin captured it before returning null, so an
@@ -694,7 +697,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                     return;   // the instance was replaced; its successor never opened this scope
                 }
                 try {
-                    dataSource.scopeReleased(table.spec, scope.params());
+                    PluginCall.run(dataSource, () -> dataSource.scopeReleased(table.spec, scope.params()));
                 } catch (final Throwable t) {
                     LOG.log(Level.WARNING, () -> "source " + sourceId
                             + " scopeReleased threw for " + scope + "; contained", t);
@@ -1025,29 +1028,40 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         private RefreshOutcome readAndApply(final long mine) {
             final Map<RecordKey, FieldMap> fresh = new LinkedHashMap<>();
             final boolean truncated;
+            // The loader stays installed across the whole block, not just the snapshot() call: the
+            // result is the PLUGIN's object, so iterating its rows and closing it runs its code too.
+            final Boolean read = PluginCall.call(plugin, () -> readSnapshotInto(fresh));
+            if (read == null) {
+                return RefreshOutcome.SOURCE_FAILED;
+            }
+            truncated = read;
+            apply(mine, fresh, truncated);
+            return RefreshOutcome.APPLIED;
+        }
+
+        /** Returns {@code truncated}, or {@code null} when the source failed (already logged). */
+        private Boolean readSnapshotInto(final Map<RecordKey, FieldMap> fresh) {
             try (SnapshotResult result = plugin.snapshot(table.spec,
                     new SnapshotRequest(scope.params(), Optional.empty(), SubscriptionRequest.UNBOUNDED))) {
                 if (result == null) {
                     LOG.log(Level.WARNING,
                             () -> "source " + sourceId + " returned no snapshot for " + scope);
-                    return RefreshOutcome.SOURCE_FAILED;
+                    return null;
                 }
                 final Iterator<Map.Entry<RecordKey, FieldMap>> rows = result.rows();
                 while (rows.hasNext()) {
                     final Map.Entry<RecordKey, FieldMap> row = rows.next();
                     fresh.put(row.getKey(), row.getValue());
                 }
-                truncated = result.truncated();
+                return result.truncated();
             } catch (final Throwable t) {
                 // Contained, like every plugin-SPI call here: a failed refresh leaves the previous
                 // rows in place, which is what §4 means by a refresh that FAILED being the case
                 // `STALE` was always for. Emitting deletes because a source threw would turn a
                 // transient error into data loss.
                 LOG.log(Level.WARNING, () -> "source " + sourceId + " snapshot failed for " + scope, t);
-                return RefreshOutcome.SOURCE_FAILED;
+                return null;
             }
-            apply(mine, fresh, truncated);
-            return RefreshOutcome.APPLIED;
         }
 
         private void apply(final long mine, final Map<RecordKey, FieldMap> fresh,
@@ -1209,15 +1223,65 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
         }
 
-        /** Close the plugin's subscription. Fence FIRST — this is the last step of a release. */
+        /**
+         * Close the plugin's subscription. Fence FIRST — this is the last step of a release.
+         *
+         * <p>Under the plugin's loader like every other crossing (#221): the {@code Subscription} is the
+         * PLUGIN's object, and for the Kafka source this closes the very consumer whose construction was
+         * the reported defect. Found by the design gate, which was right that the first implementation
+         * wrapped the returned {@code SnapshotResult} and missed the returned {@code Subscription}.
+         */
         void close() {
-            try {
+            try (PluginCall.Scope scope = PluginCall.scope(subscription.getClass().getClassLoader())) {
                 subscription.close();
             } catch (final Throwable t) {
                 LOG.log(Level.WARNING,
                         () -> "source " + sourceId + " failed to close subscription for " + bridge.tableId(), t);
             }
         }
+    }
+
+    /**
+     * The listener the plugin is handed, restored to the HOST's class loader for each delivery (#221).
+     *
+     * <p>The INBOUND half of the guarantee, and the half that keeps this change additive. A plugin's
+     * poll thread carries the plugin's loader — it inherited it from the wrapped {@code subscribe} that
+     * submitted it — so without this every {@code onRecord} and everything behind it (ingest,
+     * conflation, transport, view engine, and in the monolith Spring and Jackson) would run under the
+     * plugin's loader, where today it runs under the host's. That is a behavioural change on the
+     * highest-frequency path in the system, and the design gate was right that shipping it undocumented
+     * is worse than the cost of preventing it: two thread-field writes per delivery.
+     */
+    static SubscriptionListener onHostLoader(final SubscriptionListener delegate) {
+        return new SubscriptionListener() {
+            @Override
+            public void onRecord(final RecordKey key, final FieldMap fields) {
+                try (PluginCall.Scope host = PluginCall.hostScope()) {
+                    delegate.onRecord(key, fields);
+                }
+            }
+
+            @Override
+            public void onPatch(final RecordKey key, final FieldMap changed) {
+                try (PluginCall.Scope host = PluginCall.hostScope()) {
+                    delegate.onPatch(key, changed);
+                }
+            }
+
+            @Override
+            public void onDelete(final RecordKey key) {
+                try (PluginCall.Scope host = PluginCall.hostScope()) {
+                    delegate.onDelete(key);
+                }
+            }
+
+            @Override
+            public void onClear() {
+                try (PluginCall.Scope host = PluginCall.hostScope()) {
+                    delegate.onClear();
+                }
+            }
+        };
     }
 
     /** Per-table ingest fixtures: the spec, its last-value cache, the shared bus publisher, and providers. */

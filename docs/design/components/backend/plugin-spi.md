@@ -177,6 +177,17 @@ replaying deltas above it (plugin-host.md), so `SnapshotResult` itself carries n
 numbers — seq assignment is host-owned. The TCK's reconciliation oracle (below) asserts this
 contract.
 
+**Class loading.** The host installs **your** class loader as the thread's context class loader for the
+duration of every call it makes into you — including your constructor, the objects you return
+(`SnapshotResult` while it is iterated and closed, `Subscription.close()`) and the tasks you submit to
+`ctx.scheduler()` (ADR-0038). So a bundled library that resolves a class by name finds your copy, and you
+do not have to arrange it. Two limits are yours, not the host's: **resources** are resolved host-first, so
+a library that loads a configuration *file* by name still sees the host's; and a **one-shot static
+initialiser** that ran before your `init` — `DriverManager`'s driver scan is the one that bites — cannot be
+helped by a loader installed later, which is why the bundled SQL plugin loads its driver with an explicit
+`Class.forName`. Host code you call back into — a `SubscriptionListener`, a `CommandCallback`,
+`ctx.invalidate` — runs under the host's loader, so your loader never leaks into the ingest path.
+
 **Threading contract.** Plugins create **no raw threads, executors, or timers** — all work runs
 via `ctx.scheduler()` (virtual threads, host-owned, instrumented, and drainable at `stop`).
 Listener/callback rules: `SubscriptionListener` may be invoked from any scheduler task but calls

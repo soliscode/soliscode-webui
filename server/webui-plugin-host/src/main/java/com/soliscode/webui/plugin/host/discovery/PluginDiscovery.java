@@ -21,6 +21,7 @@ import java.util.stream.Stream;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.Version;
+import com.soliscode.webui.plugin.host.PluginCall;
 import com.soliscode.webui.plugin.spi.ActionPlugin;
 import com.soliscode.webui.plugin.spi.Plugin;
 
@@ -205,7 +206,10 @@ public final class PluginDiscovery {
         final Plugin probe = DiscoveredPlugin.construct(pluginClass, pluginClass.getName());
         final PluginDescriptor descriptor;
         try {
-            descriptor = probe.descriptor();
+            // Under the plugin's loader like every other crossing (#221): this one runs during
+            // DISCOVERY, before the host holds an instance, so a descriptor() that touches a bundled
+            // class would fail at boot rather than at first use.
+            descriptor = PluginCall.call(probe, probe::descriptor);
         } catch (final RuntimeException e) {
             throw new PluginLoadException(
                     name(jar) + ": " + pluginClass.getName() + ".descriptor() failed", e);

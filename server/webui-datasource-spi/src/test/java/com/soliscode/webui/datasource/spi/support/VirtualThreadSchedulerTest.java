@@ -1,9 +1,12 @@
 package com.soliscode.webui.datasource.spi.support;
 
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -11,6 +14,7 @@ import org.junit.jupiter.api.Timeout;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -108,6 +112,48 @@ class VirtualThreadSchedulerTest {
                             + "suppresses every later run and the source goes silent");
             handle.cancel();
         }
+    }
+
+    /**
+     * A task runs under the context class loader its SUBMITTER had (#221) — on the POOLED executor, which
+     * is where it was not true.
+     *
+     * <p>The second submission is the whole test. By then the pool thread exists and carries the loader
+     * the first submission gave it, so a reused thread reports the FIRST loader for the second task
+     * unless the loader travels with the task. Asserting only the first submission would pass against the
+     * defect, since a fresh pool thread inherits its creator's loader anyway.
+     */
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void aScheduledTaskRunsUnderTheLoaderItsSubmitterHad() throws Exception {
+        final ClassLoader original = Thread.currentThread().getContextClassLoader();
+        final ClassLoader first = new URLClassLoader("first", new URL[0], original);
+        final ClassLoader second = new URLClassLoader("second", new URL[0], original);
+        try (VirtualThreadScheduler scheduler = new VirtualThreadScheduler(1)) {
+            assertEquals(first, submitAndReadLoader(scheduler, first),
+                    "the first scheduled task must see its submitter's loader");
+            // Same single-threaded pool, same thread, different submitter.
+            assertEquals(second, submitAndReadLoader(scheduler, second),
+                    "a REUSED pool thread must still run the task under the loader of whoever submitted "
+                            + "it — it keeps the loader it was created with, so without the fix this is "
+                            + "the first loader");
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
+        }
+    }
+
+    /** Submit a recorder with {@code loader} installed as this thread's context loader. */
+    private static ClassLoader submitAndReadLoader(final VirtualThreadScheduler scheduler,
+            final ClassLoader loader) throws InterruptedException {
+        final AtomicReference<ClassLoader> seen = new AtomicReference<>();
+        final CountDownLatch ran = new CountDownLatch(1);
+        Thread.currentThread().setContextClassLoader(loader);
+        scheduler.schedule(() -> {
+            seen.set(Thread.currentThread().getContextClassLoader());
+            ran.countDown();
+        }, Duration.ofMillis(1));
+        assertTrue(ran.await(AWAIT.toSeconds(), TimeUnit.SECONDS), "the scheduled task never ran");
+        return seen.get();
     }
 
     /** {@code close} is idempotent AND stops scheduling — the second half asserted, not just named. */

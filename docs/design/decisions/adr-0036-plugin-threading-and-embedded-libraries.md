@@ -172,6 +172,12 @@ routinely exceed 5s. That is an argument for the deadline being configurable, wh
 
 ### 4. A registering thread factory — not a bare `ThreadFactory`
 
+> **Forward note (ADR-0038).** A thread handed out by this factory is a crossing ADR-0038's guarantee
+> does not reach: its context class loader is whatever the factory's *creating* thread carried, and the
+> library the thread belongs to will resolve classes by name against that. The slice that ships
+> `threadFactory()` owes those threads the plugin's own loader — set it in the factory, where the plugin
+> is known, rather than leaving it to the library.
+
 `Scheduler` gains a way to obtain threads **the host retains**:
 
 ```java

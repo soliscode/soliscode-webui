@@ -4,6 +4,7 @@ import java.lang.reflect.InvocationTargetException;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.plugin.host.PluginCall;
 import com.soliscode.webui.plugin.spi.ActionPlugin;
 import com.soliscode.webui.plugin.spi.Plugin;
 
@@ -80,7 +81,10 @@ public record DiscoveredPlugin(PluginDescriptor descriptor, Class<? extends Plug
      * @param label how to name the plugin in a failure — its id once known, its class before that
      */
     static Plugin construct(final Class<? extends Plugin> type, final String label) {
-        try {
+        // Under the plugin's own loader (#221): a constructor is plugin code, and one that touches a
+        // class from its own jar would otherwise run with the host's loader installed. A scope rather
+        // than PluginCall.call, because the catches below are the diagnostics and they stay verbatim.
+        try (PluginCall.Scope scope = PluginCall.scope(type.getClassLoader())) {
             return type.getDeclaredConstructor().newInstance();
         } catch (final InstantiationException | IllegalAccessException | NoSuchMethodException e) {
             throw new PluginLoadException(

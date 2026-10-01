@@ -6,6 +6,14 @@ import java.time.Duration;
  * The only way a plugin runs work (plugin-spi.md §threading contract). Host-owned and
  * virtual-thread backed, instrumented, and drained at {@code stop} — plugins never create raw
  * threads, executors, or timers. Tasks escaping with an exception are contained by the host.
+ *
+ * <p><strong>Implementors: a task runs under the context class loader its SUBMITTER had</strong>
+ * (ADR-0038 §3). Stated here rather than only in the shipped implementation because the rest are test
+ * doubles, and a property that lives only in the reference implementation is invisible to every test
+ * driven by one. It is what lets a plugin's own work — a poll, a periodic refresh — resolve a class out
+ * of the plugin's jar by name: a virtual thread inherits its submitter's loader already, but a pooled
+ * thread keeps whatever the thread that created it had, so a pooled implementation has to carry the
+ * loader with the task.
  */
 public interface Scheduler {
 
