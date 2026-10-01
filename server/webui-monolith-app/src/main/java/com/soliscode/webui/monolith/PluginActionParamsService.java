@@ -9,6 +9,7 @@ import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.command.CompiledCommand;
 import com.soliscode.webui.command.ParamValidator;
 import com.soliscode.webui.plugin.host.CommandBridge;
+import com.soliscode.webui.plugin.host.PluginCall;
 import com.soliscode.webui.plugin.spi.ActionPlugin;
 import com.soliscode.webui.plugin.spi.Plugin;
 
@@ -86,8 +87,11 @@ final class PluginActionParamsService implements ActionParamsService {
             return Answer.failed("ACTION_PARAMS_NOT_SERVICED",
                     "source '" + request.sourceId() + "' services no action parameters");
         }
-        final ActionPlugin.ActionParams answer = plugin.params(new ActionPlugin.ActionParamsRequest(
-                request.actionId(), request.tableRef(), request.selectionKeys()));
+        // The eleventh host->plugin crossing, and the one outside webui-plugin-host (#221) — which is
+        // why PluginCall is public API of that module rather than package-private to it.
+        final ActionPlugin.ActionParams answer = PluginCall.call(plugin,
+                () -> plugin.params(new ActionPlugin.ActionParamsRequest(
+                        request.actionId(), request.tableRef(), request.selectionKeys())));
         if (answer == null) {
             return Answer.failed("ACTION_PARAMS_FAILED", "the plugin answered nothing");
         }

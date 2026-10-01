@@ -12,6 +12,7 @@ import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.plugin.host.PluginCall;
 import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.TableStatus;
 
@@ -134,8 +135,11 @@ public final class SourceSupervisor {
         try {
             // Track the instance before start() so a half-started instance is still stopped on failure.
             instance = pluginFactory.get();
-            instance.init(context);
-            instance.start();
+            final Plugin starting = instance;
+            PluginCall.run(starting, () -> {
+                starting.init(context);
+                starting.start();
+            });
         } catch (final Throwable t) {
             LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start", t);
             handleFailure("start failed: " + t);
@@ -174,8 +178,9 @@ public final class SourceSupervisor {
     /** Read {@code health()} once and apply the resulting transition. Caller holds the monitor. */
     private void evaluateHealth() {
         final HealthStatus health;
+        final Plugin asked = instance;
         try {
-            health = instance.health();
+            health = PluginCall.call(asked, asked::health);
         } catch (final Throwable t) {
             handleFailure("health() threw: " + t);
             return;
@@ -246,7 +251,7 @@ public final class SourceSupervisor {
         }
         scheduler.execute(() -> {
             try {
-                stopping.stop();
+                PluginCall.run(stopping, stopping::stop);
             } catch (final Throwable t) {
                 LOG.log(Level.WARNING, () -> "source " + sourceId + " stop() threw; contained", t);
             }

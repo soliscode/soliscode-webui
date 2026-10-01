@@ -308,7 +308,14 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             // Concrete SimplePluginContext (not just PluginContext): the host updates its config on a
             // hot-patch so a later supervisor restart re-inits the plugin from the patched config (O7).
             final SimplePluginContext context = new SimplePluginContext(definition.sourceId(),
-                    definition.config(), sourceScheduler, (source, spec) -> notifications().raise(source, spec),
+                    definition.config(), sourceScheduler,
+                    // Both of these are host code a PLUGIN calls, so both return to the host's loader
+                    // (#221). `invalidate` closes its own edge internally.
+                    (source, spec) -> {
+                        try (PluginCall.Scope hostLoader = PluginCall.hostScope()) {
+                            notifications().raise(source, spec);
+                        }
+                    },
                     this::invalidate);
             // The source's own scheduler also drives the inbound-throttle drain (per-source, isolated).
             runtime = SourceRuntime.create(transport, definition, subscribeCapable, clock, sourceScheduler);
@@ -916,7 +923,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 // a leak that outlives its own deadline.
                 asks.put(scope, scopeRefusalExecutor.submit(() -> {
                     try {
-                        return dataSource.refuseScope(table, params);
+                        return PluginCall.call(dataSource, () -> dataSource.refuseScope(table, params));
                     } finally {
                         refusalPermits.release();
                     }
@@ -1088,6 +1095,18 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * because otherwise "correct race" and "this never worked" are the same observation.
      */
     public void invalidate(final String sourceId, final String tableId, final FieldMap params) {
+        // The INBOUND edge (#221). A plugin calls this from its own thread, which carries the plugin's
+        // loader, and the work it reaches is the host's: SourceRuntime schedules a trailing read, which
+        // reads, applies and publishes. Without this the plugin's loader would ride into all of it —
+        // the path the design gate found, and the reason "a task runs under its submitter's loader" is
+        // only true once this edge is closed too.
+        try (PluginCall.Scope hostLoader = PluginCall.hostScope()) {
+            invalidateUnderHostLoader(sourceId, tableId, params);
+        }
+    }
+
+    private void invalidateUnderHostLoader(final String sourceId, final String tableId,
+            final FieldMap params) {
         if (tableId == null || tableId.isBlank() || params == null || sourceId == null) {
             // Normalised to the same no-op as every other unusable argument. The SPI frames misuse here
             // as ordinary rather than as a fault, and throwing back into plugin code for two arguments
