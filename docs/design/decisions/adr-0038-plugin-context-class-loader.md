@@ -101,11 +101,18 @@ including the one outside the plugin-host module, and was the first design. It i
   would yield a proxy failing `asDataSource()`'s cast; and `Proxy` routes `equals` to the handler, so a
   blindly-delegating handler makes `proxy.equals(proxy)` false.
 
-The cost of per-call wrapping is **an enumeration nothing enforces**. That is discharged with a test
-rather than a mechanism: a plugin that reports its own context loader from every SPI method, redefined in
-a loader of its own and driven through the real host, asserting no crossing saw the wrong loader. It found
-the construction crossing on its first run — a crossing absent from the enumeration the fix was written
-from.
+The cost of per-call wrapping is **an enumeration nothing enforces**. A test narrows that rather than
+removing it: a plugin that reports its own context loader from every SPI method, redefined in a loader of
+its own and driven through the real host, asserting that no crossing it reaches saw the wrong loader. It
+found the construction crossing on its first run — absent from the enumeration the fix was written from.
+
+**It covers eight of the fourteen crossings**, which is the honest number: construction, `init`, `start`,
+`health`, `subscribe`, a task the plugin submits from inside `subscribe`, `Subscription.close` and
+`stop`. `snapshot` and `scopeReleased` need a pull table, `refuseScope` a scoped one, `reconfigure` a
+config patch, `execute` a command route, and `params` lives in another module. Those six are wrapped and
+reviewed, not pinned. Stated because the first draft of this ADR said the enumeration was discharged,
+which the Codex MR review correctly called an overclaim: a test that drives a subset cannot stand in for
+one that drives all of it, however well the subset is asserted.
 
 ## What this does NOT fix
 

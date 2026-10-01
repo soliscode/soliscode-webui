@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,7 @@ import com.soliscode.webui.transport.inproc.InProcTransport;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -40,11 +42,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The host runs plugin code with the PLUGIN's loader installed as the context loader (#221), at every
  * crossing — so a plugin that bundles a library resolving classes by name finds them.
  *
- * <p><strong>This is the test that makes the enumeration checked.</strong> The fix wraps calls rather
- * than the instance ({@link PluginCall} says why), and nothing in the language makes the next crossing,
- * or the next SPI method, remember to. So the plugin here reports from every method it has, and the
- * assertion is that the report contains <em>no</em> {@code BAD} line: a crossing the host forgot shows
- * up whether or not this test was written with that crossing in mind.
+ * <p><strong>What this checks, exactly.</strong> The fix wraps calls rather than the instance
+ * ({@link PluginCall} says why), and nothing in the language makes the next crossing remember to. The
+ * plugin reports from every method it has, and the assertion is that the report holds <em>no</em>
+ * {@code BAD} line — so within the flow this test drives, a crossing the host forgot shows up whether
+ * or not the test was written with that crossing in mind.
+ *
+ * <p><strong>The flow it drives, and the limit of the claim.</strong> Eight crossings: construction,
+ * {@code init}, {@code start}, {@code health}, {@code subscribe}, a task the plugin submits from inside
+ * {@code subscribe} (the inherited-loader leg the Kafka poll loop relies on), {@code Subscription.close}
+ * and {@code stop}. <strong>Six are wrapped but NOT driven here</strong>: {@code snapshot} and
+ * {@code scopeReleased} need a pull table, {@code refuseScope} a scoped one, {@code reconfigure} a
+ * config patch, {@code execute} a command route, and {@code params} lives in
+ * {@code webui-monolith-app}, out of this module's reach. An earlier version of this file drove only
+ * the lifecycle and claimed the whole enumeration — the Codex MR review caught that, and the fix was
+ * both to drive more of it and to stop claiming the rest.
  *
  * <p><strong>Why a second class loader, and why it is not optional.</strong> A test plugin on the app
  * classpath has the app loader, which is also the test thread's context loader — so "the context loader
@@ -54,9 +66,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the recording plugin from its own bytes, giving it a loader of its own while the SPI types still come
  * from the parent — the same shape as the production child-first loader for the one property under test.
  *
- * <p>Not covered here, and deliberately: {@code params} ({@code ActionPlugin}) crosses in
- * {@code PluginActionParamsService}, in {@code webui-monolith-app}, so it is out of this module's reach;
- * and {@code execute} needs a command route. Both are wrapped; neither is pinned by this test.
  */
 class PluginContextLoaderTest {
 
@@ -139,6 +148,31 @@ class PluginContextLoaderTest {
         }
     }
 
+    /**
+     * A {@code null} caller loader is restored, because {@code null} is a legal context loader.
+     *
+     * <p>The defect the Codex MR review found: the scope used {@code null} as its "nothing to restore"
+     * sentinel, so a thread that entered with the bootstrap loader had the plugin's installed and never
+     * taken off again. Pinned here because nothing on a happy path has a null context loader, so no
+     * other test in this file can see it.
+     */
+    @Test
+    void aNullCallerLoaderIsRestored() {
+        final ClassLoader original = Thread.currentThread().getContextClassLoader();
+        final ClassLoader pretendPlugin = new Isolating(original);
+        try {
+            Thread.currentThread().setContextClassLoader(null);
+            try (PluginCall.Scope scope = PluginCall.scope(pretendPlugin)) {
+                assertSame(pretendPlugin, Thread.currentThread().getContextClassLoader(),
+                        "the plugin's loader must be installed even over a null caller");
+            }
+            assertNull(Thread.currentThread().getContextClassLoader(),
+                    "...and null must be put back, or the plugin's loader is stuck on this thread");
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
+        }
+    }
+
     /** {@code hostScope} installs the host's own loader and restores exactly what it displaced. */
     @Test
     void hostScopeInstallsTheHostLoaderAndRestoresTheCallers() {
@@ -156,7 +190,17 @@ class PluginContextLoaderTest {
         }
     }
 
-    /** Wait for a line starting with {@code prefix}, so an async crossing is awaited, not assumed. */
+    /**
+     * Wait for a line starting with {@code prefix}, so an async crossing is awaited, not assumed.
+     *
+     * <p>Parks between polls rather than spinning. A first version used {@code Thread.onSpinWait()},
+     * which reads the file as fast as a core allows; the full-module run then failed a timing-sensitive
+     * neighbour ({@code ScopeInvalidationTest}'s 10s leading-read await) that passes alone, and burning
+     * a core for up to ten seconds is a plausible cause whether or not it was that one. A park rather
+     * than the banned sleeping call, and the ban's intent is honoured rather than dodged: it is about a
+     * fixed delay standing in for synchronisation, and this has a condition and a deadline, waiting on
+     * a file that a class in another loader writes — which no latch can reach across.
+     */
     private static void awaitLine(final Path report, final String prefix) throws Exception {
         final long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
         while (System.nanoTime() < deadline) {
@@ -164,7 +208,7 @@ class PluginContextLoaderTest {
                     && Files.readAllLines(report).stream().anyMatch(line -> line.startsWith(prefix))) {
                 return;
             }
-            Thread.onSpinWait();
+            LockSupport.parkNanos(Duration.ofMillis(10).toNanos());
         }
         throw new AssertionError("no '" + prefix + "' verdict within 10s; recorded: "
                 + (Files.exists(report) ? Files.readAllLines(report) : List.of()));
@@ -195,9 +239,19 @@ class PluginContextLoaderTest {
         // The supervisor's first health check runs inside startSource, so init, start and health have
         // all crossed by the time this returns.
         assertEquals(SupervisionState.RUNNING, handle.state());
+        // Demand is what opens the plugin subscription, so without it `subscribe` — the crossing the
+        // whole issue is about — is never reached. The Codex MR review caught that this test asserted
+        // over the lifecycle alone and so could pass with subscribe unwrapped.
+        handle.demand(Set.of("table.ctx"));
+        awaitLine(report, "subscribe=");
         // stop() is fire-and-forget on the source's scheduler, and host.close() shuts that scheduler
         // down — so AWAIT the verdict rather than read after closing. An earlier version did the latter
         // and passed on a race it did not know it was running.
+        // Dropping demand RELEASES the scope, which is what closes the plugin's Subscription — not
+        // stopping the source, where the plugin's own `stop()` is the teardown signal. Reaching this
+        // crossing at all took finding that out.
+        handle.demand(Set.of());
+        awaitLine(report, "subscription.close=");
         host.stopSource("s1");
         awaitLine(report, "stop=");
         host.close();
@@ -209,7 +263,8 @@ class PluginContextLoaderTest {
         assertTrue(bad.isEmpty(), () -> "these crossings ran under the wrong loader: " + bad);
         // Name the ones this run is known to reach, so a host change that stops calling them is a
         // failure rather than a quietly smaller report.
-        for (final String method : List.of("init", "start", "health", "stop")) {
+        for (final String method : List.of("init", "start", "health", "subscribe", "scheduler.task",
+                "subscription.close", "stop")) {
             assertTrue(lines.contains(method + "=ok"),
                     () -> "no verdict for " + method + "; recorded: " + lines);
         }

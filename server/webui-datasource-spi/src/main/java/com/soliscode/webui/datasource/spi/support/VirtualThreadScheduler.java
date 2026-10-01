@@ -93,7 +93,11 @@ public final class VirtualThreadScheduler implements Scheduler, AutoCloseable {
         return () -> {
             final Thread current = Thread.currentThread();
             final ClassLoader running = current.getContextClassLoader();
-            final boolean swap = submitter != null && submitter != running;
+            // `submitter != running`, not a null check on the submitter: null IS a legal context loader
+            // (the bootstrap one), so skipping it would run the task under the POOL thread's loader
+            // rather than the submitter's — the contract this method exists to keep. Found by the Codex
+            // MR review, alongside the same conflation in PluginCall.
+            final boolean swap = submitter != running;
             if (swap) {
                 current.setContextClassLoader(submitter);
             }

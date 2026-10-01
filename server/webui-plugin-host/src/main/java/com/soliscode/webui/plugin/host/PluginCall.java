@@ -103,27 +103,37 @@ public final class PluginCall {
         final Thread current = Thread.currentThread();
         final ClassLoader caller = current.getContextClassLoader();
         // A bundled plugin's loader IS the host's, which is the common case and every unit test: skip the
-        // swap entirely rather than write the same loader back and forth. Also covers a null loader, which
-        // only a bootstrap class would have and no plugin can be.
+        // swap entirely rather than write the same loader back and forth. A null pluginLoader would mean
+        // a bootstrap class, which no plugin can be.
         if (pluginLoader == null || pluginLoader == caller) {
-            return new Scope(null);
+            return new Scope(false, null);
         }
         current.setContextClassLoader(pluginLoader);
-        return new Scope(caller);
+        return new Scope(true, caller);
     }
 
-    /** Restores the caller's loader. Not {@code Closeable}: closing it throws nothing. */
+    /**
+     * Restores the caller's loader. Not {@code Closeable}: closing it throws nothing.
+     *
+     * <p>The flag is separate from the value because {@code null} is a legal context loader — a thread
+     * whose loader is the bootstrap one — and a null-as-sentinel conflated "nothing to restore" with
+     * "restore null", leaving the plugin's loader installed on exactly that thread for good. Found by
+     * the Codex MR review; one field, and the kind of defect that never reproduces in a test written
+     * from the happy path.
+     */
     public static final class Scope implements AutoCloseable {
 
+        private final boolean swapped;
         private final ClassLoader restore;
 
-        private Scope(final ClassLoader toRestore) {
+        private Scope(final boolean didSwap, final ClassLoader toRestore) {
+            this.swapped = didSwap;
             this.restore = toRestore;
         }
 
         @Override
         public void close() {
-            if (restore != null) {
+            if (swapped) {
                 Thread.currentThread().setContextClassLoader(restore);
             }
         }
