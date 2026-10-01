@@ -1,22 +1,28 @@
 # ADR-0039: `Subscription.repoint` is not host-driven, and the host has nowhere to drive it from
 
 **Status**: Accepted
-**Amends**: [ADR-0035](adr-0035-parameterised-subscriptions.md) §2 — strikes "the host catches it: a
-plugin that cannot re-point gets close-then-reopen". ADR-0035's decision stands; only this claim about
-host behaviour is reversed.
+**Amends**: [ADR-0035](adr-0035-parameterised-subscriptions.md) §2 — corrects both places it says the
+host drives `repoint`: the interface comment (`:151`) and the prose below it (`:192`). ADR-0035's
+decision stands; only this claim about host behaviour is reversed.
 **Issue**: [#222](https://gitlab.com/soliscode/soliscode-webui/-/issues/222)
 
 ## Context
 
 `Subscription.repoint(FieldMap)` has been on the data-source SPI since ADR-0035 §2, with a default that
-throws. Two places said the host drives it:
+throws. **Three** places said the host drives it:
 
 - `Subscription.java` — "The default throws, **and the host catches it and does close-then-reopen**"
+- ADR-0035 §2 (`:151`), in the proposed interface itself — "Default: **closed and reopened by the host**"
 - ADR-0035 §2 (`:192`) — "`repoint` has a default that throws, **and the host catches it**: a plugin
   that cannot re-point gets close-then-reopen, which is correct for any source and free for a stateless
   one. Only a plugin with an expensive connection needs to implement it."
 
-**Neither was ever true.** Established by grep, not inference: no production caller anywhere under
+The count took four attempts, which belongs in an ADR about a claim nobody checked. #222 was filed saying
+three (two of them actually the client-tier primitive — the wrong three), corrected to two, and the MR
+review found the third real one above, inside a code block where a grep for the prose does not reach.
+**"How many places assert this" is a structural claim and needs the same verification as any other.**
+
+**None of them was ever true.** Established by grep, not inference: no production caller anywhere under
 `server/*/src/main`, no `::repoint`, no reflective lookup; no implementor in this repo or in the first
 external consumer (which implements `Subscription` and overrides only `close()`); the TCK never calls it;
 `docs/consuming/` never mentions it; and nothing in `protocol/` implies it (SWP carries `params` on
@@ -53,7 +59,7 @@ confusion is.
 
 ### 1. The claim is struck; the method stays
 
-ADR-0035 §2's sentence is struck in place. `Subscription.repoint`'s javadoc now says the host does not
+ADR-0035 §2's prose is struck in place and its interface comment corrected. `Subscription.repoint`'s javadoc now says the host does not
 call it, why it cannot be wired, and which `repoint` the reader is probably thinking of.
 
 ### 2. `@Deprecated`, not removed
@@ -61,13 +67,14 @@ call it, why it cannot be wired, and which `repoint` the reader is probably thin
 Deprecated with no `forRemoval`: **discouraged**, which is exactly the status. It is the only
 *mechanical* signal available to the one person the old text could mislead — an author with an expensive
 connection who implements it and gets nothing, with no error and no log to tell them. Prose alone did not
-work for the three years the method has existed.
+work for as long as the method has existed.
 
 Not removed, because under plugin-spi.md §SPI versioning a breaking SPI change is a **major bump plus a
 dual-support release cycle**, and loadability is "same major, host minor ≥ plugin minor". Every plugin
-declares SPI 0.x — the bundled four at 0.1.0/0.2.0/0.4.0 and the first external consumer at 0.5.0 — so a
-major bump would stop all of them loading. That is a disproportionate price for deleting surface that
-costs nothing to keep once it describes itself honestly.
+declares SPI 0.x — the bundled six at 0.1.0 (kafka, rest, sql), 0.2.0 (simulator), 0.3.0 (system) and
+0.4.0 (filesystem), plus the first external consumer at 0.5.0 — so a major bump would stop all of them
+loading. That is a disproportionate price for deleting surface that costs nothing to keep, now that it
+describes itself honestly.
 
 **This is deliberately the smaller fix.** #222 is a documentation defect; the first proposal was to
 delete published SPI surface and write a new versioning exception to justify calling the removal

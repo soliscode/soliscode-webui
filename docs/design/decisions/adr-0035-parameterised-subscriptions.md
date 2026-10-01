@@ -148,7 +148,7 @@ public interface DataSourcePlugin {
 }
 
 public interface Subscription extends AutoCloseable {
-    /** Re-point to new params without teardown. Default: closed and reopened by the host. */
+    /** Re-point to new params without teardown. The host NEVER calls this — amended by ADR-0039. */
     default void repoint(Map<String, FieldValue> params) { throw new UnsupportedOperationException(); }
     @Override void close();
 }
@@ -199,8 +199,9 @@ expensive connection needs to implement it.~~
 > reason this ADR's own slice list gives for per-scope demand. `repoint` stays on the SPI, deprecated,
 > because removing published SPI surface is a major bump plus a dual-support cycle. A plugin with an
 > expensive connection has no way to avoid the reopen today; implementing `repoint` does not give it
-> one. (The `repoint` in §4 and in the slice list is the CLIENT's `PanelStore.repoint()`, which is live
-> and correct.)
+> one. Mind the two tiers: §4's `repoint` and the slice list's "told to the client so it drops selection
+> and scroll" are the CLIENT's `PanelStore.repoint()`, which is live and correct; slice 1's
+> `Subscription.repoint` in that same list is this SPI method, and is what ADR-0039 amends.
 
 ### 3. Scoped demand, and what that costs
 

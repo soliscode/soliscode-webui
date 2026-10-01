@@ -7,8 +7,9 @@ public interface Subscription extends AutoCloseable {
      * Re-point this subscription at a new scope without tearing it down (ADR-0035 §2).
      *
      * <p><strong>THE HOST DOES NOT CALL THIS. Implementing it buys nothing</strong> (#222, ADR-0039).
-     * This javadoc used to say the host calls it and catches the default's throw; it never did, and
-     * {@code adr-0035:192} said the same thing. Both were wrong from the day the method landed.
+     * This javadoc used to say the host calls it and catches the default's throw; it never did. ADR-0035
+     * §2 said it twice more — in its interface comment and in the prose below it — so the claim stood in
+     * three places and was wrong in all of them from the day the method landed.
      *
      * <p>It is not an oversight that can be wired, which is why the method is discouraged rather than
      * removed. The host reconciles a <em>set</em> of scopes — {@code SourceRuntime.applyDemanded(Set&lt;
