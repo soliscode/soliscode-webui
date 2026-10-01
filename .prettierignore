@@ -15,3 +15,10 @@ protocol/swp/vectors/
 # line, so any reflow silently rebinds an expectation. Same reason as the codec vectors above.
 tools/semgrep/rules/*.ts
 tools/semgrep/rules/*.tsx
+# No fixture beyond those two groups is ignored, and the criterion is what both share: a file earns
+# an ignore when a reformat REBINDS what it pins — a vector's exact bytes, an annotation bound to
+# the next line. Pinning a DOCUMENT SHAPE does not qualify, however deliberately malformed the
+# document is. #220 weighed metadata/bad-principal.json (an invalid definition that must refuse at
+# publish) on those grounds and formatted it instead: its parsed content is identical after
+# reformatting — keys, order and values — and its only consumer asserts that publish throws, not
+# any text or position.

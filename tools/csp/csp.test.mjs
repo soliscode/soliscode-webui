@@ -318,7 +318,10 @@ test('a gateway on ANOTHER HOST is named in full, not re-attached to the page ho
     })['Content-Security-Policy']
   );
   assert.ok(d['connect-src'].includes('wss://gateway.internal:9000'), d['connect-src'].join(' '));
-  assert.ok(!d['connect-src'].some((o) => o.includes('localhost:9000')), d['connect-src'].join(' '));
+  assert.ok(
+    !d['connect-src'].some((o) => o.includes('localhost:9000')),
+    d['connect-src'].join(' ')
+  );
 });
 
 test('a gateway on a SCHEME-DEFAULT port keeps that, rather than gaining :8080', () => {
