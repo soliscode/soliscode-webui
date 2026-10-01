@@ -50,6 +50,7 @@ export {
   DEFAULT_HEARTBEAT_MS,
   TIMESTAMP_COLUMN_TYPE,
 } from './status.js';
+export { resolveSwpGateway, type SwpGateway } from './swp-gateway.js';
 export { LinkBusCore, CHANNEL_NONE, type LinkPort } from './link-bus.js';
 export {
   buildAuthorizeUrl,

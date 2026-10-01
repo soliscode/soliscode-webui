@@ -1,5 +1,7 @@
 /** OIDC client config for the demo (doc 09). Unset ⇒ dev mode (dev token, no login UI). */
 interface ImportMetaEnv {
+  /** The SWP gateway URL, e.g. ws://localhost:8090/swp. Defaults to :8080 on the page's host. */
+  readonly VITE_SWP_URL?: string;
   readonly VITE_OIDC_AUTH_ENDPOINT?: string;
   readonly VITE_OIDC_TOKEN_ENDPOINT?: string;
   readonly VITE_OIDC_END_SESSION_ENDPOINT?: string;

@@ -5,8 +5,50 @@
 // the "where do the origins come from" half.
 import { buildCsp, SECURITY_HEADERS } from './csp.mjs';
 
-/** The SWP endpoint's port (doc 11 / the monolith's default). */
-const SWP_PORT = 8080;
+/** The SWP endpoint's port when nothing says otherwise (doc 11 / the monolith's default). */
+const DEFAULT_SWP_PORT = 8080;
+
+/**
+ * The gateway's `ws`/`wss` origins from `VITE_SWP_URL`, or null when it is unset or unusable.
+ *
+ * <p>Deriving from the same variable the app uses rather than adding a second knob, because two would
+ * be a trap: an operator moving the monolith sets `VITE_SWP_URL`, the app dials the new address, and a
+ * CSP still naming the old one makes the browser block the socket — precisely the "block with no
+ * explanation" failure the comment below is about.
+ *
+ * <p><strong>The whole ORIGIN, not just the port.</strong> A first version took only the port and
+ * re-attached it to the page's hostname, which silently blocked the two configurations most likely to
+ * be set: a gateway on another host (`wss://gateway.internal:9000/swp` → policy said
+ * `ws://localhost:9000`) and the canonical TLS shape with no explicit port
+ * (`wss://app.example/swp` → policy said `:8080`). The app was correct in both, so the only symptom was
+ * a refused socket. `URL.host` carries the port and omits it when it is the scheme default, which is
+ * exactly what an origin needs.
+ *
+ * <p>The Host-header derivation below stays for the UNSET case, where it is the right answer and the
+ * reason this is computed per request: the app then builds its URL from `location` at runtime, so
+ * `vite --host`, `127.0.0.1` and a LAN IP all have to work. When the variable IS set the app dials it
+ * verbatim, regardless of how the page was reached, so the page's host is no longer relevant.
+ *
+ * <p>An unusable value falls back rather than throwing: this runs inside a Vite config hook, where a
+ * throw takes down the dev server with a stack trace far from the typo. The app's own
+ * `resolveSwpGateway` throws on the same input, so the mistake is still reported once, where it is
+ * actionable.
+ */
+function configuredWsOrigins(env) {
+  const gateway = env.VITE_SWP_URL?.trim();
+  if (!gateway) {
+    return null;
+  }
+  try {
+    const parsed = new URL(gateway);
+    if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+      return null;
+    }
+    return [`ws://${parsed.host}`, `wss://${parsed.host}`];
+  } catch {
+    return null;
+  }
+}
 
 /**
  * SWP websocket origins for a page served from `host`.
@@ -29,8 +71,13 @@ function wsOriginsFor(host, env) {
       .map((s) => s.trim())
       .filter(Boolean);
   }
+  const fromGateway = configuredWsOrigins(env);
+  if (fromGateway) {
+    return fromGateway;
+  }
   const { hostname } = parseAuthority(host);
-  return [`ws://${hostname}:${String(SWP_PORT)}`, `wss://${hostname}:${String(SWP_PORT)}`];
+  const port = String(DEFAULT_SWP_PORT);
+  return [`ws://${hostname}:${port}`, `wss://${hostname}:${port}`];
 }
 
 /** Longest legal DNS name. A Host longer than this is not a host; it is a way to inflate the header. */

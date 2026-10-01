@@ -19,6 +19,11 @@
 #
 # SC_E2E_SKIP_BUILD=1 skips the build — for iterating against a jar you just built yourself.
 #
+# SC_E2E_SWP_PORT moves the SWP gateway off 8080 (#219). An application whose own services use 8080
+# has to run the monolith elsewhere, and the suite has to be able to follow it. The Playwright configs
+# read the same variable and pass VITE_SWP_URL to the client BUILD — Vite substitutes it at bundle
+# time, so exporting it at preview time would be too late.
+#
 # CI skips it too, and not as an optimisation: `integration:monolith` consumes the jar from
 # `build:server`, which is a whole-reactor `mvn verify`, so nothing there can be stale in the way
 # this guards against — and that job's image is fed the buf gencode as an artifact rather than
@@ -79,7 +84,8 @@ if [ -z "${JAR}" ]; then
   echo "SC_E2E_SKIP_BUILD (a previous build may have failed and removed it)." >&2
   exit 1
 fi
-echo "› starting the monolith (profiles: ${PROFILES}) on :8080…"
+SWP_PORT="${SC_E2E_SWP_PORT:-8080}"
+echo "› starting the monolith (profiles: ${PROFILES}) on :${SWP_PORT}…"
 # exec, so the JVM inherits this PID: Playwright stops a webServer by signalling the process it
 # started, and a wrapper shell in between would leave the monolith holding :8080 after the run.
 #
@@ -89,6 +95,7 @@ echo "› starting the monolith (profiles: ${PROFILES}) on :8080…"
 # means starting the monolith by hand, which the reuse rules deliberately make awkward.
 if [ -n "${SC_E2E_SERVER_LOG:-}" ]; then
   echo "› server log → ${SC_E2E_SERVER_LOG}"
-  exec java "$@" -jar "${JAR}" --spring.profiles.active="${PROFILES}" > "${SC_E2E_SERVER_LOG}" 2>&1
+  exec java "$@" -jar "${JAR}" --spring.profiles.active="${PROFILES}" \
+      --server.port="${SWP_PORT}" > "${SC_E2E_SERVER_LOG}" 2>&1
 fi
-exec java "$@" -jar "${JAR}" --spring.profiles.active="${PROFILES}"
+exec java "$@" -jar "${JAR}" --spring.profiles.active="${PROFILES}" --server.port="${SWP_PORT}"

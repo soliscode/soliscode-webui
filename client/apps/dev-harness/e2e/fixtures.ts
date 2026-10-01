@@ -1,3 +1,5 @@
+import { MONOLITH_BASE } from './gateway.js';
+
 import {
   type APIRequestContext,
   type Locator,
@@ -13,7 +15,7 @@ import {
 // editor's read-only assertion. The dev-only reset clears all three user-scoped stores (workspaces, user
 // themes, settings) around EVERY test. `auto: true` runs it without any per-spec wiring.
 async function resetWorkspace(request: APIRequestContext): Promise<void> {
-  const res = await request.post('http://localhost:8080/dev/workspace/reset');
+  const res = await request.post(`${MONOLITH_BASE}/dev/workspace/reset`);
   if (!res.ok()) {
     throw new Error(`workspace reset failed: ${String(res.status())}`);
   }

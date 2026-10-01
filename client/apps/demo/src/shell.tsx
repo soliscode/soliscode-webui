@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import 'dockview/dist/styles/dockview.css';
 
 import { readOidcConfig } from './oidc-env.js';
+import { readSwpGateway } from './swp-env.js';
 
 // First-run defaults are per served app (demo-system-app.md): this shell renders whatever active
 // Application Definition the monolith serves, so the fresh-session layout is keyed by app id. An
@@ -74,9 +75,10 @@ const loginBtn = document.querySelector<HTMLButtonElement>('[data-testid="login"
 const logoutBtn = document.querySelector<HTMLButtonElement>('[data-testid="logout"]');
 const rootEl = document.getElementById('root');
 
-// Derive ws/wss from the page protocol so the demo works behind TLS, not just local http.
-const wsScheme = location.protocol === 'https:' ? 'wss' : 'ws';
-const wsUrl = `${wsScheme}://${location.hostname}:8080/swp`;
+// Gateway + its origin allowlist from one build-time value (#219); ws/wss still derived from the page
+// protocol by default, so the demo works behind TLS as before.
+const gateway = readSwpGateway();
+const wsUrl = gateway.url;
 const oidc = readOidcConfig();
 
 // Connection-host selection ladder (ADR-0005): SharedWorker → leader fallback → solo. `?fallback`
@@ -89,7 +91,7 @@ const host = selectConnectionHost({
     }),
   workerOptions: {
     oidc,
-    allowedWsOrigins: [`ws://${location.hostname}:8080`, `wss://${location.hostname}:8080`],
+    allowedWsOrigins: [...gateway.allowedOrigins],
   },
   forceFallback: new URLSearchParams(location.search).has('fallback'),
 });

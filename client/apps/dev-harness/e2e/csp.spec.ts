@@ -1,3 +1,5 @@
+import { SWP_PORT } from './gateway.js';
+
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 
@@ -76,7 +78,7 @@ test('the shell is served with the strict policy, and boots under it', async ({ 
   // preview must not carry the dev-only allowance.
   expect(csp['worker-src']).toEqual(["'self'"]);
   // The socket lives on another port, so it has to be named.
-  expect(csp['connect-src']).toContain('ws://localhost:8080');
+  expect(csp['connect-src']).toContain(`ws://localhost:${SWP_PORT}`);
 
   // Companion headers.
   const headers = response?.headers() ?? {};

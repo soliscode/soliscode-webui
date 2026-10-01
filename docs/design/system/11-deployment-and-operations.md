@@ -114,6 +114,28 @@ node -e "import('./tools/csp/csp.mjs').then(m => console.log(m.buildCsp({
 })))"
 ```
 
+### Client build-time configuration
+
+The shell bakes these in at bundle time, so they are **build** inputs and not runtime settings — a
+rebuild is required to change one, and that is deliberate for the first of them.
+
+| variable | what | default |
+|---|---|---|
+| `VITE_SWP_URL` | the SWP gateway, e.g. `wss://swp.example.com/swp` | `ws://<page host>:8080/swp`, derived at runtime |
+| `VITE_OIDC_*` | the IdP endpoints, client id and redirect URIs | unset ⇒ dev mode |
+
+`VITE_SWP_URL` **must stay build-time.** The SharedWorker only honours a window-supplied URL whose
+origin is on an allowlist baked into its own bundle, because the access token is sent in HELLO to
+whatever URL connects — so a runtime source for the address, or for the allowlist, would let page or
+injected code point the token elsewhere. It also drives the dev/preview server's `connect-src`, so one
+value moves the socket, the allowlist and the policy together (ADR-0025 §4).
+
+Changing it needs **every tab closed**, not a reload: a SharedWorker from the previous build keeps the
+old allowlist and refuses the new URL with `connection endpoint not allowed`.
+
+In production the proxy builds the policy itself with `buildCsp({ wsOrigins: [...] })` above, so the
+gateway origin appears in two places — the bundle and the proxy config — and they must agree.
+
 Which yields, for that example:
 
 ```

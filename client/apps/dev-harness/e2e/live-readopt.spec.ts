@@ -1,9 +1,11 @@
+import { MONOLITH_BASE } from './gateway.js';
+
 import { expect, test, openPanels, openCatalog } from './fixtures';
 
 // Always reset the server's active metadata to the baseline AFTER this test (success OR failure), so a
 // shared-server suite never inherits v2 (which the pin/column specs would otherwise see).
 test.afterEach(async ({ request }) => {
-  await request.post('http://localhost:8080/dev/metadata/reset');
+  await request.post(`${MONOLITH_BASE}/dev/metadata/reset`);
 });
 
 // Task 33 (O8, ADR-0021): an ALREADY-OPEN panel re-adopts an additive metadata change — a new column —
@@ -18,7 +20,7 @@ test('an open panel re-adopts an added column live, without a reload', async ({
 
   // Reset to the baseline definition first so the prices view starts WITHOUT the added column (and so a
   // prior run that left v2 active can't make this pass spuriously). The shell adopts the reset live.
-  expect((await request.post('http://localhost:8080/dev/metadata/reset')).ok()).toBeTruthy();
+  expect((await request.post(`${MONOLITH_BASE}/dev/metadata/reset`)).ok()).toBeTruthy();
   const catalog = await openCatalog(page);
   await expect(catalog.locator('[data-panel="panel.top-movers"]')).toHaveCount(0, {
     timeout: 10_000,
@@ -41,7 +43,7 @@ test('an open panel re-adopts an added column live, without a reload', async ({
   });
 
   // Publish v2 (adds the `lastUpdate` column to the open prices view) — the server pushes METADATA_UPDATE.
-  expect((await request.post('http://localhost:8080/dev/metadata/republish')).ok()).toBeTruthy();
+  expect((await request.post(`${MONOLITH_BASE}/dev/metadata/republish`)).ok()).toBeTruthy();
 
   // The OPEN panel re-adopts the new column in place — it appears on the same grid, no reopen, no reload.
   await expect(page.locator('.sc-grid-header .sc-cell', { hasText: 'Last Update' })).toBeVisible({

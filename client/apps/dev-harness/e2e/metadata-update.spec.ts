@@ -1,3 +1,5 @@
+import { MONOLITH_BASE } from './gateway.js';
+
 import { expect, openCatalog, openPanels, test } from './fixtures';
 
 // Always reset the server's active metadata to the baseline AFTER this test (success OR failure), so a
@@ -5,7 +7,7 @@ import { expect, openCatalog, openPanels, test } from './fixtures';
 // and an added panel that the pin/column specs do not expect. The in-test start reset only guards this
 // test against a prior run.
 test.afterEach(async ({ request }) => {
-  await request.post('http://localhost:8080/dev/metadata/reset');
+  await request.post(`${MONOLITH_BASE}/dev/metadata/reset`);
 });
 
 // M3 task 14 acceptance: publishing a new view appears in a running client's menu WITHOUT a reload.
@@ -26,7 +28,7 @@ test('adopts a published metadata change live — a new view appears without rel
 
   // Reset to the baseline definition first so the test is self-isolated against a reused server (a
   // prior run may have left v2 active). The shell adopts the reset live, so "Top Movers" is gone.
-  expect((await request.post('http://localhost:8080/dev/metadata/reset')).ok()).toBeTruthy();
+  expect((await request.post(`${MONOLITH_BASE}/dev/metadata/reset`)).ok()).toBeTruthy();
   await expect(catalog.locator('[data-panel="panel.top-movers"]')).toHaveCount(0, {
     timeout: 10_000,
   });
@@ -38,7 +40,7 @@ test('adopts a published metadata change live — a new view appears without rel
   });
 
   // Publish a new active version (adds panel.top-movers) — the server pushes METADATA_UPDATE.
-  const res = await request.post('http://localhost:8080/dev/metadata/republish');
+  const res = await request.post(`${MONOLITH_BASE}/dev/metadata/republish`);
   expect(res.ok()).toBeTruthy();
 
   // The running client adopts it live: the new view shows up in the open catalog, no reload.
