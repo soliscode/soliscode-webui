@@ -8,19 +8,38 @@ pnpm-lock.yaml
 docs/
 *.md
 # Codec vectors are tool-maintained fixtures (PIN_VECTORS writes JSON.stringify form);
-# keep prettier off them so pinning and format:check don't fight.
-protocol/swp/vectors/
+# keep prettier off them so pinning and format:check don't fight. Scoped to `codec/` because that is
+# the only directory the tool writes (vectors.test.ts's VECTOR_DIR); #220 narrowed it from
+# `protocol/swp/vectors/`, which also swept up the two hand-maintained fixtures below.
+protocol/swp/vectors/codec/
+# A case TABLE, one line per case, and the layout is the artifact: ~30 cases that two languages must
+# agree on, read side by side when extending it (CLAUDE.md §Cross-language drift fixtures). Prettier
+# explodes each line into a seven-line block at 100 columns, turning a 30-line table anyone can scan
+# into 200 lines nobody will. Its sibling action-id/ids.json needs no entry — it is already in
+# expanded form and Prettier-clean, so it stays gate-covered.
+protocol/swp/vectors/forms/param-cases-v1.json
 # Semgrep rule fixtures: prettier normalises away the exact syntax under test (it strips the parens
 # from the parenthesised-literal case), and semgrep's `ruleid:`/`ok:` annotations bind to the NEXT
 # line, so any reflow silently rebinds an expectation. Same reason as the codec vectors above.
 tools/semgrep/rules/*.ts
 tools/semgrep/rules/*.tsx
-# No fixture beyond those two groups is ignored, and the criterion is what both share: a file earns
-# an ignore when a reformat REBINDS what it pins — a vector's exact bytes, an annotation bound to
-# the next line. Pinning a DOCUMENT SHAPE does not qualify, however deliberately malformed the
-# document is. #220 weighed metadata/bad-principal.json (an invalid definition that must refuse at
-# publish) on those grounds and formatted it instead: its parsed content is identical after
-# reformatting — keys, order and values — so the refusal it exercises is unreachable by layout. Its
-# consumer does assert the refusal MESSAGE, and that is the same argument rather than a counter to
-# it: the message is built from the parsed document (it names the JSON pointer
-# /tables/files/params/tenant), never from the file's indentation.
+# WHAT EARNS AN ENTRY ABOVE, since #220 had to decide it for three files. Two legs, and a candidate
+# needs one of them:
+#
+#   1. A reformat REBINDS what the file pins — a codec vector's exact bytes, a semgrep annotation
+#      bound to the next line.
+#   2. The LAYOUT IS THE ARTIFACT, because the file is read rather than only parsed, and the reflow
+#      destroys the form that makes it readable (the case table above).
+#
+# Pinning a document SHAPE earns nothing, however deliberately malformed the document, because every
+# consumer of a shape reaches it through a parser. So #220 formatted metadata/bad-principal.json, an
+# invalid definition that must refuse at publish: its parsed content is identical after reformatting
+# — keys, order and values — so the rule it exercises is unreachable by layout. Its consumer does
+# assert the refusal MESSAGE, which is the same argument rather than a counter to it: the message is
+# built from the parsed document (it names the pointer /tables/files/params/tenant), never from the
+# indentation.
+#
+# MEASURE A CANDIDATE AGAINST THE GATE, not with `prettier --stdin-filepath`. Prettier applies this
+# file to a stdin path too, so asking "would it be flagged if it were not ignored" while it is still
+# ignored returns the input unchanged — a clean answer to a question you did not ask. That is how the
+# first version of this note came to claim, wrongly, that lifting the vectors ignore moved no bytes.
