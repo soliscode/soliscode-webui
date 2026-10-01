@@ -70,12 +70,41 @@ public final class VirtualThreadScheduler implements Scheduler, AutoCloseable {
         workers.shutdownNow();
     }
 
+    /**
+     * Containment, plus the rule that <strong>a task runs under the context class loader its SUBMITTER
+     * had</strong> (#221).
+     *
+     * <p>Measured, not assumed, and the two executors differ: a virtual thread from
+     * {@code newVirtualThreadPerTaskExecutor} inherits its submitter's context loader, so one-shot work
+     * was already right; a {@code ScheduledThreadPoolExecutor} thread inherits the loader of whichever
+     * thread happened to grow the pool and then keeps it for every later task, whoever submitted it. So
+     * a plugin's periodic work — a status refresh, a poll — ran under a loader decided by an accident of
+     * timing, and a plugin that resolves a class by name from one of those tasks would fail or not
+     * depending on who scheduled first.
+     *
+     * <p>Capturing at submit time rather than asking who the submitter IS keeps this ignorant of plugins:
+     * host work submitted by host code keeps the host's loader, plugin work submitted from inside a
+     * plugin call keeps the plugin's, and the same per-source scheduler carries both.
+     *
+     * <p>The loader is restored afterwards because the pooled thread outlives the task.
+     */
     private static Runnable contained(final Runnable task) {
+        final ClassLoader submitter = Thread.currentThread().getContextClassLoader();
         return () -> {
+            final Thread current = Thread.currentThread();
+            final ClassLoader running = current.getContextClassLoader();
+            final boolean swap = submitter != null && submitter != running;
+            if (swap) {
+                current.setContextClassLoader(submitter);
+            }
             try {
                 task.run();
             } catch (final Throwable t) {
                 LOG.log(Level.WARNING, "plugin scheduler task threw; contained", t);
+            } finally {
+                if (swap) {
+                    current.setContextClassLoader(running);
+                }
             }
         };
     }
