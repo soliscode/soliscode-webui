@@ -14,7 +14,11 @@ test('grid stays responsive (few long frames) under a scroll storm while streami
   await expect(page.getByTestId('state')).toHaveText('connected');
   await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
-  await page.locator('.sc-search-input').fill('');
+  // Normalize any persisted filter so the top rows (SIM0000x) are the loaded window. A persisted
+  // SEARCH needs no clearing: since #223 the box is collapsed, and a restored search REVEALS it — so
+  // a hidden box is the assertion that no search is narrowing these rows, which is stronger than the
+  // blind `fill('')` this replaces.
+  await expect(page.locator('.sc-search')).toBeHidden();
   await page.locator('.sc-filter-row [data-col="symbol"]').fill('');
   await expect(page.locator('.sc-row[data-key="SIM00000"]')).toHaveCount(1, { timeout: 15_000 });
 

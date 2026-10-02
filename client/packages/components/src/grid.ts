@@ -1193,25 +1193,39 @@ export class SolisGrid {
   }
 
   /**
+   * Reveal the box WITHOUT taking focus (#223), for the one caller that is not a user gesture: a
+   * persisted search restored at panel mount. That search is LIVE, so its control has to be on screen
+   * — but mounting a panel should not move the caret, least of all for a `keepMounted` panel mounting
+   * off-screen behind another tab.
+   *
+   * @returns whether the box is now showing — false only when this grid has none
+   */
+  revealSearch(): boolean {
+    const row = this.searchRowEl;
+    if (!row) {
+      return false;
+    }
+    if (row.hidden) {
+      row.hidden = false;
+      // The body just shrank by the row's height: re-measure so the server window matches what is
+      // actually visible.
+      this.emitViewport();
+    }
+    return true;
+  }
+
+  /**
    * Show the search box and focus it (#223). Idempotent: a second call just re-focuses, which is what
    * pressing the control again should do.
    *
    * A no-op when the view has no search box at all, so a caller never has to ask first.
    */
   openSearch(): void {
-    const row = this.searchRowEl;
-    if (!row) {
+    if (!this.revealSearch()) {
       return;
     }
-    const wasHidden = row.hidden;
-    row.hidden = false;
     this.searchInputEl?.focus();
     this.searchInputEl?.select();
-    if (wasHidden) {
-      // The body just shrank by the row's height: re-measure so the server window matches what is
-      // actually visible.
-      this.emitViewport();
-    }
   }
 
   /**

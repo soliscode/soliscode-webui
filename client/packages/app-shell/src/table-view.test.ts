@@ -1073,4 +1073,50 @@ describe('mountTableView — the server-side search entry points (#223)', () => 
     mounted.dispose();
     expect(chord()).toBe(false);
   });
+
+  /**
+   * A PERSISTED search (tables.md T10) is live the moment the panel mounts, so its control has to be on
+   * screen. The collapse made "restore only the part whose control is rendered" stop holding by itself:
+   * a restored search with a hidden box is the "filtering with nothing to clear it" trap that same rule
+   * was written to prevent. Found by the e2e suite, not by this file.
+   *
+   * REVEALED, not opened: mounting a panel is not a gesture that should move the caret, least of all for
+   * a `keepMounted` panel mounting off-screen behind another tab — so the focus assertion is the point
+   * of the test, not a flourish.
+   */
+  it('reveals the box for a restored search, without stealing the focus', () => {
+    const elsewhere = document.createElement('input');
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      panelHost({ initialViewState: { search: 'AAPL' } })
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    expect(searchRow()?.hidden).toBe(false);
+    expect(container.querySelector<HTMLInputElement>('.sc-search-input')?.value).toBe('AAPL');
+    expect(document.activeElement).toBe(elsewhere);
+    mounted.dispose();
+    elsewhere.remove();
+  });
+
+  /** The other half of the same `if`: nothing persisted, so the box stays collapsed. */
+  it('leaves the box collapsed when no search was persisted', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      panelHost({ initialViewState: {} })
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    expect(searchRow()?.hidden).toBe(true);
+    mounted.dispose();
+  });
 });

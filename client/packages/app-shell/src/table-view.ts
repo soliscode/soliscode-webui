@@ -645,8 +645,6 @@ export function mountTableView(
       onFilterChange: userFilterEnabled ? onColumnFilter : undefined,
       searchable: searchEnabled,
       onSearchChange: searchEnabled ? onSearch : undefined,
-      // Client-only find-in-loaded-rows (tables.md T9), available on every table grid (incl. trees);
-      // independent of the server-side `search`, purely local, never persisted. Default-on, and
       // Row flash highlight duration (#147). `undefined` leaves the grid's own 400 ms default, which is
       // what an app that declares no `grid.flashDurationMs` gets.
       flashDurationMs,
@@ -747,6 +745,13 @@ export function mountTableView(
       searchQuery = searchEnabled ? (viewState.search ?? '') : '';
       grid.setFilter(columnFilter);
       grid.setSearch(searchQuery);
+      if (searchQuery !== '') {
+        // Since #223 the box is COLLAPSED by default, so "its control is rendered" is no longer free:
+        // a restored search is live, and a live filter whose only control is hidden is the very trap
+        // the rule above guards against. Revealed, not opened — a panel mounting is not a gesture that
+        // should move the caret.
+        grid.revealSearch();
+      }
       if (columnFilter.clauses.length > 0 || searchQuery !== '') {
         rebuildAndApply(true);
       }

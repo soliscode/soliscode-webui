@@ -137,7 +137,9 @@ never yanks focus.
 and the view's Cmd/Ctrl+F binding both call. `canSearch()` reports whether a box exists at all, so a
 host can leave the chord alone and let the browser's own find happen on a view that cannot search.
 `closeSearch()` hides it, clears the query and emits the cleared search: leaving the server filtered
-with the only control for it hidden is worse than not offering the control. Opening and closing change
+with the only control for it hidden is worse than not offering the control. `revealSearch()` shows it
+**without taking focus**, for the one caller that is not a user gesture — the view restoring a
+persisted search at mount, where the filter is already live but the caret must stay where it was. Opening and closing change
 the body height, so both re-emit the viewport. Escape closes it **through the escape claim stack** —
 `claimEscape()` pops and runs the innermost layer and returns whether it handled the key, so the grid
 acts only on `!claimEscape()` and anything opened inside the box wins.

@@ -48,6 +48,15 @@ also had to avoid.
 returns whether it handled the key, so the grid acts only on `!claimEscape()` and anything opened
 inside the box wins.
 
+**A persisted search (T10) REVEALS the box at mount.** `table-view`'s restore block already carried the
+rule "restore only the part whose control is actually rendered" — written so that a persisted column
+filter could not apply invisibly where no filter row exists. The collapse stopped that rule holding by
+itself: the box exists but is hidden, so a restored search would filter the server with nothing on
+screen to clear it, which is the same trap one paragraph up. So the restore reveals it, and
+`revealSearch()` exists separately from `openSearch()` because this is the one caller that is **not a
+user gesture** — mounting a panel must not move the caret, least of all a `keepMounted` panel mounting
+off-screen behind another tab.
+
 ### 3. A framework Search action, pinned to the view toolbar
 
 `searchAction()` mirrors `refreshAction()`: global registration, `control: 'button'`,
@@ -126,6 +135,11 @@ stays satisfied.
   which `pin-resolve` and the shared `metadata/vectors/pins/pins.json` both assert. That fixture
   carries separate `client` and `server` expectations, so only the client block moved and the Java
   `PinsVectorTest` is unaffected.
+- **Six e2e specs normalised a persisted search by filling the box**, which a collapsed box cannot
+  answer. They now assert the box is **hidden** instead, which is the stronger form of the same
+  normalisation: given the restore above, a hidden box *is* the statement that no search is narrowing
+  the rows. One of the six (`perf.spec.ts`) is skipped by default, so it would have broken later rather
+  than in this MR's run.
 - **Cmd/Ctrl+F no longer overrides the browser's find on a non-searchable table** — it did before,
   for the removed bar. On a searchable one it still does, which is what the control is for.
 - Stale `grid.quickSearch` values stay in per-principal storage, inert, because nothing reads them.
