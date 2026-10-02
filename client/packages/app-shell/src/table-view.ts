@@ -51,12 +51,7 @@ import type { ViewModel } from './interpreter.js';
 import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 import type { SelectionStore } from './selection-store.js';
 import type { ViewStateStore } from './view-state-store.js';
-import {
-  asFlashDuration,
-  asQuickSearchEnabled,
-  SETTING_FLASH_DURATION_MS,
-  SETTING_QUICK_SEARCH,
-} from './view-settings.js';
+import { asFlashDuration, SETTING_FLASH_DURATION_MS } from './view-settings.js';
 
 /**
  * Server-side services the editable table needs, supplied by the shell as accessors (not captured
@@ -232,14 +227,9 @@ export function mountTableView(
   //    declaring `grid.flashDurationMs` as a string would put `'fast'` in the flash timer.
   // Either way the answer is the built-in default, which is where a table with no declaration starts.
   let flashDurationMs = asFlashDuration(settings?.get(SETTING_FLASH_DURATION_MS));
-  let quickSearchEnabled = asQuickSearchEnabled(settings?.get(SETTING_QUICK_SEARCH));
   const offFlashSetting = settings?.watch(SETTING_FLASH_DURATION_MS, (value: unknown) => {
     flashDurationMs = asFlashDuration(value);
     grid?.setFlashDurationMs(flashDurationMs); // `undefined` restores the grid's own default
-  });
-  const offQuickSearchSetting = settings?.watch(SETTING_QUICK_SEARCH, (value: unknown) => {
-    quickSearchEnabled = asQuickSearchEnabled(value);
-    grid?.setQuickSearch(quickSearchEnabled);
   });
   // Panel linking (ADR-0016): a link-origin selection from a consume reaction selects + scrolls the row
   // without re-broadcasting. Registered once; the grid is created lazily on SUBSCRIBED (null-checked).
@@ -633,8 +623,6 @@ export function mountTableView(
       onSearchChange: searchEnabled ? onSearch : undefined,
       // Client-only find-in-loaded-rows (tables.md T9), available on every table grid (incl. trees);
       // independent of the server-side `search`, purely local, never persisted. Default-on, and
-      // switchable per panel where the app declares `grid.quickSearch` (ADR-0028 §5).
-      quickSearch: quickSearchEnabled,
       // Row flash highlight duration (#147). `undefined` leaves the grid's own 400 ms default, which is
       // what an app that declares no `grid.flashDurationMs` gets.
       flashDurationMs,
@@ -829,7 +817,6 @@ export function mountTableView(
       offLinkFilter?.();
       offVisibility?.();
       offFlashSetting?.();
-      offQuickSearchSetting?.();
       // Reset the per-view selection store so a closed/remounting view never leaves a stale selection
       // that a B3 action surface could act on before the new grid reports (ADR-0019 Phase B).
       selectionStore?.clear();

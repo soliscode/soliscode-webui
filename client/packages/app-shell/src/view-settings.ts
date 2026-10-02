@@ -14,8 +14,6 @@ import { panelViews, type PanelModel } from './interpreter.js';
 
 /** Row flash highlight duration, read by the table view (`SolisGrid.flashDurationMs`). */
 export const SETTING_FLASH_DURATION_MS = 'grid.flashDurationMs';
-/** Whether the table view offers the client-only find-in-loaded-rows bar (tables.md T9). */
-export const SETTING_QUICK_SEARCH = 'grid.quickSearch';
 
 /**
  * Coerce a stored `grid.flashDurationMs` to a usable duration, or `undefined` for "use the built-in".
@@ -31,24 +29,13 @@ export function asFlashDuration(value: unknown): number | undefined {
 }
 
 /**
- * Coerce a stored `grid.quickSearch` to a boolean, defaulting to ON (tables.md T9).
- *
- * Truthiness would be actively wrong here: a `'no'` from a mis-declared `string` setting is truthy, so
- * a user asking for the bar to be hidden would get it shown — and the grid's own boolean field would
- * then hold a string.
- */
-export function asQuickSearchEnabled(value: unknown): boolean {
-  return typeof value === 'boolean' ? value : true;
-}
-
-/**
  * View type → the panel-scoped setting ids a view of that type reads.
  *
  * Keyed by `ViewModel.type`, which is exactly what `mountViewContent` switches on, so a view type that
  * starts consuming a setting is one entry away — and one that consumes none simply isn't listed.
  */
 const CONSUMED_BY_VIEW_TYPE: ReadonlyMap<string, readonly string[]> = new Map([
-  ['table', [SETTING_FLASH_DURATION_MS, SETTING_QUICK_SEARCH]],
+  ['table', [SETTING_FLASH_DURATION_MS]],
 ]);
 
 /**

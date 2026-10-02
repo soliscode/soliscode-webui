@@ -301,13 +301,6 @@ export interface SolisGridOptions {
    */
   onRangeTooLarge?: (spanCount: number) => void;
   /**
-   * Enables the client-only **quick search** (tables.md T9): a fixed-height toolbar above the grid that
-   * highlights + jumps between matches within the currently LOADED viewport rows, with zero server
-   * round-trip (labelled "loaded rows" to distinguish it from the server-side full search). Independent
-   * of {@link searchable}; works for hierarchical views too. Purely local — never persisted.
-   */
-  quickSearch?: boolean;
-  /**
    * Enables keyboard navigation + a single focused ("active") cell (tables.md T23, grid.md). The grid
    * root becomes the tab stop; arrows / PageUp-Down / Home-End move the active cell (scrolling the
    * virtualizer), with `aria-activedescendant` + `aria-rowindex`/`aria-colindex` for assistive tech.
@@ -556,20 +549,6 @@ const STYLES = `
 .sc-filter-row .sc-cell{padding:1px 4px}
 .sc-filter-input{width:100%;box-sizing:border-box;border:1px solid var(--sc-color-border, #ccc);border-radius:2px;background:var(--sc-form-input-bg, #fff);color:var(--sc-form-input-text, inherit);font:inherit;font-size:12px;padding:0 4px}
 .sc-filter-input.sc-filter-active{border-color:var(--sc-color-primary, #4a90d9);background:var(--sc-color-selected, #eef5fc)}
-/* Quick search (tables.md T9): a fixed-height "find in loaded rows" toolbar; collapsed = a trigger
-   button, open = input + counter + prev/next + close. Same height in both states (no geometry churn). */
-.sc-quick{flex:none;box-sizing:border-box;display:flex;align-items:center;justify-content:flex-end;gap:6px;height:27px;padding:2px 6px;border-bottom:1px solid var(--sc-color-border, #ddd);background:var(--sc-color-bg-base, #eef2f7);font-size:12px;overflow:hidden}
-.sc-quick-trigger{cursor:pointer;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-color-bg-surface, #fff);color:inherit;font:inherit;font-size:12px;padding:0 8px}
-.sc-quick-label{color:var(--sc-color-text-secondary, #555);white-space:nowrap;font-weight:600}
-.sc-quick-input{flex:1;box-sizing:border-box;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-form-input-bg, #fff);color:var(--sc-form-input-text, inherit);font:inherit;font-size:12px;padding:1px 6px}
-.sc-quick-count{color:var(--sc-color-text-secondary, #555);white-space:nowrap;min-width:11em;text-align:right}
-.sc-quick-btn{cursor:pointer;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-color-bg-surface, #fff);color:inherit;font:inherit;font-size:12px;line-height:1.4;padding:0 7px}
-.sc-quick-btn:disabled{opacity:0.4;cursor:default}
-/* Whole-cell highlight via the outline property (distinct from box-shadow/background) so it COMPOSES
-   with the flash/pending/rejected states rather than overriding their shadow/background; cells write
-   textContent only, so no substring spans. The current match is a thicker, opaque outline. */
-.sc-cell.sc-qs-match{outline:2px solid var(--sc-color-warning, rgba(245,158,11,0.65));outline-offset:-2px}
-.sc-cell.sc-qs-current{outline:3px solid var(--sc-color-warning, #f59e0b);outline-offset:-3px}
 /* Keyboard focus ring (tables.md T23): a pseudo-element inset border so it composes with the cell's own
    background / flash / pinned / quick-search outline rather than replacing any of them. */
 .sc-grid:focus{outline:none}
@@ -706,26 +685,11 @@ export class SolisGrid {
   private readonly onRangeTooLarge?: (spanCount: number) => void;
   private searchInputEl?: HTMLInputElement;
   private searchDebounce: ReturnType<typeof setTimeout> | undefined;
-  // Quick search (client-only find within loaded rows). Match state is fully derived from the loaded
-  // rows + the query; cell classes are reconciled in render() and cleared on rebind, never persisted.
-  private quickSearchEnabled: boolean;
   /**
-   * Whether the root's keydown listener — which carries the Cmd/Ctrl+F chord — is bound. Set at
-   * construction only when quick search, keyboard nav or selection was enabled there; {@link
-   * setQuickSearch} binds it late for a grid that had none of the three and is switched on afterwards.
+   * Whether the root's keydown listener is bound. Set at construction when keyboard nav or selection
+   * was enabled there.
    */
   private rootKeysBound = false;
-  private quickSearchBarEl?: HTMLElement;
-  private quickSearchInputEl?: HTMLInputElement;
-  private quickSearchCountEl?: HTMLElement;
-  private quickSearchPrevBtn?: HTMLButtonElement;
-  private quickSearchNextBtn?: HTMLButtonElement;
-  private quickSearchOpen = false;
-  private quickSearchQuery = '';
-  private quickMatches: { rowKey: string; columnId: string }[] = [];
-  // The current match, tracked by identity (rowKey,columnId) so it survives re-sort/scroll; cleared when
-  // it leaves the loaded window or stops matching (never silently clamped to an unrelated match).
-  private quickCurrent?: { rowKey: string; columnId: string };
   // Keyboard navigation / virtual focus. The active cell is tracked by (rowKey, columnId) so it follows
   // its row across re-sort/rebind; the root holds DOM focus and points aria-activedescendant at the
   // active cell's id while it is bound. pendingFocus is a navigation target whose row is not yet loaded:
@@ -850,7 +814,6 @@ export class SolisGrid {
     this.onLocate = options.onLocate;
     this.onRange = options.onRange;
     this.onRangeTooLarge = options.onRangeTooLarge;
-    this.quickSearchEnabled = options.quickSearch ?? false;
     this.keyboardNav = options.keyboardNavigation ?? false;
     this.selectionMode = options.selectionMode ?? 'none';
     this.visibility = options.visibility;
@@ -865,7 +828,7 @@ export class SolisGrid {
     root.className = 'sc-grid';
     root.setAttribute('role', 'grid');
     this.root = root;
-    if (this.quickSearchEnabled || this.keyboardNav || this.selectionMode !== 'none') {
+    if (this.keyboardNav || this.selectionMode !== 'none') {
       // Focusable so Cmd/Ctrl+F works after a click on a (non-focusable) cell, the active cell can hold
       // virtual focus via aria-activedescendant, selection can receive a copy event, and closing quick
       // search can return focus to the grid.
@@ -882,11 +845,6 @@ export class SolisGrid {
           if (event.defaultPrevented) {
             return;
           }
-        }
-        if (this.isFindChord(event)) {
-          event.preventDefault();
-          this.openQuickSearch();
-          return;
         }
         // Shift+F10 / the ContextMenu key opens the column chooser from the keyboard (accessibility Q5,
         // issue #53) — the same menu the header context-menu opens, positioned at the grid's top-left.
@@ -1065,11 +1023,7 @@ export class SolisGrid {
 
     this.filterRowEl = this.buildFilterRow();
     const searchRow = this.buildSearchRow();
-    const quickBar = this.buildQuickSearchBar();
     const stack: HTMLElement[] = [];
-    if (quickBar) {
-      stack.push(quickBar);
-    }
     if (searchRow) {
       stack.push(searchRow);
     }
@@ -1225,307 +1179,6 @@ export class SolisGrid {
     if (next !== undefined && next !== this.rowHeight) {
       this.rowHeight = next;
       this.render();
-    }
-  }
-
-  /**
-   * Build the quick-search toolbar (tables.md T9), or undefined when disabled. It is always present at a
-   * fixed height — collapsed shows a "Find in loaded rows" trigger, open shows the find controls — so
-   * toggling it never changes the body height (and so never churns the server viewport window).
-   */
-  private buildQuickSearchBar(): HTMLElement | undefined {
-    if (!this.quickSearchEnabled) {
-      return undefined;
-    }
-    const bar = document.createElement('div');
-    bar.className = 'sc-quick';
-    this.quickSearchBarEl = bar;
-    this.renderQuickSearchBar();
-    return bar;
-  }
-
-  /** Populate the quick-search bar for its current open/closed state (same fixed height in both). */
-  private renderQuickSearchBar(): void {
-    const bar = this.quickSearchBarEl;
-    if (!bar) {
-      return;
-    }
-    bar.textContent = '';
-    this.quickSearchInputEl = undefined;
-    this.quickSearchCountEl = undefined;
-    this.quickSearchPrevBtn = undefined;
-    this.quickSearchNextBtn = undefined;
-    if (!this.quickSearchOpen) {
-      const trigger = document.createElement('button');
-      trigger.type = 'button';
-      trigger.className = 'sc-quick-trigger';
-      trigger.textContent = 'Find in loaded rows';
-      trigger.addEventListener('click', () => {
-        this.openQuickSearch();
-      });
-      bar.append(trigger);
-      return;
-    }
-    const label = document.createElement('span');
-    label.className = 'sc-quick-label';
-    label.textContent = 'Loaded rows:'; // persistent label — clarifies this is NOT the full server search
-    const input = document.createElement('input');
-    input.type = 'search';
-    input.className = 'sc-quick-input';
-    input.setAttribute('aria-label', 'Find in loaded rows');
-    input.placeholder = 'Find…';
-    input.value = this.quickSearchQuery;
-    input.addEventListener('input', () => {
-      this.quickSearchQuery = input.value;
-      this.quickCurrent = undefined; // a new query restarts navigation
-      this.reconcileQuickMatches({ scroll: false });
-    });
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        this.stepQuickMatch(event.shiftKey ? -1 : 1);
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        this.closeQuickSearch();
-      }
-    });
-    this.quickSearchInputEl = input;
-    const count = document.createElement('span');
-    count.className = 'sc-quick-count';
-    this.quickSearchCountEl = count;
-    const prev = this.quickNavButton('↑', 'Previous match', -1);
-    const next = this.quickNavButton('↓', 'Next match', 1);
-    this.quickSearchPrevBtn = prev;
-    this.quickSearchNextBtn = next;
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'sc-quick-btn';
-    close.textContent = '✕';
-    close.setAttribute('aria-label', 'Close find');
-    close.addEventListener('click', () => {
-      this.closeQuickSearch();
-    });
-    bar.append(label, input, count, prev, next, close);
-    this.updateQuickCount();
-  }
-
-  private quickNavButton(glyph: string, label: string, dir: 1 | -1): HTMLButtonElement {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'sc-quick-btn';
-    btn.textContent = glyph;
-    btn.setAttribute('aria-label', label);
-    btn.addEventListener('click', () => {
-      this.stepQuickMatch(dir);
-    });
-    return btn;
-  }
-
-  /** The find chord, in ONE place: the construction-time listener and the late-bound one share it. */
-  private isFindChord(event: KeyboardEvent): boolean {
-    return (
-      this.quickSearchEnabled &&
-      (event.metaKey || event.ctrlKey) &&
-      (event.key === 'f' || event.key === 'F') &&
-      !event.defaultPrevented
-    );
-  }
-
-  /**
-   * Make Cmd/Ctrl+F reachable on a grid that was built with quick search, keyboard nav AND selection
-   * all off and is switched on through {@link setQuickSearch}: the root's tabIndex and keydown listener
-   * are installed at construction only when one of those three was on, so the bar would otherwise
-   * render with its documented keyboard entry point dead. Idempotent.
-   *
-   * `mountTableView` always enables keyboard nav, so this is the guard for other hosts — but a setter
-   * that produces a half-working control is exactly the defect this whole change is about.
-   */
-  private ensureFindChord(): void {
-    if (this.rootKeysBound) {
-      return;
-    }
-    this.rootKeysBound = true;
-    this.root.tabIndex = 0;
-    this.root.addEventListener('keydown', (event) => {
-      if (this.isFindChord(event)) {
-        event.preventDefault();
-        this.openQuickSearch();
-      }
-    });
-  }
-
-  /** Open quick search (Cmd/Ctrl+F or the trigger), focusing the input. No-op when disabled. */
-  openQuickSearch(): void {
-    if (!this.quickSearchEnabled) {
-      return;
-    }
-    // The find chord is deliberately NOT gated on `event.target === root`, so it fires from inside an
-    // action cell too — leave the mode before moving focus to the find input (grid.md).
-    this.exitCellInteraction({ focusRoot: false });
-    this.restoreRootTabStop();
-    // Moving focus to the find input must not let an open editor blur-commit — cancel FIRST, including
-    // when quick search is already open (Cmd/Ctrl+F pressed while editing with the bar already showing).
-    this.cancelEdit();
-    if (this.quickSearchOpen) {
-      this.quickSearchInputEl?.focus();
-      return;
-    }
-    this.quickSearchOpen = true;
-    this.renderQuickSearchBar();
-    this.quickSearchInputEl?.focus();
-    this.reconcileQuickMatches({ scroll: false });
-  }
-
-  /** Close quick search, clear all highlights, and return focus to the grid. */
-  closeQuickSearch(): void {
-    if (!this.quickSearchOpen) {
-      return;
-    }
-    this.quickSearchOpen = false;
-    this.quickSearchQuery = '';
-    this.quickCurrent = undefined;
-    this.quickMatches = [];
-    this.clearQuickHighlights();
-    this.renderQuickSearchBar();
-    this.root.focus();
-  }
-
-  /** Remove every quick-search class from the loaded (bound) cells. */
-  private clearQuickHighlights(): void {
-    for (const entry of this.bound.values()) {
-      for (const cell of entry.cells) {
-        cell.classList.remove('sc-qs-match', 'sc-qs-current');
-      }
-    }
-  }
-
-  /**
-   * Recompute the match list from the LOADED rows (zero server round-trip) and re-apply the highlight
-   * classes. Matching is a case-insensitive substring over the same display string the cells render
-   * ({@link formatCell}) across all visible columns; an empty query yields no matches. The current match
-   * is preserved by identity and dropped if it left the loaded window. Only navigation scrolls.
-   */
-  private reconcileQuickMatches(opts: { scroll: boolean }): void {
-    if (!this.quickSearchOpen) {
-      return;
-    }
-    this.clearQuickHighlights();
-    this.quickMatches = [];
-    const needle = this.quickSearchQuery.trim().toLowerCase();
-    if (needle !== '') {
-      for (const row of this.store.rows()) {
-        for (const column of this.columns) {
-          // Formatted text OR the raw carrier (ADR-0034 §4). Matching only the formatted text
-          // breaks the searches people actually run — the epoch a ticket quotes, the exact figure
-          // behind a rounded price — and matching only the carrier means you cannot search for what
-          // is on your screen. An OPAQUE column is skipped: every cell renders the same placeholder,
-          // so a query of it matches every row and anything else matches none.
-          const formatter = this.formatterFor(column.id);
-          if (formatter.opaque) {
-            continue;
-          }
-          const value = row.fields[column.id];
-          if (
-            formatter.text(value).toLowerCase().includes(needle) ||
-            formatter.raw(value).toLowerCase().includes(needle)
-          ) {
-            this.quickMatches.push({ rowKey: row.key, columnId: column.id });
-          }
-        }
-      }
-    }
-    if (this.quickCurrent && this.matchIndex(this.quickCurrent) === -1) {
-      this.quickCurrent = undefined; // the current match scrolled out of the loaded window or stopped matching
-    }
-    this.applyQuickHighlights();
-    this.updateQuickCount();
-    if (opts.scroll) {
-      this.scrollQuickCurrentIntoView();
-    }
-  }
-
-  private matchIndex(target: { rowKey: string; columnId: string }): number {
-    return this.quickMatches.findIndex(
-      (m) => m.rowKey === target.rowKey && m.columnId === target.columnId
-    );
-  }
-
-  private cellFor(match: { rowKey: string; columnId: string }): HTMLElement | undefined {
-    const entry = this.bound.get(match.rowKey);
-    const index = this.columnIndexById.get(match.columnId);
-    return entry && index !== undefined ? entry.cells[index] : undefined;
-  }
-
-  private applyQuickHighlights(): void {
-    for (const match of this.quickMatches) {
-      this.cellFor(match)?.classList.add('sc-qs-match');
-    }
-    if (this.quickCurrent) {
-      this.cellFor(this.quickCurrent)?.classList.add('sc-qs-current');
-    }
-  }
-
-  /** Move the current match by ±1 with wraparound; next from none → first, prev from none → last. */
-  private stepQuickMatch(dir: 1 | -1): void {
-    if (this.quickMatches.length === 0) {
-      return;
-    }
-    const current = this.quickCurrent ? this.matchIndex(this.quickCurrent) : -1;
-    const n = this.quickMatches.length;
-    const nextIndex = current === -1 ? (dir === 1 ? 0 : n - 1) : (current + dir + n) % n;
-    this.quickCurrent = this.quickMatches[nextIndex];
-    // Repaint the current marker without a full reconcile (the match set is unchanged).
-    for (const entry of this.bound.values()) {
-      for (const cell of entry.cells) {
-        cell.classList.remove('sc-qs-current');
-      }
-    }
-    this.applyQuickHighlights();
-    this.updateQuickCount();
-    this.scrollQuickCurrentIntoView();
-  }
-
-  /** Scroll the current match's row into view within the grid body only (never the page/dock ancestors). */
-  private scrollQuickCurrentIntoView(): void {
-    if (!this.quickCurrent) {
-      return;
-    }
-    const row = this.store.rows().find((r) => r.key === this.quickCurrent?.rowKey);
-    if (!row) {
-      return;
-    }
-    const top = row.index * this.rowHeight;
-    const bottom = top + this.rowHeight;
-    const viewTop = this.body.scrollTop;
-    const viewBottom = viewTop + this.body.clientHeight;
-    if (top < viewTop) {
-      this.body.scrollTop = top;
-    } else if (bottom > viewBottom) {
-      this.body.scrollTop = bottom - this.body.clientHeight;
-    }
-  }
-
-  private updateQuickCount(): void {
-    const el = this.quickSearchCountEl;
-    if (!el) {
-      return;
-    }
-    const n = this.quickMatches.length;
-    if (this.quickSearchQuery.trim() === '') {
-      el.textContent = '';
-    } else if (n === 0) {
-      el.textContent = 'No matches in loaded rows';
-    } else if (this.quickCurrent) {
-      el.textContent = `${String(this.matchIndex(this.quickCurrent) + 1)} / ${String(n)} in loaded rows`;
-    } else {
-      el.textContent = `${String(n)} in loaded rows`;
-    }
-    const disabled = n === 0;
-    if (this.quickSearchPrevBtn) {
-      this.quickSearchPrevBtn.disabled = disabled;
-    }
-    if (this.quickSearchNextBtn) {
-      this.quickSearchNextBtn.disabled = disabled;
     }
   }
 
@@ -3114,7 +2767,7 @@ export class SolisGrid {
         // naming a cell that is not on screen. `aria-colindex` goes for the same reason `aria-rowindex`
         // does; both are restored by bind and update whenever keyboard navigation is on.
         for (const cell of entry.cells) {
-          cell.classList.remove('sc-qs-match', 'sc-qs-current', 'sc-focus');
+          cell.classList.remove('sc-focus');
           cell.removeAttribute('id');
           cell.removeAttribute('aria-colindex');
           // The rest of the per-cell surface, so "a pooled row exposes no per-row state" is the whole
@@ -3157,12 +2810,6 @@ export class SolisGrid {
       }
     }
     this.scheduleFlashClear();
-    // Re-derive quick-search highlights from the (now-bound) loaded rows. A passive DELTA can change
-    // which rows/values match, but it must never auto-scroll — only explicit navigation does that. Skip
-    // the per-render scan entirely when the bar is open but empty (the idle case) — nothing to highlight.
-    if (this.quickSearchOpen && this.quickSearchQuery.trim() !== '') {
-      this.reconcileQuickMatches({ scroll: false });
-    }
     if (this.keyboardNav) {
       this.root.setAttribute('aria-rowcount', String(total));
       this.root.setAttribute('aria-colcount', String(this.columns.length));
@@ -3225,50 +2872,6 @@ export class SolisGrid {
     this.flashDurationMs = ms ?? DEFAULT_FLASH_DURATION_MS;
   }
 
-  /**
-   * Show or hide the quick-search bar live (ADR-0028 §5): a panel-scope setting the table view watches.
-   *
-   * Structural, unlike the flash duration. The bar is built once into the root's child stack and is
-   * deliberately always present at a FIXED height so opening it never changes the body height — which
-   * means adding or removing it does, so the server viewport window has to be re-emitted (
-   * {@link emitViewport} measures `clientHeight` live).
-   *
-   * Disabling clears any active find first: leaving a query filtering + highlighting rows with the
-   * only control for it gone is worse than not offering the toggle. It does NOT call
-   * {@link closeQuickSearch}, which focuses the grid root — this toggle comes from a control in the
-   * panel settings popover, and stealing focus from the switch the user just flipped is its own bug.
-   *
-   * The Cmd/Ctrl+F handler needs no change: it re-reads the flag at event time.
-   */
-  setQuickSearch(enabled: boolean): void {
-    if (enabled === this.quickSearchEnabled) {
-      return;
-    }
-    this.quickSearchEnabled = enabled;
-    if (enabled) {
-      this.ensureFindChord();
-      const bar = this.buildQuickSearchBar();
-      if (bar) {
-        this.root.prepend(bar); // first in the stack, as at construction
-      }
-    } else {
-      this.quickSearchOpen = false;
-      this.quickSearchQuery = '';
-      this.quickCurrent = undefined;
-      this.quickMatches = [];
-      this.clearQuickHighlights();
-      this.quickSearchBarEl?.remove();
-      this.quickSearchBarEl = undefined;
-      this.quickSearchInputEl = undefined;
-      this.quickSearchCountEl = undefined;
-      this.quickSearchPrevBtn = undefined;
-      this.quickSearchNextBtn = undefined;
-    }
-    // The body just grew or shrank by the bar's height: re-measure so the server window matches what
-    // is actually visible.
-    this.emitViewport();
-  }
-
   setExpandedKeys(keys: string[]): void {
     this.expandedKeys = new Set(keys);
     if (!this.hierarchical) {
@@ -3319,14 +2922,8 @@ export class SolisGrid {
         }
         // A pooled cell may carry a stale flash/edit/quick-match/focus state from its previous key —
         // clear on rebind, then re-apply this row's keyed pending/rejected state (it follows the data,
-        // not the element). Quick-match + focus classes are re-derived by the post-render reconcile.
-        cell.classList.remove(
-          'sc-flash-up',
-          'sc-flash-down',
-          'sc-qs-match',
-          'sc-qs-current',
-          'sc-focus'
-        );
+        // not the element). The focus class is re-derived by the post-render reconcile.
+        cell.classList.remove('sc-flash-up', 'sc-flash-down', 'sc-focus');
         if (this.keyboardNav) {
           cell.id = this.cellDomId(row.key, column.id); // safe, injective id for aria-activedescendant
           cell.setAttribute('aria-colindex', String(i + 1));
@@ -3635,7 +3232,7 @@ export class SolisGrid {
   private restoreRootTabStop(): void {
     // Mirrors the construction-time gate exactly: the root is only ever a tab stop when one of these
     // is on, so restoring unconditionally would make a grid tabbable that never was.
-    if (this.keyboardNav || this.quickSearchEnabled || this.selectionMode !== 'none') {
+    if (this.keyboardNav || this.selectionMode !== 'none') {
       this.root.tabIndex = 0;
     }
     // And restore what the root SAYS, not only whether it is reachable. Tabbing back in re-focuses the

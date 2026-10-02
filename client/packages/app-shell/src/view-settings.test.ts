@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { LayoutNode, PanelModel, ViewModel } from './interpreter.js';
-import {
-  asFlashDuration,
-  asQuickSearchEnabled,
-  hostedViewTypes,
-  panelSettingApplies,
-} from './view-settings.js';
+import { asFlashDuration, hostedViewTypes, panelSettingApplies } from './view-settings.js';
 
 const view = (id: string, type: string): ViewModel => ({
   id,
@@ -46,18 +41,16 @@ describe('panelSettingApplies', () => {
 
   it('offers the grid settings to a panel hosting a table', () => {
     expect(panelSettingApplies('grid.flashDurationMs', TABLE)).toBe(true);
-    expect(panelSettingApplies('grid.quickSearch', TABLE)).toBe(true);
   });
 
   it('withholds them from a chart-only panel — the whole point of the rule', () => {
     // A panel-scoped declaration is app-wide, so without this the demo's chart, gauge and pie panels
-    // would each offer two grid settings that nothing in them reads.
+    // would each offer a grid setting that nothing in them reads.
     expect(panelSettingApplies('grid.flashDurationMs', CHART)).toBe(false);
-    expect(panelSettingApplies('grid.quickSearch', CHART)).toBe(false);
   });
 
   it('offers them to a MIXED panel, because one of its views does consume them', () => {
-    expect(panelSettingApplies('grid.quickSearch', new Set(['chart', 'table']))).toBe(true);
+    expect(panelSettingApplies('grid.flashDurationMs', new Set(['chart', 'table']))).toBe(true);
   });
 
   it('always applies framework panel-chrome settings, whatever the panel hosts', () => {
@@ -97,21 +90,5 @@ describe('asFlashDuration', () => {
     expect(asFlashDuration(undefined)).toBeUndefined();
     expect(asFlashDuration(null)).toBeUndefined();
     expect(asFlashDuration(true)).toBeUndefined();
-  });
-});
-
-describe('asQuickSearchEnabled', () => {
-  it('passes a real boolean through', () => {
-    expect(asQuickSearchEnabled(true)).toBe(true);
-    expect(asQuickSearchEnabled(false)).toBe(false);
-  });
-
-  it('is not truthiness — a mis-declared "no" must not turn the bar ON', () => {
-    // The failure that makes this worth a function: a user asking to hide the bar would get it shown,
-    // and the grid's boolean field would then hold a string.
-    expect(asQuickSearchEnabled('no')).toBe(true); // the DEFAULT, not the truthy string
-    expect(asQuickSearchEnabled('')).toBe(true);
-    expect(asQuickSearchEnabled(0)).toBe(true);
-    expect(asQuickSearchEnabled(undefined)).toBe(true);
   });
 });

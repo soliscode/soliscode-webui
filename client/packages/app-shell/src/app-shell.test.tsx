@@ -4142,10 +4142,10 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
       ],
       settings: [
         {
-          id: 'grid.quickSearch',
-          title: 'Quick search bar',
-          type: 'boolean',
-          default: true,
+          id: 'grid.flashDurationMs',
+          title: 'Flash duration',
+          type: 'integer',
+          default: 400,
           scopes: ['global', 'app', 'panel'],
         },
       ],
@@ -4176,7 +4176,7 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
       await openViaCatalog('Prices');
       await openGear('panel.prices');
       await waitFor(() => {
-        expect(popoverRowIds('panel.prices')).toContain('grid.quickSearch');
+        expect(popoverRowIds('panel.prices')).toContain('grid.flashDurationMs');
       });
       // The chrome setting is there too — it always applies, whatever the panel hosts.
       expect(popoverRowIds('panel.prices')).toContain('chrome.panel-header.labelStyle');
@@ -4187,7 +4187,7 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
         // The gear survives (the chrome setting still applies) — but the grid one is gone.
         expect(popoverRowIds('panel.priceChart')).toContain('chrome.panel-header.labelStyle');
       });
-      expect(popoverRowIds('panel.priceChart')).not.toContain('grid.quickSearch');
+      expect(popoverRowIds('panel.priceChart')).not.toContain('grid.flashDurationMs');
     });
 
     it('gives the builtin notifications panel no panel settings at all', async () => {
