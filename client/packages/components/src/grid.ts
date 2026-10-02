@@ -10,6 +10,8 @@
  */
 import type { FieldVal, PanelRow } from '@soliscode/connection';
 
+import { claimEscape } from './escape-layers.js';
+
 import type { ColumnDescriptor, HeaderRow } from './column-model.js';
 import type { GridFilter, GridFilterClause } from './grid-filter.js';
 import { MIN_COLUMN_WIDTH } from './grid-view-state.js';
@@ -543,6 +545,11 @@ const STYLES = `
 .sc-tree-label{overflow:hidden;text-overflow:ellipsis}
 /* Full-text search box (tables.md T9): a single input above the header. */
 .sc-search{flex:none;display:flex;align-items:center;gap:6px;padding:3px 6px;border-bottom:1px solid var(--sc-color-border, #ddd);background:var(--sc-color-bg-base, #f4f4f4)}
+/* Collapsed by default (#223): display:none so it costs NO height — the row is opened by the
+   framework Search action or Cmd/Ctrl+F. visibility:hidden would keep the space, which is the whole
+   thing being reclaimed. (No backticks in here: this block is a template literal.) */
+.sc-search[hidden]{display:none}
+.sc-search-close{cursor:pointer;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-color-bg-surface, #fff);color:inherit;font:inherit;font-size:12px;line-height:1.4;padding:0 7px}
 .sc-search-input{flex:1;box-sizing:border-box;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-form-input-bg, #fff);color:var(--sc-form-input-text, inherit);font:inherit;font-size:12px;padding:1px 6px}
 /* Per-column filter row (tables.md T8): one input per column, aligned to the header tracks. */
 .sc-filter-row{display:flex;flex:none;border-bottom:1px solid var(--sc-color-border, #ddd);background:var(--sc-color-bg-base, #fafafa)}
@@ -684,6 +691,7 @@ export class SolisGrid {
   ) => Promise<{ resolved: boolean; keys: string[]; truncated: boolean; spanCount: number }>;
   private readonly onRangeTooLarge?: (spanCount: number) => void;
   private searchInputEl?: HTMLInputElement;
+  private searchRowEl?: HTMLElement;
   private searchDebounce: ReturnType<typeof setTimeout> | undefined;
   /**
    * Whether the root's keydown listener is bound. Set at construction when keyboard nav or selection
@@ -1125,18 +1133,39 @@ export class SolisGrid {
     }, this.filterDebounceMs);
   }
 
-  /** Build the full-text search box (tables.md T9), or undefined when search is off. */
+  /**
+   * Build the full-text search box (tables.md T9), or undefined when search is off.
+   *
+   * **Collapsed at build (#223).** It used to be always-on, costing every searchable table a
+   * permanent row for a control nothing pointed at; it is now opened by the framework's Search action
+   * or Cmd/Ctrl+F. Hidden with `hidden`/`display:none` rather than `visibility`, because reclaiming
+   * the height is the point — which also means opening and closing changes the body height and has to
+   * re-emit the viewport, exactly as adding/removing a row did.
+   */
   private buildSearchRow(): HTMLElement | undefined {
     if (!this.onSearchChange || !this.searchable) {
       return undefined;
     }
     const row = document.createElement('div');
     row.className = 'sc-search';
+    row.hidden = true;
     const input = document.createElement('input');
     input.className = 'sc-search-input';
     input.type = 'search';
     input.placeholder = 'Search…';
     input.setAttribute('aria-label', 'Search');
+    input.addEventListener('keydown', (event) => {
+      // Escape closes and clears — but only if nothing NESTED claimed it first. `claimEscape()` pops
+      // and RUNS the innermost layer and returns whether it handled the key, so the test is the
+      // negation: a true means something opened inside the box just closed and the Escape is spent.
+      // (Writing it without the `!` was the first version, and it closed the box only when something
+      // else had already handled the key — the exact opposite.)
+      if (event.key === 'Escape' && !claimEscape()) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeSearch();
+      }
+    });
     input.addEventListener('input', () => {
       if (this.searchDebounce) {
         clearTimeout(this.searchDebounce);
@@ -1148,8 +1177,84 @@ export class SolisGrid {
       }, this.filterDebounceMs);
     });
     row.appendChild(input);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'sc-search-close';
+    close.textContent = '✕';
+    close.title = 'Close search';
+    close.setAttribute('aria-label', 'Close search');
+    close.addEventListener('click', () => {
+      this.closeSearch();
+    });
+    row.appendChild(close);
     this.searchInputEl = input;
+    this.searchRowEl = row;
     return row;
+  }
+
+  /**
+   * Show the search box and focus it (#223). Idempotent: a second call just re-focuses, which is what
+   * pressing the control again should do.
+   *
+   * A no-op when the view has no search box at all, so a caller never has to ask first.
+   */
+  openSearch(): void {
+    const row = this.searchRowEl;
+    if (!row) {
+      return;
+    }
+    const wasHidden = row.hidden;
+    row.hidden = false;
+    this.searchInputEl?.focus();
+    this.searchInputEl?.select();
+    if (wasHidden) {
+      // The body just shrank by the row's height: re-measure so the server window matches what is
+      // actually visible.
+      this.emitViewport();
+    }
+  }
+
+  /**
+   * Hide the box and CLEAR the query, emitting the cleared search so the rows come back.
+   *
+   * Clearing is not tidiness: leaving the server filtered while the only control for it is hidden is
+   * the "filtering with nothing to clear it" trap the removed bar's toggle also had to avoid. Focus
+   * returns to the grid body so the keyboard does not land nowhere.
+   */
+  closeSearch(): void {
+    const row = this.searchRowEl;
+    if (!row || row.hidden) {
+      return;
+    }
+    row.hidden = true;
+    if (this.searchDebounce) {
+      clearTimeout(this.searchDebounce);
+      this.searchDebounce = undefined;
+    }
+    const had = (this.searchInputEl?.value ?? '') !== '';
+    if (this.searchInputEl) {
+      this.searchInputEl.value = '';
+    }
+    if (had) {
+      this.onSearchChange?.('');
+    }
+    this.root.focus();
+    this.emitViewport();
+  }
+
+  /**
+   * Whether this grid HAS a server-side search box at all (#223).
+   *
+   * The host's cue for whether to act on a find chord: false means leave the key alone so the
+   * browser's own find still happens, rather than swallowing it for a box that does not exist.
+   */
+  canSearch(): boolean {
+    return this.searchRowEl !== undefined;
+  }
+
+  /** Whether the search box is currently open (#223) — the host's cue for a toggle control. */
+  isSearchOpen(): boolean {
+    return this.searchRowEl !== undefined && !this.searchRowEl.hidden;
   }
 
   /** Set the search box text (restore/revert) without emitting a change. */

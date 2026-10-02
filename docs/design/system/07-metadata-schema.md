@@ -74,6 +74,26 @@ source — no adapter restart, peers undisturbed.
 
 Source tables declare schema + origin; virtual tables declare an operator pipeline.
 
+### `searchable` needs a text column (table views, metadataVersion 1.19)
+
+Full search (tables.md T9) ORs a `contains` clause over the columns a table view marks `searchable`, and
+`contains` is a text match — so the flag means nothing on a numeric, boolean or timestamp column. Since
+#223 it also decides whether the framework's **Search** control is offered, so a table whose only
+`searchable` column is an `int64` would advertise a search it cannot run.
+
+**Text is `string` and `enum`** — the same pair the client treats as text when it builds the clause set,
+deliberately: the client's own guard reads the DECLARED type, so publish and presentation cannot
+disagree about which columns count.
+
+**Refused only for a source table.** A virtual table's output schema is derived and belongs to pipeline
+reconcile, the same split a column `format` already makes, so the flag is left alone there rather than
+refused — failing closed would reject a search that works.
+
+**Fenced because it makes a previously-valid document invalid.** A document with `searchable` on a
+numeric column publishes today, and refusing it unconditionally would break it on upgrade. Below 1.19 the
+client still declines to offer the control for such a column, so the behaviour is the same at every
+version and 1.19 adds only the diagnostic.
+
 ### `sourceOptions` (source tables, metadataVersion 1.18)
 
 Optional per-table options the source's plugin reads — a string → string map. The two bundled plugins
@@ -918,7 +938,7 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.18** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.19** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -928,7 +948,8 @@ contrast lint (Q5).
   param's `control` — ADR-0033, #180; **1.13** a column `format` as an ICU decimal pattern — ADR-0034,
   #182; **1.14** a source table's `params`, **1.15** a table view's `params` and **1.16** a source
   table's `mode`/`refreshMs`, and **1.17** a virtual table's `params` plus a stage's `paramMap` —
-  ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217 — each extends ADR-0015): the server
+  ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
+  `searchable` must name a TEXT column, #223 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

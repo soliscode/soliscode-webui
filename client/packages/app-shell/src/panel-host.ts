@@ -34,6 +34,17 @@ export interface MountedView {
    * nothing to re-read, which is how the framework action knows not to offer itself.
    */
   refresh?: () => Promise<RefreshResult>;
+  /**
+   * Open (and focus) this view's server-side search, now (#223).
+   *
+   * Exposed by the VIEW for the same reason as {@link refresh}: it owns the grid and the search state.
+   * **Absent on a view that cannot search**, which is how the framework's Search control knows not to
+   * offer itself — and unlike `view.refreshable`, that cannot be derived from the model: whether a
+   * `searchable` column is TEXT needs the schema, which only arrives with SUBSCRIBED. So presence of
+   * this function is the signal, and the control appears once the view knows it can answer. A beat
+   * late is better than present-and-inert.
+   */
+  openSearch?: () => void;
 }
 
 /** A view-mounter's handle to its panel's persisted state + selection + link overlay. */

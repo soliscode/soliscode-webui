@@ -324,6 +324,30 @@ export function mountTableView(
   // shown only on an edit error. Restored on dispose.
   const previousContainerPosition = container.style.position;
   container.style.position = 'relative';
+  /**
+   * Cmd/Ctrl+F opens this view's server-side search (#223).
+   *
+   * Bound on the VIEW's container, not on the document and not in the grid. Not the document, because
+   * with two table panels open a document-level chord has no answer to "whose search?" — scoping it to
+   * the focused view answers it by construction. Not the grid, because `@soliscode/components` must
+   * not reach into the shell to dispatch, and the view is what owns the search state anyway.
+   *
+   * It tracks whether the view CAN search, never whether the toolbar button happens to be pinned: a
+   * chord that stops working because someone unpinned a control would be baffling. Where the view
+   * cannot search the event is left alone, so the browser's own find still happens — which is the
+   * right fallback, not a swallowed key.
+   */
+  const onFindChord = (event: KeyboardEvent): void => {
+    if (!(event.metaKey || event.ctrlKey) || (event.key !== 'f' && event.key !== 'F')) {
+      return;
+    }
+    if (event.defaultPrevented || grid === undefined || !grid.canSearch()) {
+      return;
+    }
+    event.preventDefault();
+    grid.openSearch();
+  };
+  container.addEventListener('keydown', onFindChord);
   const statusEl = document.createElement('div');
   statusEl.className = 'sc-table-status';
   statusEl.setAttribute('role', 'status');
@@ -800,7 +824,14 @@ export function mountTableView(
     // the channel resolves `cancelled` without a round trip otherwise, and the action that offers
     // this is itself gated on the table being a pull table.
     refresh: () => channel.refresh(),
+    // The framework's Search control dispatches through here (#223). Present unconditionally: the
+    // shell decides whether to OFFER the control from the model (`viewIsSearchable`), and the grid
+    // no-ops when it has no box — so a stray dispatch cannot open something that is not there.
+    openSearch: () => {
+      grid?.openSearch();
+    },
     dispose: () => {
+      container.removeEventListener('keydown', onFindChord);
       offDelta();
       offSubscribed();
       offReject();

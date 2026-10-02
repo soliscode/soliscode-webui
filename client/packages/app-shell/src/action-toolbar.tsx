@@ -39,6 +39,8 @@ export interface ActionToolbarProps {
   viewId: string;
   /** Whether this view's data can be re-read from its source (ADR-0035 slice 4d). */
   viewRefreshable?: boolean;
+  /** Whether this view can answer a server-side search (#223) — gates the Search control. */
+  viewSearchable?: boolean;
   /** Whether a refresh this view asked for is still in flight (slice 4d). */
   viewRefreshing?: boolean;
   /** The view's selection snapshot store — the toolbar re-renders + re-evaluates guards on a set change. */
@@ -82,6 +84,7 @@ export function ActionToolbar({
   panelId,
   viewId,
   viewRefreshable,
+  viewSearchable,
   viewRefreshing,
   selectionStore,
   settingsService,
@@ -117,8 +120,17 @@ export function ActionToolbar({
   const pins = effectivePins(settingsService, accessor, 'view-toolbar');
 
   const ctx = useMemo(
-    () => buildScopeContext({ appId, panelId, viewId, selection, viewRefreshable, viewRefreshing }),
-    [appId, panelId, viewId, selection, viewRefreshable, viewRefreshing]
+    () =>
+      buildScopeContext({
+        appId,
+        panelId,
+        viewId,
+        selection,
+        viewRefreshable,
+        viewRefreshing,
+        viewSearchable,
+      }),
+    [appId, panelId, viewId, selection, viewRefreshable, viewRefreshing, viewSearchable]
   );
 
   // Members first, then the inline/overflow split — shared with the panel header so the two surfaces

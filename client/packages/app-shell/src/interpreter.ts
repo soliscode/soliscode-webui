@@ -1384,6 +1384,7 @@ export const LINK_PANEL_FROM_LIST_ACTION = 'chrome.link-panel-from-list';
  */
 const UNLINK_PANEL_ACTION = 'chrome.unlink-panel';
 const REFRESH_ACTION = 'chrome.refresh';
+const SEARCH_ACTION = 'chrome.search';
 
 /**
  * Every action the FRAMEWORK registers of its own accord.
@@ -1398,6 +1399,7 @@ export const FRAMEWORK_ACTION_IDS: readonly string[] = [
   LINK_PANEL_FROM_LIST_ACTION,
   UNLINK_PANEL_ACTION,
   REFRESH_ACTION,
+  SEARCH_ACTION,
 ];
 
 /**
@@ -1596,6 +1598,39 @@ function refreshAction(schema19: boolean): ActionModel {
     // waiting on anyway (it may predate the click), so it would only spend the scope's floor and
     // come back RATE_LIMITED. The control says so by being unavailable rather than by refusing.
     enabledWhen: compile('!view.refreshing'),
+    ...(schema19 ? { pinModel: true } : {}),
+  };
+}
+
+/**
+ * The framework-emitted **Search** control (#223) — the entry point to the server-side full-text
+ * search, which had none: the box was always-on and the only find with an affordance searched the
+ * loaded window, which is not much use against windowed data.
+ *
+ * Modelled on {@link refreshAction}, and PINNED for the same reason: this is what a user reaches for
+ * when they are looking for a row, and a search three clicks deep is a search nobody uses. It carries
+ * a `menuLocation` because from 1.9 a header renders its overflow through `buildMenu`, which omits an
+ * action declaring no menu path — so an unpinned control without one is unreachable.
+ *
+ * `visibleWhen: view.searchable` is an AFFORDANCE, not a permission: a view that declares no `search`,
+ * has no searchable text column, or is hierarchical cannot answer a search, so the control is ABSENT
+ * rather than rendered-and-inert.
+ *
+ * No `enabledWhen` twin to refresh's `!view.refreshing`: opening a search box is local and idempotent,
+ * so there is no in-flight state a second press could collide with. The debounce lives in the grid.
+ */
+function searchAction(schema19: boolean): ActionModel {
+  return {
+    id: SEARCH_ACTION,
+    scopedId: formatActionId({ kind: 'global' }, SEARCH_ACTION),
+    label: 'Search',
+    icon: 'search' satisfies BuiltinIcon,
+    description: 'Search this view’s data on the server',
+    target: { kind: 'builtin', action: 'search' },
+    control: 'button',
+    menuLocation: 'Search',
+    toolbars: { 'view-toolbar': 'pinned' },
+    visibleWhen: compile('view.searchable'),
     ...(schema19 ? { pinModel: true } : {}),
   };
 }
@@ -2109,6 +2144,7 @@ export function parseAppModel(json: string): AppModel {
   // a container is addressable from a scope at or below it, so a global action opting into
   // `view-toolbar` inherits into every view's bar. Its guard then decides where it appears.
   actions.register({ kind: 'global' }, refreshAction(gates.v19));
+  actions.register({ kind: 'global' }, searchAction(gates.v19));
 
   // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
   // blank id / the framework-only `action` type) are dropped, and `chrome.*` / `theme.*` / `dialog.*`
