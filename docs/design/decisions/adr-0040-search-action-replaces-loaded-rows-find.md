@@ -135,7 +135,14 @@ same split a column `format` already makes — and failing closed would reject a
 Visibility is model-derived, so the button is on screen from the first paint — which is *before* the
 box exists. A press in that window is **latched** and honoured when the grid is built, rather than
 dropped: a press that does nothing at all is the one thing this control must never be. The latch is
-consumed unconditionally, so it cannot wedge.
+consumed once and unconditionally, so it cannot wedge.
+
+**A latched press honoured into a view since HIDDEN reveals the box without taking the caret.** The
+press was real, so dropping it loses something the user asked for; but they have since looked
+elsewhere, so pulling focus across is worse, and a box waiting unfocused for their return costs
+nothing. `openSearchNow` takes `focus` explicitly rather than by default so neither call site can
+forget to decide — and without this the latch would steal focus where §6's chord deliberately will
+not, which is the kind of inconsistency between two entry points to one box that gets found late.
 
 Where the box turns out never to be built — §4's virtual-table blind spot — the press sets the view's
 status instead. Both paths share one body, so the early press gets the same diagnosis rather than a
