@@ -1059,7 +1059,9 @@ function mountViewContent(
     const unregisterRefresh =
       mounted.refresh && registerRefresh ? registerRefresh(viewKey, mounted.refresh) : undefined;
     const unregisterSearch =
-      mounted.openSearch && registerSearch ? registerSearch(viewKey, mounted.openSearch) : undefined;
+      mounted.openSearch && registerSearch
+        ? registerSearch(viewKey, mounted.openSearch)
+        : undefined;
     return () => {
       unregister?.();
       unregisterRefresh?.();
