@@ -48,14 +48,26 @@ also had to avoid.
 returns whether it handled the key, so the grid acts only on `!claimEscape()` and anything opened
 inside the box wins.
 
-**A persisted search (T10) REVEALS the box at mount.** `table-view`'s restore block already carried the
-rule "restore only the part whose control is actually rendered" — written so that a persisted column
-filter could not apply invisibly where no filter row exists. The collapse stopped that rule holding by
-itself: the box exists but is hidden, so a restored search would filter the server with nothing on
-screen to clear it, which is the same trap one paragraph up. So the restore reveals it, and
-`revealSearch()` exists separately from `openSearch()` because this is the one caller that is **not a
-user gesture** — mounting a panel must not move the caret, least of all a `keepMounted` panel mounting
-off-screen behind another tab.
+**A non-empty query must have a visible box, and that invariant gets ONE home.** `table-view`'s restore
+block already carried the rule "restore only the part whose control is actually rendered" — written so
+a persisted column filter could not apply invisibly where no filter row exists. The collapse stopped
+that rule holding by itself: the box exists but is hidden, so a query applied to it filters the server
+with nothing on screen to clear it.
+
+There are **two** writers that can do that, and neither is a user gesture:
+
+- the **persisted restore** at mount (T10);
+- the **reject rollback**, where `pendingRevertSearch` re-applies a query the box no longer shows —
+  open the box, type something the server refuses, press Escape before the reject lands, and the
+  rollback filters the server behind a hidden, empty-looking box.
+
+The first was found by the e2e suite and the second by the MR review *after* the first was patched in
+place, which is the argument for `setSearchQuery()`: both writers go through it, it reveals for a
+non-empty query, and there is one statement of the rule rather than two sites that must agree.
+`revealSearch()` is separate from `openSearch()` because neither writer may move the caret — least of
+all for a `keepMounted` panel mounting off-screen behind another tab. The user's own `onSearchChange`
+deliberately does **not** route through it: that query came *from* the visible box, and writing it back
+would fight the typing that produced it.
 
 ### 3. A framework Search action, pinned to the view toolbar
 
@@ -118,6 +130,17 @@ control, so the behaviour is identical at every version and 1.19 adds only the d
 **A virtual table is left alone.** Its output schema is derived and belongs to pipeline reconcile — the
 same split a column `format` already makes — and failing closed would reject a search that works.
 
+### 5a. A press that cannot act says so, and one that is merely early is latched
+
+Visibility is model-derived, so the button is on screen from the first paint — which is *before* the
+box exists. A press in that window is **latched** and honoured when the grid is built, rather than
+dropped: a press that does nothing at all is the one thing this control must never be. The latch is
+consumed unconditionally, so it cannot wedge.
+
+Where the box turns out never to be built — §4's virtual-table blind spot — the press sets the view's
+status instead. Both paths share one body, so the early press gets the same diagnosis rather than a
+quieter one.
+
 ### 6. Cmd/Ctrl+F is bound on the view's container
 
 There is no accelerator mechanism on actions, so the chord has to be bound somewhere concrete.
@@ -131,6 +154,12 @@ anyway.
 stops working because someone unpinned a toolbar control would be baffling. Where the view cannot
 search the event is left alone, so the browser's own find still happens; swallowing it would be worse
 than not binding it.
+
+**And it is ignored while the view is HIDDEN.** A `keepMounted` panel behind another tab keeps its DOM —
+dockview hides with `visibility` rather than detaching (#170) — so it can still hold the focus.
+Without the guard it would consume Cmd/Ctrl+F and open a box nobody can see, suppressing the find the
+user actually wanted. Falling through is also why the chord needs no latch where the button has one:
+the browser's own find runs instead of nothing.
 
 ### 7. One eager glyph
 

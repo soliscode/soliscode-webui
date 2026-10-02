@@ -999,11 +999,15 @@ describe('mountTableView subscription state (ADR-0035 §4)', () => {
 describe('mountTableView — the server-side search entry points (#223)', () => {
   let container: HTMLElement;
   beforeEach(() => {
+    // Fake timers because the search emit is debounced: the reject-rollback case needs a COMMITTED
+    // search, which only exists once the debounce has fired.
+    vi.useFakeTimers();
     container = document.createElement('div');
     document.body.appendChild(container);
   });
   afterEach(() => {
     container.remove();
+    vi.useRealTimers();
   });
 
   const searchRow = (): HTMLElement | null => container.querySelector<HTMLElement>('.sc-search');
@@ -1131,6 +1135,106 @@ describe('mountTableView — the server-side search entry points (#223)', () => 
     expect(status()).toBe('');
     mounted.openSearch?.();
     expect(status()).toContain('none of its searchable columns holds text');
+    mounted.dispose();
+  });
+
+  /**
+   * THE REJECT ROLLBACK, which the restore fix did not cover and Codex found: open the box, type a query
+   * the server refuses, close the box before the reject lands, and the rollback re-applies that query —
+   * to a hidden, empty-looking box, filtering the server with nothing on screen to clear it. Exactly the
+   * defect the mount restore had, in the other writer, which is why both now go through one helper.
+   *
+   * The assertion is on the REVEAL and on the input's value: either alone passes a rollback that got
+   * half of it right.
+   */
+  it('reveals the box when a reject rollback re-applies a query the box no longer shows', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      panelHost()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    const box = (): HTMLInputElement | null =>
+      container.querySelector<HTMLInputElement>('.sc-search-input');
+
+    // A committed search, so the rollback has something to revert TO.
+    mounted.openSearch?.();
+    const input = box();
+    if (input) {
+      input.value = 'AAPL';
+      input.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(300);
+
+    // Escape closes AND clears, which is itself a user edit — so it advances the rollback floor and
+    // makes 'AAPL' the revert target. (Escape is handled on the INPUT, which is where the focus is.)
+    input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(searchRow()?.hidden).toBe(true);
+    expect(box()?.value).toBe('');
+
+    h.emitReject({ code: 4, message: 'invalid filter', terminal: false, stale: false });
+
+    expect(box()?.value).toBe('AAPL'); // the rollback re-applied it...
+    expect(searchRow()?.hidden).toBe(false); // ...and its control came back with it
+    mounted.dispose();
+  });
+
+  /**
+   * A press that lands before SUBSCRIBED is LATCHED, not dropped: visibility is model-derived, so the
+   * button is on screen from the first paint — before the box exists — and a press that does nothing at
+   * all is the one thing this control must never be.
+   */
+  it('honours a Search press that arrived before the box existed', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler()
+    );
+    expect(searchRow()).toBeNull(); // not subscribed: no grid, no box
+    mounted.openSearch?.();
+
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    expect(searchRow()?.hidden).toBe(false);
+    mounted.dispose();
+  });
+
+  /**
+   * The chord is IGNORED while the view is hidden. A `keepMounted` panel behind another tab keeps its
+   * DOM (dockview hides with `visibility` rather than detaching, #170) and can still hold the focus, so
+   * without this it would consume Cmd/Ctrl+F and open a box nobody can see — suppressing the find the
+   * user actually wanted.
+   */
+  it('ignores the chord while the view is hidden', () => {
+    const h = makeHarness();
+    let visible = false;
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      undefined,
+      undefined,
+      undefined,
+      {
+        get visible() {
+          return visible;
+        },
+        onChange: () => () => undefined,
+      }
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    expect(chord()).toBe(false); // not consumed: the browser's own find still happens
+    expect(searchRow()?.hidden).toBe(true);
+
+    visible = true;
+    expect(chord()).toBe(true);
+    expect(searchRow()?.hidden).toBe(false);
     mounted.dispose();
   });
 
