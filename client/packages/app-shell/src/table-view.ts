@@ -316,8 +316,12 @@ export function mountTableView(
    * instead, here, where the SUBSCRIBED schema has finally made it knowable: an inert control that
    * explains itself is recoverable by its author, and a silent one is the button that lies about what it
    * can do.
+   *
+   * `focus` is explicit at both call sites rather than defaulted, so neither can forget to decide: a
+   * live press takes the caret, a press LATCHED before the box existed does not if the view has since
+   * been hidden — the same reason the chord ignores a hidden view.
    */
-  const openSearchNow = (): void => {
+  const openSearchNow = (focus: boolean): void => {
     if (grid === undefined) {
       pendingOpenSearch = true;
       return;
@@ -329,7 +333,11 @@ export function mountTableView(
       );
       return;
     }
-    grid.openSearch();
+    if (focus) {
+      grid.openSearch();
+    } else {
+      grid.revealSearch();
+    }
   };
   // The effective server filter = the user's per-column clauses (AND) + the link overlay clauses (AND) +
   // the search query (OR `contains` over searchable columns). The link clauses ride the wire filter but
@@ -818,8 +826,13 @@ export function mountTableView(
     if (pendingOpenSearch) {
       // A press that arrived before the box existed, honoured now that it does — after the restore, so
       // the two cannot fight over the box.
+      //
+      // If the view has been HIDDEN since that press, the press is stale: reveal the box for the user's
+      // return rather than pull the caret into a panel they are no longer looking at. Without this the
+      // latch would steal focus where the chord, two screens up, deliberately will not — and an
+      // inconsistency between two entry points to the same box is the kind that gets found later.
       pendingOpenSearch = false;
-      openSearchNow();
+      openSearchNow(visibility === undefined || visibility.visible);
     }
     // Panel linking (ADR-0016): apply a link filter overlay (AND with the user filter) or clear it on
     // unlink. Registered AFTER the persisted filter/search restore above (#77 High): the overlay retains
@@ -897,7 +910,9 @@ export function mountTableView(
     refresh: () => channel.refresh(),
     // The framework's Search control dispatches through here (#223), registered unconditionally —
     // visibility is model-derived, never registry-derived. See `openSearchNow`.
-    openSearch: openSearchNow,
+    openSearch: () => {
+      openSearchNow(true);
+    },
     dispose: () => {
       container.removeEventListener('keydown', onFindChord);
       offDelta();

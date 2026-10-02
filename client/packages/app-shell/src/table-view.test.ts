@@ -1204,6 +1204,36 @@ describe('mountTableView — the server-side search entry points (#223)', () => 
   });
 
   /**
+   * A latched press honoured into a HIDDEN view reveals the box but does not take the caret. The press
+   * was real, so dropping it would be wrong; but the user has since looked elsewhere, so pulling focus
+   * across would be worse — and the chord two entry points away already refuses to act on a hidden
+   * view, so the latch doing the opposite is the inconsistency that gets found later.
+   */
+  it('reveals without focus when a latched press lands on a view since hidden', () => {
+    const elsewhere = document.createElement('input');
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      undefined,
+      undefined,
+      undefined,
+      { visible: false, onChange: () => () => undefined }
+    );
+    mounted.openSearch?.(); // pressed before SUBSCRIBED → latched
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    expect(searchRow()?.hidden).toBe(false); // honoured...
+    expect(document.activeElement).toBe(elsewhere); // ...but the caret stayed put
+    mounted.dispose();
+    elsewhere.remove();
+  });
+
+  /**
    * The chord is IGNORED while the view is hidden. A `keepMounted` panel behind another tab keeps its
    * DOM (dockview hides with `visibility` rather than detaching, #170) and can still hold the focus, so
    * without this it would consume Cmd/Ctrl+F and open a box nobody can see — suppressing the find the
