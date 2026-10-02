@@ -568,7 +568,13 @@ interface LiveAdopt {
    * them wrong. A view that registers none simply cannot be refreshed.
    */
   registerRefresh: (viewKey: string, refresh: () => Promise<RefreshResult>) => () => void;
-  /** Each searchable view's `openSearch()` — presence is what makes the Search control visible (#223). */
+  /**
+   * Each mounted table view's `openSearch()`, for DISPATCH only (#223).
+   *
+   * Unlike {@link registerRefresh}, presence here is NOT what makes the control visible: visibility is
+   * model-derived (`viewIsSearchable`) so the button is right from the first paint, and every table
+   * view registers unconditionally. A view whose search turns out to be unrunnable says so itself.
+   */
   registerSearch: (viewKey: string, openSearch: () => void) => () => void;
   registerBadge: (panelId: string, badge: BadgeControl) => () => void;
   onReload: (panelId: string) => void;

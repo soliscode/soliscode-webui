@@ -829,11 +829,29 @@ export function mountTableView(
     // the channel resolves `cancelled` without a round trip otherwise, and the action that offers
     // this is itself gated on the table being a pull table.
     refresh: () => channel.refresh(),
-    // The framework's Search control dispatches through here (#223). Present unconditionally: the
-    // shell decides whether to OFFER the control from the model (`viewIsSearchable`), and the grid
-    // no-ops when it has no box — so a stray dispatch cannot open something that is not there.
+    // The framework's Search control dispatches through here (#223). Present unconditionally, because
+    // the shell decides whether to OFFER the control from the MODEL (`viewIsSearchable`) and the model
+    // has a blind spot: a VIRTUAL table declares no column types, so for one the guard can see only the
+    // `searchable` FLAG, never whether the pipeline's output column is text. That is also the one case
+    // #223's publish rule deliberately does not refuse — the output schema belongs to pipeline
+    // reconcile.
+    //
+    // So where the flag is wrong the box was never built, and a press would otherwise do NOTHING at
+    // all. Say it instead, here, where the SUBSCRIBED schema has finally made it knowable: an inert
+    // control that explains itself is recoverable by its author, and a silent one is the "button that
+    // lies about what it can do" this whole guard exists to avoid.
     openSearch: () => {
-      grid?.openSearch();
+      if (grid === undefined) {
+        return; // not subscribed yet: nothing is knowable, and the next press will be
+      }
+      if (!grid.canSearch()) {
+        setStatus(
+          'This view declares a search, but none of its searchable columns holds text — ' +
+            'full search matches with "contains".'
+        );
+        return;
+      }
+      grid.openSearch();
     },
     dispose: () => {
       container.removeEventListener('keydown', onFindChord);

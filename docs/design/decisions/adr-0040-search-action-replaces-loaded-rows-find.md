@@ -87,6 +87,18 @@ Text is `string`/`enum`, which is the pair the runtime filter-kind map calls tex
 **Both sides read the declared vocabulary deliberately**: a rule enforced in two places with two
 vocabularies is a rule that will drift.
 
+**The blind spot, stated rather than left to be found: a VIRTUAL table declares no `columns` at all**,
+so for one of those the guard can see the `searchable` flag and nothing else — and §5 deliberately does
+not refuse the flag there either, because the output schema belongs to pipeline reconcile. So a virtual
+table that marks a non-text output column `searchable` gets the control offered while `table-view`
+builds no box, which is the one direction in which "absent, not inert" does not hold.
+
+Closing it by reading the derived schema is the repaint this section rejects; closing it by refusing
+every virtual table costs the searches that work. So the control is offered, and **the press says why
+it cannot run** — set from `table-view`, where the SUBSCRIBED schema has finally made it knowable. An
+inert control that explains itself is recoverable by its author; a silent one is the button that lies
+about what it can do.
+
 No `metadataVersion` bump for the context key. Nothing validates context identifier *names* — publish
 parse-checks guards and the parser is explicitly context-free, so an older server would not refuse
 `view.searchable` — and the precedent is explicit: `view.refreshable` needed 1.16 only because it

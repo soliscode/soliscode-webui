@@ -1105,6 +1105,35 @@ describe('mountTableView — the server-side search entry points (#223)', () => 
     elsewhere.remove();
   });
 
+  /**
+   * The MODEL's blind spot, and the one case the publish rule cannot refuse: a VIRTUAL table declares
+   * no column types, so `viewIsSearchable` can see only the `searchable` flag and may offer the control
+   * for a view whose runtime schema has no text column at all. The box is then never built — and a
+   * press must SAY that rather than do nothing, which is the "button that lies about what it can do"
+   * the guard exists to avoid.
+   *
+   * `symbol` is echoed as INT64 (2), so `searchableColumns` resolves empty and `searchEnabled` is false
+   * even though the config declares `search` and marks the column searchable.
+   */
+  it('says why, instead of nothing, when the search turns out to be unrunnable', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 2 }], totalRows: 100 });
+    expect(searchRow()).toBeNull(); // no box was built
+
+    const status = (): string =>
+      container.querySelector<HTMLElement>('.sc-table-status')?.textContent ?? '';
+    expect(status()).toBe('');
+    mounted.openSearch?.();
+    expect(status()).toContain('none of its searchable columns holds text');
+    mounted.dispose();
+  });
+
   /** The other half of the same `if`: nothing persisted, so the box stays collapsed. */
   it('leaves the box collapsed when no search was persisted', () => {
     const h = makeHarness();
