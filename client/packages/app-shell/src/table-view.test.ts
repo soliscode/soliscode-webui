@@ -995,3 +995,82 @@ describe('mountTableView subscription state (ADR-0035 §4)', () => {
     expect(store.state()).toEqual(INITIAL_SUBSCRIPTION_STATE);
   });
 });
+
+describe('mountTableView — the server-side search entry points (#223)', () => {
+  let container: HTMLElement;
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+  afterEach(() => {
+    container.remove();
+  });
+
+  const searchRow = (): HTMLElement | null => container.querySelector<HTMLElement>('.sc-search');
+  const chord = (): boolean => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'f',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    container.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  function mountSearchable(): { dispose: () => void; openSearch?: () => void } {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    return mounted;
+  }
+
+  it('builds the box collapsed, and the framework action opens it', () => {
+    const mounted = mountSearchable();
+    expect(searchRow()).not.toBeNull();
+    expect(searchRow()?.hidden).toBe(true);
+
+    // What the shell's `builtin: 'search'` dispatch calls.
+    expect(mounted.openSearch).toBeDefined();
+    mounted.openSearch?.();
+    expect(searchRow()?.hidden).toBe(false);
+    mounted.dispose();
+  });
+
+  it('opens on Cmd/Ctrl+F and consumes the key', () => {
+    const mounted = mountSearchable();
+    expect(chord()).toBe(true); // preventDefault: the browser's own find must not also run
+    expect(searchRow()?.hidden).toBe(false);
+    mounted.dispose();
+  });
+
+  /**
+   * The chord FALLS THROUGH where the view cannot search, so the browser's own find still happens.
+   * Swallowing it would be worse than not binding it: the user would press it and get nothing.
+   */
+  it('leaves the key alone when the view declares no search', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: false })),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    expect(searchRow()).toBeNull();
+    expect(chord()).toBe(false);
+    mounted.dispose();
+  });
+
+  /** The binding is released with the view: a disposed panel must not keep answering the chord. */
+  it('releases the chord on dispose', () => {
+    const mounted = mountSearchable();
+    mounted.dispose();
+    expect(chord()).toBe(false);
+  });
+});

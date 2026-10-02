@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { HeaderRow } from './column-model.js';
 import type { GridFilter } from './grid-filter.js';
+
+import { pushEscapeLayer } from './escape-layers.js';
 import {
   SolisGrid,
   computeRange,
@@ -2341,6 +2343,124 @@ describe('SolisGrid search box', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  /**
+   * COLLAPSED at build (#223): the row exists but costs no height until something opens it. Asserted
+   * on `hidden` AND on the element's presence, because the two say different things — present-and-open
+   * is the old always-on behaviour, and absent is a grid that cannot search at all.
+   */
+  it('builds the search box collapsed, costing no height until opened', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      onSearchChange: () => undefined,
+    });
+    const row = container.querySelector<HTMLElement>('.sc-search');
+    expect(row).not.toBeNull();
+    expect(row?.hidden).toBe(true);
+    expect(grid.canSearch()).toBe(true);
+    expect(grid.isSearchOpen()).toBe(false);
+
+    grid.openSearch();
+    expect(row?.hidden).toBe(false);
+    expect(grid.isSearchOpen()).toBe(true);
+    grid.destroy();
+    container.remove();
+  });
+
+  /** `canSearch` is the host's cue for whether to act on a find chord at all. */
+  it('reports canSearch false when the grid has no box, so a chord can fall through', () => {
+    const container = document.createElement('div');
+    const grid = new SolisGrid(container, emptySrc(), { columns: [{ id: 'x', title: 'X' }] });
+    expect(grid.canSearch()).toBe(false);
+    grid.openSearch(); // a no-op rather than a throw: a caller never has to ask first
+    expect(grid.isSearchOpen()).toBe(false);
+    grid.destroy();
+  });
+
+  /**
+   * Closing CLEARS and emits the cleared query. Leaving the server filtered while the only control for
+   * it is hidden is the trap the removed loaded-rows bar's own toggle had to avoid — so this asserts
+   * the EMISSION, not just the input's value: a cleared box with a live filter behind it looks fine.
+   */
+  it('clears the query and emits it when closed, so the rows come back', () => {
+    const queries: string[] = [];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      filterDebounceMs: 10,
+      onSearchChange: (q) => queries.push(q),
+    });
+    grid.openSearch();
+    const box = container.querySelector<HTMLInputElement>('.sc-search-input');
+    if (box) {
+      box.value = 'AAPL';
+      box.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(10);
+    expect(queries).toEqual(['AAPL']);
+
+    grid.closeSearch();
+    expect(container.querySelector<HTMLElement>('.sc-search')?.hidden).toBe(true);
+    expect(box?.value).toBe('');
+    expect(queries).toEqual(['AAPL', '']); // the cleared search reached the server
+    grid.destroy();
+    container.remove();
+  });
+
+  /** A close with nothing typed emits nothing — there is no filter to clear. */
+  it('emits nothing on a close with an empty box', () => {
+    const queries: string[] = [];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      onSearchChange: (q) => queries.push(q),
+    });
+    grid.openSearch();
+    grid.closeSearch();
+    expect(queries).toEqual([]);
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
+   * Escape closes it, and only when nothing NESTED claimed the key. `claimEscape()` pops and RUNS the
+   * innermost layer and returns whether it handled it, so the condition is the negation — written
+   * without the `!` first, which closed the box only when something else had already handled Escape.
+   */
+  it('closes on Escape, and yields to a nested escape layer', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      onSearchChange: () => undefined,
+    });
+    const box = container.querySelector<HTMLInputElement>('.sc-search-input');
+
+    // A layer on the stack stands for something opened INSIDE the box: it must win.
+    let innerClosed = false;
+    const dispose = pushEscapeLayer(() => {
+      innerClosed = true;
+    });
+    grid.openSearch();
+    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(innerClosed).toBe(true);
+    expect(grid.isSearchOpen()).toBe(true); // the box survives; the Escape was spent on the layer
+    dispose();
+
+    // With the stack empty the box takes it.
+    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(grid.isSearchOpen()).toBe(false);
+    grid.destroy();
+    container.remove();
   });
 
   it('renders a search box only when searchable + a handler are set', () => {

@@ -1283,6 +1283,47 @@ const PRESENTATION_PHRASES: Record<DialogPresentation, string> = {
 };
 
 /**
+ * Is this DECLARED column type one the server can `contains`-match (#223)?
+ *
+ * `string` and `enum`, which is exactly the pair the runtime filter-kind map calls text (STRING=1,
+ * ENUM=7). Written against the declared vocabulary so the publish rule and this guard read the same
+ * thing — a rule enforced in two places with two vocabularies is a rule that will drift.
+ */
+function isTextColumnType(type: string | undefined): boolean {
+  return type === 'string' || type === 'enum';
+}
+
+/**
+ * Can this view answer a server-side search (#223)? One derived boolean with one definition, like
+ * {@link viewIsRefreshable}: the view declares `search`, is not hierarchical, and has at least one
+ * `searchable` column whose DECLARED type is text (`string`/`enum`).
+ *
+ * The declared type, not the runtime schema one. Reading the schema would mean waiting for
+ * SUBSCRIBED and repainting the toolbar afterwards; reading the declaration is exact as of #223's
+ * publish rule, which refuses `searchable` on a non-text column — so the two cannot disagree for a
+ * document that publishes, and the control is right from the first paint.
+ *
+ * A VIRTUAL table's column types are not declared, so the type test is skipped there rather than
+ * failing closed — the same accommodation `ColumnFormats` makes server-side for the same reason.
+ */
+function viewIsSearchable(model: AppModel, panelId: string, viewId: string): boolean {
+  const panel = model.panels.get(panelId);
+  const view = panel ? panelViews(panel).find((leaf) => leaf.id === viewId) : undefined;
+  const config = view?.tableConfig;
+  if (!config?.search || config.hierarchy !== undefined) {
+    return false;
+  }
+  const table = view?.table === undefined ? undefined : model.tables.get(view.table);
+  if (table?.kind !== 'source') {
+    // A virtual table's output schema is derived and is not knowable here, so the type test is
+    // skipped rather than failing closed — the same accommodation `ColumnFormats` makes server-side.
+    return config.columns.some((c) => c.searchable === true);
+  }
+  const declared = new Map(table.columns.map((tc) => [tc.id, tc.type]));
+  return config.columns.some((c) => c.searchable === true && isTextColumnType(declared.get(c.ref)));
+}
+
+/**
  * The shell's directive fork (ADR-0022 §8): a `#swpDialog=<id>` boot mounts the detached
  * dialog-only root instead of the full shell — app entries stay thin and need no adoption. Read
  * once at mount (like the adoption directives): a dialog window is BORN one, never becomes one.
@@ -3074,46 +3115,6 @@ function MainShell({
    * False for a push table and for every virtual table — and false means the control is ABSENT rather
    * than present-and-refusing, which is what keeps a button from lying about what it can do.
    */
-  /**
-   * Is this DECLARED column type one the server can `contains`-match (#223)?
-   *
-   * `string` and `enum`, which is exactly the pair the runtime filter-kind map calls text (STRING=1,
-   * ENUM=7). Written against the declared vocabulary so the publish rule and this guard read the same
-   * thing — a rule enforced in two places with two vocabularies is a rule that will drift.
-   */
-  function isTextColumnType(type: string | undefined): boolean {
-    return type === 'string' || type === 'enum';
-  }
-
-  /**
-   * Can this view answer a server-side search (#223)? One derived boolean with one definition, like
-   * {@link viewIsRefreshable}: the view declares `search`, is not hierarchical, and has at least one
-   * `searchable` column whose DECLARED type is text (`string`/`enum`).
-   *
-   * The declared type, not the runtime schema one. Reading the schema would mean waiting for
-   * SUBSCRIBED and repainting the toolbar afterwards; reading the declaration is exact as of #223's
-   * publish rule, which refuses `searchable` on a non-text column — so the two cannot disagree for a
-   * document that publishes, and the control is right from the first paint.
-   *
-   * A VIRTUAL table's column types are not declared, so the type test is skipped there rather than
-   * failing closed — the same accommodation `ColumnFormats` makes server-side for the same reason.
-   */
-  function viewIsSearchable(model: AppModel, panelId: string, viewId: string): boolean {
-    const panel = model.panels.get(panelId);
-    const view = panel ? panelViews(panel).find((leaf) => leaf.id === viewId) : undefined;
-    const config = view?.tableConfig;
-    if (!config?.search || config.hierarchy !== undefined) {
-      return false;
-    }
-    const table = view?.table === undefined ? undefined : model.tables.get(view.table);
-    const virtual = table?.kind !== 'source';
-    return config.columns.some(
-      (c) =>
-        c.searchable === true &&
-        (virtual || isTextColumnType(table?.columns.find((tc) => tc.id === c.ref)?.type))
-    );
-  }
-
   function viewIsRefreshable(model: AppModel, panelId: string, viewId: string): boolean {
     const panel = model.panels.get(panelId);
     const view = panel ? panelViews(panel).find((leaf) => leaf.id === viewId) : undefined;

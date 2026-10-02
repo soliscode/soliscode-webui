@@ -132,6 +132,16 @@ focuses via the same pending-focus path as keyboard `End`. The fallback is gated
 same prefix is still active, so a stale reply (the reset timer fired, or a newer keystroke superseded it)
 never yanks focus.
 
+**Full search (server-side, tables.md T9).** One input above the header, **collapsed by default**
+(`hidden`, so it costs no height) and opened by `openSearch()` — which the framework's Search control
+and the view's Cmd/Ctrl+F binding both call. `canSearch()` reports whether a box exists at all, so a
+host can leave the chord alone and let the browser's own find happen on a view that cannot search.
+`closeSearch()` hides it, clears the query and emits the cleared search: leaving the server filtered
+with the only control for it hidden is worse than not offering the control. Opening and closing change
+the body height, so both re-emit the viewport. Escape closes it **through the escape claim stack** —
+`claimEscape()` pops and runs the innermost layer and returns whether it handled the key, so the grid
+acts only on `!claimEscape()` and anything opened inside the box wins.
+
 **Accessibility (Q5).** `role=grid` with `aria-rowcount`/`aria-rowindex` reflecting virtual
 positions; full keyboard operability of grid, header menus, and editors is MVP; WCAG 2.1 AA
 contrast comes from theme tokens. Full screen-reader support for streaming cells is best-effort
