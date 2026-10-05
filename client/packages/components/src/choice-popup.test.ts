@@ -378,7 +378,7 @@ describe('restoreFocus is the caller’s call (§7’s "focus returns to the tri
     // package shipped no `sc-choice-*` rules (#119) — the premise #226 removed, along with the
     // container's missing `position`, which is what made every one of those rules necessary.
     expect((options[1] as HTMLElement).dataset['separatorBefore']).toBe('true');
-    expect(styleSheetText()).toContain('[data-separator-before="true"]{border-top:');
+    expect(styleSheetText()).toContain('[data-separator-before="true"]){border-top:');
     (options[1] as HTMLElement).click();
     expect(onSelect).toHaveBeenCalledWith('w2');
     document.body.replaceChildren();
@@ -417,17 +417,17 @@ describe('the popup ships its own stylesheet (#226)', () => {
 
   it('positions the container, which is what makes its left/top writes do anything', () => {
     const close = openChoicePopup(anchor(), { values: plainOptions(['A']), onSelect: vi.fn() });
-    expect(sheet()).toContain('.sc-choice-popup{position:fixed');
+    expect(sheet()).toContain(':where(.sc-choice-popup){position:fixed');
     // Without a stacking position it would also paint under the grid it opens over.
-    expect(sheet()).toMatch(/\.sc-choice-popup\{[^}]*z-index:/);
+    expect(sheet()).toMatch(/:where\(\.sc-choice-popup\)\{[^}]*z-index:/);
     close();
   });
 
   /** A list taller than the viewport must scroll, not run off the bottom with its rows unreachable. */
   it('caps its height and scrolls', () => {
     const close = openChoicePopup(anchor(), { values: plainOptions(['A']), onSelect: vi.fn() });
-    expect(sheet()).toMatch(/\.sc-choice-popup\{[^}]*max-height:/);
-    expect(sheet()).toMatch(/\.sc-choice-popup\{[^}]*overflow-y:auto/);
+    expect(sheet()).toMatch(/:where\(\.sc-choice-popup\)\{[^}]*max-height:/);
+    expect(sheet()).toMatch(/:where\(\.sc-choice-popup\)\{[^}]*overflow-y:auto/);
     close();
   });
 
@@ -444,6 +444,11 @@ describe('the popup ships its own stylesheet (#226)', () => {
    * Into the ANCHOR's document. A panel moved to another window (#119) puts its grid in that window,
    * and the opener's `document` is the wrong one to style, create in, append to and listen on — which
    * was true of every global reference here and invisible while the popup rendered nowhere.
+   *
+   * <p>What this does and does not prove (MR review): `createHTMLDocument()` has
+   * `defaultView === null`, so it is an INERT document, not a second window. It pins the document
+   * threading — create, inject, append — and the no-view case below pins what a missing view must not
+   * do. A real moved-window `defaultView` is only reachable end to end.
    */
   it("uses the anchor's document, not the global one", () => {
     const other = document.implementation.createHTMLDocument('dialog window');
@@ -464,6 +469,53 @@ describe('the popup ships its own stylesheet (#226)', () => {
  * The placement arithmetic (#226). jsdom reports zero-size rects, so each case stubs the two rects and
  * the viewport — the point is the DECISION (flip? clamp?), which is pure arithmetic over those inputs.
  */
+/**
+ * An inert document has NO viewport, so the ambient one must not be borrowed (MR review). The first
+ * version wrote `doc.defaultView ?? window`, which wired this list's resize/scroll listeners and its
+ * clamping to a viewport the anchor is not in — coordinates against the wrong screen.
+ */
+describe('a document with no view (#226, MR review)', () => {
+  it('does not borrow the ambient window', () => {
+    const other = document.implementation.createHTMLDocument('inert');
+    expect(other.defaultView).toBeNull();
+    const el = other.createElement('button');
+    other.body.appendChild(el);
+    const added = vi.spyOn(window, 'addEventListener');
+
+    const close = openChoicePopup(el, { values: plainOptions(['A']), onSelect: vi.fn() });
+
+    const types = added.mock.calls.map(([type]) => type);
+    expect(types).not.toContain('resize');
+    expect(types).not.toContain('scroll');
+    // ...and it still opens, placed on the anchor rather than throwing.
+    expect(other.querySelector('.sc-choice-popup')).not.toBeNull();
+    added.mockRestore();
+    close();
+  });
+});
+
+/**
+ * The defaults are specificity ZERO, so a host's own rule wins (MR review).
+ *
+ * The sheet is injected on first open, i.e. AFTER the host's stylesheet — so without `:where()` an
+ * equal-specificity host rule would lose the tie on source order, purely because of when this package
+ * happened to inject. "Overridable" would have meant "overridable if you outrank us".
+ */
+describe('the defaults are overridable (#226, MR review)', () => {
+  it('lets an equal-specificity host rule win', () => {
+    const hostSheet = document.createElement('style');
+    hostSheet.textContent = '.sc-choice-popup{background:rgb(1, 2, 3);}';
+    document.head.appendChild(hostSheet);
+
+    const close = openChoicePopup(anchor(), { values: plainOptions(['A']), onSelect: vi.fn() });
+    const popup = list() as HTMLElement;
+    expect(getComputedStyle(popup).backgroundColor).toBe('rgb(1, 2, 3)');
+    expect(styleSheetText()).toContain(':where(.sc-choice-popup){');
+    close();
+    hostSheet.remove();
+  });
+});
+
 describe('placement: clamped to the viewport, flipped when below will not fit (#226)', () => {
   const place = (opts: {
     anchorRect: { left: number; top: number; bottom: number };
