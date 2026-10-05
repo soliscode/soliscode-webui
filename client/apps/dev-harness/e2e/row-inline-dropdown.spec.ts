@@ -45,25 +45,43 @@ test('a row-inline dropdown renders in the action column and opens the choice po
 test('picking a value submits the command WITH it — the round trip', async ({ page }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
+
+  // A dropdown SUBMITS its pick — it never reaches the command modal — and a successful submit is
+  // silent by design (submit-confirm.spec says so in its own words). So the only place the picked value
+  // is observable is the blotter the simulator writes every order into, which is why this MR gives that
+  // table a panel: a command-fed table nothing could display.
+  //
+  // BASELINE FIRST, because that blotter is in-process state shared by the whole suite run and the
+  // per-test fixture reset clears workspaces, themes and settings — not the book (MR review). Without
+  // a baseline this asserts "a SHORT row exists", which a CI retry of a half-failed attempt, or any
+  // future spec that picks SHORT, would satisfy without this click submitting anything. Counting
+  // before and after makes the assertion about THIS pick.
+  const blotter = page.locator('[data-sc-panel="panel.blotter"]');
+  const shortOrders = (): ReturnType<typeof blotter.locator> =>
+    blotter
+      .locator('.sc-row')
+      .filter({ has: page.locator('.sc-cell[data-col="symbol"]', { hasText: 'SIM00000' }) })
+      .filter({ has: page.locator('.sc-cell[data-col="side"]', { hasText: 'SHORT' }) });
+
+  await openPanels(page, 'panel.blotter');
+  await expect(blotter.locator('.sc-grid')).toBeVisible();
+  const before = await shortOrders().count();
+
   await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-row[data-key="SIM00000"]')).toHaveCount(1, { timeout: 15_000 });
-
   await page.locator('.sc-row[data-key="SIM00000"] .sc-inline-affordance').click();
   await page.locator('.sc-choice-option[data-value="SHORT"]').click();
   await expect(page.locator('.sc-choice-popup')).toHaveCount(0);
 
-  // A dropdown SUBMITS its pick — it never reaches the command modal — and a successful submit is
-  // silent by design (submit-confirm.spec says so in its own words). So the only place the picked
-  // value is observable is the blotter the simulator writes every order into, which is why this MR
-  // gives that table a panel: a command-fed table nothing could display.
+  // Back to the blotter and counted under the SAME conditions the baseline was taken in: panels are
+  // dock tabs, so the rows leave the DOM while another tab is in front, and a count taken from a
+  // hidden panel is not the same measurement.
   await openPanels(page, 'panel.blotter');
-  const blotter = page.locator('[data-sc-panel="panel.blotter"]');
-  const order = blotter
-    .locator('.sc-row')
-    .filter({ has: page.locator('.sc-cell[data-col="symbol"]', { hasText: 'SIM00000' }) })
-    .filter({ has: page.locator('.sc-cell[data-col="side"]', { hasText: 'SHORT' }) });
+  await expect(blotter.locator('.sc-grid')).toBeVisible();
 
   // SHORT deliberately, not BUY: BUY is the first option and the popup's initial focus, so a pick that
-  // silently sent the default rather than the selection would still read "BUY" here and pass.
-  await expect(order.first()).toBeVisible({ timeout: 15_000 });
+  // silently sent the default rather than the selection would still produce rows — just BUY ones — and
+  // leave this count unchanged. The panel sorts by time descending, so a new order is at the top of the
+  // virtualised window rather than somewhere off it.
+  await expect.poll(async () => shortOrders().count(), { timeout: 15_000 }).toBeGreaterThan(before);
 });
