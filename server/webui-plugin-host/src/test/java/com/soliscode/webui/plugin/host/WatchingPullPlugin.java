@@ -147,6 +147,17 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
                 Thread.currentThread().interrupt();
             }
         }
+        // The SAME guard as the top of this method, asked again — because the latch above is where a
+        // read waits across a teardown (MR review). `reset()` clears these maps and only THEN counts the
+        // latch down, so a read released by it would wake and repopulate what was just cleared. The top
+        // guard cannot see that: this read passed it before the latch existed.
+        //
+        // It matters more than the usual stale-counter tidiness: `awaitPastHold` is an ABSOLUTE count,
+        // so one stale increment makes the next test's wait return immediately and re-opens the very
+        // race this field was added to close.
+        if (this != instance) {
+            return empty();
+        }
         // Past the latch: a latch armed from here on cannot catch this read (#229).
         PAST_HOLD.merge(dir, 1, Integer::sum);
         final int seen = REPORTED.get();
