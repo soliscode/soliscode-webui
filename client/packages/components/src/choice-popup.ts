@@ -58,16 +58,24 @@ const STYLE_ID = 'sc-choice-popup-styles';
  *
  * <p>Modelled on `.sc-col-menu`, the grid's other body-appended popover, token for token and fallback
  * for fallback, so the two read as one family and an unthemed host still gets a legible list.
+ *
+ * <p><b>Every selector is wrapped in `:where()`, so each rule has specificity ZERO</b> (MR review).
+ * These are DEFAULTS, and the sheet is injected on first open — which is to say AFTER the host's own
+ * stylesheet. Without `:where()` an equal-specificity host rule would lose the tie on source order,
+ * purely because of when this package happened to inject: "overridable" would have meant "overridable
+ * if you outrank us", which is not what a default is. At zero, anything the host writes wins. Within
+ * this sheet the rules are all zero too, so they resolve among themselves by source order — base
+ * first, then the state variants, which is the order they are written in.
  */
 const STYLES = `
-.sc-choice-popup{position:fixed;background:var(--sc-color-bg-elevated, #fff);color:var(--sc-color-text, inherit);border:1px solid var(--sc-color-border, #ccc);box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;min-width:120px;font-size:13px;line-height:1.5;font-family:${UI_FONT_FAMILY};font-weight:normal;font-style:normal;max-height:min(50vh,320px);overflow-y:auto}
-.sc-choice-option{padding:4px 14px;white-space:nowrap;user-select:none;cursor:pointer}
-.sc-choice-option:hover{background:var(--sc-color-selected, #f4f4f4)}
-.sc-choice-option[aria-selected="true"]{font-weight:600}
-.sc-choice-option[aria-disabled="true"]{color:var(--sc-color-text-disabled, #aaa);cursor:default;opacity:0.5}
-.sc-choice-option[aria-disabled="true"]:hover{background:transparent}
-.sc-choice-option[data-separator-before="true"]{border-top:1px solid var(--sc-color-border, #ccc)}
-.sc-choice-status,.sc-choice-note{padding:4px 14px;white-space:nowrap;color:var(--sc-color-text-secondary, #8c8c8c)}
+:where(.sc-choice-popup){position:fixed;background:var(--sc-color-bg-elevated, #fff);color:var(--sc-color-text, inherit);border:1px solid var(--sc-color-border, #ccc);box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;min-width:120px;font-size:13px;line-height:1.5;font-family:${UI_FONT_FAMILY};font-weight:normal;font-style:normal;max-height:min(50vh,320px);overflow-y:auto}
+:where(.sc-choice-option){padding:4px 14px;white-space:nowrap;user-select:none;cursor:pointer}
+:where(.sc-choice-option:hover){background:var(--sc-color-selected, #f4f4f4)}
+:where(.sc-choice-option[aria-selected="true"]){font-weight:600}
+:where(.sc-choice-option[aria-disabled="true"]){color:var(--sc-color-text-disabled, #aaa);cursor:default;opacity:0.5}
+:where(.sc-choice-option[aria-disabled="true"]:hover){background:transparent}
+:where(.sc-choice-option[data-separator-before="true"]){border-top:1px solid var(--sc-color-border, #ccc)}
+:where(.sc-choice-status,.sc-choice-note){padding:4px 14px;white-space:nowrap;color:var(--sc-color-text-secondary, #8c8c8c)}
 `;
 
 /**
@@ -106,7 +114,12 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   // its grid — and so this anchor — in that window's document, and the opener's `document` is the
   // wrong one to create in, append to and listen on (MR design review).
   const doc = anchor.ownerDocument;
-  const view = doc.defaultView ?? window;
+  // NOT `?? window`. A document with no `defaultView` is detached or inert — there is no viewport it
+  // belongs to — so falling back to the ambient one would wire this list's resize/scroll listeners and
+  // its placement arithmetic to a viewport the anchor is not in, producing coordinates against the
+  // wrong screen (MR review). No view means no clamping and no listeners; the list still opens,
+  // positioned naively, which is all that can be meant where there is nothing to be on screen of.
+  const view = doc.defaultView;
   injectStyles(doc);
   const list = doc.createElement('div');
   list.className = 'sc-choice-popup';
@@ -140,8 +153,8 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     closed = true;
     disposeEscapeLayer();
     doc.removeEventListener('mousedown', onDocMouseDown, true);
-    view.removeEventListener('resize', onReposition, true);
-    view.removeEventListener('scroll', onReposition, true);
+    view?.removeEventListener('resize', onReposition, true);
+    view?.removeEventListener('scroll', onReposition, true);
     list.remove();
     anchor.setAttribute('aria-expanded', 'false');
     if (restoreFocus) {
@@ -321,6 +334,13 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
    */
   function onReposition(): void {
     const rect = anchor.getBoundingClientRect();
+    if (view === null) {
+      // No viewport to clamp against (see the `defaultView` note above): place it on the anchor and
+      // leave the edges alone rather than inventing a screen.
+      list.style.top = `${String(Math.round(rect.bottom))}px`;
+      list.style.left = `${String(Math.round(rect.left))}px`;
+      return;
+    }
     const size = list.getBoundingClientRect();
     const viewportW = view.innerWidth;
     const viewportH = view.innerHeight;
@@ -347,8 +367,8 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   // Capture phase, so a handler that stops propagation on the way up cannot keep the list open — the
   // grid's action cell stops exactly those gestures (grid.ts, the action-cell carve-out).
   doc.addEventListener('mousedown', onDocMouseDown, true);
-  view.addEventListener('resize', onReposition, true);
-  view.addEventListener('scroll', onReposition, true);
+  view?.addEventListener('resize', onReposition, true);
+  view?.addEventListener('scroll', onReposition, true);
   focusAt(current);
   return (options) => {
     close(options?.restoreFocus ?? false, options?.silent ?? false);
