@@ -371,10 +371,19 @@ class SystemInfoPluginKillTest {
                     && System.nanoTime() < deadline) {
                 Thread.onSpinWait();
             }
+            // WHY the spin ended, captured before anything is released. Falling out on the DEADLINE —
+            // the stopper never scheduled, still NEW or RUNNABLE — is the vacuity case (MR review): the
+            // release below would then let the kill finish first, `stop()` would acquire an uncontended
+            // monitor, and the observation would read true having witnessed "the kill completed before
+            // the read" rather than "stop waited". Asserted, not tolerated.
+            final Thread.State contendedAs = stopper.getState();
             releaseSampler.countDown();
             killer.join(10_000);
             stopper.join(10_000);
 
+            assertTrue(contendedAs == Thread.State.BLOCKED || contendedAs == Thread.State.TERMINATED,
+                    "the stopper never contended for killLock within 5s (was " + contendedAs
+                            + "), so the observation below witnesses nothing");
             assertTrue(killDoneWhenStopReturned.get(), "stop() must not return mid-kill");
             // ...and it was a REAL kill that it waited for. Without this the test passes on the other
             // interleaving too: had `stop()` won the race, `execute` would reject UNAVAILABLE at the top
@@ -597,9 +606,16 @@ class SystemInfoPluginKillTest {
         /**
          * Whether the command has settled either way (#228).
          *
-         * <p>Both writers run inside {@code execute}'s {@code killLock} section, so a reader that has
-         * since passed through that same monitor — which {@code stop()} does — sees the write. That is
-         * what lets {@code stopWaitsForAKillInFlight} observe the lock rather than the scheduler.
+         * <p>Used by {@code stopWaitsForAKillInFlight} to observe the lock rather than the scheduler:
+         * on the path that test drives — a kill that reaches the sampler — both the success and the
+         * rejections are written inside {@code execute}'s {@code killLock} section, so a reader that
+         * has since passed through that same monitor, which {@code stop()} does, sees the write.
+         *
+         * <p>NOT a general guarantee, and the distinction is the reviewable part (MR review):
+         * {@code execute} rejects UNKNOWN_COMMAND, INVALID_PARAMS and the self-kill REFUSED
+         * <em>before</em> taking the monitor at all. Those writes carry no such ordering — they also
+         * cannot occur once a kill is inside the sampler, which is what that test has established
+         * before it reads this.
          */
         boolean completed() {
             return result != null || rejectCode != null;
