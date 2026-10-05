@@ -1,5 +1,5 @@
 import { createConnectionClient, PanelStore, selectConnectionHost } from '@soliscode/connection';
-import { SolisGrid } from '@soliscode/components';
+import { openChoicePopup, SolisGrid } from '@soliscode/components';
 
 import { readOidcConfig } from './oidc-env.js';
 import { readSwpGateway } from './swp-env.js';
@@ -135,4 +135,26 @@ function startData(): void {
       },
     });
   }
+}
+
+// A bare `openChoicePopup` against a plain anchor (#226) — the component with no app around it. The
+// second anchor is pinned to the bottom of the viewport, which is the case that matters: a row near
+// the bottom of a grid is where a dropdown most often opens, and before #226 the list had no
+// `position` to place it with at all.
+for (const testId of ['choice-anchor', 'choice-anchor-bottom']) {
+  const anchorEl = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+  anchorEl?.addEventListener('click', () => {
+    openChoicePopup(anchorEl, {
+      values: [
+        { value: 'BUY', label: 'Buy' },
+        { value: 'SELL', label: 'Sell' },
+        { value: 'SHORT', label: 'Short', disabled: true },
+        { value: 'COVER', label: 'Cover', separatorBefore: true },
+      ],
+      value: 'BUY',
+      onSelect: (value) => {
+        anchorEl.dataset['picked'] = value;
+      },
+    });
+  });
 }

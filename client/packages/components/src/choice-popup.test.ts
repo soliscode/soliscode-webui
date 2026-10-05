@@ -14,6 +14,9 @@ function anchor(): HTMLButtonElement {
 }
 
 const list = (): HTMLElement | null => document.body.querySelector('.sc-choice-popup');
+/** The sheet the popup injects (#226) — where its rules live now that it ships some. */
+const styleSheetText = (): string =>
+  document.getElementById('sc-choice-popup-styles')?.textContent ?? '';
 const options = (): HTMLElement[] => [
   ...document.querySelectorAll<HTMLElement>('.sc-choice-option'),
 ];
@@ -371,8 +374,11 @@ describe('restoreFocus is the caller’s call (§7’s "focus returns to the tri
     const options = [...document.querySelectorAll('.sc-choice-option')];
     expect(options.map((o) => o.textContent)).toEqual(['Main window — Prices', 'Blotter']);
     expect(options.map((o) => (o as HTMLElement).dataset['value'])).toEqual(['w1', 'w2']);
-    // The separator is a real border, not a class hoping for a stylesheet this package does not ship.
-    expect((options[1] as HTMLElement).style.borderTop).not.toBe('');
+    // The separator is a RULE now, keyed off the data attribute. It was an inline border because this
+    // package shipped no `sc-choice-*` rules (#119) — the premise #226 removed, along with the
+    // container's missing `position`, which is what made every one of those rules necessary.
+    expect((options[1] as HTMLElement).dataset['separatorBefore']).toBe('true');
+    expect(styleSheetText()).toContain('[data-separator-before="true"]{border-top:');
     (options[1] as HTMLElement).click();
     expect(onSelect).toHaveBeenCalledWith('w2');
     document.body.replaceChildren();
@@ -390,7 +396,159 @@ describe('openChoicePopup font (#225)', () => {
       values: plainOptions(['LSE', 'XETR']),
       onSelect: vi.fn(),
     });
-    expect(list()?.style.fontFamily).toBe(UI_FONT_FAMILY);
+    // In the SHEET since #226, not inline. Same reason either way: the list is appended to the body,
+    // so it is not a descendant of `.sc-grid` and inherits from wherever it lands — the document root
+    // in the shell, the HOST's font for a grid on a page that never boots the ThemeEngine.
+    expect(styleSheetText()).toContain(`font-family:${UI_FONT_FAMILY}`);
     close();
+  });
+});
+
+/**
+ * #226: the popup is positioned by JS and had no `position` to apply it to, because this package
+ * shipped no `sc-choice-*` rules at all — deliberately (#119), and correctly as far as that went: the
+ * separator was made an inline border for exactly this reason. What went unasked is what made the
+ * CONTAINER visible, so `left`/`top` wrote to a statically-positioned element and did nothing.
+ *
+ * jsdom computes no layout, so these pin the rules and the arithmetic; the e2e pins the result.
+ */
+describe('the popup ships its own stylesheet (#226)', () => {
+  const sheet = (): string => styleSheetText();
+
+  it('positions the container, which is what makes its left/top writes do anything', () => {
+    const close = openChoicePopup(anchor(), { values: plainOptions(['A']), onSelect: vi.fn() });
+    expect(sheet()).toContain('.sc-choice-popup{position:fixed');
+    // Without a stacking position it would also paint under the grid it opens over.
+    expect(sheet()).toMatch(/\.sc-choice-popup\{[^}]*z-index:/);
+    close();
+  });
+
+  /** A list taller than the viewport must scroll, not run off the bottom with its rows unreachable. */
+  it('caps its height and scrolls', () => {
+    const close = openChoicePopup(anchor(), { values: plainOptions(['A']), onSelect: vi.fn() });
+    expect(sheet()).toMatch(/\.sc-choice-popup\{[^}]*max-height:/);
+    expect(sheet()).toMatch(/\.sc-choice-popup\{[^}]*overflow-y:auto/);
+    close();
+  });
+
+  /** Injected once per document, like every other sheet in this package. */
+  it('injects once', () => {
+    const a = openChoicePopup(anchor(), { values: plainOptions(['A']), onSelect: vi.fn() });
+    a();
+    const b = openChoicePopup(anchor(), { values: plainOptions(['B']), onSelect: vi.fn() });
+    expect(document.querySelectorAll('#sc-choice-popup-styles')).toHaveLength(1);
+    b();
+  });
+
+  /**
+   * Into the ANCHOR's document. A panel moved to another window (#119) puts its grid in that window,
+   * and the opener's `document` is the wrong one to style, create in, append to and listen on — which
+   * was true of every global reference here and invisible while the popup rendered nowhere.
+   */
+  it("uses the anchor's document, not the global one", () => {
+    const other = document.implementation.createHTMLDocument('dialog window');
+    const el = other.createElement('button');
+    other.body.appendChild(el);
+
+    const close = openChoicePopup(el, { values: plainOptions(['A']), onSelect: vi.fn() });
+
+    expect(other.querySelector('.sc-choice-popup')).not.toBeNull();
+    expect(other.getElementById('sc-choice-popup-styles')).not.toBeNull();
+    // ...and it did not reach into this document on the way.
+    expect(document.querySelector('.sc-choice-popup')).toBeNull();
+    close();
+  });
+});
+
+/**
+ * The placement arithmetic (#226). jsdom reports zero-size rects, so each case stubs the two rects and
+ * the viewport — the point is the DECISION (flip? clamp?), which is pure arithmetic over those inputs.
+ */
+describe('placement: clamped to the viewport, flipped when below will not fit (#226)', () => {
+  const place = (opts: {
+    anchorRect: { left: number; top: number; bottom: number };
+    listSize: { width: number; height: number };
+    viewport: { w: number; h: number };
+  }): { left: number; top: number } => {
+    const el = anchor();
+    el.getBoundingClientRect = () => ({
+      left: opts.anchorRect.left,
+      top: opts.anchorRect.top,
+      bottom: opts.anchorRect.bottom,
+      right: opts.anchorRect.left,
+      width: 0,
+      height: opts.anchorRect.bottom - opts.anchorRect.top,
+      x: opts.anchorRect.left,
+      y: opts.anchorRect.top,
+      toJSON: () => ({}),
+    });
+    const originalW = window.innerWidth;
+    const originalH = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { value: opts.viewport.w, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: opts.viewport.h, configurable: true });
+    const close = openChoicePopup(el, { values: plainOptions(['A']), onSelect: vi.fn() });
+    const popup = list() as HTMLElement;
+    popup.getBoundingClientRect = () => ({
+      width: opts.listSize.width,
+      height: opts.listSize.height,
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    window.dispatchEvent(new Event('resize')); // re-runs onReposition with the stubs in place
+    const placed = { left: parseInt(popup.style.left, 10), top: parseInt(popup.style.top, 10) };
+    close();
+    Object.defineProperty(window, 'innerWidth', { value: originalW, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: originalH, configurable: true });
+    return placed;
+  };
+
+  it('opens below the anchor when there is room', () => {
+    expect(
+      place({
+        anchorRect: { left: 100, top: 40, bottom: 60 },
+        listSize: { width: 150, height: 100 },
+        viewport: { w: 1000, h: 800 },
+      })
+    ).toEqual({ left: 100, top: 60 });
+  });
+
+  /** The case a row near the bottom of a grid hits — and a dropdown's most ordinary position. */
+  it('flips ABOVE the anchor when below would overflow and above has more room', () => {
+    expect(
+      place({
+        anchorRect: { left: 100, top: 700, bottom: 720 },
+        listSize: { width: 150, height: 200 },
+        viewport: { w: 1000, h: 760 },
+      })
+    ).toEqual({ left: 100, top: 500 });
+  });
+
+  it('clamps against the right edge rather than opening off-screen', () => {
+    expect(
+      place({
+        anchorRect: { left: 940, top: 40, bottom: 60 },
+        listSize: { width: 150, height: 100 },
+        viewport: { w: 1000, h: 800 },
+      }).left
+    ).toBe(850);
+  });
+
+  /**
+   * A list TALLER than the viewport pins to the top edge, where `overflow-y` makes the rest reachable
+   * — the lower clamp bound must win over a negative upper one, or the first rows go off the top.
+   */
+  it('pins to the top edge when the list is taller than the viewport', () => {
+    expect(
+      place({
+        anchorRect: { left: 10, top: 300, bottom: 320 },
+        listSize: { width: 150, height: 900 },
+        viewport: { w: 1000, h: 400 },
+      }).top
+    ).toBe(0);
   });
 });

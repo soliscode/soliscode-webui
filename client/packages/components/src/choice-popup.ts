@@ -37,12 +37,78 @@ export interface ClosePopupOptions {
 /** An open popup. Calling it closes and cleans up; closing twice is a no-op. */
 export type ClosePopup = (options?: ClosePopupOptions) => void;
 
+const STYLE_ID = 'sc-choice-popup-styles';
+
+/**
+ * The popup's own stylesheet (#226).
+ *
+ * <p>This package used to ship NO `sc-choice-*` rules at all, deliberately: #119's review made the
+ * option separator an inline border rather than a class, noting that "a class here would have been a
+ * divider that draws nothing" and that these names were "hooks, not rules". That observation was right
+ * and the workaround was right — but the question one level up went unasked, and the container it
+ * holds was positioned by JS (`left`/`top` from the anchor's rect) on an element with **no
+ * `position`**, so those writes did nothing and the list rendered in normal flow at the end of
+ * `<body>`, transparent, nowhere near its anchor.
+ *
+ * <p><b>Why "hooks for hosts" could not hold.</b> The only production path here is metadata-driven —
+ * a `rowActions` entry with `control: "dropdown"` and `placement: "row-inline"`, through
+ * `row-inline-actions.ts` and `createInlineAffordance` — and metadata carries no stylesheet hook. So
+ * on the only path that reaches this popup there is no host who *can* style it. Shipping rules also
+ * makes them OVERRIDABLE, which the inline styles they replace were not.
+ *
+ * <p>Modelled on `.sc-col-menu`, the grid's other body-appended popover, token for token and fallback
+ * for fallback, so the two read as one family and an unthemed host still gets a legible list.
+ */
+const STYLES = `
+.sc-choice-popup{position:fixed;background:var(--sc-color-bg-elevated, #fff);color:var(--sc-color-text, inherit);border:1px solid var(--sc-color-border, #ccc);box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;min-width:120px;font-size:13px;line-height:1.5;font-family:${UI_FONT_FAMILY};font-weight:normal;font-style:normal;max-height:min(50vh,320px);overflow-y:auto}
+.sc-choice-option{padding:4px 14px;white-space:nowrap;user-select:none;cursor:pointer}
+.sc-choice-option:hover{background:var(--sc-color-selected, #f4f4f4)}
+.sc-choice-option[aria-selected="true"]{font-weight:600}
+.sc-choice-option[aria-disabled="true"]{color:var(--sc-color-text-disabled, #aaa);cursor:default;opacity:0.5}
+.sc-choice-option[aria-disabled="true"]:hover{background:transparent}
+.sc-choice-option[data-separator-before="true"]{border-top:1px solid var(--sc-color-border, #ccc)}
+.sc-choice-status,.sc-choice-note{padding:4px 14px;white-space:nowrap;color:var(--sc-color-text-secondary, #8c8c8c)}
+`;
+
+/**
+ * Inject the sheet once per document — keyed off the ANCHOR's document, not the global one.
+ *
+ * <p>A panel moved to another window (#119) puts its grid in that window's document, so the opener's
+ * `document` is the wrong one to style, append to and listen on. That was already true of every other
+ * global reference in this module and invisible while the popup rendered nowhere; it stops being
+ * invisible the moment the popup is positioned (MR design review).
+ */
+/**
+ * Keep a coordinate inside `[0, max]`. `max` can go NEGATIVE when the list is larger than the
+ * viewport, and the lower bound wins — pinning the list to the top/left edge, where the sheet's
+ * `overflow-y` makes the rest reachable, rather than pushing its first rows off the opposite edge.
+ */
+function clamp(value: number, max: number): number {
+  return Math.max(0, Math.min(value, max));
+}
+
+function injectStyles(doc: Document): void {
+  if (doc.getElementById(STYLE_ID) !== null) {
+    return;
+  }
+  const style = doc.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = STYLES;
+  doc.head.appendChild(style);
+}
+
 /**
  * Open the list. Returns a closer, so the caller can dismiss it without knowing how it is built —
  * which is what the affordance needs when its cell is recycled underneath an open list.
  */
 export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): ClosePopup {
-  const list = document.createElement('div');
+  // The ANCHOR's document and view, never the globals: a panel moved to another window (#119) puts
+  // its grid — and so this anchor — in that window's document, and the opener's `document` is the
+  // wrong one to create in, append to and listen on (MR design review).
+  const doc = anchor.ownerDocument;
+  const view = doc.defaultView ?? window;
+  injectStyles(doc);
+  const list = doc.createElement('div');
   list.className = 'sc-choice-popup';
   list.setAttribute('role', 'listbox');
   // Focusable, because a list can legitimately have NO options: §7's in-flight state renders a busy
@@ -50,12 +116,6 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   // `document.body`, where the rebuild left it) is a list that cannot be cancelled from the
   // keyboard — the opposite of what §7 promises.
   list.tabIndex = -1;
-  // The font has to be STATED, not inherited (#225). This list is appended to `document.body`, so it is
-  // not a descendant of `.sc-grid` and inherits from wherever it lands — which is the document root in
-  // the shell, but the HOST's font for a grid embedded in a page that never boots the ThemeEngine. That
-  // is the same reason `.sc-col-menu`, the grid's other body-appended popover, asserts the family
-  // rather than inheriting it (MR review).
-  list.style.fontFamily = UI_FONT_FAMILY;
   const label = anchor.getAttribute('aria-label');
   if (label !== null) {
     list.setAttribute('aria-label', label);
@@ -79,9 +139,9 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     }
     closed = true;
     disposeEscapeLayer();
-    document.removeEventListener('mousedown', onDocMouseDown, true);
-    window.removeEventListener('resize', onReposition, true);
-    window.removeEventListener('scroll', onReposition, true);
+    doc.removeEventListener('mousedown', onDocMouseDown, true);
+    view.removeEventListener('resize', onReposition, true);
+    view.removeEventListener('scroll', onReposition, true);
     list.remove();
     anchor.setAttribute('aria-expanded', 'false');
     if (restoreFocus) {
@@ -116,7 +176,7 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
 
   /** A row that is not a choice: announced, never focusable, never selectable. */
   const statusRow = (className: string, text: string): void => {
-    const el = document.createElement('div');
+    const el = doc.createElement('div');
     el.className = className;
     el.textContent = text;
     // Out of the roving focus deliberately. A status that joined it would be reachable by arrow, and
@@ -128,7 +188,7 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   if (choice.busy === true) {
     // `aria-live`, not `role="option"`: the answer replaces this row a moment later, and a screen
     // reader should hear that it is waiting rather than be offered a choice it cannot make.
-    const el = document.createElement('div');
+    const el = doc.createElement('div');
     el.className = 'sc-choice-status';
     el.setAttribute('role', 'status');
     el.setAttribute('aria-live', 'polite');
@@ -145,14 +205,12 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
 
   renderedValues.forEach((choiceOption) => {
     const value = choiceOption.value;
-    const option = document.createElement('div');
+    const option = doc.createElement('div');
     option.className = 'sc-choice-option';
     if (choiceOption.separatorBefore === true) {
-      // INLINE, not a class. This popup carries no stylesheet of its own — `sc-choice-*` are hooks
-      // for tests and hosts, not rules — so a class here would have been a divider that draws
-      // nothing. The rule above the framework's "New window…" is the only separator any list has
-      // asked for so far (#119).
-      option.style.borderTop = '1px solid var(--sc-color-border, #ccc)';
+      // The data attribute alone now: #119 drew this border INLINE because "a class here would have
+      // been a divider that draws nothing" — this package shipped no `sc-choice-*` rules. That premise
+      // is what #226 removed, so the rule draws it and the attribute is what it keys off.
       option.dataset['separatorBefore'] = 'true';
     }
     option.setAttribute('role', 'option');
@@ -165,7 +223,7 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
       // drift this codebase keeps paying for. Out of the roving focus, announced, and inert.
       option.setAttribute('aria-disabled', 'true');
       option.dataset['disabled'] = 'true';
-      option.style.opacity = '0.5';
+      // The dimming is a RULE now (`[aria-disabled="true"]`), for the same reason as the separator.
     }
     // The LABEL is what a reader sees; the value is what is picked. They are the same string for
     // every declared and server-resolved list, and deliberately not for a framework one (#119).
@@ -243,13 +301,36 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     //
     // A first version passed `false` unconditionally, and its test pre-focused an input before the
     // mousedown — which is precisely the case where the restore does not matter.
-    close(list.contains(document.activeElement));
+    close(list.contains(doc.activeElement));
   }
 
+  /**
+   * Place the list against its anchor, CLAMPED to the viewport and flipped above when below will not
+   * fit (#226).
+   *
+   * <p>The naive version — left/top straight from the rect — is what this module had, and it was
+   * invisible for as long as the list had no `position` to apply it to. The moment it lands on screen
+   * the edges matter: a row near the bottom of a grid is exactly where a dropdown opens, and an
+   * un-clamped list there opens below the fold with its options unreachable (MR design review). Same
+   * for a right-aligned action column against the right edge.
+   *
+   * <p>Deliberately NOT a collision library: flip vertically, clamp both axes, and let the sheet's
+   * `max-height` + `overflow-y` handle a list taller than the viewport. `position: fixed` makes these
+   * viewport coordinates, which is what `getBoundingClientRect()` already returns — no scroll offset
+   * enters the arithmetic, which is why the capture-phase `scroll` listener only has to re-run this.
+   */
   function onReposition(): void {
     const rect = anchor.getBoundingClientRect();
-    list.style.left = `${String(Math.round(rect.left))}px`;
-    list.style.top = `${String(Math.round(rect.bottom))}px`;
+    const size = list.getBoundingClientRect();
+    const viewportW = view.innerWidth;
+    const viewportH = view.innerHeight;
+    // Below the anchor by default; above it when below would overflow AND above has more room. The
+    // second half matters: with neither side roomy, staying below keeps the usual direction.
+    const below = viewportH - rect.bottom;
+    const flip = size.height > below && rect.top > below;
+    const top = flip ? rect.top - size.height : rect.bottom;
+    list.style.top = `${String(Math.round(clamp(top, viewportH - size.height)))}px`;
+    list.style.left = `${String(Math.round(clamp(rect.left, viewportW - size.width)))}px`;
   }
 
   // The popup JOINS the claim stack (escape-layers). Its own Escape handler is bound to the list, so
@@ -261,13 +342,13 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
     close(true);
   });
   anchor.setAttribute('aria-expanded', 'true');
-  document.body.appendChild(list);
+  doc.body.appendChild(list);
   onReposition();
   // Capture phase, so a handler that stops propagation on the way up cannot keep the list open — the
   // grid's action cell stops exactly those gestures (grid.ts, the action-cell carve-out).
-  document.addEventListener('mousedown', onDocMouseDown, true);
-  window.addEventListener('resize', onReposition, true);
-  window.addEventListener('scroll', onReposition, true);
+  doc.addEventListener('mousedown', onDocMouseDown, true);
+  view.addEventListener('resize', onReposition, true);
+  view.addEventListener('scroll', onReposition, true);
   focusAt(current);
   return (options) => {
     close(options?.restoreFocus ?? false, options?.silent ?? false);
