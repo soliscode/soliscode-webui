@@ -436,6 +436,25 @@
               "menuLocation": "Order refused",
               "menuGroup": "2_cmd",
               "menuOrder": 30
+            },
+            {
+              "name": "row-side",
+              "label": "Side",
+              "description": "A row-inline DROPDOWN (ADR-0029 §3) — the only declaration shape that reaches the choice popup, and one no bundled app had (#227)",
+              "control": "dropdown",
+              "placement": "row-inline",
+              "icon": "table",
+              "target": {
+                "command": "cmd.order",
+                "param": "side",
+                "bind": {
+                  "symbol": "row.key",
+                  "qty": "1"
+                }
+              },
+              "menuLocation": "Side",
+              "menuGroup": "2_cmd",
+              "menuOrder": 40
             }
           ],
           "columns": [
@@ -674,6 +693,25 @@
             }
           ],
           "historyDepth": 500
+        }
+      }
+    },
+    {
+      "id": "panel.blotter",
+      "title": "Blotter",
+      "description": "The command-fed blotter the simulator writes every cmd.order into — the only place a submitted order's own values can be SEEN (#227). The table existed from the start and no panel bound it.",
+      "view": {
+        "id": "grid",
+        "type": "table",
+        "table": "blotter",
+        "config": {
+          "columns": [
+            { "ref": "symbol" },
+            { "ref": "side" },
+            { "ref": "qty" },
+            { "ref": "status" }
+          ],
+          "defaultSort": [{ "column": "time", "dir": "desc" }]
         }
       }
     }

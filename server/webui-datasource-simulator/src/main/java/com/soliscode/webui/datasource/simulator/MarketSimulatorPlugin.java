@@ -133,7 +133,21 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private static final String STATUS_PARTIAL = "PARTIAL";
     private static final String STATUS_FILLED = "FILLED";
     private static final String STATUS_EXEC = "EXEC";
-    private static final String ORDER_SIDE = "BUY";
+    /**
+     * The side an order records when its command supplies none (#227).
+     *
+     * <p>It used to be the side every order recorded, unconditionally: {@code placeOrder} read
+     * {@code symbol} and {@code qty} from the request and never {@code side}, so the declared
+     * {@code enum} param — with the whole {@code optionsFromServer} apparatus around it
+     * ({@link #LIVE_SIDES}, {@link #NO_SIDES}, #152) — was accepted on the wire and discarded. A
+     * dropdown could offer four sides, a user could pick SHORT, and the blotter recorded BUY.
+     *
+     * <p>Nothing caught it because no bundled application declared the control that makes the param
+     * pickable: dev-harness's dropdown was view-toolbar pinned and its row actions were all buttons,
+     * so the only surface that sends a {@code side} had never been rendered. A button target that
+     * binds no side (`row-order-now`) still supplies none, which is what this default is for.
+     */
+    private static final String DEFAULT_ORDER_SIDE = "BUY";
     private static final int DEFAULT_FILLS = 3;
     private static final int DEFAULT_FILL_DELAY_MS = 250;
     /** Bounded blotter retention (#93): keep at most this many orders (+ their fills) before evicting oldest. */
@@ -510,6 +524,10 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private void placeOrder(final CommandRequest request, final long qty) {
         final String symbol = request.params().getString(COL_SYMBOL);
         final String orderSymbol = symbol == null ? "?" : symbol;
+        // The SIDE the command actually carried (#227). Absent for a target that binds none — a plain
+        // "Buy 1 now" button — which is what the default means, and present for every dropdown pick.
+        final String side = request.params().getString(COL_SIDE);
+        final String orderSide = side == null || side.isEmpty() ? DEFAULT_ORDER_SIDE : side;
         final long id = orderSeq.incrementAndGet();
         final String orderId = "ORD-" + id;
         final BigDecimal base = basePrice(orderSymbol);
@@ -521,7 +539,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
             price = nextPrice(price, rnd);
             fillPrices[k] = price;
         }
-        final OrderState state = new OrderState(orderId, orderSymbol, qty, base, nowMicros(),
+        final OrderState state = new OrderState(orderId, orderSymbol, orderSide, qty, base, nowMicros(),
                 fillQtys, fillPrices);
         synchronized (blotterLock) {
             orders.put(orderId, state);
@@ -609,7 +627,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 .string(COL_PARENT, "")
                 .string(COL_KIND, KIND_ORDER)
                 .string(COL_SYMBOL, state.symbol)
-                .string(COL_SIDE, ORDER_SIDE)
+                .string(COL_SIDE, state.side)
                 .int64(COL_QTY, state.qty)
                 .decimal(COL_PRICE, state.price)
                 .int64(COL_FILLED, state.filledQty)
@@ -625,7 +643,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 .string(COL_PARENT, state.id)
                 .string(COL_KIND, KIND_EXEC)
                 .string(COL_SYMBOL, state.symbol)
-                .string(COL_SIDE, ORDER_SIDE)
+                .string(COL_SIDE, state.side)
                 .int64(COL_QTY, fillQty)
                 .decimal(COL_PRICE, fillPrice)
                 .int64(COL_FILLED, fillQty)
@@ -672,6 +690,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
         private final String id;
         private final String symbol;
+        private final String side;
         private final long qty;
         private final BigDecimal price;
         private final long createdMicros;
@@ -681,11 +700,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         private long filledQty;
         private String status = STATUS_NEW;
 
-        OrderState(final String orderId, final String orderSymbol, final long orderQty,
-                final BigDecimal basePrice, final long created, final long[] qtys,
-                final BigDecimal[] prices) {
+        OrderState(final String orderId, final String orderSymbol, final String orderSide,
+                final long orderQty, final BigDecimal basePrice, final long created,
+                final long[] qtys, final BigDecimal[] prices) {
             this.id = orderId;
             this.symbol = orderSymbol;
+            this.side = orderSide;
             this.qty = orderQty;
             this.price = basePrice;
             this.createdMicros = created;

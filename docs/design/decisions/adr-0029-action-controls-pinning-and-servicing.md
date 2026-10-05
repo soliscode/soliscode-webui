@@ -364,11 +364,28 @@ delta.
   styles and appends in the window it is actually in.
 
   **Nothing could have caught this.** jsdom computes no layout, so every unit test passed on an
-  unpositioned popup, and **no bundled application declares a row-inline dropdown** — demo-system's
-  row-inline action is a button, dev-harness's dropdown is view-toolbar pinned (the AntD `Select`, a
+  unpositioned popup, and **no bundled application declared a row-inline dropdown** — demo-system's
+  row-inline action is a button, dev-harness's dropdown was view-toolbar pinned (the AntD `Select`, a
   different code path). A surface with full keyboard, focus-restore and escape-claim behaviour that
   nothing ever rendered. The component harness page (`dev-harness/index.html`) now mounts it bare, and
   `choice-popup.spec` asserts where it lands — the assertion only a real layout can make.
+- **And the path is now declared (#227), which found the next one down.** `dev-harness.json` gained a
+  row-inline dropdown, so the metadata path is exercised end to end: declared in a document, rendered
+  by the synthetic column, picked by a user, arriving at the command. That round trip immediately
+  showed the **side was being discarded**: `MarketSimulatorPlugin.placeOrder` read `symbol` and `qty`
+  from the request and never `side`, writing a hard-coded `"BUY"` into every blotter row — so a
+  dropdown could offer four sides, a user could pick SHORT, and the blotter recorded BUY. The whole
+  `optionsFromServer` apparatus around that param (§7, #152) had been resolving values for a param the
+  server then threw away, invisibly, because the only control that can pick one had never existed in a
+  document.
+
+  Two things follow for anything else declared-but-unrendered. The **cost of declaring it was
+  measured, not estimated**: the synthetic column appears in a grid that had none, which #226 had put
+  at "132 assertions across 24 e2e specs" from a grep — the real figure is **zero**, because the specs
+  address cells by `data-col` name and rows by key, never by index or count. And the round trip needs
+  somewhere to **observe** the command: a dropdown always submits, and a successful submit is silent,
+  so the blotter — command-fed since M7.25 and bound by no panel until now — is what makes the
+  submitted value visible at all.
 
 **Re-slicing.** Slice 1b splits again: **1b-1a** builds inline row affordances in the grid (row-scope
 actions as inline controls, surviving row recycling); **1b-1b** puts `state.when` toggles on that
