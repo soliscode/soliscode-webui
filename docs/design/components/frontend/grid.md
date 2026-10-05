@@ -104,7 +104,7 @@ loads), Enter edits-or-activates, Space/Ctrl-Cmd+Space/Shift+Space select, Ctrl/
 selection as TSV (header + selected rows, via the `copy` event so native copy inside inputs is intact).
 **Type-ahead**: a printable keystroke accumulates a prefix (reset after an idle gap) and jumps focus to
 the first *loaded* row matching on the sort column (the first column when unsorted); repeating a
-character cycles matches — a viewport-scoped jump, like quick search (issue #53). **Drag-select**: a
+character cycles matches — a viewport-scoped jump (issue #53). **Drag-select**: a
 plain press begins a drag that extends the selection range over the dragged-over rows, live, within the
 loaded window.
 Focus + selection are derived presentation (a composing pseudo-element ring + a row overlay, cleared on
@@ -132,17 +132,17 @@ focuses via the same pending-focus path as keyboard `End`. The fallback is gated
 same prefix is still active, so a stale reply (the reset timer fired, or a newer keystroke superseded it)
 never yanks focus.
 
-**Quick search (loaded rows, tables.md T9).** A client-only find toolbar (opened by Cmd/Ctrl+F when
-the grid is focused, or its trigger button) highlights and steps between matches within the *loaded*
-viewport rows only — no `SUBSCRIBE_UPDATE`, distinct from the server-side full search. Matches derive
-from the rendered display string across visible columns; highlight classes are fully derived state
-(cleared on row rebind, reconciled after each render, never persisted). The counter labels results
-"loaded rows"; a passive delta re-derives matches but never auto-scrolls — only explicit next/prev
-navigation scrolls, and only the grid body (never page/dock ancestors). The current match is tracked
-by `(rowKey, columnId)` and cleared (not clamped) if it leaves the loaded window. The toolbar is
-present by default and can be turned off per panel (`grid.quickSearch`, ADR-0028 §5) via
-`setQuickSearch`, which adds/removes the bar in place; because that changes the body height it
-re-emits the viewport, and it clears any active find rather than leaving one with no way to clear it.
+**Full search (server-side, tables.md T9).** One input above the header, **collapsed by default**
+(`hidden`, so it costs no height) and opened by `openSearch()` — which the framework's Search control
+and the view's Cmd/Ctrl+F binding both call. `canSearch()` reports whether a box exists at all, so a
+host can leave the chord alone and let the browser's own find happen on a view that cannot search.
+`closeSearch()` hides it, clears the query and emits the cleared search: leaving the server filtered
+with the only control for it hidden is worse than not offering the control. `revealSearch()` shows it
+**without taking focus**, for the one caller that is not a user gesture — the view restoring a
+persisted search at mount, where the filter is already live but the caret must stay where it was. Opening and closing change
+the body height, so both re-emit the viewport. Escape closes it **through the escape claim stack** —
+`claimEscape()` pops and runs the innermost layer and returns whether it handled the key, so the grid
+acts only on `!claimEscape()` and anything opened inside the box wins.
 
 **Accessibility (Q5).** `role=grid` with `aria-rowcount`/`aria-rowindex` reflecting virtual
 positions; full keyboard operability of grid, header menus, and editors is MVP; WCAG 2.1 AA
@@ -184,7 +184,7 @@ avoid. So the two exit kinds restore differently:
 - **Escape and every forced exit** restore immediately and focus the root; that is the point of them.
 - **Tab / Shift+Tab** must let the browser's default move happen while the root is still untabbable.
   Restoration therefore hangs off **`focusout`**, and its predicate is *leaving the **action cell***,
-  not leaving the grid: Shift+Tab from an affordance lands in the filter, search or quick-search
+  not leaving the grid: Shift+Tab from an affordance lands in the filter or search
   controls, which are **inside** the grid root — "outside the grid" would never fire and the root would
   stay untabbable. So the handler restores when `relatedTarget` is outside the active cell, and ignores
   moves *between affordances of that same cell*, which are the roving mechanism doing its job.
@@ -291,18 +291,18 @@ and copies cannot disagree. Which half each surface uses is a decision, not an a
 | surface | uses | why |
 |---|---|---|
 | cells, tree labels, screen-reader announcements, clipboard | `text` | what the user perceives, and what they expect to paste |
-| quick search | `text` **or** `raw` | matching only the formatted text loses the epoch a ticket quotes; matching only the carrier loses what is on the screen |
 | type-ahead prefix | `raw` | it falls back to a server-side LOCATE over the same column, and the server matches what it stores |
 | a link's field match | `raw` | comparing a cell to a context value is data, not display — a link must not stop matching the day its column gains a format |
 
-A column whose formatter is **opaque** (`BYTES`, every cell rendering `…`) is skipped by quick search
-entirely: a query of `…` would match every row and anything else would match none.
+An **opaque** formatter (`BYTES`, every cell rendering `…`) is why the removed loaded-rows find had to
+skip such a column entirely: a query of `…` would have matched every row and anything else none. The
+server-side search has no such problem — it matches what the server stores, not what a cell renders.
 
 ## Interactions
 
 - [data-layer](data-layer.md): `ViewportBinding`, `CommandTracker`, status strip from `status()`.
 - [connection](connection.md) (indirect): `SUBSCRIBE_UPDATE`, `VIEWPORT` from state changes.
-- [settings-framework](settings-framework.md): `flashDurationMs` and `quickSearch` via the panel
+- [settings-framework](settings-framework.md): `flashDurationMs` via the panel
   host's settings accessor (ADR-0028 §5), applied live through `setFlashDurationMs`/`setQuickSearch`.
   A flash duration change lands on the next batch — the shared clear timer captures its duration when
   it is scheduled, so a live edit never re-arms the animation it is adjusting.

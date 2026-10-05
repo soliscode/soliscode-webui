@@ -776,17 +776,6 @@
         "group": "Grid",
         "help": "How long a changed row stays highlighted. 0 disables the flash."
       }
-    },
-    {
-      "id": "grid.quickSearch",
-      "title": "Quick search bar",
-      "type": "boolean",
-      "default": true,
-      "scopes": ["global", "app", "panel"],
-      "ui": {
-        "group": "Grid",
-        "help": "Show the find-in-loaded-rows bar (Cmd/Ctrl+F) above the table."
-      }
     }
   ],
   "commands": [

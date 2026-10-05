@@ -147,6 +147,10 @@ their own invocation model, and it produces publish-time checks rather than runt
   "target": { "command": "cmd.setActive", "bind": { "orderId": "row.key" } } }
 ```
 
+- The `grid.quickSearch` above is now an **author-declared** boolean, not a framework one:
+  [ADR-0040](adr-0040-search-action-replaces-loaded-rows-find.md) removed the framework setting of
+  that name with the loaded-rows find. `grid.` is not a reserved prefix, so the example is still
+  valid metadata — it simply no longer names anything the framework emits.
 - **Exactly one** of `state.setting` / `state.when` / `state.table` — publish error otherwise.
 - `state.setting` requires **no** `target`; declaring one is a publish error. The reverse holds for the
   data-backed forms.

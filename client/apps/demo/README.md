@@ -35,7 +35,7 @@ opens the Prices grid, the Hierarchy tree, and the Order form (`AppShell default
 ## What it shows
 
 Streaming grid (~10k symbols, flashing cells) · server sort/filter, full-text search, and client
-quick-search (`Ctrl/Cmd+F`) · column reorder/resize/hide/pin + header groups · keyboard navigation +
+column reorder/resize/hide/pin + header groups · keyboard navigation +
 multi-row selection + copy-as-TSV · hierarchy expand/collapse · inline editing → command + an
 order-entry form with validation and toasts · auto-persisted workspaces · SharedWorker connection with
 kill-and-resume.

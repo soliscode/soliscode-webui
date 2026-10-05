@@ -59,6 +59,11 @@ const ALIASES = Object.freeze({
   plus: 'plus',
   refresh: 'arrow-clockwise',
   save: 'floppy-disk',
+  // #223's search action. Framework-authored chrome, so it must be in the EAGER subset: a
+  // lazy-chunk glyph paints the unknown placeholder until it lands (ADR-0030). Phosphor has no
+  // `search`, so this alias renames rather than shadows — the guard below would fail the build if it
+  // ever did.
+  search: 'magnifying-glass',
   settings: 'gear',
   stop: 'stop',
   table: 'table',

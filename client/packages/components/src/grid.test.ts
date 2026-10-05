@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { HeaderRow } from './column-model.js';
 import type { GridFilter } from './grid-filter.js';
+
+import { pushEscapeLayer } from './escape-layers.js';
 import {
   SolisGrid,
   computeRange,
@@ -2343,6 +2345,124 @@ describe('SolisGrid search box', () => {
     vi.useRealTimers();
   });
 
+  /**
+   * COLLAPSED at build (#223): the row exists but costs no height until something opens it. Asserted
+   * on `hidden` AND on the element's presence, because the two say different things — present-and-open
+   * is the old always-on behaviour, and absent is a grid that cannot search at all.
+   */
+  it('builds the search box collapsed, costing no height until opened', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      onSearchChange: () => undefined,
+    });
+    const row = container.querySelector<HTMLElement>('.sc-search');
+    expect(row).not.toBeNull();
+    expect(row?.hidden).toBe(true);
+    expect(grid.canSearch()).toBe(true);
+    expect(grid.isSearchOpen()).toBe(false);
+
+    grid.openSearch();
+    expect(row?.hidden).toBe(false);
+    expect(grid.isSearchOpen()).toBe(true);
+    grid.destroy();
+    container.remove();
+  });
+
+  /** `canSearch` is the host's cue for whether to act on a find chord at all. */
+  it('reports canSearch false when the grid has no box, so a chord can fall through', () => {
+    const container = document.createElement('div');
+    const grid = new SolisGrid(container, emptySrc(), { columns: [{ id: 'x', title: 'X' }] });
+    expect(grid.canSearch()).toBe(false);
+    grid.openSearch(); // a no-op rather than a throw: a caller never has to ask first
+    expect(grid.isSearchOpen()).toBe(false);
+    grid.destroy();
+  });
+
+  /**
+   * Closing CLEARS and emits the cleared query. Leaving the server filtered while the only control for
+   * it is hidden is the trap the removed loaded-rows bar's own toggle had to avoid — so this asserts
+   * the EMISSION, not just the input's value: a cleared box with a live filter behind it looks fine.
+   */
+  it('clears the query and emits it when closed, so the rows come back', () => {
+    const queries: string[] = [];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      filterDebounceMs: 10,
+      onSearchChange: (q) => queries.push(q),
+    });
+    grid.openSearch();
+    const box = container.querySelector<HTMLInputElement>('.sc-search-input');
+    if (box) {
+      box.value = 'AAPL';
+      box.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(10);
+    expect(queries).toEqual(['AAPL']);
+
+    grid.closeSearch();
+    expect(container.querySelector<HTMLElement>('.sc-search')?.hidden).toBe(true);
+    expect(box?.value).toBe('');
+    expect(queries).toEqual(['AAPL', '']); // the cleared search reached the server
+    grid.destroy();
+    container.remove();
+  });
+
+  /** A close with nothing typed emits nothing — there is no filter to clear. */
+  it('emits nothing on a close with an empty box', () => {
+    const queries: string[] = [];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      onSearchChange: (q) => queries.push(q),
+    });
+    grid.openSearch();
+    grid.closeSearch();
+    expect(queries).toEqual([]);
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
+   * Escape closes it, and only when nothing NESTED claimed the key. `claimEscape()` pops and RUNS the
+   * innermost layer and returns whether it handled it, so the condition is the negation — written
+   * without the `!` first, which closed the box only when something else had already handled Escape.
+   */
+  it('closes on Escape, and yields to a nested escape layer', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      onSearchChange: () => undefined,
+    });
+    const box = container.querySelector<HTMLInputElement>('.sc-search-input');
+
+    // A layer on the stack stands for something opened INSIDE the box: it must win.
+    let innerClosed = false;
+    const dispose = pushEscapeLayer(() => {
+      innerClosed = true;
+    });
+    grid.openSearch();
+    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(innerClosed).toBe(true);
+    expect(grid.isSearchOpen()).toBe(true); // the box survives; the Escape was spent on the layer
+    dispose();
+
+    // With the stack empty the box takes it.
+    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(grid.isSearchOpen()).toBe(false);
+    grid.destroy();
+    container.remove();
+  });
+
   it('renders a search box only when searchable + a handler are set', () => {
     const a = document.createElement('div');
     new SolisGrid(a, emptySrc(), {
@@ -2409,409 +2529,6 @@ describe('SolisGrid search box', () => {
     expect(box?.value).toBe('');
     grid.destroy();
     container.remove();
-  });
-});
-
-describe('SolisGrid quick search (loaded rows)', () => {
-  interface QRow {
-    key: string;
-    index: number;
-    fields: Record<string, string>;
-  }
-  function controllable(initial: QRow[]) {
-    let rows = initial;
-    const subs = new Set<() => void>();
-    const source: GridRowSource = {
-      rows: () => rows,
-      total: () => rows.length,
-      onChange: (cb) => {
-        subs.add(cb);
-        return () => subs.delete(cb);
-      },
-    };
-    return {
-      source,
-      setRows(next: QRow[]) {
-        rows = next;
-        subs.forEach((cb) => {
-          cb();
-        });
-      },
-    };
-  }
-  // Rows where the query 'aa' matches exactly two SYMBOL cells (rows A then C), for deterministic nav.
-  const ROWS: QRow[] = [
-    { key: 'A', index: 0, fields: { symbol: 'AAA', name: 'one' } },
-    { key: 'B', index: 1, fields: { symbol: 'BBB', name: 'two' } },
-    { key: 'C', index: 2, fields: { symbol: 'AAC', name: 'three' } },
-  ];
-  function mount(rows: QRow[] = ROWS) {
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const ctl = controllable(rows);
-    const grid = new SolisGrid(container, ctl.source, {
-      columns: [
-        { id: 'symbol', title: 'Symbol' },
-        { id: 'name', title: 'Name' },
-      ],
-      quickSearch: true,
-    });
-    return { container, grid, ctl };
-  }
-  const type = (container: HTMLElement, value: string): void => {
-    const input = container.querySelector<HTMLInputElement>('.sc-quick-input');
-    if (input) {
-      input.value = value;
-      input.dispatchEvent(new Event('input'));
-    }
-  };
-  const count = (container: HTMLElement): string =>
-    container.querySelector('.sc-quick-count')?.textContent ?? '';
-  const click = (container: HTMLElement, label: string): void =>
-    container.querySelector<HTMLButtonElement>(`.sc-quick-btn[aria-label="${label}"]`)?.click();
-
-  it('renders a collapsed toolbar only when enabled', () => {
-    const off = document.createElement('div');
-    new SolisGrid(off, mount().ctl.source, { columns: [{ id: 'symbol', title: 'S' }] });
-    expect(off.querySelector('.sc-quick')).toBeNull();
-    const { container, grid } = mount();
-    expect(container.querySelector('.sc-quick-trigger')).not.toBeNull();
-    expect(container.querySelector('.sc-quick-input')).toBeNull(); // collapsed until opened
-    grid.destroy();
-    container.remove();
-  });
-
-  it('opens via the trigger and highlights matching cells in loaded rows', () => {
-    const { container, grid } = mount();
-    container.querySelector<HTMLButtonElement>('.sc-quick-trigger')?.click();
-    expect(container.querySelector('.sc-quick-input')).not.toBeNull();
-    type(container, 'aa');
-    expect(container.querySelectorAll('.sc-cell.sc-qs-match')).toHaveLength(2);
-    expect(count(container)).toBe('2 in loaded rows'); // no current selected yet
-    grid.destroy();
-    container.remove();
-  });
-
-  it('next/prev navigate matches with wraparound and a current marker', () => {
-    const { container, grid } = mount();
-    grid.openQuickSearch();
-    type(container, 'aa');
-    click(container, 'Next match'); // → first match (row A)
-    expect(container.querySelectorAll('.sc-cell.sc-qs-current')).toHaveLength(1);
-    expect(count(container)).toBe('1 / 2 in loaded rows');
-    const current1 = container.querySelector('.sc-row[data-key="A"] .sc-qs-current');
-    expect(current1).not.toBeNull();
-    click(container, 'Next match'); // → second match (row C)
-    expect(count(container)).toBe('2 / 2 in loaded rows');
-    click(container, 'Next match'); // wraps → first again
-    expect(count(container)).toBe('1 / 2 in loaded rows');
-    click(container, 'Previous match'); // wraps back → last
-    expect(count(container)).toBe('2 / 2 in loaded rows');
-    grid.destroy();
-    container.remove();
-  });
-
-  it('an empty query matches nothing; no matches disables nav and labels "loaded rows"', () => {
-    const { container, grid } = mount();
-    grid.openQuickSearch();
-    type(container, '');
-    expect(container.querySelectorAll('.sc-qs-match')).toHaveLength(0);
-    expect(count(container)).toBe('');
-    type(container, 'zzz');
-    expect(container.querySelectorAll('.sc-qs-match')).toHaveLength(0);
-    expect(count(container)).toBe('No matches in loaded rows');
-    const next = container.querySelector<HTMLButtonElement>(
-      '.sc-quick-btn[aria-label="Next match"]'
-    );
-    expect(next?.disabled).toBe(true);
-    grid.destroy();
-    container.remove();
-  });
-
-  it('re-derives matches when loaded rows change, without auto-scrolling (passive delta)', () => {
-    const { container, grid, ctl } = mount();
-    grid.openQuickSearch();
-    type(container, 'aa');
-    expect(container.querySelectorAll('.sc-cell.sc-qs-match')).toHaveLength(2);
-    // A delta drops one matching row + adds a non-matching one: the highlight set re-derives.
-    ctl.setRows([
-      { key: 'A', index: 0, fields: { symbol: 'AAA', name: 'one' } },
-      { key: 'D', index: 1, fields: { symbol: 'BBB', name: 'four' } },
-    ]);
-    expect(container.querySelectorAll('.sc-cell.sc-qs-match')).toHaveLength(1);
-    expect(count(container)).toBe('1 in loaded rows');
-    grid.destroy();
-    container.remove();
-  });
-
-  it('closing clears highlights and collapses the toolbar', () => {
-    const { container, grid } = mount();
-    grid.openQuickSearch();
-    type(container, 'aa');
-    expect(container.querySelectorAll('.sc-qs-match').length).toBeGreaterThan(0);
-    grid.closeQuickSearch();
-    expect(container.querySelectorAll('.sc-qs-match')).toHaveLength(0);
-    expect(container.querySelector('.sc-quick-input')).toBeNull();
-    expect(container.querySelector('.sc-quick-trigger')).not.toBeNull();
-    grid.destroy();
-    container.remove();
-  });
-
-  it('Cmd/Ctrl+F opens quick search when the grid is focused', () => {
-    const { container, grid } = mount();
-    const root = container.querySelector<HTMLElement>('.sc-grid');
-    root?.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
-    expect(container.querySelector('.sc-quick-input')).not.toBeNull();
-    grid.destroy();
-    container.remove();
-  });
-
-  // setQuickSearch (ADR-0028 §5, #147): the bar is a live panel setting, so it has to appear and
-  // disappear on an already-rendered grid rather than only at construction.
-  describe('setQuickSearch', () => {
-    it('adds the bar on enable and removes it on disable', () => {
-      const container = document.createElement('div');
-      document.body.appendChild(container);
-      const ctl = controllable(ROWS);
-      const grid = new SolisGrid(container, ctl.source, {
-        columns: [{ id: 'symbol', title: 'Symbol' }],
-        quickSearch: false,
-      });
-      expect(container.querySelector('.sc-quick')).toBeNull();
-      grid.setQuickSearch(true);
-      expect(container.querySelector('.sc-quick-trigger')).not.toBeNull();
-      grid.setQuickSearch(false);
-      expect(container.querySelector('.sc-quick')).toBeNull();
-      grid.destroy();
-      container.remove();
-    });
-
-    it('clears an ACTIVE find on disable — highlights and all', () => {
-      // The bar is the only way to clear a query, so disabling with a live query would otherwise leave
-      // rows highlighted with no visible control to undo it.
-      const { container, grid } = mount();
-      grid.openQuickSearch();
-      type(container, 'aa');
-      expect(container.querySelectorAll('.sc-cell.sc-qs-match')).toHaveLength(2);
-      grid.setQuickSearch(false);
-      expect(container.querySelectorAll('.sc-qs-match')).toHaveLength(0);
-      expect(container.querySelectorAll('.sc-qs-current')).toHaveLength(0);
-      // Re-enabling opens a CLEAN bar, not the old query: the query was cleared, not just hidden.
-      grid.setQuickSearch(true);
-      grid.openQuickSearch();
-      expect(container.querySelector<HTMLInputElement>('.sc-quick-input')?.value).toBe('');
-      grid.destroy();
-      container.remove();
-    });
-
-    it('does not steal focus from the control that toggled it', () => {
-      // Driven from a switch in the panel-settings popover — reusing closeQuickSearch() would yank
-      // focus to the grid root mid-flip.
-      const { container, grid } = mount();
-      const outside = document.createElement('button');
-      document.body.appendChild(outside);
-      outside.focus();
-      grid.setQuickSearch(false);
-      expect(document.activeElement).toBe(outside);
-      grid.destroy();
-      outside.remove();
-      container.remove();
-    });
-
-    it('re-emits the viewport, because adding/removing the bar changes the body height', () => {
-      // The bar's own comment explains it is always present at a fixed height precisely so *toggling*
-      // it never churns the server window — which is exactly what adding and removing it now does. So
-      // the setter re-measures. jsdom does no layout, so the height is stubbed: the assertion is that
-      // the toggle re-reads it, not that jsdom computed it.
-      let bodyHeight = 500;
-      const proto = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
-      Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
-        configurable: true,
-        get: () => bodyHeight,
-      });
-      try {
-        const container = document.createElement('div');
-        document.body.appendChild(container);
-        const ctl = controllable(ROWS);
-        const viewports: Array<[number, number]> = [];
-        const grid = new SolisGrid(container, ctl.source, {
-          columns: [{ id: 'symbol', title: 'Symbol' }],
-          rowHeight: 20,
-          overscan: 0,
-          quickSearch: true,
-          onViewport: (first, last) => viewports.push([first, last]),
-        });
-        viewports.length = 0;
-        bodyHeight = 40; // the bar came out; the body is shorter
-        grid.setQuickSearch(false);
-        expect(viewports).not.toHaveLength(0);
-        grid.destroy();
-        container.remove();
-      } finally {
-        if (proto) {
-          Object.defineProperty(HTMLElement.prototype, 'clientHeight', proto);
-        }
-      }
-    });
-
-    it('makes Cmd/Ctrl+F work on a grid that had no keyboard entry point at construction', () => {
-      // The root's tabIndex + keydown listener are installed at construction only when quick search,
-      // keyboard nav or selection was on. Switching quick search on afterwards would otherwise render
-      // a bar whose documented chord is dead. (`mountTableView` always enables keyboard nav, so this
-      // covers other hosts — but a setter that half-works is the defect this change is about.)
-      const container = document.createElement('div');
-      document.body.appendChild(container);
-      const ctl = controllable(ROWS);
-      const grid = new SolisGrid(container, ctl.source, {
-        columns: [{ id: 'symbol', title: 'Symbol' }],
-        quickSearch: false,
-        keyboardNavigation: false,
-        selectionMode: 'none',
-      });
-      grid.setQuickSearch(true);
-      const root = container.querySelector<HTMLElement>('.sc-grid');
-      expect(root?.tabIndex).toBe(0);
-      root?.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
-      expect(container.querySelector('.sc-quick-input')).not.toBeNull();
-      grid.destroy();
-      container.remove();
-    });
-
-    // Counts keydown REGISTRATIONS on the grid root, because behaviour cannot tell one binding from
-    // two here: both listeners call `openQuickSearch()`, and the second sees the bar already open and
-    // just refocuses. A first version of this test asserted the bar count and passed against a
-    // deliberately double-binding build.
-    const countRootKeydownBindings = (
-      build: () => { container: HTMLElement; grid: SolisGrid }
-    ): number => {
-      // `vi.spyOn` calls through, so the listeners really are installed — this only observes them.
-      const spy = vi.spyOn(HTMLElement.prototype, 'addEventListener');
-      let bindings = 0;
-      try {
-        const { container, grid } = build();
-        // Counted BEFORE mockRestore: restoring also clears the recorded calls, so reading them
-        // afterwards yields zero — which is a passing "0 bindings" for a test that asserts a count.
-        bindings = spy.mock.calls.filter((args, i) => {
-          const target = spy.mock.contexts[i];
-          return (
-            args[0] === 'keydown' &&
-            target instanceof HTMLElement &&
-            target.classList.contains('sc-grid')
-          );
-        }).length;
-        grid.destroy();
-        container.remove();
-      } finally {
-        spy.mockRestore();
-      }
-      return bindings;
-    };
-
-    const bare = (): { container: HTMLElement; grid: SolisGrid } => {
-      const container = document.createElement('div');
-      document.body.appendChild(container);
-      const grid = new SolisGrid(container, controllable(ROWS).source, {
-        columns: [{ id: 'symbol', title: 'Symbol' }],
-        quickSearch: false,
-        keyboardNavigation: false,
-        selectionMode: 'none',
-      });
-      return { container, grid };
-    };
-
-    it('binds the fallback once, however many times quick search is toggled', () => {
-      expect(
-        countRootKeydownBindings(() => {
-          const built = bare();
-          built.grid.setQuickSearch(true);
-          built.grid.setQuickSearch(false);
-          built.grid.setQuickSearch(true);
-          return built;
-        })
-      ).toBe(1);
-    });
-
-    it('does not bind a SECOND listener on a grid that already had one', () => {
-      // The table view's real configuration: keyboard nav on, so the construction-time listener is
-      // already there and the fallback must stand down.
-      expect(
-        countRootKeydownBindings(() => {
-          const container = document.createElement('div');
-          document.body.appendChild(container);
-          const grid = new SolisGrid(container, controllable(ROWS).source, {
-            columns: [{ id: 'symbol', title: 'Symbol' }],
-            quickSearch: false,
-            keyboardNavigation: true,
-            selectionMode: 'multiple',
-          });
-          grid.setQuickSearch(true);
-          return { container, grid };
-        })
-      ).toBe(1);
-    });
-
-    it('is a no-op when the value is unchanged (no duplicate bars)', () => {
-      const { container, grid } = mount();
-      grid.setQuickSearch(true);
-      expect(container.querySelectorAll('.sc-quick')).toHaveLength(1);
-      grid.destroy();
-      container.remove();
-    });
-  });
-
-  // setFlashDurationMs (ADR-0028 §5, #147). Uses this describe's controllable source: a field change
-  // through it drives the same render path a DELTA does, which is where the flash is applied.
-  describe('setFlashDurationMs', () => {
-    const flashMount = (durationMs?: number) => {
-      const container = document.createElement('div');
-      document.body.appendChild(container);
-      const ctl = controllable([{ key: 'A', index: 0, fields: { symbol: '1' } }]);
-      const grid = new SolisGrid(container, ctl.source, {
-        columns: [{ id: 'symbol', title: 'Symbol', flashOnChange: true }],
-        ...(durationMs === undefined ? {} : { flashDurationMs: durationMs }),
-      });
-      const bump = (value: string): void => {
-        ctl.setRows([{ key: 'A', index: 0, fields: { symbol: value } }]);
-      };
-      const flashing = (): number => container.querySelectorAll('.sc-flash-up').length;
-      return { container, grid, bump, flashing };
-    };
-
-    it('honours the constructor value', () => {
-      vi.useFakeTimers();
-      const { container, grid, bump, flashing } = flashMount(50);
-      bump('2');
-      expect(flashing()).toBe(1);
-      vi.advanceTimersByTime(49);
-      expect(flashing()).toBe(1);
-      vi.advanceTimersByTime(1);
-      expect(flashing()).toBe(0);
-      grid.destroy();
-      container.remove();
-      vi.useRealTimers();
-    });
-
-    it('applies a live change to the NEXT batch, not the flash already in flight', () => {
-      // The shared clear timer captures the duration when it is scheduled, so re-arming it mid-flash
-      // would make a slider drag fight the animation it is adjusting. Stated in ADR-0028 §5 and pinned
-      // here so the semantics are a decision rather than an accident.
-      vi.useFakeTimers();
-      const { container, grid, bump, flashing } = flashMount(400);
-      bump('2'); // schedules the clear at 400 ms
-      grid.setFlashDurationMs(20);
-      vi.advanceTimersByTime(20);
-      expect(flashing()).toBe(1); // the in-flight batch still runs to its original 400 ms
-      vi.advanceTimersByTime(380);
-      expect(flashing()).toBe(0);
-
-      bump('3'); // the NEXT batch picks up the new duration
-      expect(flashing()).toBe(1);
-      vi.advanceTimersByTime(20);
-      expect(flashing()).toBe(0);
-      grid.destroy();
-      container.remove();
-      vi.useRealTimers();
-    });
   });
 });
 

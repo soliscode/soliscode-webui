@@ -6,6 +6,11 @@ FIELD-level, never a whole-entry delete — is what carried the change.) (Codex 
   was wrong for a reason the spec had already encoded. Draft 2 put it in the right document and then
   claimed four things about that document's lifecycle that are not true — all corrected below)
 - **Issue**: #146
+- **Amended by** [ADR-0040](adr-0040-search-action-replaces-loaded-rows-find.md): `grid.quickSearch`,
+  this ADR's second worked example of a view-consumed panel setting, was removed with the loaded-rows
+  find (#223). The decision and its applicability rule stand — `grid.flashDurationMs` is the surviving
+  example and carries them unchanged. Every claim this document makes about the quick-search bar is
+  struck in place rather than deleted, because the §5 reasoning about it is what ADR-0040 §2 follows.
 - **Implements**: `settings-framework.md` §Surfaces (2) — "Panel header menu: declarations whose
   `scopes` include `panel`, rendered inline in a popover, bound to that panel's context" — specified
   and never built
@@ -216,8 +221,9 @@ it.
 
 So the popover shows a panel-scoped declaration only where the panel can actually **consume** it:
 
-- a view type declares the setting ids it reads (the table view: `grid.flashDurationMs`,
-  `grid.quickSearch`);
+- a view type declares the setting ids it reads (the table view: `grid.flashDurationMs`; it also read
+  ~~`grid.quickSearch`~~ until [ADR-0040](adr-0040-search-action-replaces-loaded-rows-find.md) removed
+  the loaded-rows find it toggled);
 - the shell intersects that with the view types **the panel is currently mounted from** — a panel with
   a split showing a table and a chart offers the table's settings, because one of its views does
   consume them;
@@ -246,13 +252,17 @@ declaration — so a chart panel keeps its gear for the chrome setting and simpl
 grid ones.
 
 **Live, not on remount.** A setting whose effect appears only after a reload reads as broken, so the
-two settings wired here update in place:
+two settings wired here update in place (one of the two since removed — see the amendment above):
 
 - `SolisGrid.setFlashDurationMs` — and its mid-flash semantics are stated rather than left to be
   discovered: the flash timer captures the duration when it is scheduled, so a live change applies to
   the next batch, not the one already in flight. Re-arming a running timer would make a slider drag
   fight the animation it is adjusting; the next batch is a tick away.
-- `SolisGrid.setQuickSearch` — genuinely structural, and worth stating rather than discovering. The
+- ~~`SolisGrid.setQuickSearch`~~ — **removed** by
+  [ADR-0040](adr-0040-search-action-replaces-loaded-rows-find.md), and the two paragraphs below are
+  struck rather than deleted because `openSearch`/`closeSearch` inherited both of their conclusions:
+  the box is collapsed by default, so opening and closing it re-emit the viewport, and closing clears
+  the query. Genuinely structural, and worth stating rather than discovering. The
   quick-search bar is built once into the root's child stack, and its own comment explains why it is
   *always present at a fixed height*: "toggling it never changes the body height (and so never churns
   the server viewport window)". Adding or removing it therefore **does** change the body height. So
@@ -299,8 +309,9 @@ rediscovered:
   an empty popover.
 - **An app that declares neither id keeps the grid's own defaults.** `SettingsAccessor.get` on an
   unregistered id resolves `undefined`, which the view passes through: `flashDurationMs` stays the
-  grid's 400 ms and the quick-search bar stays on (tables.md T9 makes it available on every table
-  grid). So the wiring is invisible until a declaration exists.
+  grid's 400 ms ~~and the quick-search bar stays on (tables.md T9 makes it available on every table
+  grid)~~ — since [ADR-0040](adr-0040-search-action-replaces-loaded-rows-find.md) there is no
+  quick-search bar and no setting for one. So the wiring is invisible until a declaration exists.
 
 One consequence beyond the demo: the dev-harness has declared `grid.flashDurationMs` at
 `['global', 'app']` all along, and it was inert for the same reason. It starts working here too — the

@@ -641,13 +641,6 @@ describe('mountTableView — panel-scoped grid settings (ADR-0028 §5, #147)', (
       default: 400,
       scopes: ['global', 'app', 'panel'],
     });
-    svc.register({
-      id: 'grid.quickSearch',
-      title: 'Quick search bar',
-      type: 'boolean',
-      default: true,
-      scopes: ['global', 'app', 'panel'],
-    });
     return svc;
   }
 
@@ -687,76 +680,42 @@ describe('mountTableView — panel-scoped grid settings (ADR-0028 §5, #147)', (
     };
   }
 
-  const quickBar = (): Element | null => container.querySelector('.sc-quick');
-
-  it('builds the grid with the panel override, not the declaration default', () => {
-    const svc = gridSettings();
-    const h = makeHarness();
-    void svc.accessor({ appId: 'app', panelId: 'panel.p' }).set('grid.quickSearch', false, 'panel');
-
-    const { dispose } = mountTableView(
-      container,
-      view(tableConfig()),
-      h.connection,
-      createFrameScheduler(),
-      hostWith(svc)
-    );
-    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
-    expect(quickBar()).toBeNull();
-    dispose();
-  });
-
-  it('keeps the built-in defaults when the app declares neither setting', () => {
-    const h = makeHarness();
-    const { dispose } = mountTableView(
-      container,
-      view(tableConfig()),
-      h.connection,
-      createFrameScheduler(),
-      panelHost() // its accessor's service has nothing registered
-    );
-    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
-    expect(quickBar()).not.toBeNull(); // T9's always-available bar survives the wiring
-    dispose();
-  });
-
   it('applies a change made BEFORE the grid exists (the lazy-build lost write)', () => {
     // The grid is built on the first SUBSCRIBED. A watcher that only called `grid?.setX()` would drop
     // this write and then build the grid from the stale captured value — #146's shape, one level in.
+    // The write lands in the window BETWEEN mount and SUBSCRIBED, which no other case covers: the
+    // flash test writes before mount, which is a different path through the same watcher.
     const svc = gridSettings();
     const h = makeHarness();
-    const { dispose } = mountTableView(
-      container,
-      view(tableConfig()),
-      h.connection,
-      createFrameScheduler(),
-      hostWith(svc)
-    );
-    expect(quickBar()).toBeNull(); // no grid yet at all
-    void svc.accessor({ appId: 'app', panelId: 'panel.p' }).set('grid.quickSearch', false, 'panel');
-    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
-    expect(quickBar()).toBeNull();
-    dispose();
-  });
-
-  it('toggles the quick-search bar live on an already-built grid', () => {
-    const svc = gridSettings();
-    const h = makeHarness();
-    const { dispose } = mountTableView(
-      container,
-      view(tableConfig()),
-      h.connection,
-      createFrameScheduler(),
-      hostWith(svc)
-    );
-    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
-    expect(quickBar()).not.toBeNull();
-
-    const acc = svc.accessor({ appId: 'app', panelId: 'panel.p' });
-    void acc.set('grid.quickSearch', false, 'panel');
-    expect(quickBar()).toBeNull();
-    void acc.set('grid.quickSearch', true, 'panel');
-    expect(quickBar()).not.toBeNull();
+    const frames = createFrameScheduler({
+      raf: (cb) => {
+        cb();
+      },
+    });
+    const flashing = view({ ...tableConfig(), columns: [{ ref: 'price', flashOnChange: true }] });
+    const { dispose } = mountTableView(container, flashing, h.connection, frames, hostWith(svc));
+    // No grid yet at all — this is the window the lost write used to fall into.
+    void svc
+      .accessor({ appId: 'app', panelId: 'panel.p' })
+      .set('grid.flashDurationMs', 50, 'panel');
+    h.emitSubscribed({ schema: [{ id: 'price', type: 1 }], totalRows: 1 });
+    let price = 1;
+    const bump = (): void => {
+      price += 1;
+      h.emitDelta({
+        upserts: [{ index: 0, key: 'k1', fields: { price } }],
+        patches: [],
+        deletes: [],
+        moves: [],
+        totalRows: 1,
+      });
+    };
+    bump();
+    bump();
+    expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(1);
+    vi.advanceTimersByTime(50);
+    // 50 ms, not the grid's own 400: the write made between mount and SUBSCRIBED reached the build.
+    expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(0);
     dispose();
   });
 
@@ -820,13 +779,6 @@ describe('mountTableView — panel-scoped grid settings (ADR-0028 §5, #147)', (
         default: 50,
         scopes: ['global', 'app', 'panel'],
       },
-      {
-        id: 'grid.quickSearch',
-        title: 'Quick search',
-        type: 'boolean',
-        default: false,
-        scopes: ['global', 'app', 'panel'],
-      },
     ]);
     const h = makeHarness();
     const frames = createFrameScheduler({
@@ -845,11 +797,9 @@ describe('mountTableView — panel-scoped grid settings (ADR-0028 §5, #147)', (
       hostWith(svc)
     );
     h.emitSubscribed({ schema: [{ id: 'price', type: 1 }], totalRows: 1 });
-    expect(quickBar()).toBeNull(); // declared default: off
 
     svc.setMetadataDeclarations([]); // the app republished without them
 
-    expect(quickBar()).not.toBeNull(); // back to T9's always-available bar, not stuck off
     const upsert = (price: number): void => {
       h.emitDelta({
         upserts: [{ index: 0, key: 'k1', fields: { price } }],
@@ -867,45 +817,6 @@ describe('mountTableView — panel-scoped grid settings (ADR-0028 §5, #147)', (
     expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(1);
     vi.advanceTimersByTime(1);
     expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(0);
-    dispose();
-  });
-
-  it('does not let a MIS-DECLARED value reach the grid', () => {
-    // These ids are app-declared and `get<T>` is an assertion, not a check (MR re-review). The
-    // declaration here is a string, so the resolved value is a string on BOTH paths — and a string
-    // reaching the grid's boolean option decides the bar by truthiness, which is wrong in both
-    // directions: `''` hides a bar nothing asked to hide, `'no'` shows one the user asked to hide.
-    // The empty default is deliberate: `'no'` alone cannot tell a coerced build from an uncoerced one.
-    const svc = new SettingsService();
-    svc.setMetadataDeclarations([
-      {
-        id: 'grid.quickSearch',
-        title: 'Quick search',
-        type: 'string',
-        default: '',
-        scopes: ['global', 'app', 'panel'],
-      },
-    ]);
-    const h = makeHarness();
-    const { dispose } = mountTableView(
-      container,
-      view(tableConfig()),
-      h.connection,
-      createFrameScheduler(),
-      hostWith(svc)
-    );
-    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
-    expect(quickBar()).not.toBeNull(); // the built-in default, not the falsy ''
-
-    // And the live path agrees with the mount path. Asserted by COUNT, not presence: an uncoerced
-    // truthy string re-enters the enable branch on an already-enabled grid and prepends a SECOND bar,
-    // which a `not.toBeNull()` assertion reads as success.
-    const acc = svc.accessor({ appId: 'app', panelId: 'panel.p' });
-    void acc.set('grid.quickSearch', 'no', 'panel');
-    expect(container.querySelectorAll('.sc-quick')).toHaveLength(1);
-    // ...and an uncoerced FALSY string takes the disable branch and removes the bar outright.
-    void acc.set('grid.quickSearch', '', 'panel');
-    expect(container.querySelectorAll('.sc-quick')).toHaveLength(1);
     dispose();
   });
 
@@ -987,29 +898,6 @@ describe('mountTableView — panel-scoped grid settings (ADR-0028 §5, #147)', (
     expect(counting.live()).toBeGreaterThan(0); // it really did subscribe
     dispose();
     expect(counting.live()).toBe(0);
-  });
-
-  it('a released watcher no longer reaches the grid it was built for', () => {
-    const svc = gridSettings();
-    const h = makeHarness();
-    const { dispose } = mountTableView(
-      container,
-      view(tableConfig()),
-      h.connection,
-      createFrameScheduler(),
-      hostWith(svc)
-    );
-    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
-    expect(quickBar()).not.toBeNull();
-    dispose();
-    // `destroy()` tears down listeners and timers but leaves the rendered root in place, which makes it
-    // the differential: a LEAKED watcher would still reach that grid and strip the bar out of it. So a
-    // bar that survives a post-dispose write is the proof the watch was released — asserted through an
-    // observable effect because the service exposes no subscription count.
-    const acc = svc.accessor({ appId: 'app', panelId: 'panel.p' });
-    void acc.set('grid.quickSearch', false, 'panel');
-    void acc.set('grid.flashDurationMs', 0, 'panel');
-    expect(quickBar()).not.toBeNull();
   });
 });
 
@@ -1105,5 +993,293 @@ describe('mountTableView subscription state (ADR-0035 §4)', () => {
     dispose();
     // A disposed view must not leave a spinner standing in chrome that outlives it.
     expect(store.state()).toEqual(INITIAL_SUBSCRIPTION_STATE);
+  });
+});
+
+describe('mountTableView — the server-side search entry points (#223)', () => {
+  let container: HTMLElement;
+  beforeEach(() => {
+    // Fake timers because the search emit is debounced: the reject-rollback case needs a COMMITTED
+    // search, which only exists once the debounce has fired.
+    vi.useFakeTimers();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+  afterEach(() => {
+    container.remove();
+    vi.useRealTimers();
+  });
+
+  const searchRow = (): HTMLElement | null => container.querySelector<HTMLElement>('.sc-search');
+  const chord = (): boolean => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'f',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    container.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  function mountSearchable(): { dispose: () => void; openSearch?: () => void } {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    return mounted;
+  }
+
+  it('builds the box collapsed, and the framework action opens it', () => {
+    const mounted = mountSearchable();
+    expect(searchRow()).not.toBeNull();
+    expect(searchRow()?.hidden).toBe(true);
+
+    // What the shell's `builtin: 'search'` dispatch calls.
+    expect(mounted.openSearch).toBeDefined();
+    mounted.openSearch?.();
+    expect(searchRow()?.hidden).toBe(false);
+    mounted.dispose();
+  });
+
+  it('opens on Cmd/Ctrl+F and consumes the key', () => {
+    const mounted = mountSearchable();
+    expect(chord()).toBe(true); // preventDefault: the browser's own find must not also run
+    expect(searchRow()?.hidden).toBe(false);
+    mounted.dispose();
+  });
+
+  /**
+   * The chord FALLS THROUGH where the view cannot search, so the browser's own find still happens.
+   * Swallowing it would be worse than not binding it: the user would press it and get nothing.
+   */
+  it('leaves the key alone when the view declares no search', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: false })),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    expect(searchRow()).toBeNull();
+    expect(chord()).toBe(false);
+    mounted.dispose();
+  });
+
+  /** The binding is released with the view: a disposed panel must not keep answering the chord. */
+  it('releases the chord on dispose', () => {
+    const mounted = mountSearchable();
+    mounted.dispose();
+    expect(chord()).toBe(false);
+  });
+
+  /**
+   * A PERSISTED search (tables.md T10) is live the moment the panel mounts, so its control has to be on
+   * screen. The collapse made "restore only the part whose control is rendered" stop holding by itself:
+   * a restored search with a hidden box is the "filtering with nothing to clear it" trap that same rule
+   * was written to prevent. Found by the e2e suite, not by this file.
+   *
+   * REVEALED, not opened: mounting a panel is not a gesture that should move the caret, least of all for
+   * a `keepMounted` panel mounting off-screen behind another tab — so the focus assertion is the point
+   * of the test, not a flourish.
+   */
+  it('reveals the box for a restored search, without stealing the focus', () => {
+    const elsewhere = document.createElement('input');
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      panelHost({ initialViewState: { search: 'AAPL' } })
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    expect(searchRow()?.hidden).toBe(false);
+    expect(container.querySelector<HTMLInputElement>('.sc-search-input')?.value).toBe('AAPL');
+    expect(document.activeElement).toBe(elsewhere);
+    mounted.dispose();
+    elsewhere.remove();
+  });
+
+  /**
+   * The MODEL's blind spot, and the one case the publish rule cannot refuse: a VIRTUAL table declares
+   * no column types, so `viewIsSearchable` can see only the `searchable` flag and may offer the control
+   * for a view whose runtime schema has no text column at all. The box is then never built — and a
+   * press must SAY that rather than do nothing, which is the "button that lies about what it can do"
+   * the guard exists to avoid.
+   *
+   * `symbol` is echoed as INT64 (2), so `searchableColumns` resolves empty and `searchEnabled` is false
+   * even though the config declares `search` and marks the column searchable.
+   */
+  it('says why, instead of nothing, when the search turns out to be unrunnable', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 2 }], totalRows: 100 });
+    expect(searchRow()).toBeNull(); // no box was built
+
+    const status = (): string =>
+      container.querySelector<HTMLElement>('.sc-table-status')?.textContent ?? '';
+    expect(status()).toBe('');
+    mounted.openSearch?.();
+    expect(status()).toContain('none of its searchable columns holds text');
+    mounted.dispose();
+  });
+
+  /**
+   * THE REJECT ROLLBACK, which the restore fix did not cover and Codex found: open the box, type a query
+   * the server refuses, close the box before the reject lands, and the rollback re-applies that query —
+   * to a hidden, empty-looking box, filtering the server with nothing on screen to clear it. Exactly the
+   * defect the mount restore had, in the other writer, which is why both now go through one helper.
+   *
+   * The assertion is on the REVEAL and on the input's value: either alone passes a rollback that got
+   * half of it right.
+   */
+  it('reveals the box when a reject rollback re-applies a query the box no longer shows', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      panelHost()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    const box = (): HTMLInputElement | null =>
+      container.querySelector<HTMLInputElement>('.sc-search-input');
+
+    // A committed search, so the rollback has something to revert TO.
+    mounted.openSearch?.();
+    const input = box();
+    if (input) {
+      input.value = 'AAPL';
+      input.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(300);
+
+    // Escape closes AND clears, which is itself a user edit — so it advances the rollback floor and
+    // makes 'AAPL' the revert target. (Escape is handled on the INPUT, which is where the focus is.)
+    input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(searchRow()?.hidden).toBe(true);
+    expect(box()?.value).toBe('');
+
+    h.emitReject({ code: 4, message: 'invalid filter', terminal: false, stale: false });
+
+    expect(box()?.value).toBe('AAPL'); // the rollback re-applied it...
+    expect(searchRow()?.hidden).toBe(false); // ...and its control came back with it
+    mounted.dispose();
+  });
+
+  /**
+   * A press that lands before SUBSCRIBED is LATCHED, not dropped: visibility is model-derived, so the
+   * button is on screen from the first paint — before the box exists — and a press that does nothing at
+   * all is the one thing this control must never be.
+   */
+  it('honours a Search press that arrived before the box existed', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler()
+    );
+    expect(searchRow()).toBeNull(); // not subscribed: no grid, no box
+    mounted.openSearch?.();
+
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    expect(searchRow()?.hidden).toBe(false);
+    mounted.dispose();
+  });
+
+  /**
+   * A latched press honoured into a HIDDEN view reveals the box but does not take the caret. The press
+   * was real, so dropping it would be wrong; but the user has since looked elsewhere, so pulling focus
+   * across would be worse — and the chord two entry points away already refuses to act on a hidden
+   * view, so the latch doing the opposite is the inconsistency that gets found later.
+   */
+  it('reveals without focus when a latched press lands on a view since hidden', () => {
+    const elsewhere = document.createElement('input');
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      undefined,
+      undefined,
+      undefined,
+      { visible: false, onChange: () => () => undefined }
+    );
+    mounted.openSearch?.(); // pressed before SUBSCRIBED → latched
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    expect(searchRow()?.hidden).toBe(false); // honoured...
+    expect(document.activeElement).toBe(elsewhere); // ...but the caret stayed put
+    mounted.dispose();
+    elsewhere.remove();
+  });
+
+  /**
+   * The chord is IGNORED while the view is hidden. A `keepMounted` panel behind another tab keeps its
+   * DOM (dockview hides with `visibility` rather than detaching, #170) and can still hold the focus, so
+   * without this it would consume Cmd/Ctrl+F and open a box nobody can see — suppressing the find the
+   * user actually wanted.
+   */
+  it('ignores the chord while the view is hidden', () => {
+    const h = makeHarness();
+    let visible = false;
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      undefined,
+      undefined,
+      undefined,
+      {
+        get visible() {
+          return visible;
+        },
+        onChange: () => () => undefined,
+      }
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    expect(chord()).toBe(false); // not consumed: the browser's own find still happens
+    expect(searchRow()?.hidden).toBe(true);
+
+    visible = true;
+    expect(chord()).toBe(true);
+    expect(searchRow()?.hidden).toBe(false);
+    mounted.dispose();
+  });
+
+  /** The other half of the same `if`: nothing persisted, so the box stays collapsed. */
+  it('leaves the box collapsed when no search was persisted', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig({ search: true })),
+      h.connection,
+      createFrameScheduler(),
+      panelHost({ initialViewState: {} })
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    expect(searchRow()?.hidden).toBe(true);
+    mounted.dispose();
   });
 });

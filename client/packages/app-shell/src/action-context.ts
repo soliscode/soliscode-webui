@@ -33,6 +33,18 @@ export interface ScopeContextInput {
   viewRefreshable?: boolean;
   /** View scope only: a refresh this view asked for is still in flight (slice 4d). */
   viewRefreshing?: boolean;
+  /**
+   * View scope only: this view offers the server-side full-text search (#223).
+   *
+   * One derived boolean with one definition, like {@link viewRefreshable}: the view is a table that
+   * declares `search`, has at least one searchable TEXT column, and is not hierarchical — exactly the
+   * condition the table view already uses to render the search box. False means the control is ABSENT
+   * rather than rendered-and-inert, which is the rule #119's guard and `view.refreshable` both follow.
+   *
+   * Needs no metadataVersion: every input already exists in the definition and the client already
+   * reads them. `view.refreshable` cost 1.16 only because it needed the table's `mode`, which was new.
+   */
+  viewSearchable?: boolean;
   selection?: SelectionSnapshot;
   /** Row-scope only: the row's column values + its primary key. */
   row?: { columns: Record<string, unknown>; key: string };
@@ -54,6 +66,7 @@ export function buildScopeContext(input: ScopeContextInput): ExprContext {
       id: input.viewId,
       refreshable: input.viewRefreshable ?? false,
       refreshing: input.viewRefreshing ?? false,
+      searchable: input.viewSearchable ?? false,
     };
   }
   if (input.selection !== undefined) {

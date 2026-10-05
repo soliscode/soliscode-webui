@@ -101,7 +101,7 @@ function toggleState(
   if (action.target.kind === 'setting') {
     // Coerced rather than asserted: `get<T>` is a type assertion, and a mis-declared setting (a string
     // where a boolean belongs) would otherwise decide the control by truthiness — where `'no'` reads as
-    // ON. Same rule the table view applies to `grid.quickSearch` (#147).
+    // ON. The same coercion rule the table view applies to its own settings (#147).
     return settings?.get(action.target.setting) === true;
   }
   return false; // data-backed toggles arrive in slice 1b; until then nothing reports a state

@@ -57,10 +57,13 @@ strategy), protocol: [../system/08-protocol.md](../system/08-protocol.md).
   via `SUBSCRIBE_UPDATE {filter}`. `SUBSCRIBE_REJECT {INVALID_FILTER}` shows an inline filter
   error and reverts to the previous filter.
 - T9. Full search (view config `search`) is a server-side filter across searchable columns
-  (debounced ≥ 250 ms). Additionally a **quick search** mode highlights and jumps between matches
-  within currently loaded viewport rows with zero server round-trip; the UI labels it as
-  searching "loaded rows" to distinguish it from full search. Available on every table grid by
-  default; an app may declare `grid.quickSearch` to let a user turn it off per panel (ADR-0028 §5).
+  (debounced ≥ 250 ms), and it is the ONLY search: the client-only "find in loaded rows" mode was
+  removed (#223) because searching the loaded window is of little use against windowed data. Its box is
+  **collapsed by default** and opened by the framework's **Search** control — a button pinned to the
+  view toolbar wherever the view can answer a search — or by **Cmd/Ctrl+F** with the focus inside the
+  view. Escape (or the close button) hides it and clears the query, which also clears the server
+  filter. A column opts in with `searchable`, which must name a **text** column (`string`/`enum`),
+  refused at publish from metadataVersion 1.19 — `contains` cannot match anything else.
 - T10. Active sort/filter/search are reflected in header affordances and a removable filter chip
   row, and are persisted in panel view state.
 

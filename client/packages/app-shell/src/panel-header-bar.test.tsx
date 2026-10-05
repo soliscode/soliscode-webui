@@ -286,7 +286,7 @@ describe('panel settings gear (ADR-0028, #146)', () => {
     // applies — so with it present the gear shows either way and the filter is unobservable here.
     const svc = new SettingsService();
     svc.register(
-      decl({ id: 'grid.quickSearch', title: 'Quick search', type: 'boolean', default: true })
+      decl({ id: 'grid.flashDurationMs', title: 'Flash duration', type: 'integer', default: 400 })
     );
     render(
       <PanelHeaderBar
@@ -304,7 +304,7 @@ describe('panel settings gear (ADR-0028, #146)', () => {
   it('shows it for the same declaration when the panel hosts a table', () => {
     const svc = new SettingsService();
     svc.register(
-      decl({ id: 'grid.quickSearch', title: 'Quick search', type: 'boolean', default: true })
+      decl({ id: 'grid.flashDurationMs', title: 'Flash duration', type: 'integer', default: 400 })
     );
     render(
       <PanelHeaderBar

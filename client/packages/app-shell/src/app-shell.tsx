@@ -568,6 +568,14 @@ interface LiveAdopt {
    * them wrong. A view that registers none simply cannot be refreshed.
    */
   registerRefresh: (viewKey: string, refresh: () => Promise<RefreshResult>) => () => void;
+  /**
+   * Each mounted table view's `openSearch()`, for DISPATCH only (#223).
+   *
+   * Unlike {@link registerRefresh}, presence here is NOT what makes the control visible: visibility is
+   * model-derived (`viewIsSearchable`) so the button is right from the first paint, and every table
+   * view registers unconditionally. A view whose search turns out to be unrunnable says so itself.
+   */
+  registerSearch: (viewKey: string, openSearch: () => void) => () => void;
   registerBadge: (panelId: string, badge: BadgeControl) => () => void;
   onReload: (panelId: string) => void;
 }
@@ -903,6 +911,7 @@ function mountPanel(
         mountPortal,
         liveAdopt?.registerView,
         liveAdopt?.registerRefresh,
+        liveAdopt?.registerSearch,
         visibility,
         selectionRegistry,
         viewStateRegistry,
@@ -986,6 +995,7 @@ function mountViewContent(
   mountPortal: MountPortal,
   registerView?: LiveAdopt['registerView'],
   registerRefresh?: LiveAdopt['registerRefresh'],
+  registerSearch?: LiveAdopt['registerSearch'],
   visibility?: PanelVisibility,
   selectionRegistry?: ViewSelectionRegistry,
   /** Per-view subscription state (ADR-0035 §4): the view writes, the view toolbar renders. */
@@ -1054,9 +1064,14 @@ function mountViewContent(
       mounted.readopt && registerView ? registerView(viewKey, mounted.readopt) : undefined;
     const unregisterRefresh =
       mounted.refresh && registerRefresh ? registerRefresh(viewKey, mounted.refresh) : undefined;
+    const unregisterSearch =
+      mounted.openSearch && registerSearch
+        ? registerSearch(viewKey, mounted.openSearch)
+        : undefined;
     return () => {
       unregister?.();
       unregisterRefresh?.();
+      unregisterSearch?.();
       disposeLink();
       mounted.dispose();
       toolbar?.dispose();
@@ -1274,6 +1289,47 @@ const PRESENTATION_PHRASES: Record<DialogPresentation, string> = {
 };
 
 /**
+ * Is this DECLARED column type one the server can `contains`-match (#223)?
+ *
+ * `string` and `enum`, which is exactly the pair the runtime filter-kind map calls text (STRING=1,
+ * ENUM=7). Written against the declared vocabulary so the publish rule and this guard read the same
+ * thing — a rule enforced in two places with two vocabularies is a rule that will drift.
+ */
+function isTextColumnType(type: string | undefined): boolean {
+  return type === 'string' || type === 'enum';
+}
+
+/**
+ * Can this view answer a server-side search (#223)? One derived boolean with one definition, like
+ * {@link viewIsRefreshable}: the view declares `search`, is not hierarchical, and has at least one
+ * `searchable` column whose DECLARED type is text (`string`/`enum`).
+ *
+ * The declared type, not the runtime schema one. Reading the schema would mean waiting for
+ * SUBSCRIBED and repainting the toolbar afterwards; reading the declaration is exact as of #223's
+ * publish rule, which refuses `searchable` on a non-text column — so the two cannot disagree for a
+ * document that publishes, and the control is right from the first paint.
+ *
+ * A VIRTUAL table's column types are not declared, so the type test is skipped there rather than
+ * failing closed — the same accommodation `ColumnFormats` makes server-side for the same reason.
+ */
+function viewIsSearchable(model: AppModel, panelId: string, viewId: string): boolean {
+  const panel = model.panels.get(panelId);
+  const view = panel ? panelViews(panel).find((leaf) => leaf.id === viewId) : undefined;
+  const config = view?.tableConfig;
+  if (!config?.search || config.hierarchy !== undefined) {
+    return false;
+  }
+  const table = view?.table === undefined ? undefined : model.tables.get(view.table);
+  if (table?.kind !== 'source') {
+    // A virtual table's output schema is derived and is not knowable here, so the type test is
+    // skipped rather than failing closed — the same accommodation `ColumnFormats` makes server-side.
+    return config.columns.some((c) => c.searchable === true);
+  }
+  const declared = new Map(table.columns.map((tc) => [tc.id, tc.type]));
+  return config.columns.some((c) => c.searchable === true && isTextColumnType(declared.get(c.ref)));
+}
+
+/**
  * The shell's directive fork (ADR-0022 §8): a `#swpDialog=<id>` boot mounts the detached
  * dialog-only root instead of the full shell — app entries stay thin and need no adoption. Read
  * once at mount (like the adoption directives): a dialog window is BORN one, never becomes one.
@@ -1343,6 +1399,13 @@ function MainShell({
   /** Each mounted view's `refresh()`, keyed `${panelId}/${viewId}` (slice 4d). */
   const viewRefreshesRef = useRef(new Map<string, () => Promise<RefreshResult>>());
   /**
+   * Each mounted searchable view's `openSearch()`, keyed `${panelId}/${viewId}` (#223).
+   *
+   * Doubles as the visibility signal for the Search control, which is why registering repaints the
+   * toolbars: a view learns it can search only when its schema arrives, after the toolbar first drew.
+   */
+  const viewSearchesRef = useRef(new Map<string, () => void>());
+  /**
    * View keys with a refresh in flight — what disables the control while it waits.
    *
    * A ref plus an explicit repaint rather than React state: the toolbars are mounted through portals
@@ -1373,6 +1436,16 @@ function MainShell({
         return () => {
           if (viewRefreshesRef.current.get(viewKey) === refresh) {
             viewRefreshesRef.current.delete(viewKey);
+          }
+        };
+      },
+      registerSearch: (viewKey, openSearch) => {
+        // DISPATCH only — visibility is model-derived (see `viewIsSearchable`), so this map changing
+        // never needs a repaint. Exactly the division `registerRefresh` already uses.
+        viewSearchesRef.current.set(viewKey, openSearch);
+        return () => {
+          if (viewSearchesRef.current.get(viewKey) === openSearch) {
+            viewSearchesRef.current.delete(viewKey);
           }
         };
       },
@@ -3083,6 +3156,7 @@ function MainShell({
               // From the LIVE model, so a table that changes mode under an open panel changes what
               // this bar offers — the same repaint set the view caption uses (#131).
               viewRefreshable={viewIsRefreshable(current, panelId, viewId)}
+              viewSearchable={viewIsSearchable(current, panelId, viewId)}
               viewRefreshing={refreshingViewsRef.current.has(viewKey)}
               selectionStore={store}
               settingsService={settingsService}
@@ -5469,6 +5543,17 @@ function MainShell({
         if (typeof panelId === 'string' && panelId !== '') {
           beginPickRef.current(panelId);
         }
+        return;
+      }
+      if (target.kind === 'builtin' && target.action === 'search') {
+        const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
+        const viewId = (ctx['view'] as { id?: unknown } | undefined)?.id;
+        if (typeof panelId !== 'string' || typeof viewId !== 'string') {
+          return;
+        }
+        // Absent means the view cannot search, and the guard already hid the control — so this is the
+        // belt to that braces rather than a path a user reaches.
+        viewSearchesRef.current.get(`${panelId}/${viewId}`)?.();
         return;
       }
       if (target.kind === 'builtin' && target.action === 'refresh') {

@@ -51,12 +51,7 @@ import type { ViewModel } from './interpreter.js';
 import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 import type { SelectionStore } from './selection-store.js';
 import type { ViewStateStore } from './view-state-store.js';
-import {
-  asFlashDuration,
-  asQuickSearchEnabled,
-  SETTING_FLASH_DURATION_MS,
-  SETTING_QUICK_SEARCH,
-} from './view-settings.js';
+import { asFlashDuration, SETTING_FLASH_DURATION_MS } from './view-settings.js';
 
 /**
  * Server-side services the editable table needs, supplied by the shell as accessors (not captured
@@ -232,14 +227,9 @@ export function mountTableView(
   //    declaring `grid.flashDurationMs` as a string would put `'fast'` in the flash timer.
   // Either way the answer is the built-in default, which is where a table with no declaration starts.
   let flashDurationMs = asFlashDuration(settings?.get(SETTING_FLASH_DURATION_MS));
-  let quickSearchEnabled = asQuickSearchEnabled(settings?.get(SETTING_QUICK_SEARCH));
   const offFlashSetting = settings?.watch(SETTING_FLASH_DURATION_MS, (value: unknown) => {
     flashDurationMs = asFlashDuration(value);
     grid?.setFlashDurationMs(flashDurationMs); // `undefined` restores the grid's own default
-  });
-  const offQuickSearchSetting = settings?.watch(SETTING_QUICK_SEARCH, (value: unknown) => {
-    quickSearchEnabled = asQuickSearchEnabled(value);
-    grid?.setQuickSearch(quickSearchEnabled);
   });
   // Panel linking (ADR-0016): a link-origin selection from a consume reaction selects + scrolls the row
   // without re-broadcasting. Registered once; the grid is created lazily on SUBSCRIBED (null-checked).
@@ -283,6 +273,72 @@ export function mountTableView(
   // The searchable text columns (resolved once the schema arrives, inside onSubscribed). Lifted here so
   // the reject handler can recompute the effective filter too — both build it via buildCombined.
   let searchableColumns: string[] = [];
+  /**
+   * Set the search query from a NON-GESTURE writer, keeping the box's visibility consistent with it.
+   *
+   * The invariant is one sentence — a non-empty query means the server IS filtered, so the control that
+   * clears it has to be on screen — and it gets ONE home, because its two writers sit in different
+   * places and patching the first alone is how the second was missed:
+   *
+   *   - the persisted restore at mount (tables.md T10);
+   *   - the reject rollback, where `pendingRevertSearch` can re-apply a query the box no longer shows:
+   *     open the box, type something the server refuses, press Escape before the reject lands, and the
+   *     rollback would otherwise filter the server behind a hidden, empty-looking box.
+   *
+   * `revealSearch`, not `openSearch`: neither writer is a user gesture, so neither may move the caret.
+   *
+   * NOT for `onSearchChange` — that query came FROM the visible box, and writing it back would fight
+   * the user's own typing (and cancel the debounce that delivered it).
+   */
+  const setSearchQuery = (query: string): void => {
+    searchQuery = query;
+    grid?.setSearch(query);
+    if (query !== '') {
+      grid?.revealSearch();
+    }
+  };
+  /**
+   * A Search press that arrived before the box existed (#223). Latched, not dropped: a press that does
+   * nothing at all is the one thing this control must never be. Consumed unconditionally once the grid
+   * is built, so it cannot wedge.
+   */
+  let pendingOpenSearch = false;
+  /**
+   * The Search control's effect — shared by the shell's dispatch and by a latched early press, so the
+   * early one gets the same diagnosis rather than a quieter path.
+   *
+   * The MODEL decides whether the control is OFFERED (`viewIsSearchable`), and it has a blind spot: a
+   * VIRTUAL table declares no column types, so for one of those the guard sees the `searchable` FLAG and
+   * nothing else — never whether the pipeline's output column is text. That is also the one case #223's
+   * publish rule deliberately does not refuse, the output schema belonging to pipeline reconcile.
+   *
+   * So where the flag is wrong the box was never built, and a press would otherwise do NOTHING. Say it
+   * instead, here, where the SUBSCRIBED schema has finally made it knowable: an inert control that
+   * explains itself is recoverable by its author, and a silent one is the button that lies about what it
+   * can do.
+   *
+   * `focus` is explicit at both call sites rather than defaulted, so neither can forget to decide: a
+   * live press takes the caret, a press LATCHED before the box existed does not if the view has since
+   * been hidden — the same reason the chord ignores a hidden view.
+   */
+  const openSearchNow = (focus: boolean): void => {
+    if (grid === undefined) {
+      pendingOpenSearch = true;
+      return;
+    }
+    if (!grid.canSearch()) {
+      setStatus(
+        'This view declares a search, but none of its searchable columns holds text — ' +
+          'full search matches with "contains".'
+      );
+      return;
+    }
+    if (focus) {
+      grid.openSearch();
+    } else {
+      grid.revealSearch();
+    }
+  };
   // The effective server filter = the user's per-column clauses (AND) + the link overlay clauses (AND) +
   // the search query (OR `contains` over searchable columns). The link clauses ride the wire filter but
   // are NEVER written into viewState or the committed USER state, so leaving the channel or a reject
@@ -334,6 +390,37 @@ export function mountTableView(
   // shown only on an edit error. Restored on dispose.
   const previousContainerPosition = container.style.position;
   container.style.position = 'relative';
+  /**
+   * Cmd/Ctrl+F opens this view's server-side search (#223).
+   *
+   * Bound on the VIEW's container, not on the document and not in the grid. Not the document, because
+   * with two table panels open a document-level chord has no answer to "whose search?" — scoping it to
+   * the focused view answers it by construction. Not the grid, because `@soliscode/components` must
+   * not reach into the shell to dispatch, and the view is what owns the search state anyway.
+   *
+   * It tracks whether the view CAN search, never whether the toolbar button happens to be pinned: a
+   * chord that stops working because someone unpinned a control would be baffling. Where the view
+   * cannot search the event is left alone, so the browser's own find still happens — which is the
+   * right fallback, not a swallowed key.
+   */
+  const onFindChord = (event: KeyboardEvent): void => {
+    if (!(event.metaKey || event.ctrlKey) || (event.key !== 'f' && event.key !== 'F')) {
+      return;
+    }
+    if (event.defaultPrevented || grid === undefined || !grid.canSearch()) {
+      return;
+    }
+    if (visibility !== undefined && !visibility.visible) {
+      // A `keepMounted` panel hidden behind another tab keeps its DOM, and dockview hides with
+      // `visibility` rather than detaching (#170) — so it can still hold the focus. Consuming the key
+      // there would open a box nobody can see and suppress the find the user actually wanted. Falling
+      // through is also why this needs no latch, unlike the button: the browser's own find runs.
+      return;
+    }
+    event.preventDefault();
+    grid.openSearch();
+  };
+  container.addEventListener('keydown', onFindChord);
   const statusEl = document.createElement('div');
   statusEl.className = 'sc-table-status';
   statusEl.setAttribute('role', 'status');
@@ -631,10 +718,6 @@ export function mountTableView(
       onFilterChange: userFilterEnabled ? onColumnFilter : undefined,
       searchable: searchEnabled,
       onSearchChange: searchEnabled ? onSearch : undefined,
-      // Client-only find-in-loaded-rows (tables.md T9), available on every table grid (incl. trees);
-      // independent of the server-side `search`, purely local, never persisted. Default-on, and
-      // switchable per panel where the app declares `grid.quickSearch` (ADR-0028 §5).
-      quickSearch: quickSearchEnabled,
       // Row flash highlight duration (#147). `undefined` leaves the grid's own 400 ms default, which is
       // what an app that declares no `grid.flashDurationMs` gets.
       flashDurationMs,
@@ -732,12 +815,24 @@ export function mountTableView(
       // would apply invisibly when only search is enabled (no filter row to show/clear it), and a
       // persisted search would apply with no search box to surface it.
       columnFilter = userFilterEnabled ? (viewState.filter ?? { clauses: [] }) : { clauses: [] };
-      searchQuery = searchEnabled ? (viewState.search ?? '') : '';
       grid.setFilter(columnFilter);
-      grid.setSearch(searchQuery);
+      // Through `setSearchQuery`, which reveals the box for a non-empty query: since #223 it is
+      // COLLAPSED by default, so "its control is rendered" is no longer free.
+      setSearchQuery(searchEnabled ? (viewState.search ?? '') : '');
       if (columnFilter.clauses.length > 0 || searchQuery !== '') {
         rebuildAndApply(true);
       }
+    }
+    if (pendingOpenSearch) {
+      // A press that arrived before the box existed, honoured now that it does — after the restore, so
+      // the two cannot fight over the box.
+      //
+      // If the view has been HIDDEN since that press, the press is stale: reveal the box for the user's
+      // return rather than pull the caret into a panel they are no longer looking at. Without this the
+      // latch would steal focus where the chord, two screens up, deliberately will not — and an
+      // inconsistency between two entry points to the same box is the kind that gets found later.
+      pendingOpenSearch = false;
+      openSearchNow(visibility === undefined || visibility.visible);
     }
     // Panel linking (ADR-0016): apply a link filter overlay (AND with the user filter) or clear it on
     // unlink. Registered AFTER the persisted filter/search restore above (#77 High): the overlay retains
@@ -772,7 +867,8 @@ export function mountTableView(
         resend = { clauses: [] };
       }
       columnFilter = { clauses: [...revertUser.clauses] };
-      searchQuery = revertSearch;
+      // Through the one home, because this revert can re-apply a query the box no longer shows.
+      setSearchQuery(revertSearch);
       committedUserFilter = { clauses: [...revertUser.clauses] };
       committedSearch = revertSearch;
       committedFilter = resend;
@@ -785,7 +881,7 @@ export function mountTableView(
       };
       host?.setViewState(viewState);
       grid?.setFilter(columnFilter);
-      grid?.setSearch(searchQuery);
+      // (the search input was already re-set — and revealed if non-empty — by `setSearchQuery` above)
       // The worker optimistically cached the REJECTED filter as this stream's remembered spec, so a later
       // sort/expand update (full-state) or a reconnect re-subscribe would otherwise resend the bad filter.
       // Re-send the reverted (now known-safe) effective filter to overwrite that cache.
@@ -812,7 +908,13 @@ export function mountTableView(
     // the channel resolves `cancelled` without a round trip otherwise, and the action that offers
     // this is itself gated on the table being a pull table.
     refresh: () => channel.refresh(),
+    // The framework's Search control dispatches through here (#223), registered unconditionally —
+    // visibility is model-derived, never registry-derived. See `openSearchNow`.
+    openSearch: () => {
+      openSearchNow(true);
+    },
     dispose: () => {
+      container.removeEventListener('keydown', onFindChord);
       offDelta();
       offSubscribed();
       offReject();
@@ -829,7 +931,6 @@ export function mountTableView(
       offLinkFilter?.();
       offVisibility?.();
       offFlashSetting?.();
-      offQuickSearchSetting?.();
       // Reset the per-view selection store so a closed/remounting view never leaves a stale selection
       // that a B3 action surface could act on before the new grid reports (ADR-0019 Phase B).
       selectionStore?.clear();

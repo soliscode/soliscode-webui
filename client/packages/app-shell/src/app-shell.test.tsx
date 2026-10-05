@@ -227,6 +227,10 @@ function refreshButton(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-action="chrome.refresh"]');
 }
 
+function searchButton(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[data-action="chrome.search"]');
+}
+
 /** The current grid's header labels. */
 function gridHeaders(): string[] {
   return [...document.querySelectorAll('.sc-grid-header .sc-cell')].map((cell) =>
@@ -871,6 +875,83 @@ describe('AppShell', () => {
     });
     conn2.emitSubscribed(PRICES_SCHEMA_ECHO);
     expect(refreshButton()).toBeNull();
+  });
+
+  /**
+   * The Search control is offered exactly where the view can answer a search (#223) — declares
+   * `search`, not hierarchical, and at least one `searchable` column whose DECLARED type is text.
+   *
+   * Driven through the shell because the guard is model-derived inside it; asserted on `data-action`
+   * rather than an accessible name for the reason `refreshButton` gives (#167).
+   */
+  it('offers Search on a searchable view and withholds it where nothing can be searched', async () => {
+    const searchDef = (
+      viewColumns: { ref: string; searchable?: boolean }[],
+      search = true
+    ): string =>
+      JSON.stringify({
+        // 1.16 like pullDef: the action PIN MODEL is 1.9+, so a 1.0 document cannot pin a framework
+        // control into a view toolbar at all — which is how the first version of this test failed.
+        metadataVersion: '1.16',
+        app: { id: 'dev-harness', version: '0.1.0', title: 'Dev Harness' },
+        tables: [{ id: 'prices', type: 'source', key: ['symbol'], columns: PRICES_COLUMNS }],
+        panels: [
+          {
+            id: 'panel.prices',
+            title: 'Prices',
+            view: {
+              type: 'table',
+              table: 'prices',
+              config: {
+                columns: viewColumns,
+                search,
+                defaultSort: [{ column: 'symbol', dir: 'asc' }],
+              },
+            },
+          },
+        ],
+        menus: [
+          {
+            id: 'menu.main',
+            title: 'Market',
+            items: [{ type: 'builtin', action: 'notifications' }],
+          },
+        ],
+      });
+
+    // A TEXT column marked searchable: offered.
+    const d1 = searchDef([{ ref: 'symbol', searchable: true }, { ref: 'price' }]);
+    const conn = makeConnection();
+    conn.setDefinition(d1);
+    const mounted = render(<AppShell model={parseAppModel(d1)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    conn.emitSubscribed(PRICES_SCHEMA_ECHO);
+    await waitFor(() => {
+      expect(searchButton()).not.toBeNull();
+    });
+    mounted.unmount();
+
+    // The same document with `search` off: nothing to offer.
+    const d2 = searchDef([{ ref: 'symbol', searchable: true }], false);
+    const conn2 = makeConnection();
+    conn2.setDefinition(d2);
+    const m2 = render(<AppShell model={parseAppModel(d2)} connection={conn2.client} />);
+    await openViaCatalog('Prices');
+    conn2.emitSubscribed(PRICES_SCHEMA_ECHO);
+    expect(searchButton()).toBeNull();
+    m2.unmount();
+
+    // `search` on, but the only searchable column is an int64 — `contains` cannot match it, so the
+    // control is ABSENT rather than present-and-inert. This is the case the publish rule refuses from
+    // 1.19; the guard declines it at EVERY version, which is why the fence costs no behaviour.
+    const d3 = searchDef([{ ref: 'bidSize', searchable: true }]);
+    const conn3 = makeConnection();
+    conn3.setDefinition(d3);
+    const m3 = render(<AppShell model={parseAppModel(d3)} connection={conn3.client} />);
+    await openViaCatalog('Prices');
+    conn3.emitSubscribed(PRICES_SCHEMA_ECHO);
+    expect(searchButton()).toBeNull();
+    m3.unmount();
   });
 
   it('shows what an open view is SHOWING in its toolbar (ADR-0035 §4)', async () => {
@@ -4142,10 +4223,10 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
       ],
       settings: [
         {
-          id: 'grid.quickSearch',
-          title: 'Quick search bar',
-          type: 'boolean',
-          default: true,
+          id: 'grid.flashDurationMs',
+          title: 'Flash duration',
+          type: 'integer',
+          default: 400,
           scopes: ['global', 'app', 'panel'],
         },
       ],
@@ -4176,7 +4257,7 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
       await openViaCatalog('Prices');
       await openGear('panel.prices');
       await waitFor(() => {
-        expect(popoverRowIds('panel.prices')).toContain('grid.quickSearch');
+        expect(popoverRowIds('panel.prices')).toContain('grid.flashDurationMs');
       });
       // The chrome setting is there too — it always applies, whatever the panel hosts.
       expect(popoverRowIds('panel.prices')).toContain('chrome.panel-header.labelStyle');
@@ -4187,7 +4268,7 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
         // The gear survives (the chrome setting still applies) — but the grid one is gone.
         expect(popoverRowIds('panel.priceChart')).toContain('chrome.panel-header.labelStyle');
       });
-      expect(popoverRowIds('panel.priceChart')).not.toContain('grid.quickSearch');
+      expect(popoverRowIds('panel.priceChart')).not.toContain('grid.flashDurationMs');
     });
 
     it('gives the builtin notifications panel no panel settings at all', async () => {
