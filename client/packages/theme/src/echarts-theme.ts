@@ -6,6 +6,7 @@
  * `TokenMap` in, a plain theme object out — no ECharts import (the chart wrapper registers it).
  */
 import type { ScVar, TokenMap } from './tokens.js';
+import { UI_FONT_FAMILY } from './ui-font.js';
 
 interface AxisStyle {
   axisLine: { lineStyle: { color: string } };
@@ -16,7 +17,13 @@ interface AxisStyle {
 
 export interface EChartsTheme {
   backgroundColor: string;
-  textStyle: { color: string };
+  /**
+   * The theme-wide default text style. `fontFamily` is REQUIRED here because canvas text takes no part
+   * in the CSS cascade (#225): the family the ThemeEngine writes to the document root reaches every DOM
+   * surface and no chart label, so a chart that omits it renders in ECharts' own default font. Required
+   * rather than optional so a future theme deriver cannot forget it.
+   */
+  textStyle: { color: string; fontFamily: string };
   /** The categorical series palette (ECharts cycles through it per series). */
   color: string[];
   categoryAxis: AxisStyle;
@@ -102,7 +109,15 @@ export function deriveEChartsTheme(resolved: Readonly<TokenMap>): EChartsTheme {
   };
   return {
     backgroundColor: pick(resolved, 'transparent', '--sc-chart-bg'),
-    textStyle: { color: text },
+    // The font has to be stated here and cannot be inherited (#225): ECharts draws its axis, legend,
+    // label and tooltip text onto a CANVAS, and a canvas glyph takes no part in the CSS cascade — the
+    // `font-family` the engine puts on the document root cannot reach it. Without this the charts were
+    // the one surface still rendering in a foreign font (ECharts' own default), which is invisible to
+    // any computed-style check because there is no element to compute (MR review).
+    //
+    // `textStyle` is the theme-wide default, so every series and component inherits it within ECharts;
+    // `legend` and `tooltip` below override only COLOUR, which leaves this family in place.
+    textStyle: { color: text, fontFamily: UI_FONT_FAMILY },
     color: palette.length > 0 ? palette : ['#3b82f6', '#26c281', '#e8a33d', '#a855f7'],
     categoryAxis: axisStyle,
     valueAxis: axisStyle,

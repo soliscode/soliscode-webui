@@ -435,7 +435,8 @@ export function mountTableView(
     // overlay re-themes in dark mode. Light-mode tints kept as the var() fallbacks (ADR-0020).
     background: 'var(--sc-color-bg-elevated, #fde8e8)',
     color: 'var(--sc-color-error, #900)',
-    font: '12px system-ui, sans-serif',
+    // font-size only; the family comes from the document root (#225).
+    fontSize: '12px',
     zIndex: '5',
   });
   container.appendChild(statusEl);

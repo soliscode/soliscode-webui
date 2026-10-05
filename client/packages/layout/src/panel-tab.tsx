@@ -90,7 +90,13 @@ function LinkIndicator({ sources }: { sources: readonly string[] }): ReactElemen
         width: '20px',
         height: '20px',
         flex: 'none',
-        font: '700 10px/1 system-ui, sans-serif',
+        // Longhand, NOT the `font:` shorthand: the shorthand would reset the family that the
+        // document root establishes (#225) back to the UA serif. The 700 is load-bearing — it is
+        // what a careless split drops silently. `@soliscode/layout` has no dependency on
+        // `@soliscode/theme`, so this inherits rather than reading the constant.
+        fontWeight: 700,
+        fontSize: '10px',
+        lineHeight: 1,
         color: 'var(--sc-color-text-secondary, #8c8c8c)',
       }}
     >

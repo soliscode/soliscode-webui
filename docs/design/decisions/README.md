@@ -49,6 +49,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0038](adr-0038-plugin-context-class-loader.md) | The host installs a plugin's own class loader while plugin code runs (amends ADR-0009) | Accepted |
 | [ADR-0039](adr-0039-repoint-is-not-host-driven.md) | `Subscription.repoint` is not host-driven, and the host has nowhere to drive it from (amends ADR-0035) | Accepted |
 | [ADR-0040](adr-0040-search-action-replaces-loaded-rows-find.md) | A Search action replaces the loaded-rows find (amends ADR-0028) | Accepted |
+| [ADR-0041](adr-0041-ui-font-is-a-standard-property.md) | The UI font is a standard property, not a theme token | Accepted |
 
 ## Format
 

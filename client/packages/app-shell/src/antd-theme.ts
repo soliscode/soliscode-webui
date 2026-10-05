@@ -1,4 +1,4 @@
-import type { TokenMap } from '@soliscode/theme';
+import { UI_FONT_FAMILY, type TokenMap } from '@soliscode/theme';
 import { theme as antdTheme, type ThemeConfig } from 'antd';
 
 /**
@@ -55,6 +55,13 @@ export function deriveAntdTheme(tokens: Readonly<TokenMap>, mode: 'light' | 'dar
       controlHeight: pickPx('--sc-control-height', 32),
       fontSize: pickPx('--sc-font-size', 13),
       padding: pickPx('--sc-pad', 8),
+      // One font for every surface (#225). AntD's own default is nearly this list, but it spells the
+      // first entry `"system-ui"` QUOTED — a quoted name is a family name, not the CSS generic — so
+      // AntD never resolved the platform UI font and fell through to `-apple-system`/`Segoe UI`. Feeding
+      // it from the shared constant is also what makes the three surfaces agree EXACTLY rather than
+      // approximately: the shell chrome inherits the same string from the document root and the grid
+      // interpolates it. They resolve to the same face on macOS today and could diverge anywhere else.
+      fontFamily: UI_FONT_FAMILY,
     },
   };
 }

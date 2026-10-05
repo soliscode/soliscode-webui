@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { openChoicePopup } from './choice-popup.js';
+import { UI_FONT_FAMILY } from '@soliscode/theme';
 import { plainOptions } from './labeled-action.js';
 
 /** An anchor in the document, so focus moves are real. */
@@ -375,5 +376,21 @@ describe('restoreFocus is the caller’s call (§7’s "focus returns to the tri
     (options[1] as HTMLElement).click();
     expect(onSelect).toHaveBeenCalledWith('w2');
     document.body.replaceChildren();
+  });
+});
+
+/**
+ * The popup is appended to `document.body`, so it is not a descendant of `.sc-grid` and inherits from
+ * wherever it lands — the document root inside the shell, but the HOST's font for a grid embedded in a
+ * page that never boots the ThemeEngine. Same reason `.sc-col-menu` asserts the family (MR review).
+ */
+describe('openChoicePopup font (#225)', () => {
+  it('states the UI font rather than inheriting it', () => {
+    const close = openChoicePopup(anchor(), {
+      values: plainOptions(['LSE', 'XETR']),
+      onSelect: vi.fn(),
+    });
+    expect(list()?.style.fontFamily).toBe(UI_FONT_FAMILY);
+    close();
   });
 });

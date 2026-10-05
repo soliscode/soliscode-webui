@@ -40,6 +40,7 @@ import {
 import { CommandTracker } from '@soliscode/data';
 import type { ExprContext } from '@soliscode/expr';
 
+import { injectBaseStyles } from './base-styles.js';
 import { createActionParamsLoader, type ActionParamsLoader } from './action-params-loader.js';
 import { resolveConfirmMessage } from './confirm-message.js';
 import { submitAndReport } from './submit-invoke.js';
@@ -595,7 +596,9 @@ function createReloadBadge(
   banner.style.cssText =
     'display:none;flex:none;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;' +
     'background:var(--sc-color-bg-elevated, #fff7e6);color:var(--sc-color-text, #613400);' +
-    'border-bottom:1px solid var(--sc-color-warning, #ffd591);font:12px system-ui, sans-serif';
+    // font-size, not the `font:` shorthand: the shorthand resets font-family, and the family is
+    // established once on the document root (#225).
+    'border-bottom:1px solid var(--sc-color-warning, #ffd591);font-size:12px';
   const label = document.createElement('span');
   label.textContent = 'This panel’s definition changed.';
   const button = document.createElement('button');
@@ -1994,6 +1997,8 @@ function MainShell({
       console.warn(`[app-shell] skipped unresolvable app theme "${s.id}": ${s.reason}`);
     }
     engine.applyTo(document.documentElement.style);
+    // Form controls do not inherit `font-family` (#225) — one rule covers every raw control.
+    injectBaseStyles();
     const offChange = engine.onChange(() => {
       setThemeTick((t) => t + 1);
     });

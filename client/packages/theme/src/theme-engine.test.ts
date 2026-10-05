@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ThemeDefinition } from './tokens.js';
 import { ThemeEngine, type StyleTarget, type ThemeStore } from './theme-engine.js';
+import { UI_FONT_FAMILY } from './ui-font.js';
 
 /** A :root sink that records the last value written for each property. */
 function recordingTarget(): StyleTarget & { props: Record<string, string> } {
@@ -28,8 +29,50 @@ describe('ThemeEngine', () => {
     engine.applyTo(target);
     expect(target.props['--sc-color-bg-base']).toBe('#f5f5f5'); // anchor: literal value
     expect(target.props['--sc-table-header-bg']).toBe('var(--sc-color-bg-base)'); // component alias, var chain
-    // applyTo writes exactly cssVariables() plus the ride-along color-scheme (#116).
-    expect(target.props).toEqual({ ...engine.cssVariables(), 'color-scheme': 'light' });
+    // applyTo writes exactly cssVariables() plus the two ride-along standard properties: color-scheme
+    // (#116) and font-family (#225). Exhaustive on purpose — it is what catches a property quietly
+    // added to or dropped from the write path.
+    expect(target.props).toEqual({
+      ...engine.cssVariables(),
+      'color-scheme': 'light',
+      'font-family': UI_FONT_FAMILY,
+    });
+  });
+
+  /**
+   * The UI font rides along to EVERY registered sink (#225).
+   *
+   * Two sinks, because that is the load-bearing claim: the main window and each detached dialog
+   * window register separately (`app-shell.tsx` and `dialog-window-shell.tsx` both call `applyTo`
+   * with their own document root), and a font written only to the first would leave a detached dialog
+   * in the UA serif. Also asserted across a theme switch, since `applyAll` is the path a switch takes.
+   */
+  it('writes the UI font to every registered sink, and keeps it across a switch (#225)', () => {
+    const engine = new ThemeEngine();
+    const main = recordingTarget();
+    const dialogWindow = recordingTarget();
+    engine.applyTo(main);
+    engine.applyTo(dialogWindow);
+
+    expect(main.props['font-family']).toBe(UI_FONT_FAMILY);
+    expect(dialogWindow.props['font-family']).toBe(UI_FONT_FAMILY);
+
+    engine.setColorTheme('theme.dark');
+    expect(main.props['font-family']).toBe(UI_FONT_FAMILY);
+    expect(dialogWindow.props['font-family']).toBe(UI_FONT_FAMILY);
+  });
+
+  /**
+   * The font is NOT a theme token: it must not appear in the token map, or it would be an `--sc-*`
+   * property the server's bundled token base does not know, and a theme that referenced it would be
+   * refused at publish ("theme references unknown token"). This is the assertion that keeps it on the
+   * standard-property side of that line.
+   */
+  it('does not put the UI font into the token map (#225)', () => {
+    const engine = new ThemeEngine();
+    const names = Object.keys(engine.cssVariables());
+    expect(names.filter((n) => n.includes('font-family'))).toEqual([]);
+    expect(engine.tokens()['--sc-font-family' as `--sc-${string}`]).toBeUndefined();
   });
 
   it('writes color-scheme with the theme mode so native scrollbars and controls follow (#116)', () => {

@@ -220,6 +220,38 @@ re-binds the virtualizer. Optional OS dark-mode sync subscribes to
 settings; `applyTo(win)` is called by the app shell at window boot and on change events relayed
 through the worker, so all windows stay in lockstep without sharing DOM references.
 
+**The UI font is a standard property, not a token (#225, [ADR-0041](../../decisions/adr-0041-ui-font-is-a-standard-property.md)).**
+Nothing used to set `font-family` on `html` or `body` in any app, so every surface that did not declare
+its own inherited the UA default: measured, `body`, the dockview tabs and titles, the tab bar, the group
+view, the **panel header** and the **view toolbar** all computed to `Times`, while the grid and the
+statusbar computed to `system-ui` because they each hardcoded it — `system-ui, sans-serif` appeared at
+**eleven sites in seven files**. `applyTo` now writes `font-family` to the document root alongside
+`color-scheme`, from one exported constant (`UI_FONT_FAMILY`), so every registered target — the main
+window and each detached dialog window — gets it on the same recompute path.
+
+It is **not** a theme token: a family varies by neither axis, and the partition above forces a token
+onto exactly one of them, where #134's argument says it would be frozen into every saved user theme of
+that axis. One consequence worth stating: `mergeTokens` is unchanged, so `token-base-v1.json` needs no
+regeneration and publish validation is untouched.
+
+The root, not `body`, and the distinction is load-bearing: the engine writes an **inline** declaration,
+which beats an author rule, so the pre-boot literals the shell HTML carries (`applyTo` runs from a
+passive effect, so the first paint has no font from the engine) sit on `html` and are superseded once it
+boots. A `body { font-family }` rule would beat that inheritance and pin the literal forever. Four pages
+carry such a literal — the two `shell.html` files for the first frame, and `demo/index.html` plus
+`dev-harness/index.html`, which run **no engine at all** — and `ui-font-drift.test.ts` pins each copy
+against the constant. `SolisGrid` keeps a family of its own for the same no-engine reason, interpolated
+from the constant rather than copied.
+
+Two surfaces the root declaration cannot reach, both stated rather than inherited: **form controls**
+(`<button>`/`<input>`/`<select>`/`<textarea>` do not inherit `font-family` — the shell injects one
+`font-family: inherit` rule per document beside each `applyTo`, because several framework-rendered raw
+controls do not set it themselves) and **canvas text** (ECharts draws its labels on a canvas, so the
+derived theme states `textStyle.fontFamily`, required on `EChartsTheme` so a deriver cannot omit it).
+The second is invisible to any computed-style check, there being no element to compute.
+
+Font **size** is unaffected: see the dock rule below, which stands.
+
 **Dock chrome sizing — density compresses SPACING, never scale (#134).** The dock's tokens were
 colour-only, so panel tabs rendered identically at every density: measured, the tab strip is
 **35px** and each tab spends **93px of chrome around a 51px title** at compact *and* normal, while

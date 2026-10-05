@@ -14,6 +14,7 @@
 import { aliasColorTheme } from './alias.js';
 import { contrastRatio, generateRamp } from './oklch.js';
 import { flattenTokens, mergeTokens } from './resolve.js';
+import { UI_FONT_FAMILY } from './ui-font.js';
 import {
   BUILTIN_THEMES,
   DEFAULT_COLOR_DARK,
@@ -310,6 +311,20 @@ export class ThemeEngine {
     // mode() is already fallback-consistent (#88), and every registered target — the main window,
     // dialog windows — gets it on the same recompute/applyAll path as the tokens.
     target.setProperty('color-scheme', this.mode());
+    // The UI font rides along the same way (#225), and for the same reason this is the right vehicle:
+    // it is a standard property, not a token on either axis, and it has to reach every document the
+    // shell renders into — the main window and each detached dialog window both register here.
+    //
+    // Establishing it on the document root is the whole fix for the dock chrome, the panel header and
+    // the view toolbar: measured, they computed to the UA serif ONLY because nothing above them set a
+    // family (`dockview.css` declares none anywhere). It is deliberately the ROOT and not `body`, so
+    // any element rule still wins — which is how the grid keeps its own family when it is embedded in
+    // a host that never boots this engine.
+    //
+    // It does NOT cover the pre-boot paint: `applyTo` runs from a passive effect, so the first frame
+    // has no font from here. The shell HTML carries a literal for that frame, exactly as it already
+    // carries colour literals (design gate).
+    target.setProperty('font-family', UI_FONT_FAMILY);
   }
 
   private applyAll(): void {
