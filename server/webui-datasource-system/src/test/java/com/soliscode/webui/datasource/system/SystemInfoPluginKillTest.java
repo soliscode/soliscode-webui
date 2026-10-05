@@ -5,7 +5,6 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -13,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
@@ -305,7 +305,12 @@ class SystemInfoPluginKillTest {
         final Process victim = new ProcessBuilder("sleep", "30").start();
         final CountDownLatch inSampler = new CountDownLatch(1);
         final CountDownLatch releaseSampler = new CountDownLatch(1);
-        final List<String> order = Collections.synchronizedList(new ArrayList<>());
+        // Not an ordering LIST. The first version recorded "kill" and "stop" from each thread after its
+        // call returned — outside the monitor whose ordering it was asserting — so the killer being
+        // descheduled between `execute` returning and its own `add` produced `[stop, kill]` while the
+        // property held perfectly. A false negative about a true property, which is the kind that gets
+        // explained away as flaky CI until the assertion stops being read (#228).
+        final AtomicBoolean killDoneWhenStopReturned = new AtomicBoolean();
         try {
             final ProcessSample sample = realProcess(victim.pid(), currentUser());
             final SystemInfoPlugin plugin = plugin(new SystemSampler() {
@@ -336,35 +341,56 @@ class SystemInfoPluginKillTest {
                 }
             });
 
-            final Thread killer = new Thread(() -> {
-                plugin.execute(kill(victim.pid(), realStartMs(victim.pid()) * 1000),
-                        new CapturingCallback());
-                order.add("kill");
-            });
+            final CapturingCallback killOutcome = new CapturingCallback();
+            final Thread killer = new Thread(() ->
+                    plugin.execute(kill(victim.pid(), realStartMs(victim.pid()) * 1000), killOutcome));
             killer.start();
             assertTrue(inSampler.await(10, TimeUnit.SECONDS), "the kill should have reached the sampler");
 
             final Thread stopper = new Thread(() -> {
                 plugin.stop();
-                order.add("stop");
+                // Read the INSTANT `stop()` returns, from the thread that called it — this is the whole
+                // observation, and the reason it replaced a pair of post-hoc `order.add` calls.
+                //
+                // The callback is completed inside `execute`'s `killLock` section (its `result` is the
+                // last statement in that block), and `stop()` acquires the same monitor. So the JMM
+                // gives: the kill's write happens-before `stop`'s monitor entry happens-before this
+                // read. If `stop()` had returned mid-kill, this reads false — and it reads false for
+                // that reason alone, never because a thread was slow to be scheduled.
+                killDoneWhenStopReturned.set(killOutcome.completed());
             });
             stopper.start();
-            // Wait until `stop` is genuinely contending for the lock, so the ordering below is a real
-            // observation rather than a coincidence of scheduling.
+            // Wait until `stop` is genuinely contending for the lock, so what is observed below is a
+            // real interleaving rather than a coincidence of scheduling.
             // BOUNDED. Spinning until BLOCKED hangs forever when the lock is removed — a test that
             // hangs instead of failing is worse than no test. If `stop()` never contends it has
-            // already returned, and the order assertion below is what reports that.
+            // already returned, which is the very failure the assertion below reports.
             final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (stopper.getState() != Thread.State.BLOCKED
                     && stopper.getState() != Thread.State.TERMINATED
                     && System.nanoTime() < deadline) {
                 Thread.onSpinWait();
             }
+            // WHY the spin ended, captured before anything is released. Falling out on the DEADLINE —
+            // the stopper never scheduled, still NEW or RUNNABLE — is the vacuity case (MR review): the
+            // release below would then let the kill finish first, `stop()` would acquire an uncontended
+            // monitor, and the observation would read true having witnessed "the kill completed before
+            // the read" rather than "stop waited". Asserted, not tolerated.
+            final Thread.State contendedAs = stopper.getState();
             releaseSampler.countDown();
             killer.join(10_000);
             stopper.join(10_000);
 
-            assertEquals(List.of("kill", "stop"), order, "stop() must not return mid-kill");
+            assertTrue(contendedAs == Thread.State.BLOCKED || contendedAs == Thread.State.TERMINATED,
+                    "the stopper never contended for killLock within 5s (was " + contendedAs
+                            + "), so the observation below witnesses nothing");
+            assertTrue(killDoneWhenStopReturned.get(), "stop() must not return mid-kill");
+            // ...and it was a REAL kill that it waited for. Without this the test passes on the other
+            // interleaving too: had `stop()` won the race, `execute` would reject UNAVAILABLE at the top
+            // of the same block, the callback would be "completed" just as surely, and the assertion
+            // above would hold having proved nothing about waiting.
+            assertNull(killOutcome.rejectCode, "the kill should have succeeded: " + killOutcome.rejectMessage);
+            assertNotNull(killOutcome.result, "the kill should have produced a result");
         } finally {
             releaseSampler.countDown();
             reap(victim);
@@ -575,6 +601,24 @@ class SystemInfoPluginKillTest {
             this.rejectCode = code;
             this.rejectMessage = message;
             this.fieldErrors = errors;
+        }
+
+        /**
+         * Whether the command has settled either way (#228).
+         *
+         * <p>Used by {@code stopWaitsForAKillInFlight} to observe the lock rather than the scheduler:
+         * on the path that test drives — a kill that reaches the sampler — both the success and the
+         * rejections are written inside {@code execute}'s {@code killLock} section, so a reader that
+         * has since passed through that same monitor, which {@code stop()} does, sees the write.
+         *
+         * <p>NOT a general guarantee, and the distinction is the reviewable part (MR review):
+         * {@code execute} rejects UNKNOWN_COMMAND, INVALID_PARAMS and the self-kill REFUSED
+         * <em>before</em> taking the monitor at all. Those writes carry no such ordering — they also
+         * cannot occur once a kill is inside the sampler, which is what that test has established
+         * before it reads this.
+         */
+        boolean completed() {
+            return result != null || rejectCode != null;
         }
     }
 }
