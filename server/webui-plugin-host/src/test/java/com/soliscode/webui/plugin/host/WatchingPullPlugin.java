@@ -43,6 +43,20 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
 
     /** Reads per scope key, so "that scope and no other" is assertable. */
     public static final Map<String, Integer> READS = new ConcurrentHashMap<>();
+    /**
+     * Reads that are PAST the {@link #hold} latch, per scope dir (#229).
+     *
+     * <p>{@link #READS} counts a read when it STARTS — several statements before the latch is read —
+     * so a test that installs a latch after seeing {@code READS} go up can catch the very read it
+     * just watched begin. That read then blocks for the latch's full ten seconds, the next read never
+     * runs because the scope serialises them, and the failure surfaces as a later `awaitReads` timing
+     * out with no apparent cause. Rare, because the window is two statements wide; invisible, because
+     * the test that loses the race is not the one that installed the latch.
+     *
+     * <p>A read counted HERE can no longer be held, which is the thing a test actually needs to know
+     * before arming one.
+     */
+    public static final Map<String, Integer> PAST_HOLD = new ConcurrentHashMap<>();
     /** Scopes released, in order. */
     public static final List<FieldMap> RELEASED = new CopyOnWriteArrayList<>();
     /** Push subscriptions closed — the signal a push source ALREADY has for a release. */
@@ -67,6 +81,7 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
 
     static void reset() {
         READS.clear();
+        PAST_HOLD.clear();
         RELEASED.clear();
         HANDED.clear();
         LAST_SEEN.set(0);
@@ -132,6 +147,19 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
                 Thread.currentThread().interrupt();
             }
         }
+        // The SAME guard as the top of this method, asked again — because the latch above is where a
+        // read waits across a teardown (MR review). `reset()` clears these maps and only THEN counts the
+        // latch down, so a read released by it would wake and repopulate what was just cleared. The top
+        // guard cannot see that: this read passed it before the latch existed.
+        //
+        // It matters more than the usual stale-counter tidiness: `awaitPastHold` is an ABSOLUTE count,
+        // so one stale increment makes the next test's wait return immediately and re-opens the very
+        // race this field was added to close.
+        if (this != instance) {
+            return empty();
+        }
+        // Past the latch: a latch armed from here on cannot catch this read (#229).
+        PAST_HOLD.merge(dir, 1, Integer::sum);
         final int seen = REPORTED.get();
         LAST_SEEN.set(seen);
         final Iterator<Map.Entry<RecordKey, FieldMap>> rows = List.of(Map.entry(RecordKey.of(dir),

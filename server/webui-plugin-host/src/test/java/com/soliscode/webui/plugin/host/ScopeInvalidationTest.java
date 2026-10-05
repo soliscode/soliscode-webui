@@ -98,6 +98,27 @@ final class ScopeInvalidationTest {
                 .collect(java.util.stream.Collectors.toSet()));
     }
 
+    /**
+     * Poll until {@code dir} has {@code times} reads PAST the hold latch, or give up (#229).
+     *
+     * <p>{@code awaitReads} answers "a read started", which is several statements before the read
+     * looks at {@link WatchingPullPlugin#hold}. Arming a latch on the strength of that can catch the
+     * very read just watched begin — so anything that arms one waits here first.
+     *
+     * <p>{@code times} is ABSOLUTE, like {@code awaitReads}: a caller that has already read this scope
+     * must pass its own baseline plus one, not {@code 1}.
+     */
+    private static boolean awaitPastHold(final String dir, final int times) {
+        final long deadline = System.nanoTime() + AWAIT_NANOS;
+        while (System.nanoTime() < deadline) {
+            if (WatchingPullPlugin.PAST_HOLD.getOrDefault(dir, 0) >= times) {
+                return true;
+            }
+            Thread.onSpinWait();
+        }
+        return false;
+    }
+
     /** Poll until {@code dir} has been read at least {@code times}, or give up. */
     private static boolean awaitReads(final String dir, final int times) {
         final long deadline = System.nanoTime() + AWAIT_NANOS;
@@ -219,6 +240,46 @@ final class ScopeInvalidationTest {
     }
 
     /**
+     * A read released by teardown must not repopulate the counters teardown just cleared (#229, MR
+     * review).
+     *
+     * <p>Pinning the FIXTURE, which is unusual and earns it here: `reset()` clears the maps and only
+     * then counts the hold latch down, so a read parked on that latch wakes after the clear. The
+     * `this != instance` guard at the top of `snapshot` cannot catch it — that read passed the top
+     * before the latch existed — so without the second guard after the latch it increments
+     * {@code PAST_HOLD} into the next test.
+     *
+     * <p>Which would be quiet and bad: {@code awaitPastHold} is an absolute count, so one stale
+     * increment makes the next arming return immediately and re-opens the exact race #229 closed. A
+     * flake that comes back through its own fix is worth a test that cannot be read as tidiness.
+     */
+    @Test
+    void aReadReleasedByTeardownDoesNotRepopulateTheCountersItCleared() {
+        start(WatchingPullPlugin.class);
+        demand("a");
+        assertTrue(awaitReads("a", 1), "the scope opened");
+        assertTrue(awaitPastHold("a", 1), "...and finished");
+
+        // Park a read on the latch, exactly as the trailing-read test does.
+        WatchingPullPlugin.hold = new CountDownLatch(1);
+        final int before = WatchingPullPlugin.READS.get("a");
+        WatchingPullPlugin.instance.signalStale(TABLE, "a");
+        assertTrue(awaitReads("a", before + 1), "a read is parked on the latch");
+
+        // Teardown while it is parked: clears the maps, then releases it.
+        WatchingPullPlugin.reset();
+
+        // The released read must find itself stale and add nothing. Polled rather than read once,
+        // because the whole hazard is a write that lands LATER than the observation.
+        final long until = System.nanoTime() + 1_000_000_000L;
+        while (System.nanoTime() < until) {
+            assertTrue(WatchingPullPlugin.PAST_HOLD.isEmpty(),
+                    "a read released by reset() repopulated PAST_HOLD: " + WatchingPullPlugin.PAST_HOLD);
+            Thread.onSpinWait();
+        }
+    }
+
+    /**
      * The trailing read is not skipped by a running one.
      *
      * <p>The case that separates `requestRead` (queues) from `materialise` (returns silently when a
@@ -237,6 +298,13 @@ final class ScopeInvalidationTest {
         host.setInvalidationFloor(Duration.ofMillis(500));
         demand("a");
         assertTrue(awaitReads("a", 1));
+        // ...and wait for that read to be PAST the latch point before arming one (#229). `awaitReads`
+        // returns when the read STARTS, and the read looks at `hold` several statements later — so
+        // arming here on the strength of a start could catch the opening read instead of the leading
+        // edge below. It would then block for the latch's full ten seconds, the scope would serialise
+        // the leading read behind it, and this test would fail at "the leading read started" with
+        // nothing in the trace to say why. Two statements wide, so it was rare and survived a year.
+        assertTrue(awaitPastHold("a", 1), "the opening read finished before the latch is armed");
         final int before = WatchingPullPlugin.READS.get("a");
 
         WatchingPullPlugin.hold = new CountDownLatch(1);
