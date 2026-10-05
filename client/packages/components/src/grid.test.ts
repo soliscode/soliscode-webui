@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HeaderRow } from './column-model.js';
 import type { GridFilter } from './grid-filter.js';
 
+import { UI_FONT_FAMILY } from '@soliscode/theme';
+
 import { pushEscapeLayer } from './escape-layers.js';
 import {
   SolisGrid,
@@ -2331,6 +2333,50 @@ describe('SolisGrid filter row', () => {
     expect(input(container, 'symbol')).not.toBeNull();
     grid.destroy();
     container.remove();
+  });
+});
+
+/**
+ * The grid asserts its OWN font family, from the single definition (#225).
+ *
+ * The shell chrome dropped its hardcoded family and inherits the one the ThemeEngine writes to the
+ * document root — but this package has to render on a page with no engine and no body font, which the
+ * dev-harness grid page is, so the grid keeps a family of its own (design gate).
+ *
+ * Asserted on the EMITTED stylesheet rather than a computed value, and deliberately: inside the shell
+ * the root font is the same string, so a grid that had lost its family would still *compute* the right
+ * value and every end-to-end check would pass. The only place the declaration is observable is the CSS
+ * the package generates.
+ */
+describe('SolisGrid font family (#225)', () => {
+  const styles = (): string => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const src: GridRowSource = { rows: () => [], total: () => 0, onChange: () => () => undefined };
+    const grid = new SolisGrid(container, src, { columns: [{ id: 'x', title: 'X' }] });
+    const css = document.getElementById('sc-grid-styles')?.textContent ?? '';
+    grid.destroy();
+    container.remove();
+    return css;
+  };
+
+  it('declares the shared UI font on .sc-grid and the column menu', () => {
+    const css = styles();
+    expect(css).toContain(`font-family:${UI_FONT_FAMILY}`);
+    // Both surfaces, because the column menu is a FIXED-position popover: it is not a descendant of
+    // the grid, so it inherits from wherever it lands and cannot rely on the grid's own declaration.
+    expect(
+      css.match(
+        new RegExp(`font-family:${UI_FONT_FAMILY.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g')
+      )
+    ).toHaveLength(2);
+  });
+
+  /** The size and leading must survive the split out of the `font:` shorthand — the density token most of all. */
+  it('keeps the density font-size token and the leading', () => {
+    const css = styles();
+    expect(css).toContain('font-size:var(--sc-font-size, 13px)');
+    expect(css).toContain('line-height:1.5');
   });
 });
 

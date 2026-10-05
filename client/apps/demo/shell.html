@@ -5,6 +5,29 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SolisCode Demo</title>
     <style>
+      /* The UI font for the PRE-BOOT frame (#225). The ThemeEngine is the authority and writes
+         `font-family` to the document root, but `applyTo` runs from a passive effect — so without this
+         the first paint is the UA serif. Same role as the colour literals below.
+
+         On `html` ALONE, deliberately: the engine writes an INLINE style on the document root, and an
+         inline declaration beats this rule, so `body` inherits the engine's value once it boots. A
+         `body { font-family: ... }` rule here would beat that inheritance and pin the literal forever,
+         which is the opposite of what a fallback should do. Kept in sync by ui-font-drift.test.ts. */
+      html {
+        font-family:
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          'Helvetica Neue',
+          Arial,
+          'Noto Sans',
+          sans-serif,
+          'Apple Color Emoji',
+          'Segoe UI Emoji',
+          'Segoe UI Symbol',
+          'Noto Color Emoji';
+      }
       html,
       body {
         margin: 0;

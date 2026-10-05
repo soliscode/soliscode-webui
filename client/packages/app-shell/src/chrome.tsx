@@ -52,7 +52,10 @@ const MENU_BAR_STYLE = {
   gap: '16px',
   alignItems: 'center',
   padding: '4px 12px',
-  font: '13px/1.5 system-ui, sans-serif',
+  // Size and leading only: the FAMILY comes from the document root, which the ThemeEngine sets
+  // (#225). A `font:` shorthand here would reset it back to the UA serif.
+  fontSize: '13px',
+  lineHeight: 1.5,
   minWidth: 0,
   overflow: 'hidden',
 } as const;

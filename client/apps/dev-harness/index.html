@@ -4,6 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SolisCode WebUI — dev-harness</title>
+    <style>
+      /* This page loads no ThemeEngine — `main.ts` constructs a bare SolisGrid — so its own text had
+         no font at all and rendered in the UA serif (#225). The grid asserts its family from
+         `UI_FONT_FAMILY`; this gives the surrounding page the same one. Kept in sync by
+         ui-font-drift.test.ts. */
+      html {
+        font-family:
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          'Helvetica Neue',
+          Arial,
+          'Noto Sans',
+          sans-serif,
+          'Apple Color Emoji',
+          'Segoe UI Emoji',
+          'Segoe UI Symbol',
+          'Noto Color Emoji';
+      }
+    </style>
   </head>
   <body>
     <h1>SWP walking skeleton</h1>

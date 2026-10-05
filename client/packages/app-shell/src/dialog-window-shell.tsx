@@ -363,7 +363,10 @@ export function DialogWindowShell({
             height: '100vh',
             background: 'var(--sc-color-bg)',
             color: 'var(--sc-color-text)',
-            font: '13px/1.5 system-ui, sans-serif',
+            // Size and leading only — the family rides in from the document root, which this
+            // window's own `engine.applyTo` sets just as the main window's does (#225).
+            fontSize: '13px',
+            lineHeight: 1.5,
           }}
         >
           <div

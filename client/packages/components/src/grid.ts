@@ -9,6 +9,7 @@
  * v1 is read-only (no editing/selection/tree/resize — grid v2, M6) and uses fixed row height.
  */
 import type { FieldVal, PanelRow } from '@soliscode/connection';
+import { UI_FONT_FAMILY } from '@soliscode/theme';
 
 import { claimEscape } from './escape-layers.js';
 
@@ -504,9 +505,18 @@ let gridInstanceSeq = 0;
    theme; ADR-0020). Each `var()` carries the original light-mode literal as a fallback so the grid
    still renders standalone (no theme registered, e.g. the dev-harness grid page). Genuine drop-shadows
    stay literal black — shadows read the same in both modes; translucent state overlays (row selection)
-   stay rgba because they must let the cell's own background show through. */
+   stay rgba because they must let the cell's own background show through.
+
+   The FONT FAMILY is the one thing here that is not themed and not inherited (#225). The shell chrome
+   dropped its own family and now inherits it from the document root, which the ThemeEngine sets — but
+   the grid is a package that must render on a page with no engine and no body font, which is exactly
+   what the dev-harness grid page is: `index.html` has no stylesheet at all and `main.ts` constructs a
+   SolisGrid directly. Pure inheritance would put that page in the UA serif (design gate). So the grid
+   asserts the family — interpolated from `UI_FONT_FAMILY`, so it is still ONE definition, not the
+   twelfth copy of a stack string — and because it is an element rule it also wins over the root
+   declaration, which is the correct precedence for a component embedded in someone else's page. */
 const STYLES = `
-.sc-grid{display:flex;flex-direction:column;height:100%;font:var(--sc-font-size, 13px)/1.5 system-ui,sans-serif;background:var(--sc-grid-bg, transparent);color:var(--sc-color-text, inherit)}
+.sc-grid{display:flex;flex-direction:column;height:100%;font-size:var(--sc-font-size, 13px);line-height:1.5;font-family:${UI_FONT_FAMILY};background:var(--sc-grid-bg, transparent);color:var(--sc-color-text, inherit)}
 .sc-grid-header{display:flex;flex:none;min-height:1.5em;border-bottom:1px solid var(--sc-color-border, #ccc);font-weight:600;user-select:none}
 .sc-grid-header .sc-cell{cursor:pointer}
 .sc-grid-header-grouped .sc-cell{display:flex;align-items:center;border-right:1px solid var(--sc-color-border-subtle, #eee)}
@@ -515,7 +525,7 @@ const STYLES = `
 .sc-resize-handle{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;z-index:1}
 .sc-resize-handle:hover{background:var(--sc-color-border, rgba(0,0,0,0.12))}
 .sc-grid-header .sc-reorderable{cursor:grab}
-.sc-col-menu{position:fixed;background:var(--sc-color-bg-elevated, #fff);color:var(--sc-color-text, inherit);border:1px solid var(--sc-color-border, #ccc);box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;font:13px/1.5 system-ui,sans-serif}
+.sc-col-menu{position:fixed;background:var(--sc-color-bg-elevated, #fff);color:var(--sc-color-text, inherit);border:1px solid var(--sc-color-border, #ccc);box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;font-size:13px;line-height:1.5;font-family:${UI_FONT_FAMILY}}
 .sc-col-menu-item{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:4px 14px;white-space:nowrap;user-select:none}
 .sc-col-menu-item:hover{background:var(--sc-color-selected, #f4f4f4)}
 .sc-col-menu-label{cursor:default}
