@@ -14,6 +14,8 @@
  * cooperation from the grid, provided the anchor really is refocused on **every** exit path: select,
  * Escape, Tab, and an outside click. A path that forgets leaves the user on `document.body`.
  */
+import { UI_FONT_FAMILY } from '@soliscode/theme';
+
 import { pushEscapeLayer } from './escape-layers.js';
 import type { ActionChoice } from './labeled-action.js';
 
@@ -48,6 +50,12 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   // `document.body`, where the rebuild left it) is a list that cannot be cancelled from the
   // keyboard — the opposite of what §7 promises.
   list.tabIndex = -1;
+  // The font has to be STATED, not inherited (#225). This list is appended to `document.body`, so it is
+  // not a descendant of `.sc-grid` and inherits from wherever it lands — which is the document root in
+  // the shell, but the HOST's font for a grid embedded in a page that never boots the ThemeEngine. That
+  // is the same reason `.sc-col-menu`, the grid's other body-appended popover, asserts the family
+  // rather than inheriting it (MR review).
+  list.style.fontFamily = UI_FONT_FAMILY;
   const label = anchor.getAttribute('aria-label');
   if (label !== null) {
     list.setAttribute('aria-label', label);
