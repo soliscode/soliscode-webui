@@ -349,6 +349,26 @@ delta.
   action cell must re-read its state on every bind, and pending must be keyed by **row key** — never
   by row index or DOM identity — so reuse cannot leak one row's in-flight state onto another. This is
   the single most likely defect in the slice and the first thing its tests should attack.
+- **A DROPDOWN's value list ships its own rules (#226).** The list is appended to `document.body` — the
+  cell is pooled and rewritten per bind, so anything that must survive an open interaction lives
+  outside it — and is positioned against the anchor from `getBoundingClientRect()`. That arithmetic is
+  inert without a `position`, and for its first year there was none: `@soliscode/components` shipped no
+  `sc-choice-*` rules at all, deliberately (#119 made the option separator an inline border, noting
+  these were "hooks, not rules"), so the list rendered in normal flow at the end of the body,
+  transparent, nowhere near its anchor. The hooks-for-hosts reading cannot hold on the only path that
+  exists: a row-inline dropdown is **declared in metadata**, and metadata carries no stylesheet hook —
+  there is no host who *can* style it. So the component owns its presentation, modelled on
+  `.sc-col-menu`, token for token; the list is **clamped to the viewport and flipped above the anchor**
+  when below will not fit, because a row near the bottom of a grid is exactly where a dropdown opens;
+  and it injects into the **anchor's** document, not the global one, so a panel moved to another window
+  styles and appends in the window it is actually in.
+
+  **Nothing could have caught this.** jsdom computes no layout, so every unit test passed on an
+  unpositioned popup, and **no bundled application declares a row-inline dropdown** — demo-system's
+  row-inline action is a button, dev-harness's dropdown is view-toolbar pinned (the AntD `Select`, a
+  different code path). A surface with full keyboard, focus-restore and escape-claim behaviour that
+  nothing ever rendered. The component harness page (`dev-harness/index.html`) now mounts it bare, and
+  `choice-popup.spec` asserts where it lands — the assertion only a real layout can make.
 
 **Re-slicing.** Slice 1b splits again: **1b-1a** builds inline row affordances in the grid (row-scope
 actions as inline controls, surviving row recycling); **1b-1b** puts `state.when` toggles on that

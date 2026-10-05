@@ -41,6 +41,24 @@
   </head>
   <body>
     <h1>SWP walking skeleton</h1>
+    <!-- A bare `openChoicePopup` (#226). This popup is the value list a row-inline DROPDOWN opens, and
+         no bundled application declares one — demo-system's row-inline action is a button and
+         dev-harness's dropdown is view-toolbar pinned — so until this harness it was a surface with
+         full keyboard, focus-restore and escape-claim behaviour that nothing ever rendered. jsdom
+         computes no layout, so its unit tests passed throughout while it had no `position` at all and
+         landed in normal flow at the end of the body. This is where a person, and `choice-popup.spec`,
+         can see where it actually lands. -->
+    <p>
+      row-inline dropdown (components harness):
+      <button type="button" data-testid="choice-anchor">Side ▾</button>
+      <button
+        type="button"
+        data-testid="choice-anchor-bottom"
+        style="position: fixed; bottom: 4px; left: 8px; z-index: 5"
+      >
+        Side ▾ (at the viewport edge)
+      </button>
+    </p>
     <p>
       auth: <strong data-testid="auth">unauthenticated</strong>
       <button type="button" data-testid="login" hidden>Log in</button>
