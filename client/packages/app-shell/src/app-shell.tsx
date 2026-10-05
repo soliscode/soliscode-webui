@@ -40,6 +40,7 @@ import {
 import { CommandTracker } from '@soliscode/data';
 import type { ExprContext } from '@soliscode/expr';
 
+import { injectBaseStyles } from './base-styles.js';
 import { createActionParamsLoader, type ActionParamsLoader } from './action-params-loader.js';
 import { resolveConfirmMessage } from './confirm-message.js';
 import { submitAndReport } from './submit-invoke.js';
@@ -1996,6 +1997,8 @@ function MainShell({
       console.warn(`[app-shell] skipped unresolvable app theme "${s.id}": ${s.reason}`);
     }
     engine.applyTo(document.documentElement.style);
+    // Form controls do not inherit `font-family` (#225) — one rule covers every raw control.
+    injectBaseStyles();
     const offChange = engine.onChange(() => {
       setThemeTick((t) => t + 1);
     });

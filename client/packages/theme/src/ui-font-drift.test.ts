@@ -54,12 +54,25 @@ function normalize(css: string): string {
     .replace(/'/g, '"');
 }
 
+/**
+ * The page's CSS — the contents of its `<style>` blocks, and nothing else.
+ *
+ * Scanning the whole file would let the test pass on a page that merely MENTIONED the stack: in a
+ * `<script>`, in an attribute, in text (MR review). The assertions below are about a CSS declaration,
+ * so they get the CSS and not the document.
+ */
+function styleBlocks(html: string): string {
+  return normalize(
+    [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1] ?? '').join('\n')
+  );
+}
+
 describe('UI font literal drift (#225)', () => {
   const expected = normalize(UI_FONT_FAMILY);
 
-  it.each(PAGES)('%s carries the UI font stack verbatim', (page) => {
-    const html = readFileSync(join(ROOT, page), 'utf8');
-    expect(normalize(html)).toContain(expected);
+  it.each(PAGES)('%s carries the UI font stack verbatim, in its CSS', (page) => {
+    const css = styleBlocks(readFileSync(join(ROOT, page), 'utf8'));
+    expect(css).toContain(expected);
   });
 
   /**
@@ -70,12 +83,35 @@ describe('UI font literal drift (#225)', () => {
    * change the font and cannot.
    */
   it.each(PAGES)('%s declares the fallback on html, not body', (page) => {
-    const html = normalize(readFileSync(join(ROOT, page), 'utf8'));
-    expect(html).toContain(`html { font-family: ${expected}`);
-    // No `font-family` inside a `body { ... }` block on any of these pages.
-    for (const block of html.matchAll(/body \{([^}]*)\}/g)) {
+    const css = styleBlocks(readFileSync(join(ROOT, page), 'utf8'));
+    expect(css).toContain(`html { font-family: ${expected}`);
+    // No `font-family` inside a `body { ... }` block on any of these pages. These stylesheets have no
+    // nested at-rules, so a non-greedy brace match is sound here — and `styleBlocks` has already
+    // stripped the comments that would otherwise be scanned as prose.
+    for (const block of css.matchAll(/body \{([^}]*)\}/g)) {
       expect(block[1] ?? '').not.toContain('font-family');
     }
+  });
+
+  /**
+   * Form controls do NOT inherit `font-family` — a `<button>` falls back to the UA's control font
+   * (measured: `Arial`), so the root declaration never reaches them and they would be the one surface
+   * left in a different font. The framework's own raw controls each set `font: inherit`; the pages that
+   * carry raw controls in their OWN markup need the reset, and this asserts they have it.
+   *
+   * `demo/index.html` is excluded because it has none — asserted, so the exclusion cannot quietly
+   * become wrong if a control is added there.
+   */
+  const PAGES_WITH_CONTROLS = PAGES.filter((p) => p !== 'client/apps/demo/index.html');
+
+  it.each(PAGES_WITH_CONTROLS)('%s makes its form controls inherit the font', (page) => {
+    const css = styleBlocks(readFileSync(join(ROOT, page), 'utf8'));
+    expect(css).toContain('button, input, select, textarea { font-family: inherit;');
+  });
+
+  it('demo/index.html is excluded because it has no form controls', () => {
+    const html = readFileSync(join(ROOT, 'client/apps/demo/index.html'), 'utf8');
+    expect(html).not.toMatch(/<(button|input|select|textarea)\b/);
   });
 
   /** The sanity half: a normalisation that collapses everything would make both tests vacuous. */
@@ -86,5 +122,15 @@ describe('UI font literal drift (#225)', () => {
   /** ...and that a stack mentioned only in a COMMENT does not count as carrying it. */
   it('does not credit a stack that appears only in a comment', () => {
     expect(normalize(`/* font-family: ${UI_FONT_FAMILY} */`)).not.toContain(expected);
+  });
+
+  /** ...nor one that appears outside a `<style>` block at all. */
+  it('does not credit a stack outside the CSS', () => {
+    const page = `<script>const f = "${UI_FONT_FAMILY}";</script><p data-f="${UI_FONT_FAMILY}">x</p>`;
+    expect(styleBlocks(page)).not.toContain(expected);
+    // ...and still finds it when it IS in the CSS, so the extraction is not simply returning nothing.
+    expect(styleBlocks(`${page}<style>html { font-family: ${UI_FONT_FAMILY}; }</style>`)).toContain(
+      expected
+    );
   });
 });

@@ -101,7 +101,27 @@ like U+1F517 renders in colour, which this codebase already reasons about (`pane
 chain-less glyph to stay monochrome), so dropping them would change emoji rendering inside every AntD
 control as a side effect of a font-family change.
 
-### 7. Font size is untouched
+### 7. Two surfaces the root declaration cannot reach
+
+Both were found by the MR review and by measurement, not by reasoning, and both are the same species:
+a surface outside the CSS cascade from the document root.
+
+**Form controls do not inherit `font-family`.** `<button>`, `<input>`, `<select>` and `<textarea>` fall
+back to the UA's own control font — measured as `Arial` — so a root declaration leaves every raw
+control in a different font from the text beside it. The framework renders several that do not set
+`font: inherit` themselves (the panel-reload banner's button, the catalog items, the restore and pick
+buttons), and patching each is the "rule in N places" shape this ADR exists to undo. So the shell
+injects **one** rule, `button, input, select, textarea { font-family: inherit }`, once per document,
+beside each `applyTo`. `font-family` alone, never the `font:` shorthand, which would also reset the
+UA's control sizing; and a bare element selector, so AntD's class-based rules still win.
+
+**Canvas text takes no part in the cascade at all.** ECharts draws its axis, legend, label and tooltip
+text onto a canvas, so no CSS can reach it: the derived theme states `textStyle.fontFamily` from the
+constant, and the field is **required** on `EChartsTheme` so a future deriver cannot omit it. This one
+is invisible to every computed-style check, because there is no element to compute — which is why the
+e2e suite was green while the charts were in a foreign font.
+
+### 8. Font size is untouched
 
 `theme-engine.md`'s rejection of binding `--dv-tabs-and-actions-container-font-size` to
 `--sc-font-size` stands: tab text is 13px at every density, because compact means less whitespace, not
@@ -118,6 +138,9 @@ a smaller UI. This change is family-only.
 - **`font:` shorthands had to become longhand** wherever the family was dropped, because the shorthand
   resets `font-family` and cannot take `inherit` for one component. `panel-tab.tsx`'s `700` and the
   grid's `var(--sc-font-size, 13px)` are what a careless split loses silently; both are pinned by test.
+  So is the half nobody thinks about: the shorthand also reset **`font-weight` and `font-style`**, so
+  the grid states them explicitly or an embedding host with a bold body would get a bold grid (MR
+  review).
 - A host that embeds `@soliscode/components` without the ThemeEngine still gets a readable grid, and
   one that embeds the shell gets the framework font on its document root — which it can override with
   any element rule.

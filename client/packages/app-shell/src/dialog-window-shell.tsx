@@ -33,6 +33,7 @@ import { ThemeEngine } from '@soliscode/theme';
 import { isSafeAssetRef, resolveIcon, type BuiltinIcon } from '@soliscode/components';
 import type { ConnectionClient } from '@soliscode/connection';
 
+import { injectBaseStyles } from './base-styles.js';
 import { deriveAntdTheme } from './antd-theme.js';
 import { registerThemeWidgets, ThemeEngineContext } from './theme-widgets.js';
 import {
@@ -101,6 +102,8 @@ export function DialogWindowShell({
       console.warn(`[dialog-window] skipped unresolvable app theme "${s.id}": ${s.reason}`);
     }
     engine.applyTo(document.documentElement.style);
+    // Form controls do not inherit `font-family` (#225) — one rule covers every raw control.
+    injectBaseStyles();
     return engine.onChange(() => {
       setThemeTick((t) => t + 1);
     });

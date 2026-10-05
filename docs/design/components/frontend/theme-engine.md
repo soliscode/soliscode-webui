@@ -243,6 +243,13 @@ carry such a literal — the two `shell.html` files for the first frame, and `de
 against the constant. `SolisGrid` keeps a family of its own for the same no-engine reason, interpolated
 from the constant rather than copied.
 
+Two surfaces the root declaration cannot reach, both stated rather than inherited: **form controls**
+(`<button>`/`<input>`/`<select>`/`<textarea>` do not inherit `font-family` — the shell injects one
+`font-family: inherit` rule per document beside each `applyTo`, because several framework-rendered raw
+controls do not set it themselves) and **canvas text** (ECharts draws its labels on a canvas, so the
+derived theme states `textStyle.fontFamily`, required on `EChartsTheme` so a deriver cannot omit it).
+The second is invisible to any computed-style check, there being no element to compute.
+
 Font **size** is unaffected: see the dock rule below, which stands.
 
 **Dock chrome sizing — density compresses SPACING, never scale (#134).** The dock's tokens were

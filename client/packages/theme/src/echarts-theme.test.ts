@@ -8,6 +8,7 @@ import {
   THEME_LIGHT,
 } from './built-in-themes.js';
 import { chartUpDownColors, deriveEChartsTheme } from './echarts-theme.js';
+import { UI_FONT_FAMILY } from './ui-font.js';
 import { resolveTokens } from './resolve.js';
 
 describe('deriveEChartsTheme', () => {
@@ -56,6 +57,20 @@ describe('deriveEChartsTheme', () => {
     const dark = deriveEChartsTheme(resolveTokens(THEME_DARK, DENSITY_NORMAL));
     expect(dark.gauge.title.color).not.toBe(theme.gauge.title.color);
     expect(dark.gauge.title.color).toBe(dark.legend.textStyle.color);
+  });
+
+  /**
+   * Canvas text cannot inherit the document font (#225): ECharts draws labels onto a canvas, which
+   * takes no part in the CSS cascade, so the family the ThemeEngine puts on the document root reaches
+   * every DOM surface and no chart label. Omitting it left charts as the one surface in a foreign font
+   * — and invisible to any computed-style check, because there is no element to compute.
+   */
+  it('states the UI font for canvas text, which cannot inherit it (#225)', () => {
+    const theme = deriveEChartsTheme({});
+    expect(theme.textStyle.fontFamily).toBe(UI_FONT_FAMILY);
+    // The narrower overrides must not drop it: they set colour only, so the theme-wide default stands.
+    expect(theme.legend.textStyle).not.toHaveProperty('fontFamily');
+    expect(theme.tooltip.textStyle).not.toHaveProperty('fontFamily');
   });
 
   it('falls back to safe defaults for an empty token map (chart still renders)', () => {

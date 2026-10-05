@@ -514,9 +514,14 @@ let gridInstanceSeq = 0;
    SolisGrid directly. Pure inheritance would put that page in the UA serif (design gate). So the grid
    asserts the family — interpolated from `UI_FONT_FAMILY`, so it is still ONE definition, not the
    twelfth copy of a stack string — and because it is an element rule it also wins over the root
-   declaration, which is the correct precedence for a component embedded in someone else's page. */
+   declaration, which is the correct precedence for a component embedded in someone else's page.
+
+   `font-weight:normal;font-style:normal` are there because the `font:` SHORTHAND these two rules used
+   to carry reset them, and splitting it to longhand silently stopped doing that (MR review): an
+   embedding host with a bold or italic body would have had a bold grid. The header's own
+   `font-weight:600` is a descendant rule and still wins. */
 const STYLES = `
-.sc-grid{display:flex;flex-direction:column;height:100%;font-size:var(--sc-font-size, 13px);line-height:1.5;font-family:${UI_FONT_FAMILY};background:var(--sc-grid-bg, transparent);color:var(--sc-color-text, inherit)}
+.sc-grid{display:flex;flex-direction:column;height:100%;font-size:var(--sc-font-size, 13px);line-height:1.5;font-family:${UI_FONT_FAMILY};font-weight:normal;font-style:normal;background:var(--sc-grid-bg, transparent);color:var(--sc-color-text, inherit)}
 .sc-grid-header{display:flex;flex:none;min-height:1.5em;border-bottom:1px solid var(--sc-color-border, #ccc);font-weight:600;user-select:none}
 .sc-grid-header .sc-cell{cursor:pointer}
 .sc-grid-header-grouped .sc-cell{display:flex;align-items:center;border-right:1px solid var(--sc-color-border-subtle, #eee)}
@@ -525,7 +530,7 @@ const STYLES = `
 .sc-resize-handle{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;z-index:1}
 .sc-resize-handle:hover{background:var(--sc-color-border, rgba(0,0,0,0.12))}
 .sc-grid-header .sc-reorderable{cursor:grab}
-.sc-col-menu{position:fixed;background:var(--sc-color-bg-elevated, #fff);color:var(--sc-color-text, inherit);border:1px solid var(--sc-color-border, #ccc);box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;font-size:13px;line-height:1.5;font-family:${UI_FONT_FAMILY}}
+.sc-col-menu{position:fixed;background:var(--sc-color-bg-elevated, #fff);color:var(--sc-color-text, inherit);border:1px solid var(--sc-color-border, #ccc);box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;font-size:13px;line-height:1.5;font-family:${UI_FONT_FAMILY};font-weight:normal;font-style:normal}
 .sc-col-menu-item{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:4px 14px;white-space:nowrap;user-select:none}
 .sc-col-menu-item:hover{background:var(--sc-color-selected, #f4f4f4)}
 .sc-col-menu-label{cursor:default}

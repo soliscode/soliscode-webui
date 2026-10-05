@@ -28,6 +28,19 @@
           'Segoe UI Symbol',
           'Noto Color Emoji';
       }
+      /* Form controls do NOT inherit `font-family` — a `<button>` or `<input>` falls back to the UA's
+         own control font (measured: `Arial`), so the root declaration above does not reach them and
+         they would be the one surface left in a different font (#225). The framework's own raw controls
+         each set `font: inherit` for this reason; this covers the ones in THIS page's markup.
+
+         `font-family` only, not the `font:` shorthand: the shorthand would also reset the UA's control
+         sizing, which nothing here is asking to change. */
+      button,
+      input,
+      select,
+      textarea {
+        font-family: inherit;
+      }
       html,
       body {
         margin: 0;
@@ -51,9 +64,12 @@
         flex: none;
         padding: 4px 12px;
         border-bottom: 1px solid var(--sc-color-border, #ccc);
-        font:
-          12px/1.5 system-ui,
-          sans-serif;
+        /* Size and leading only — the family comes from the root rule above, so this strip is not a
+           SECOND stack. It was one: the `font:` shorthand that used to be here resolved to
+           `system-ui, sans-serif` while everything else resolved to the full stack, which is a
+           difference no test saw and only a computed-value measurement found (#225). */
+        font-size: 12px;
+        line-height: 1.5;
         color: var(--sc-color-text-secondary, #555);
       }
       #root {

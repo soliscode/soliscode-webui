@@ -24,6 +24,19 @@
           'Segoe UI Symbol',
           'Noto Color Emoji';
       }
+      /* Form controls do NOT inherit `font-family` — a `<button>` or `<input>` falls back to the UA's
+         own control font (measured: `Arial`), so the root declaration above does not reach them and
+         they would be the one surface left in a different font (#225). The framework's own raw controls
+         each set `font: inherit` for this reason; this covers the ones in THIS page's markup.
+
+         `font-family` only, not the `font:` shorthand: the shorthand would also reset the UA's control
+         sizing, which nothing here is asking to change. */
+      button,
+      input,
+      select,
+      textarea {
+        font-family: inherit;
+      }
     </style>
   </head>
   <body>

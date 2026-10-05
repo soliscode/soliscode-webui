@@ -2378,6 +2378,20 @@ describe('SolisGrid font family (#225)', () => {
     expect(css).toContain('font-size:var(--sc-font-size, 13px)');
     expect(css).toContain('line-height:1.5');
   });
+
+  /**
+   * The `font:` shorthand these rules used to carry also RESET weight and style. Splitting it to
+   * longhand silently stopped doing that, so an embedding host with a bold or italic body would have
+   * had a bold grid (MR review). This is the half of a shorthand nobody thinks about.
+   */
+  it('still resets weight and style, which the shorthand used to do', () => {
+    const css = styles();
+    expect(css).toContain('font-weight:normal');
+    expect(css).toContain('font-style:normal');
+    // The header is a descendant rule and keeps its own weight.
+    expect(css).toContain('.sc-grid-header{');
+    expect(css).toContain('font-weight:600');
+  });
 });
 
 describe('SolisGrid search box', () => {

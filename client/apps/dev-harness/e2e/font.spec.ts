@@ -59,6 +59,48 @@ test('every surface shares one font, including the dock chrome the framework nev
   });
 });
 
+/**
+ * FORM CONTROLS are the surface the root declaration cannot reach: `<button>`, `<input>`, `<select>`
+ * and `<textarea>` do not inherit `font-family`, they fall back to the UA's own control font — measured
+ * as `Arial` before the reset. So a page that establishes the font still has to make its own controls
+ * inherit it, and the framework's raw controls each set `font: inherit` for the same reason.
+ *
+ * This case exists because that gap survived the first implementation: the unit tests were green, the
+ * cascade test above was green, and a `<button>` was still in a different font. Only reading computed
+ * values off real controls found it.
+ */
+test('form controls inherit it too — they do not by default', async ({ page }) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await openPanels(page, 'panel.prices');
+  await expect(page.locator('.sc-grid')).toBeVisible();
+
+  // Open the grid's search box so its input and close button exist.
+  const search = page.locator('.sc-view-toolbar [data-action="chrome.search"]').first();
+  await search.click();
+  await expect(page.locator('.sc-search-input')).toBeVisible();
+
+  // EVERY raw control in the document, deduped — not a list of selectors. A named list goes stale the
+  // moment a control is added, and the property that actually matters is "no control is different".
+  const controls = await page.evaluate(() => {
+    const els = [...document.querySelectorAll('button, input, select, textarea')];
+    return {
+      count: els.length,
+      distinct: [...new Set(els.map((el) => getComputedStyle(el).fontFamily))],
+      // The strip itself used to carry a SECOND stack (`system-ui, sans-serif`) in a `font:` shorthand,
+      // which resolved differently from everywhere else and which no test saw.
+      statusbar: getComputedStyle(document.querySelector('.sc-statusbar') as Element).fontFamily,
+      // The reset must actually be installed, not merely harmless.
+      baseSheet: document.getElementById('sc-base-styles') !== null,
+    };
+  });
+
+  expect(controls.count).toBeGreaterThan(3); // a floor, so "no control differs" cannot pass vacuously
+  expect(controls.distinct).toEqual([UI_FONT]);
+  expect(controls.statusbar).toBe(UI_FONT);
+  expect(controls.baseSheet).toBe(true);
+});
+
 test('an AntD control in a panel shares it too, so the three surfaces agree exactly', async ({
   page,
 }) => {
