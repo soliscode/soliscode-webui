@@ -98,6 +98,24 @@ final class ScopeInvalidationTest {
                 .collect(java.util.stream.Collectors.toSet()));
     }
 
+    /**
+     * Poll until {@code dir} has {@code times} reads PAST the hold latch, or give up (#229).
+     *
+     * <p>{@code awaitReads} answers "a read started", which is several statements before the read
+     * looks at {@link WatchingPullPlugin#hold}. Arming a latch on the strength of that can catch the
+     * very read just watched begin — so anything that arms one waits here first.
+     */
+    private static boolean awaitPastHold(final String dir, final int times) {
+        final long deadline = System.nanoTime() + AWAIT_NANOS;
+        while (System.nanoTime() < deadline) {
+            if (WatchingPullPlugin.PAST_HOLD.getOrDefault(dir, 0) >= times) {
+                return true;
+            }
+            Thread.onSpinWait();
+        }
+        return false;
+    }
+
     /** Poll until {@code dir} has been read at least {@code times}, or give up. */
     private static boolean awaitReads(final String dir, final int times) {
         final long deadline = System.nanoTime() + AWAIT_NANOS;
@@ -237,6 +255,13 @@ final class ScopeInvalidationTest {
         host.setInvalidationFloor(Duration.ofMillis(500));
         demand("a");
         assertTrue(awaitReads("a", 1));
+        // ...and wait for that read to be PAST the latch point before arming one (#229). `awaitReads`
+        // returns when the read STARTS, and the read looks at `hold` several statements later — so
+        // arming here on the strength of a start could catch the opening read instead of the leading
+        // edge below. It would then block for the latch's full ten seconds, the scope would serialise
+        // the leading read behind it, and this test would fail at "the leading read started" with
+        // nothing in the trace to say why. Two statements wide, so it was rare and survived a year.
+        assertTrue(awaitPastHold("a", 1), "the opening read finished before the latch is armed");
         final int before = WatchingPullPlugin.READS.get("a");
 
         WatchingPullPlugin.hold = new CountDownLatch(1);
