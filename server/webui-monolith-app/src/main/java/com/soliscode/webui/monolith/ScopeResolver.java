@@ -84,11 +84,12 @@ final class ScopeResolver {
      *       alternative to rejecting is serving the table unscoped.</li>
      * </ol>
      *
-     * <p>Then {@code principal} params are injected from the session. {@code literal} params are NOT
-     * injected here and the comment used to say they were: a `literal` declares that the value is
-     * fixed by the document, and the declaration carries no value to inject — so a required literal
-     * param is reported as missing rather than silently filled with nothing. Wiring a literal's value
-     * through is view-side work and belongs with the link/default rules §7 assigns to a later slice.
+     * <p>Then {@code principal} params are injected from the session, and {@code literal} params from
+     * the table declaration (#187) — which is what §6's provenance table says and what its slice plan
+     * meant by "a {@code literal} is injected". Until the declaration carried a {@code value} there
+     * was nothing to inject, and this comment used to say the wiring was view-side work; it is not,
+     * and conflating a {@code literal} PROVENANCE with the "literal default" §6 names as a publish
+     * error is how it came to say so.
      *
      * @param wire       the params the client sent
      * @param declared   the table's declared params; empty for an unparameterised table
@@ -114,8 +115,14 @@ final class ScopeResolver {
                 return ScopeResult.refused("unknown param '" + entry.getKey() + "'");
             }
             if (!param.clientSuppliable()) {
-                return ScopeResult.refused("param '" + param.id() + "' takes its value from the"
-                        + " session; a client may not supply one");
+                // The message names the ACTUAL source, which is the difference between a client that
+                // can fix its document and one that cannot: a `principal`'s value is the session's, a
+                // `literal`'s is the declaration's (#187). Saying "the session" for a literal sent an
+                // author looking at their claims.
+                return ScopeResult.refused("param '" + param.id() + "' takes its value from "
+                        + (ScopeParam.PROVENANCE_LITERAL.equals(param.provenance())
+                                ? "this table's declaration" : "the session")
+                        + "; a client may not supply one");
             }
             final Object typed = param.coerce(FieldValues.fromFieldValue(entry.getValue()));
             if (typed == null) {
@@ -151,6 +158,22 @@ final class ScopeResolver {
                             + param.id() + "' is not one this table permits");
                 }
                 scope.put(param.id(), typed);
+                supplied.add(param.id());
+            }
+        }
+        // Injection, the other half (§6, #187): a `literal`'s value is fixed by the table declaration,
+        // so it is installed whether or not the param is required and whatever the client sent — a
+        // client value never reaches here, having been refused above.
+        //
+        // The value was coerced at PARSE time, by the same function publish validated it with, so
+        // there is no coercion to fail here and no vacuous branch pretending there might be. What can
+        // be absent is a literal declared BELOW the fence, whose `value` is deliberately unread: that
+        // one falls through to the required-check below, exactly as it does today.
+        for (final ScopeParam param : declared) {
+            if (!supplied.contains(param.id())
+                    && ScopeParam.PROVENANCE_LITERAL.equals(param.provenance())
+                    && param.literalValue() != null) {
+                scope.put(param.id(), param.literalValue());
                 supplied.add(param.id());
             }
         }

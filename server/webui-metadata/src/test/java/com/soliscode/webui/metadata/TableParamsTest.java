@@ -602,4 +602,115 @@ final class TableParamsTest {
                 "[ { \"id\": \"" + "d".repeat(128) + "\", \"column\": \"dir\","
                         + " \"type\": \"string\" } ]"));
     }
+
+    /**
+     * A `literal` param carries its value (#187, metadataVersion 1.21).
+     *
+     * <p>ADR-0035 §6 says a literal's value comes from the table declaration, and before this member
+     * there was nowhere for it to come from — so the declaration could only be refused, never
+     * honoured: either the CLIENT supplied it (accepted like a `client` param, which is the whole
+     * defect) or nothing did and the table was read unscoped.
+     */
+    @Test
+    void acceptsALiteralParamThatDeclaresItsValue() {
+        accepts(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/home\" } ]"));
+    }
+
+    @Test
+    void refusesALiteralParamWithNoValue() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\" } ]"),
+                "must declare one");
+    }
+
+    /**
+     * FENCED, and the fence is what makes the requirement above adoptable: a document that could not
+     * have declared a `value` is not told it must. A valueless literal at 1.20 publishes exactly as it
+     * did — it is still unusable, which is this issue, but it is not newly refused.
+     */
+    @Test
+    void theSameValuelessLiteralPublishesBelowTheFence() {
+        accepts(doc("1.20", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\" } ]"));
+    }
+
+    @Test
+    void refusesAValueBelowTheFenceRatherThanReadingIt() {
+        rejects(doc("1.20", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/home\" } ]"),
+                "requires metadataVersion 1.21");
+    }
+
+    /** §6's "literal default": an author-side value for a param whose value is not theirs to fix. */
+    @Test
+    void refusesAValueOnAClientParam() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"value\": \"/home\" } ]"),
+                "only a 'literal' param carries a 'value'");
+    }
+
+    @Test
+    void refusesAValueOnAPrincipalParam() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"principal\","
+                        + " \"value\": \"/home\" } ]"),
+                "its value comes from the session");
+    }
+
+    /**
+     * The LITERAL kind rule, not the `values`-entry rule — they differ, and for a reason that does not
+     * apply here. `entryKindMatches` pins the kind for `decimal` alone because applying the full rule
+     * to entries would have been an unversioned tightening of documents that already published; a
+     * member no document can have yet carries no such debt, and a `value` SUBSTITUTES a value exactly
+     * as a `paramMap` literal does.
+     */
+    @Test
+    void aLiteralValueTakesTheLiteralKindRule() {
+        rejects(doc("1.21", "[\"sizeBytes\", \"path\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"provenance\": \"literal\","
+                        + " \"value\": \"4821\" } ]"),
+                "is not a valid int64");
+        accepts(doc("1.21", "[\"sizeBytes\", \"path\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"provenance\": \"literal\","
+                        + " \"value\": 4821 } ]"));
+    }
+
+    /** A `1.0` on an int64 is a DIFFERENT value, not a narrower spelling — refused, not rounded. */
+    @Test
+    void aFloatingLiteralIsNotAnInt64Value() {
+        rejects(doc("1.21", "[\"sizeBytes\", \"path\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"provenance\": \"literal\","
+                        + " \"value\": 1.5 } ]"),
+                "is not a valid int64");
+    }
+
+    /**
+     * The declaration must satisfy ITSELF. A value outside the param's own `values` would be injected
+     * at every subscribe and rejected at every subscribe — a table nobody can read, for a reason only
+     * this check can name.
+     */
+    @Test
+    void refusesALiteralValueOutsideItsOwnValues() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/tmp\", \"values\": [\"/home\", \"/etc\"] } ]"),
+                "is not one of this param's own 'values'");
+        accepts(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/etc\", \"values\": [\"/home\", \"/etc\"] } ]"));
+    }
+
+    @Test
+    void refusesALiteralValueThatItsOwnPatternRejects() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"etc\", \"pattern\": \"^/.*\" } ]"),
+                "does not match this param's own 'pattern'");
+        accepts(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/etc\", \"pattern\": \"^/.*\" } ]"));
+    }
 }

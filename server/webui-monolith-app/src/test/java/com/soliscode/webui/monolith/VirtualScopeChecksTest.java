@@ -444,8 +444,10 @@ class VirtualScopeChecksTest {
                 "pipeline": [ { "op": "filter", "input": "ours", "expr": "id != ''",
                                 "paramMap": { "ours": { "tenant": {"ref": "t"} } } } ] } ] }""");
 
-        // ...and a `literal`-provenance own param is the mirror image: the resolver never fills
-        // one, so even a REQUIRED one is never there.
+        // ...and a `literal`-provenance own param that carries NO value is the mirror image: there is
+        // nothing for the resolver to fill it from, so even a REQUIRED one is never there. Since #187
+        // that is the case of a literal declared below the metadataVersion the `value` member needs —
+        // publish refuses the member below 1.21, so a valueless literal is exactly an older document.
         final String neverFilled = refused(app("""
             { "id": "v", "type": "virtual", "key": ["dir","name"],
               "params": [ {"id":"folder","column":"dir","type":"string","required":true,
@@ -453,7 +455,28 @@ class VirtualScopeChecksTest {
               "pipeline": [
                 { "op": "filter", "input": "files", "expr": "size > 0",
                   "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
-        assertTrue(neverFilled.contains("never supplied by a subscription"), neverFilled);
+        assertTrue(neverFilled.contains("carries no value"), neverFilled);
+    }
+
+    /**
+     * The other half of the same rule, and the one #187 relaxes: an own `literal` param that DOES
+     * carry a value is always present, so it may supply a `ref`.
+     *
+     * <p>`alwaysPresent` asks a runtime-presence question, not a provenance one — the distinction the
+     * design gate caught. Keyed on the provenance alone this would have been allowed for the
+     * valueless case above too, which is precisely where nothing fills it.
+     */
+    @Test
+    void anOwnLiteralParamThatCarriesAValueMaySupplyARef() {
+        final VirtualTableCatalog catalog = parse(app("""
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"folder","column":"dir","type":"string","required":true,
+                           "provenance":"literal","value":"/home"} ],
+              "pipeline": [
+                { "op": "filter", "input": "files", "expr": "size > 0",
+                  "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
+        assertTrue(catalog.virtualTables().containsKey("v"),
+                "a literal that carries a value is always present, so it may supply a ref (#187)");
     }
 
     @Test

@@ -529,8 +529,18 @@ entitlement; they never widen one", which was an assertion, not a mechanism.
 | provenance | supplied by | for |
 | --- | --- | --- |
 | `client` | the view, a link, or a user control | navigation — a directory, a selected pid |
-| `literal` | the table declaration | a fixed scope |
+| `literal` | the table declaration — its `value` member, metadataVersion 1.21 (#187) | a fixed scope |
 | **`principal`** | the **session**, never the client | `tenant_id`, `desk`, `region` — anything entitlement-bearing |
+
+**The `literal` row was an assertion until #187.** No `value` member was parsed anywhere, so the
+declaration carried nothing to supply, and the only reachable outcomes were the client supplying the
+value — accepted exactly like a `client` param's, because `clientSuppliable()` excluded `principal`
+alone — or nothing supplying it and the table being read unscoped. A provenance table is a trust
+boundary, and a row of it that nothing implements is a constraint the document states and the server
+does not enforce. From 1.21 a `literal` **must** declare a `value`, only a `literal` may, publish
+validates it against the param's type and its own `values`/`pattern`, and the resolver injects it
+beside the `principal` one. The refusal of a client-supplied value is deliberately **not** fenced: the
+member is, but fencing the refusal would preserve the violation for every older document indefinitely.
 
 A `principal` param names a claim on the session, and a client-supplied value for it is **rejected, not
 overridden** — a document or a frame that tries is out of contract, and silently preferring the session
@@ -1354,7 +1364,9 @@ to re-read.
    **The runtime half of §6 and §7 lands here, because here is where a user's value first exists.**
    A `values` or `pattern` constraint is checked against the *incoming* value; a `principal` param's
    value is injected from the session and a client-supplied one is **rejected, not overridden**; a
-   `literal` is injected. With them come the caps §3 names — scopes per session, canonicalised param
+   `literal` is injected — which it was not: the `value` member a literal needs to be injected FROM
+   arrived with #187 at metadataVersion 1.21, so until then this line described the half that shipped
+   and the half that did not. With them come the caps §3 names — scopes per session, canonicalised param
    bytes, demand-value size — because without them a client opens unbounded scopes and therefore
    unbounded source subscriptions. Splitting these out would ship the first slice where a user value
    reaches a source with the guards in a later one, which is a hole, not a smaller slice.
@@ -2104,10 +2116,18 @@ to re-read.
    Reconcile therefore allows `principal` ← `principal` only. A `client` param accepts `client`, a
    literal, or a `principal` — that last one only NARROWS (a session value landing in a slot a caller
    could have typed), and refusing it would make a table harder to lock down than to leave open. An
-   input param declared `literal` is fixed by its own declaration and may not be mapped at all —
-   and, since nothing yet gives a literal a value to be fixed AT, such a param cannot be read by a
-   pipeline in either direction today
-   ([#187](https://gitlab.com/soliscode/soliscode-webui/-/issues/187)).
+   input param declared `literal` is fixed by its own declaration and may not be mapped at all — a
+   standing rule, independent of #187.
+
+   **An UNMAPPED literal input param stays refused too, which #187 did not change.** The reason moved
+   rather than disappearing: a literal is filled from its declaration by the SUBSCRIBE path, and
+   `VirtualScopes.Compiled.inputScopes` builds each input's scope from the `paramMap` alone — it never
+   consults the input table's own declarations, because translated demand does not pass back through
+   the resolver. So a pipeline still cannot read a table whose literal param it does not supply, and
+   teaching `inputScopes` those declarations is separate work. What #187 *does* relax is the **own**
+   side: a virtual table's own `literal` param that carries a value is `alwaysPresent`, so it may
+   supply a `ref`. That helper asks a runtime-presence question, so it keys on the value's presence
+   and not on the provenance — a literal from a pre-1.21 document has none.
 
    **A literal must also satisfy the target param's own `values`/`pattern`.** Those exist so the
    source never sees anything else, and the resolver enforces them on every client-supplied value; a

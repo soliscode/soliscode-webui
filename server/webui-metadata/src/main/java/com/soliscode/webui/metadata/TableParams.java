@@ -81,6 +81,9 @@ final class TableParams {
      */
     private static final int VIRTUAL_MINOR = 17;
 
+    /** A `literal` param's `value` requires this metadataVersion (#187). */
+    private static final int LITERAL_VALUE_MINOR = 21;
+
     private TableParams() {
     }
 
@@ -125,7 +128,7 @@ final class TableParams {
         final List<Declared> declared = new ArrayList<>();
         for (int i = 0; i < params.size(); i++) {
             final JsonNode param = params.get(i);
-            if (checkOne(param, base + "/params/" + i, columnTypes, keyColumns, ids, err)) {
+            if (checkOne(param, base + "/params/" + i, columnTypes, keyColumns, ids, version, err)) {
                 final String id = param.path("id").asText("");
                 declared.add(new Declared(id, param.path("column").asText(id),
                         param.path("required").asBoolean(false),
@@ -138,7 +141,7 @@ final class TableParams {
     /** @return whether the param is well-formed enough for the view-side rules to reason about. */
     private static boolean checkOne(final JsonNode param, final String base,
             final Map<String, String> columnTypes, final List<String> keyColumns,
-            final Set<String> ids, final BiConsumer<String, String> err) {
+            final Set<String> ids, final String version, final BiConsumer<String, String> err) {
         final String id = param.path("id").asText("");
         if (id.isBlank()) {
             err.accept(base + "/id", "a param requires an 'id'");
@@ -170,7 +173,108 @@ final class TableParams {
         checkRequired(param, base, err);
         checkScopedTableContract(param, base, id, columnTypes, keyColumns, err);
         checkConstraints(param, base, err);
+        checkLiteralValue(param, base, type, provenance, version, err);
         return true;
+    }
+
+    /**
+     * A {@code literal} param carries its value, and only a {@code literal} may (#187,
+     * metadataVersion 1.21).
+     *
+     * <p>ADR-0035 §6 says a {@code literal}'s value comes from the table declaration, and until this
+     * member there was nowhere for it to come from — so the two reachable outcomes were that the
+     * CLIENT supplied it (accepted like a {@code client} param, which is the constraint the document
+     * states and the server did not enforce) or that nothing did and the table was read unscoped.
+     * Neither is what the declaration says.
+     *
+     * <p><b>Validated with the LITERAL kind rule, not the {@code values}-entry rule.</b> The two
+     * differ and the reason is back-compat rather than principle: {@link ParamValues#entryKindMatches}
+     * pins the kind for {@code decimal} alone because applying the full rule to entries would have
+     * been an unversioned tightening of documents that already published. A member no document can
+     * have yet carries no such debt, and a {@code value} SUBSTITUTES a value exactly as a
+     * {@code paramMap} literal does — so it takes the same rule, and the same function, as that
+     * literal. One function, two callers, which is the only reason publish and the runtime cannot
+     * disagree about what a declaration means.
+     *
+     * <p>A {@code value} on a {@code client} or {@code principal} param is REFUSED: that is the
+     * "literal default" §6 names as a publish error, and for a principal it would be an author
+     * supplying what the session alone may.
+     */
+    private static void checkLiteralValue(final JsonNode param, final String base, final String type,
+            final String provenance, final String version, final BiConsumer<String, String> err) {
+        final JsonNode value = param.path("value");
+        final boolean declared = !value.isMissingNode() && !value.isNull();
+        if (!"literal".equals(provenance)) {
+            if (declared) {
+                err.accept(base + "/value", "only a 'literal' param carries a 'value': this one's"
+                        + " provenance is '" + provenance + "', so its value comes from "
+                        + ("principal".equals(provenance) ? "the session" : "the client")
+                        + " and a declared one would be ignored");
+            }
+            return;
+        }
+        if (MetadataVersions.below(version, 1, LITERAL_VALUE_MINOR)) {
+            // FENCED, so the member is not read below the version that defines it — and the
+            // requirement below is not imposed on a document that could not have satisfied it.
+            if (declared) {
+                err.accept(base + "/value", "a param's 'value' requires metadataVersion 1."
+                        + LITERAL_VALUE_MINOR + " or later (document declares " + version + ")");
+            }
+            return;
+        }
+        if (!declared) {
+            err.accept(base + "/value", "a 'literal' param's value comes from this declaration"
+                    + " (ADR-0035 §6), so it must declare one — without it nothing supplies the"
+                    + " param and the table is read unscoped");
+            return;
+        }
+        if (!value.isValueNode()) {
+            err.accept(base + "/value", "a param's 'value' is a scalar");
+            return;
+        }
+        final Object coerced = ParamValues.fromLiteral(type, value);
+        if (coerced == null) {
+            err.accept(base + "/value", "'" + value.asText() + "' is not a valid " + type
+                    + ("decimal".equals(type)
+                            ? " — a decimal value takes the STRING form, e.g. \"1.50\", because JSON"
+                                    + " parsing a number loses the scale"
+                            : ""));
+            return;
+        }
+        // ...and it must satisfy the param's OWN constraints, or the declaration refuses itself: a
+        // value outside its `values`/`pattern` would be injected and then rejected at every
+        // subscribe, which is a table nobody can read for a reason only this check can name.
+        checkLiteralAgainstConstraints(param, base, type, value, coerced, err);
+    }
+
+    /** The declared value against the param's own `values`/`pattern` (#187). */
+    private static void checkLiteralAgainstConstraints(final JsonNode param, final String base,
+            final String type, final JsonNode value, final Object coerced,
+            final BiConsumer<String, String> err) {
+        final JsonNode values = param.path("values");
+        if (values.isArray() && !values.isEmpty()) {
+            final boolean permitted = values.valueStream()
+                    .map(entry -> ParamValues.fromEntry(type, entry))
+                    .anyMatch(entry -> entry != null && entry.equals(coerced));
+            if (!permitted) {
+                err.accept(base + "/value", "the declared value " + value.asText()
+                        + " is not one of this param's own 'values'");
+                return;
+            }
+        }
+        final JsonNode pattern = param.path("pattern");
+        if (pattern.isTextual() && !pattern.asText().isBlank()) {
+            try {
+                if (!java.util.regex.Pattern.compile(pattern.asText())
+                        .matcher(String.valueOf(coerced)).matches()) {
+                    err.accept(base + "/value", "the declared value " + value.asText()
+                            + " does not match this param's own 'pattern'");
+                }
+            } catch (final java.util.regex.PatternSyntaxException alreadyReported) {
+                // checkConstraints has already refused the pattern itself; saying so twice about one
+                // declaration is noise, and the document is refused either way.
+            }
+        }
     }
 
     /**

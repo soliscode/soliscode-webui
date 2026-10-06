@@ -108,9 +108,11 @@ final class VirtualScopeChecks {
                                 + "', which nothing supplies — an unmapped param demands '" + input
                                 + "' with no scope at all"
                                 + ("literal".equals(param.provenance())
-                                        ? "; and this one is fixed by its own declaration, which"
-                                                + " carries no value yet (#187), so no pipeline can"
-                                                + " read this table until a literal carries one"
+                                        ? "; and a 'literal' param is filled from its declaration by"
+                                                + " the SUBSCRIBE path only — translated demand does"
+                                                + " not pass back through the resolver, so a pipeline"
+                                                + " cannot read a table whose literal param it does"
+                                                + " not supply"
                                         : ""));
                     }
                     if (supplied != null) {
@@ -275,10 +277,18 @@ final class VirtualScopeChecks {
         }
     }
 
-    /** Whether a subscription always carries a value for this own param. */
+    /**
+     * Whether a subscription always carries a value for this own param.
+     *
+     * <p>A runtime-presence question, not a provenance one — which is the distinction the design gate
+     * for #187 caught. A {@code literal} is injected by {@code ScopeResolver} only if its declaration
+     * carries a {@code value}, and the member is fenced at metadataVersion 1.21, so a literal from an
+     * older document has nothing to inject. Keying this on the provenance alone would answer "always
+     * present" for precisely the documents where nothing fills it.
+     */
     private static boolean alwaysPresent(final ScopeParam param) {
-        if ("literal".equals(param.provenance())) {
-            return false;   // the resolver never fills one, required or not
+        if (ScopeParam.PROVENANCE_LITERAL.equals(param.provenance())) {
+            return param.literalValue() != null;   // injected iff the declaration carries one (#187)
         }
         return param.required() || ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance());
     }
@@ -500,7 +510,12 @@ final class VirtualScopeChecks {
                 .filter(own -> !alwaysPresent(own))
                 .ifPresent(own -> errors.add(id + ": input '" + input + "' param '"
                         + param.id() + "' is supplied by '" + own.id() + "', which is "
-                        + ("literal".equals(own.provenance()) ? "never supplied by a subscription"
+                        + ("literal".equals(own.provenance())
+                                // Reached only for a literal with NO value — one declared below the
+                                // 1.21 fence. A literal that carries one is `alwaysPresent` and never
+                                // arrives here (#187).
+                                ? "fixed by its own declaration, which carries no value at this"
+                                        + " document's metadataVersion"
                                 : "optional")
                         + " — a subscription without it would demand '" + input
                         + "' with no scope at all"));

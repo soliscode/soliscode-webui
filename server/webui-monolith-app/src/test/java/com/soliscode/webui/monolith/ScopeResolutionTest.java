@@ -11,6 +11,7 @@ import com.soliscode.webui.protocol.v1.FieldValue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -29,7 +30,7 @@ final class ScopeResolutionTest {
     private static final String PRINCIPAL = "alice";
 
     private static ScopeParam param(final String id, final String type, final boolean required) {
-        return new ScopeParam(id, id, type, required, "client", List.of(), null);
+        return new ScopeParam(id, id, type, required, "client", List.of(), null, null);
     }
 
     private static Map<String, FieldValue> wire(final String name, final String value) {
@@ -111,7 +112,7 @@ final class ScopeResolutionTest {
     @Test
     void aClientSuppliedValueForAPrincipalParamIsRejectedNotOverridden() {
         final ScopeParam tenant = new ScopeParam("tenant", "tenant", "string", true,
-                ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null);
+                ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null, null);
 
         final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 wire("tenant", "someone-else"), List.of(tenant), PRINCIPAL, 0);
@@ -125,7 +126,7 @@ final class ScopeResolutionTest {
     @Test
     void aPrincipalParamIsInjectedFromTheSession() {
         final ScopeParam tenant = new ScopeParam("tenant", "tenant", "string", true,
-                ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null);
+                ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null, null);
 
         final ScopeResolver.ScopeResult result =
                 ScopeResolver.resolveScope(Map.of(), List.of(tenant), PRINCIPAL, 0);
@@ -139,7 +140,7 @@ final class ScopeResolutionTest {
     @Test
     void aValueOutsideTheDeclaredEnumerationIsRefused() {
         final ScopeParam region = new ScopeParam("region", "region", "string", true, "client",
-                List.of("emea", "apac"), null);
+                List.of("emea", "apac"), null, null);
 
         assertNull(ScopeResolver.resolveScope(wire("region", "emea"), List.of(region), PRINCIPAL, 0)
                 .rejection());
@@ -154,7 +155,7 @@ final class ScopeResolutionTest {
     @Test
     void aValueOutsideTheDeclaredPatternIsRefused() {
         final ScopeParam dir = new ScopeParam("dir", "dir", "string", true, "client", List.of(),
-                Pattern.compile("^/home/[a-z]+$"));
+                Pattern.compile("^/home/[a-z]+$"), null);
 
         assertNull(ScopeResolver.resolveScope(wire("dir", "/home/alice"), List.of(dir), PRINCIPAL, 0)
                 .rejection());
@@ -286,7 +287,7 @@ final class ScopeResolutionTest {
     @Test
     void aRequiredLiteralParamIsReportedMissingNotInjected() {
         final ScopeParam literal = new ScopeParam("env", "env", "string", true, "literal",
-                List.of(), null);
+                List.of(), null, null);
         final ScopeResolver.ScopeResult result =
                 ScopeResolver.resolveScope(Map.of(), List.of(literal), PRINCIPAL, 0);
 
@@ -295,7 +296,7 @@ final class ScopeResolutionTest {
     }
 
     private static ScopeParam principalParam(final String id, final String type) {
-        return new ScopeParam(id, id, type, false, ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null);
+        return new ScopeParam(id, id, type, false, ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null, null);
     }
 
     /**
@@ -344,7 +345,7 @@ final class ScopeResolutionTest {
     @Test
     void aValuesEntryAdmitsADecimalNumerically() {
         final ScopeParam rate = new ScopeParam("rate", "rate", "decimal", true, "client",
-                List.of("1.50"), null);
+                List.of("1.50"), null, null);
 
         assertNull(ScopeResolver.resolveScope(wire("rate", "1.5"), List.of(rate), PRINCIPAL, 0).rejection(),
                 "an entry written 1.50 must admit the same scope written 1.5");
@@ -390,7 +391,7 @@ final class ScopeResolutionTest {
     @Test
     void aSessionValueOutsideTheDeclaredValuesIsRefused() {
         final ScopeParam desk = new ScopeParam("desk", "desk", "string", false,
-                ScopeParam.PROVENANCE_PRINCIPAL, List.of("emea", "apac"), null);
+                ScopeParam.PROVENANCE_PRINCIPAL, List.of("emea", "apac"), null, null);
 
         final ScopeResolver.ScopeResult result =
                 ScopeResolver.resolveScope(Map.of(), List.of(desk), "not-a-desk", 0);
@@ -400,7 +401,7 @@ final class ScopeResolutionTest {
     }
 
     private static ScopeParam enumerated(final String id, final String type, final List<String> values) {
-        return new ScopeParam(id, id, type, true, "client", values, null);
+        return new ScopeParam(id, id, type, true, "client", values, null, null);
     }
 
     private static boolean admitted(final ScopeParam param, final String sent) {
@@ -573,5 +574,133 @@ final class ScopeResolutionTest {
 
         assertNull(ScopeResolver.resolveScope(wire("rate", "1." + "0".repeat(900)), rate, PRINCIPAL, 0)
                 .rejection(), "900 trailing zeros is the value 1, not an oversized value");
+    }
+
+    /**
+     * A client-supplied value for a `literal` param is REJECTED, never overridden (#187).
+     *
+     * <p>The same rule as the principal one above and for the same reason, one column over in §6's
+     * provenance table: a `literal` is the param an author reaches for to say "this value is not the
+     * caller's to choose". Before #187 the server accepted it exactly like a `client` param, which is
+     * a constraint the document states and the server did not enforce.
+     *
+     * <p>The client CAN send one — it does not know provenance. `TableParamModel` carries
+     * `{id, column, required}` and `splitViewScope` sends a value for any table param whose column a
+     * view param scopes, so this is a reachable frame and not a hypothetical.
+     */
+    @Test
+    void aClientSuppliedValueForALiteralParamIsRejectedNotOverridden() {
+        final ScopeParam dir = new ScopeParam("dir", "dir", "string", true,
+                ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/home");
+
+        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+                wire("dir", "/etc"), List.of(dir), PRINCIPAL, 0);
+
+        assertNotNull(result.rejection(), "a caller must not choose a value the document fixed");
+        // The message names the DECLARATION, not the session: an author told "the session" goes
+        // looking at their claims for a value that was never there.
+        assertTrue(result.rejection().message().contains("this table's declaration"),
+                result.rejection().message());
+    }
+
+    /** ...and the declared value is injected when the client sends nothing. */
+    @Test
+    void aLiteralParamIsInjectedFromItsDeclaration() {
+        final ScopeParam dir = new ScopeParam("dir", "dir", "string", true,
+                ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/home");
+
+        final ScopeResolver.ScopeResult result =
+                ScopeResolver.resolveScope(Map.of(), List.of(dir), PRINCIPAL, 0);
+
+        assertNull(result.rejection());
+        assertEquals("/home", result.scope().getString("dir"),
+                "the value comes from the declaration and from nothing else");
+    }
+
+    /**
+     * Injected whether or not it is REQUIRED — the same property `VirtualScopeChecks.alwaysPresent`
+     * relies on for a principal param, and now for a literal. Skipping an optional one would drop the
+     * dimension out of the scope, after which the table is read unscoped: the very outcome #187 is
+     * about.
+     */
+    @Test
+    void anOptionalLiteralParamIsInjectedToo() {
+        final ScopeParam dir = new ScopeParam("dir", "dir", "string", false,
+                ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/home");
+
+        final ScopeResolver.ScopeResult result =
+                ScopeResolver.resolveScope(Map.of(), List.of(dir), PRINCIPAL, 0);
+
+        assertNull(result.rejection());
+        assertEquals("/home", result.scope().getString("dir"), "optional is not absent");
+    }
+
+    /**
+     * A literal with NO value — a document below the 1.21 fence — is reported MISSING, not filled
+     * with nothing. Publish refuses the member below that version, so this is exactly an older
+     * document, and its behaviour is what it was: unusable, which is the issue, but not pretending.
+     */
+    @Test
+    void aValuelessLiteralParamIsStillReportedMissing() {
+        final ScopeParam dir = new ScopeParam("dir", "dir", "string", true,
+                ScopeParam.PROVENANCE_LITERAL, List.of(), null, null);
+
+        final ScopeResolver.ScopeResult result =
+                ScopeResolver.resolveScope(Map.of(), List.of(dir), PRINCIPAL, 0);
+
+        assertNotNull(result.rejection());
+        assertTrue(result.rejection().message().contains("is required"),
+                result.rejection().message());
+    }
+
+    /**
+     * The value as it ACTUALLY arrives: parsed from JSON by `ScopeParam.of`, carried, injected.
+     *
+     * <p>This is the shape that already went wrong once in this file for `values` — publish read
+     * `[1.0]` as a JSON number while `ScopeParam.of` stored `asText()` and the runtime coerced the
+     * STRING back, so publish approved an entry the runtime could never match
+     * ({@link #aJsonNumericEntrySurvivesTheTextRoundTripItIsStoredThrough}). A test that constructs
+     * the `ScopeParam` directly cannot see it, so this one goes through the real parse — and the
+     * value is typed, not text: an int64 literal must arrive as a Long that a typed column can match.
+     */
+    @Test
+    void aLiteralValueSurvivesTheParseItIsCarriedThrough() throws Exception {
+        final com.fasterxml.jackson.databind.JsonNode node =
+                new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                        "{\"id\":\"pid\",\"type\":\"int64\",\"provenance\":\"literal\",\"value\":4821}");
+        final ScopeParam param = ScopeParam.of(node);
+
+        assertEquals(4821L, param.literalValue(), "coerced once, to the DECLARED type");
+        final ScopeResolver.ScopeResult result =
+                ScopeResolver.resolveScope(Map.of(), List.of(param), PRINCIPAL, 0);
+        assertNull(result.rejection());
+        assertEquals(4821L, result.scope().getLong("pid"),
+                "a String here would never equal any row and would throw the moment a plugin read it");
+    }
+
+    /**
+     * A literal's VALUE is part of this param's identity (#187, design-gate finding).
+     *
+     * <p>`ScopeParam.equals` is hand-written — `Pattern` has identity equality, so the generated one
+     * would make two parses of the same document unequal — and `VirtualTableService.unchanged()`
+     * compares these to decide whether a republish rebuilds a virtual table and fences its
+     * subscribers. A `value` left out of the comparison means **changing a pinned scope does not
+     * rebuild**: the table keeps serving the old one, and nothing says so. That is #119's species,
+     * where widening a value's type silently re-pointed every identity comparison on it.
+     */
+    @Test
+    void twoLiteralParamsDifferingOnlyInTheirValueAreNotEqual() {
+        final ScopeParam home = new ScopeParam("dir", "dir", "string", true,
+                ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/home");
+        final ScopeParam etc = new ScopeParam("dir", "dir", "string", true,
+                ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/etc");
+
+        assertNotEquals(home, etc, "a republish that re-pins the scope must not look unchanged");
+        assertNotEquals(home.hashCode(), etc.hashCode(),
+                "and hashCode must follow, or a Set/Map comparison collapses them");
+        assertEquals(home, new ScopeParam("dir", "dir", "string", true,
+                ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/home"),
+                "...while two parses of the SAME declaration stay equal, which is what the custom"
+                        + " equals exists for");
     }
 }

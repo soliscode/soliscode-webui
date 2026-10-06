@@ -57,7 +57,7 @@ class VirtualTableServiceTest {
     // Publishable from 5a; not servable until 5b wires the params onto the handle.
     /** `book`'s own param, as MarketDataBackend puts it on the handle. */
     private static final ScopeParam DESK_PARAM =
-            new ScopeParam("desk", "desk", "string", true, "client", List.of(), null);
+            new ScopeParam("desk", "desk", "string", true, "client", List.of(), null, null);
 
     private static final String SCOPED_OVER_PRICES = """
             { "tables": [
