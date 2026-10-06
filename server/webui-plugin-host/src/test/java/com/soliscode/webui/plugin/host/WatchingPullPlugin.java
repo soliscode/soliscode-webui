@@ -79,6 +79,22 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
     public WatchingPullPlugin() {
     }
 
+    /**
+     * Tear the statics down, and RELEASE ANY PARKED READ LAST (#232).
+     *
+     * <p>The order is the whole of this method. A read parked on {@link #hold} wakes inside
+     * {@code snapshot} and asks {@code this != instance} — so {@code instance} must already be null
+     * when the latch is counted down, or the read it releases passes a guard armed against it and
+     * repopulates what the lines above just cleared. The countdown used to come three statements
+     * early, which made exactly that happen: {@code PAST_HOLD} came back as {@code {a=1}} and
+     * {@code aReadReleasedByTeardownDoesNotRepopulateTheCountersItCleared} failed about one run in
+     * twenty, and every run with a 50ms park in the window.
+     *
+     * <p>The invariant the second guard in {@code snapshot} documents — "reset() clears these maps and
+     * only THEN counts the latch down" — was true of the MAPS and false of {@code instance}, the one
+     * field the guard actually reads. A release must be the last thing a teardown does, because
+     * everything the released work touches has to be torn down before it can look.
+     */
     static void reset() {
         READS.clear();
         PAST_HOLD.clear();
@@ -86,13 +102,13 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
         HANDED.clear();
         LAST_SEEN.set(0);
         REPORTED.set(0);
-        final CountDownLatch held = hold;
-        if (held != null) {
-            held.countDown();
-        }
-        hold = null;
         SUBSCRIPTIONS_CLOSED.set(0);
         instance = null;   // ...so a stale instance's late release is dropped rather than recorded
+        final CountDownLatch held = hold;
+        hold = null;       // cleared before the release, so a read ARRIVING now does not park either
+        if (held != null) {
+            held.countDown();   // LAST — see above
+        }
     }
 
     @Override
@@ -148,9 +164,12 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
             }
         }
         // The SAME guard as the top of this method, asked again — because the latch above is where a
-        // read waits across a teardown (MR review). `reset()` clears these maps and only THEN counts the
-        // latch down, so a read released by it would wake and repopulate what was just cleared. The top
-        // guard cannot see that: this read passed it before the latch existed.
+        // read waits across a teardown (MR review). `reset()` tears every static down and counts the
+        // latch down LAST, so a read released by it wakes to find `instance` already null and adds
+        // nothing. The top guard cannot see that: this read passed it before the latch existed.
+        //
+        // That ordering is load-bearing and was wrong until #232: the countdown came three statements
+        // before `instance = null`, so the released read passed a guard armed against it.
         //
         // It matters more than the usual stale-counter tidiness: `awaitPastHold` is an ABSOLUTE count,
         // so one stale increment makes the next test's wait return immediately and re-opens the very
