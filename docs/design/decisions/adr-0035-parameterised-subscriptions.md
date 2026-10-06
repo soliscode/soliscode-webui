@@ -542,6 +542,12 @@ validates it against the param's type and its own `values`/`pattern`, and the re
 beside the `principal` one. The refusal of a client-supplied value is deliberately **not** fenced: the
 member is, but fencing the refusal would preserve the violation for every older document indefinitely.
 
+**A view may not scope either one's column**, refused at publish from 1.21 (#187 MR review). Nothing
+checked that, so a document naming a `literal` or `principal` param's column in a view param published
+cleanly and then failed every scoped subscribe — the client does not see provenance, sends the value as
+a source param, and the resolver rejects it. Publish demanding what runtime forbids is worse than
+either rule alone, and this paragraph already says which way it goes.
+
 A `principal` param names a claim on the session, and a client-supplied value for it is **rejected, not
 overridden** — a document or a frame that tries is out of contract, and silently preferring the session
 value would hide a client that believes it is choosing. Nor may one be supplied by a **link** or a

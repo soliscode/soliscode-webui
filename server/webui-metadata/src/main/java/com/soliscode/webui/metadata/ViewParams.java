@@ -67,7 +67,8 @@ final class ViewParams {
      * @param declared the SOURCE params of the table this view binds, never null
      */
     static void checkSourceParams(final JsonNode view, final String base,
-            final List<TableParams.Declared> declared, final BiConsumer<String, String> err) {
+            final List<TableParams.Declared> declared, final String version,
+            final BiConsumer<String, String> err) {
         if (declared.isEmpty()) {
             return;
         }
@@ -78,6 +79,7 @@ final class ViewParams {
                 scoped.add(scopes);
             }
         }
+        checkNothingScopesAFixedParam(base, declared, scoped, version, err);
         // REQUIRED: a view that cannot supply a required param can never show anything — it would
         // mount UNSET forever, with nothing able to change it. That is the same failure as a record
         // view with no params, caught in the same place rather than discovered in a panel.
@@ -120,6 +122,46 @@ final class ViewParams {
             names.add(field.getKey());
         }
         return names;
+    }
+
+    /**
+     * A view may not scope a column whose param the client cannot supply (#187 MR review,
+     * metadataVersion 1.21).
+     *
+     * <p>The gap this closes publishes clean and fails every scoped subscribe. A view param declares
+     * which COLUMN it scopes and nothing refused it naming a {@code literal} or {@code principal}
+     * param's column; the client, which does not see provenance, then sends the value as a source
+     * param ({@code splitViewScope}), and the resolver rejects it because that value is not the
+     * caller's to choose. Publish demanding one thing while runtime forbids it is worse than either
+     * rule alone, and §6 already says which way it should go: such a document "is out of contract",
+     * and these are "publish errors rather than runtime ones, because the document says statically
+     * that they are wrong".
+     *
+     * <p>The {@code principal} half of this is a pre-existing hole of the same shape, closed here
+     * because it is the same check — refusing one and not the other would leave the identical defect
+     * one column over, which is how a rule enforced in two places comes to mean two things.
+     *
+     * <p><b>Fenced at 1.21</b>, and only because a publish refusal is the one kind of tightening this
+     * repo cannot apply retroactively: for a BUNDLED document it is not an error, it is a server that
+     * will not boot. Below the fence the subscribe-time refusal stands, which is the status quo plus a
+     * message that names the real source.
+     */
+    private static void checkNothingScopesAFixedParam(final String base,
+            final List<TableParams.Declared> declared, final Set<String> scoped,
+            final String version, final BiConsumer<String, String> err) {
+        if (MetadataVersions.below(version, 1, 21)) {
+            return;
+        }
+        for (final TableParams.Declared param : declared) {
+            if (!param.viewSuppliable() && scoped.contains(param.column())) {
+                err.accept(base + "/params", "a view param scopes column '" + param.column()
+                        + "', whose table param '" + param.id() + "' takes its value from "
+                        + ("principal".equals(param.provenance())
+                                ? "the session" : "the table declaration")
+                        + " — a client may not supply one, so every subscribe this view makes would"
+                        + " be rejected");
+            }
+        }
     }
 
     /**

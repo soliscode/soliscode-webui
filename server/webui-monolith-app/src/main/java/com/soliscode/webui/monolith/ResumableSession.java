@@ -1779,9 +1779,10 @@ final class ResumableSession {
      * </ol>
      *
      * <p>Then {@code principal} params are injected from the session, so a source receives a
-     * complete scope however little the client sent. A {@code literal} param is NOT injected: no
-     * member carries the value it is supposed to be fixed at, so the declaration cannot be honoured
-     * and the param behaves like a {@code client} one (#187).
+     * complete scope however little the client sent — and {@code literal} params from the table
+     * declaration's own {@code value} member, which arrived with #187 at metadataVersion 1.21. Before
+     * it, no member carried the value a literal was supposed to be fixed at, so the declaration could
+     * not be honoured and the param behaved like a {@code client} one; it does not now.
      *
      * @return the resolved scope, or empty when the subscription was rejected (the caller stops)
      */

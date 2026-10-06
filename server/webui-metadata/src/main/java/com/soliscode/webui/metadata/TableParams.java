@@ -253,10 +253,17 @@ final class TableParams {
             final BiConsumer<String, String> err) {
         final JsonNode values = param.path("values");
         if (values.isArray() && !values.isEmpty()) {
-            final boolean permitted = values.valueStream()
+            final List<Object> entries = values.valueStream()
                     .map(entry -> ParamValues.fromEntry(type, entry))
-                    .anyMatch(entry -> entry != null && entry.equals(coerced));
-            if (!permitted) {
+                    .toList();
+            if (entries.stream().anyMatch(java.util.Objects::isNull)) {
+                // An entry that does not coerce is already reported by `checkConstraints`, and this
+                // check cannot say anything true about a `values` list it cannot read: "not one of
+                // them" would be a second complaint about one mistake, and possibly a wrong one. The
+                // pattern branch below suppresses its duplicate for the same reason.
+                return;
+            }
+            if (!entries.contains(coerced)) {
                 err.accept(base + "/value", "the declared value " + value.asText()
                         + " is not one of this param's own 'values'");
                 return;
@@ -266,7 +273,7 @@ final class TableParams {
         if (pattern.isTextual() && !pattern.asText().isBlank()) {
             try {
                 if (!java.util.regex.Pattern.compile(pattern.asText())
-                        .matcher(String.valueOf(coerced)).matches()) {
+                        .matcher(ParamValues.constraintText(coerced)).matches()) {
                     err.accept(base + "/value", "the declared value " + value.asText()
                             + " does not match this param's own 'pattern'");
                 }

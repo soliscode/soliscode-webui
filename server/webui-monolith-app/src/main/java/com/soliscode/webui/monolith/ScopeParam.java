@@ -189,8 +189,9 @@ public record ScopeParam(String id, String column, String type, boolean required
      * digits a client typed; an author who needs to constrain the spelling wants a `string` param.
      */
     private static String text(final Object value) {
-        return value instanceof final java.math.BigDecimal decimal
-                ? decimal.toPlainString()
-                : String.valueOf(value);
+        // Delegated, not duplicated (#187 MR review): publish checks a `literal`'s declared value
+        // against the same pattern, so a second copy of this rule is a second answer to "what does
+        // this pattern constrain" — the drift the javadoc above warns about, one module over.
+        return ParamValues.constraintText(value);
     }
 }

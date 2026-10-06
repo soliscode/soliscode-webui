@@ -122,6 +122,14 @@ and the server did not enforce) or nothing supplied it and the table was read **
 Fenced at 1.21 because it is a new member and a new refusal. A `literal` param declared below the fence
 carries no value, so nothing fills it — unchanged, and still unusable, which is what the fence means.
 
+**And a view may not scope a column whose param the client cannot supply** — `literal` or `principal`.
+Nothing refused that before, so such a document published cleanly and then failed *every* scoped
+subscribe: the client does not see provenance, so it sends the value as a source param and the resolver
+rejects it. Refused at publish from 1.21, which is where §6 says this belongs — "publish errors rather
+than runtime ones, because the document says statically that they are wrong". Fenced for the one reason
+a publish refusal always is here: for a bundled document it is not an error, it is a server that will
+not boot.
+
 ### A view column may be declared `hidden` (table views, metadataVersion 1.20)
 
 `"hidden": true` on a table view's column means **available but off**: the column is part of the view,

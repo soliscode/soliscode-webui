@@ -835,7 +835,8 @@ public final class MetadataValidator {
             // The view side of a table's SOURCE params (ADR-0035 §7) — the rules that read what
             // `tableParams` has been collecting since slice 1 and nothing has read since.
             ViewParams.checkSourceParams(view, base,
-                    tableParams.getOrDefault(view.path("table").asText(""), List.of()), this::err);
+                    tableParams.getOrDefault(view.path("table").asText(""), List.of()),
+                    root.path("metadataVersion").asText(""), this::err);
             ColumnFormats.check(view, base, tableColumns, root.path("metadataVersion").asText(""), this::err);
             // `searchable` is only meaningful on a text column, and since #223 it also decides whether
             // the Search control is offered — so the mistake is refused rather than absorbed (1.19).

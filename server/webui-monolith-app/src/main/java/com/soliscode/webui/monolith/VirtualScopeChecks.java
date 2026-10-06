@@ -498,8 +498,10 @@ final class VirtualScopeChecks {
      * <p>"Can omit" is not `!required`. A `principal` param is injected from the session whether or
      * not it is required ({@code ScopeResolver}), so an optional one is always there — refusing it
      * would deny on the own side the very fact rule 2 asserts on the input side, twelve lines up. A
-     * `literal`-provenance param is the mirror image: the resolver never fills one, so a REQUIRED
-     * one is still never there.
+     * `literal`-provenance param is the same once it carries a value (#187): the resolver injects it
+     * whether or not it is required, so it too is always there. One that carries NO value — a literal
+     * declared below metadataVersion 1.21, which is the only way to have one — is the mirror image,
+     * and a REQUIRED one of those is still never there.
      */
     private static void checkRequired(final String id, final String input, final ScopeParam param,
             final Supplied supplied, final List<ScopeParam> ownParams, final List<String> errors) {
