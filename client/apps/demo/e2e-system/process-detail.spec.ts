@@ -44,7 +44,7 @@ async function show(page: Page, title: string, panel: string): Promise<void> {
 async function boot(page: Page): Promise<void> {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 20_000 });
-  await expect(page.locator(`${PROCESSES} .sc-row`).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(`${PROCESSES} .sc-row[data-key]`).first()).toBeVisible({ timeout: 20_000 });
 }
 
 /** Open the detail panel from the catalog — it is not in the first-run layout. */
@@ -80,7 +80,7 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
   // Bring Processes forward and click a row. The detail panel is keep-alive behind it — it declares
   // linking — so it keeps its subscription while hidden.
   await show(page, 'Processes', PROCESSES);
-  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
+  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row[data-key]`);
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(1);
 
   /**
@@ -98,6 +98,12 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
     // cell it just resolved, which reads as a broken grid rather than as a row that needs scrolling
     // to. Row 0 is USUALLY in view — not always: once this panel has been shown and
     // hidden the grid can be scrolled, which is how the format test below first failed.
+    //
+    // ...and `rows` filters `[data-key]`, which is what makes a row LIVE (#166). Without it the
+    // locator also matched RETIRED POOL rows — `display: none`, bound to nothing — so `nth(index)`
+    // could resolve one and this very call would time out with "element is not visible" against a
+    // cell that is genuinely invisible. `processes.spec.ts` was fixed for exactly this and says so;
+    // this file was not, which is why the failure moved between specs that share this helper.
     const cell = rows.nth(index).locator('[data-col="pid"]');
     await cell.scrollIntoViewIfNeeded();
     await cell.click();
@@ -186,7 +192,7 @@ test('the dropdown sets the process, and a LINK moves the dropdown', async ({ pa
   // Now drive the SAME slot from a link, and assert the CONTROL moved — not merely the record.
   await linkPanelTo(page, 'panel.process-detail', 'Processes');
   await show(page, 'Processes', PROCESSES);
-  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
+  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row[data-key]`);
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(3);
   let linked = { pid: '', name: '' };
   for (const index of [0, 1, 2, 3]) {
@@ -232,7 +238,7 @@ test('the detail panel renders its declared formats too (ADR-0034, #182)', async
   await linkPanelTo(page, 'panel.process-detail', 'Processes');
   await show(page, 'Processes', PROCESSES);
 
-  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
+  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row[data-key]`);
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(1);
 
   // `scrollIntoViewIfNeeded` before the click, as the spec above already does: the grid is

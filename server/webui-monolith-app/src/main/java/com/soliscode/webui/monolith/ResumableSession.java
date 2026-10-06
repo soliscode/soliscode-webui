@@ -371,8 +371,9 @@ final class ResumableSession {
     /**
      * Drop (deregister + remove) every active subscription the current roles no longer entitle, returning
      * them so the caller can emit the terminal rejects once the socket is writable. Mirrors the subscribe-
-     * time {@link ResourceAuthorizer#canSubscribe}; a sub with no remembered {@code tableRef} (should not
-     * happen) is dropped too — fail closed, this is security code. {@code dropSub} deregisters conflation,
+     * time {@link ResourceAuthorizer#canRead} — the SAME method, over the contract that subscription
+     * committed to; a sub with no remembered {@code tableRef} (should not happen) is dropped too —
+     * fail closed, this is security code. {@code dropSub} deregisters conflation,
      * which drains any in-flight flush and fences future ones, so once this returns no forbidden DELTA can
      * be produced. The {@code views} snapshot tolerates the {@code dropSub} mutation mid-iteration.
      */
@@ -380,7 +381,8 @@ final class ResumableSession {
         final List<DroppedSub> dropped = new ArrayList<>();
         for (final int subId : List.copyOf(views.keySet())) {
             final String tableRef = subTableRefs.get(subId);
-            if (tableRef != null && authorizer.canSubscribe(roles, tableRef)) {
+            if (tableRef != null
+                    && authorizer.canRead(roles, tableRef, subScopeContracts.get(subId))) {
                 continue;
             }
             dropSub(subId);
@@ -1067,8 +1069,13 @@ final class ResumableSession {
                     .build());
             return;
         }
-        // Resource-level RBAC (doc 09): the session's roles must satisfy the table's requiredRoles.
-        if (!authorizer.canSubscribe(roles, tableRef)) {
+        // Resource-level RBAC (doc 09): the session's roles must satisfy the table's requiredRoles —
+        // AND every table it reads (#203, see ResourceAuthorizer.canRead). ONE check and one message,
+        // because the two are one question and a client must not be able to tell them apart: a reject
+        // that said "its input" would name the existence of a table this session may not read, which
+        // is the existence oracle `ScopeResolver.refusedBySource` collapses a refusal reason for. The
+        // contract is the one READ WITH THIS GENERATION, not a fresh whole-contract read.
+        if (!authorizer.canRead(roles, tableRef, read.contract())) {
             send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
                     .setMessage("not entitled to " + tableRef)
@@ -1222,9 +1229,17 @@ final class ResumableSession {
                 // having agreed to B, and it could then never self-fence: every later comparison
                 // against B says "unchanged".
                 subScopeContracts.put(subId, read.contract());
-            } else if (!read.contract().reached().isEmpty()) {
+            } else if (!read.contract().reached().isEmpty()
+                    || !read.contract().inputs().isEmpty()) {
                 // No scope of its own, but it READS one — a literal-pinned pipeline. It still has a
                 // contract, so it still has to notice when that contract changes.
+                //
+                // ...OR it READS a table (#203): a virtual table with no params has an empty `reached`
+                // and a non-empty input set, so this branch used to fall through to the `remove` below
+                // and the role sweep then had nothing but the subscribed id to re-check. That is the
+                // drift the input check at subscribe would otherwise acquire the moment a role
+                // changed: gated at SUBSCRIBE, ungated on DOWNGRADE. `inputs` and not `closure`,
+                // because `inputs` is what the sweep re-checks — one condition, one subject.
                 scopes.remove(subId);
                 subScopeContracts.put(subId, read.contract());
             } else {
@@ -1330,8 +1345,16 @@ final class ResumableSession {
         // javadoc telling its implementer the ACTION was checked, which they would reasonably read as
         // "and so was everything else in the request". Fails as UNKNOWN, not as forbidden, for the
         // same reason the action check does: a distinct code proves the table exists.
+        //
+        // `canRead`, not `canSubscribe` (#203): for a GLOBAL or PANEL action `tableBelongsToAction`
+        // answers true whatever the ref is — its own javadoc says so, there being no view table to
+        // match — so this is the ONLY gate on the ref, and a ref naming an ungated virtual table over
+        // a gated source would be exactly the laundering the subscribe gate refuses. Read fresh here,
+        // unlike the subscribe gate's generation-pinned read: there is no commit to agree with, and
+        // the activation that changed it is the one whose answer should be used.
         final boolean tableAllowed = request.getTableRef().isEmpty()
-                || authorizer.canSubscribe(roles, request.getTableRef());
+                || authorizer.canRead(roles, request.getTableRef(),
+                        backend.scopeContract().of(request.getTableRef()));
         final ActionParamsRules.Rejection rejection = ActionParamsRules.classify(
                 request, index, activeVersion, activeEtag,
                 service != null, tableAllowed, (System.nanoTime() - admittedNanos) / 1_000_000L);

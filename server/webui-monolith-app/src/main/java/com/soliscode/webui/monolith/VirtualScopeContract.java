@@ -47,13 +47,22 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * `values`/`pattern` before anything is translated. Tightening one changes what a subscription
      * may hold while leaving the output schema and every reached target identical, so a contract
      * that recorded only what it reaches would fence nobody for a change in what it accepts.
+     *
+     * @param closure the transitive PHYSICAL source set — what a subscription materialises
+     * @param inputs  every table this pipeline reads, physical sources AND intermediate virtual
+     *                tables. A superset of {@code closure}, and the set the SUBSCRIBE role gate
+     *                walks (#203): {@code closure} drops the intermediates by construction, so a
+     *                {@code requiredRoles} on one would gate nothing — the inert declaration #203
+     *                exists to abolish, one layer up. Nothing else reads this: the read set wants
+     *                the physical closure, because an intermediate materialises no rows of its own.
      */
-    record Table(List<ScopeParam> own, Set<Reached> reached, Set<String> closure) {
+    record Table(List<ScopeParam> own, Set<Reached> reached, Set<String> closure, Set<String> inputs) {
 
         Table {
             own = List.copyOf(own);
             reached = Set.copyOf(reached);
             closure = Set.copyOf(closure);
+            inputs = Set.copyOf(inputs);
         }
 
         /**
@@ -66,11 +75,20 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
          * the table above for a rename, and a fence drops them all. So the comparison is over the
          * PARTITION into routes, with the labels projected out.
          *
-         * <p><strong>The CLOSURE is projected out for the same reason</strong> (slice 5c-ii). It is
-         * on this record because the read set needs it and it must come from the same value as the
-         * routes rather than a second volatile field — but swapping one unscoped source for another
-         * does not change what a SCOPE means, and a pipeline that reads different sources is a
-         * pipeline change the schema path already owns.
+         * <p><strong>The CLOSURE and the INPUTS are projected out for the same reason</strong>
+         * (slice 5c-ii). They are on this record because the read set and the role gate need them
+         * and they must come from the same value as the routes rather than a second volatile field —
+         * but swapping one unscoped source for another does not change what a SCOPE means, and a
+         * pipeline that reads different sources is a pipeline change the schema path already owns.
+         *
+         * <p>Since #203 that argument has a KNOWN EDGE, recorded here rather than left to be
+         * rediscovered: the inputs are now an AUTHORIZATION input, and they are the one field this
+         * comparison ignores. A republish that re-points a virtual table at a differently-gated
+         * source with a byte-identical output schema therefore fences nobody, and the role sweep
+         * goes on authorizing live subscriptions against the closure they committed to. Doc 09 asks
+         * for the sweep on a ROLE change and this is a DOCUMENT change, so it is within spec, and
+         * production reach is one activation per boot — but it is a gap, not a property. See the
+         * follow-up, #233, referenced from {@code ResourceAuthorizer.canRead} too.
          */
         @Override
         public boolean equals(final Object other) {
@@ -130,7 +148,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
 
     /** One served table's whole contract — what it reaches AND what it declares. */
     Table of(final String tableId) {
-        return byTable.getOrDefault(tableId, new Table(List.of(), Set.of(), Set.of()));
+        return byTable.getOrDefault(tableId, new Table(List.of(), Set.of(), Set.of(), Set.of()));
     }
 
     /** What one served table reaches, or empty when it reaches no scope at all. */
@@ -348,10 +366,47 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
         final Map<String, Table> byTable = new LinkedHashMap<>();
         served.forEach((id, compiled) -> byTable.put(id, new Table(compiled.params(),
                 reach(id, id, served, paramsOf, physical, new LinkedHashSet<>()),
-                compiled.physicalSourceClosure())));
+                compiled.physicalSourceClosure(),
+                inputClosure(id, served, new LinkedHashSet<>()))));
         final Set<String> declaring = new LinkedHashSet<>();
         physical.stream().filter(id -> !paramsOf.apply(id).isEmpty()).forEach(declaring::add);
         return new VirtualScopeContract(byTable, declaring);
+    }
+
+    /**
+     * Every table {@code table} reads, transitively — physical sources AND intermediate virtual ones.
+     *
+     * <p>Not {@code physicalSourceClosure}, which expands a virtual input into its sources and drops
+     * the input itself. That is right for the read set (an intermediate materialises nothing) and
+     * wrong for the role gate: a {@code requiredRoles} on an intermediate would gate nothing, which
+     * is the inert declaration #203 exists to abolish. Walks {@code immediateInputs} rather than the
+     * {@code paramMap}, so an input nothing maps is still counted — a gate does not depend on a scope
+     * travelling.
+     *
+     * <p><strong>{@code seen} is a SEEN set, not a path set.</strong> {@code reach} removes on the way
+     * out because it builds one entry per ROUTE and two routes to one table are two scopes. A gate is
+     * a UNION, so walking a member twice can only reproduce what the first walk returned — and with a
+     * path set each diamond doubles the walks of everything beneath it, which is exponential in the
+     * depth of a diamond lattice. That is not hypothetical next door: {@code reach} has exactly that
+     * shape, and a generated 22-diamond document (66 tables) does not get through {@code compose} in
+     * ten seconds — measured, and filed as #234. This walk does not add a second one.
+     *
+     * <p>A cycle the parser already refuses terminates either way, and the member's own id is added
+     * before the recursion short-circuits, so the gate still asks about it — the conservative
+     * direction.
+     */
+    private static Set<String> inputClosure(final String table,
+            final Map<String, VirtualTableCatalog.Compiled> served, final Set<String> seen) {
+        final VirtualTableCatalog.Compiled compiled = served.get(table);
+        if (compiled == null || !seen.add(table)) {
+            return Set.of();   // physical, unserved, or already walked (a diamond, or a cycle)
+        }
+        final Set<String> all = new LinkedHashSet<>();
+        for (final String input : compiled.immediateInputs()) {
+            all.add(input);
+            all.addAll(inputClosure(input, served, seen));
+        }
+        return all;
     }
 
     /** Everything {@code table} reaches, with each virtual param id carried through the chain. */

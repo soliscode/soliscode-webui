@@ -27,11 +27,23 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  *
  * <p><b>Scope (a partial realization of {@code filteredFor}).</b> This hides affordances; it does NOT yet
  * strip the {@code tables[]}/{@code commands[]} DEFINITION sections, so resource/command EXISTENCE can still
- * be inferred from the delivered document. That existence-stripping — and reauthorizing/dropping already-open
- * subscriptions on a role DOWNGRADE — are deferred hardening follow-ups; SUBSCRIBE/COMMAND enforcement stays
- * authoritative regardless. Because the command/table sections are retained, a form view or an {@code
- * editable} binding referencing a command never dangles (the command still exists; the user simply can't
- * invoke it → the server rejects).
+ * be inferred from the delivered document. That existence-stripping remains a deferred hardening follow-up.
+ *
+ * <p><b>Two claims that used to live here were wrong, and #203 is why.</b> "Reauthorizing/dropping
+ * already-open subscriptions on a role DOWNGRADE" was listed as deferred; it is implemented —
+ * {@code ResumableSession.dropForbiddenSubscriptions} drops them, fail-closed. And "SUBSCRIBE/COMMAND
+ * enforcement stays authoritative regardless" was true of COMMAND and false of SUBSCRIBE: the table
+ * gate read a configuration property nothing set, so a table's {@code requiredRoles} was inert. Since
+ * #203 the document is the policy and the sentence is true as written.
+ *
+ * <p><b>A table's own {@code requiredRoles} is not read here at all</b> — {@link #permitted} is
+ * applied to the app, to panels, to commands and to actions, never to a table — so this class hides
+ * no table. The app gate below is the one place a table id becomes invisible, and it does that by
+ * emptying every catalog rather than by testing the table.
+ *
+ * <p>Because the command/table sections are retained, a form view or an {@code editable} binding
+ * referencing a command never dangles (the command still exists; the user simply can't invoke it →
+ * the server rejects).
  */
 public final class MetadataFilter {
 

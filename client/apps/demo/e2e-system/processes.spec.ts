@@ -74,7 +74,7 @@ test('the processes grid renders live host rows with the declared columns', asyn
 
 test('rows update across a sample tick (cpuPercent stream is live)', async ({ page }) => {
   await boot(page);
-  await expect(page.locator(`${PANEL} .sc-row`).first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(`${PANEL} .sc-row[data-key]`).first()).toBeVisible({ timeout: 15_000 });
 
   // The server java process (and the sampler itself) burn CPU, so within a few 1s ticks at least
   // one visible cpuPercent value changes. Poll one-frame snapshots rather than racing a timer.
@@ -88,7 +88,7 @@ test('the declared default sort (cpuPercent desc) holds within a rendered frame'
   page,
 }) => {
   await boot(page);
-  await expect(page.locator(`${PANEL} .sc-row`).first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(`${PANEL} .sc-row[data-key]`).first()).toBeVisible({ timeout: 15_000 });
 
   const sortedDesc = (values: number[]): boolean =>
     values.every((value, i) => i === 0 || (values[i - 1] ?? 0) >= value);

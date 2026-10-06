@@ -244,9 +244,13 @@ class ActionParamsRulesTest {
         // action check says nothing about the table, and a plugin author would reasonably assume
         // otherwise. Same code as a missing action, because a distinct one proves the table is real.
         //
-        // Tested here rather than through the endpoint because `canSubscribe` allows any table with
-        // no `requiredRoles` — including one that does not exist — and no BUNDLED table declares any,
-        // so the deny path is unreachable in the dev profile the integration test runs under.
+        // Tested here because this is the CLASSIFIER's half: that a forbidden table folds into the
+        // same code as a missing action. Whether the caller computes `tableAllowed` correctly is a
+        // different question, and since #203 it has its own end-to-end exerciser —
+        // `SwpAuthIntegrationTest.anActionParamsRequestCannotNameAViewOverAForbiddenInput`, both
+        // directions. The old note here said the deny path was "unreachable in the dev profile
+        // because no bundled table declares requiredRoles": demo-system had declared them all along,
+        // and since #203 they are enforced.
         final ActionParamsRules.Rejection rejection = ActionParamsRules.classify(
                 request().build(), INDEX, "3", "e", true, false, 0L);
         assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", rejection.code());

@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.net.URI;
 import java.net.URL;
+import java.util.Arrays;
 import java.util.Set;
 
 import jakarta.annotation.PostConstruct;
@@ -35,7 +36,24 @@ public final class AuthService {
     private final OidcTokenValidator validator;
     private final Mode mode;
 
+    /**
+     * The roles a DEV-mode principal carries (#203).
+     *
+     * <p>Empty by default, which is what it has always been — and which became a problem the moment
+     * the document's {@code requiredRoles} started gating SUBSCRIBE: a bundled app that gates a table
+     * on a role has no session that holds one, so the demo fails closed. The commented-out
+     * {@code webui.rbac.tables} block in {@code application-demo-system.yaml} existed for exactly that
+     * reason and said so; with the document authoritative there is no property left to comment out.
+     *
+     * <p>So a dev deployment names the roles its accept-all principal holds. It cannot reach
+     * production by construction: DEV mode already requires both {@code webui.oidc.dev-mode=true} and
+     * the {@code dev} profile, and is refused outright under {@code prod} — the two checks above.
+     */
+    private final Set<String> devRoles;
+
     public AuthService(final Environment env) {
+        this.devRoles = Set.copyOf(Arrays.stream(env.getProperty("webui.oidc.dev-roles", "").split(","))
+                .map(String::trim).filter(role -> !role.isEmpty()).toList());
         final String issuer = env.getProperty("webui.oidc.issuer", "");
         final boolean devMode = env.getProperty("webui.oidc.dev-mode", Boolean.class, false);
         final boolean prod = env.acceptsProfiles(Profiles.of("prod"));
@@ -90,7 +108,7 @@ public final class AuthService {
     /** Authenticates a token, returning the identity, or throws if it is not trustworthy. */
     public AuthPrincipal authenticate(final String token) throws TokenValidationException {
         return switch (mode) {
-            case DEV -> new AuthPrincipal("dev", "dev", Set.of());
+            case DEV -> new AuthPrincipal("dev", "dev", devRoles);
             case DENY -> throw new TokenValidationException("authentication not configured", null);
             case VALIDATE -> validateToken(token);
         };

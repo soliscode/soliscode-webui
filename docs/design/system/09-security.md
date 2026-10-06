@@ -45,8 +45,28 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   per provider). The session caches the role set; re-evaluated on every `TOKEN_REFRESH`.
 - **Resources**: applications, views, tables, commands — each may declare `requiredRoles` in
   metadata (doc 07; empty = any authenticated user). Check = non-empty intersection.
-- Enforcement points: metadata delivery (filtered to entitled resources), `SUBSCRIBE`/`QUERY`
-  (table/view check), `COMMAND` (command check), workspace/settings access (owner-only).
+- **The document is the policy, and the composition is a conjunction of disjunctions** (#203). A
+  table's gate is its own `requiredRoles` **and** the application's **and** the deprecated
+  `webui.rbac.tables.<ref>` override, each satisfied by a non-empty intersection. `requiredRoles` is
+  *any-of*, so combining two sources by UNION would *add alternatives* and LOOSEN the gate: a config
+  requirement of `viewer` unioned with a document requirement of `admin` admits a viewer-only session
+  to an admin-only table. Each source is its own gate; all of them must pass, so the override can only
+  ever add a requirement.
+- **A virtual table's INPUTS are gated as well as the table named** (#203). A virtual table's own
+  `requiredRoles` is its door; its rows come from its inputs, so one that declares none over a gated
+  source would hand out exactly the data the source's gate withholds — and an author creates that by
+  forgetting a line. `SUBSCRIBE` and the `ACTION_PARAMS_GET` table check therefore require the roles
+  to satisfy every table the named one reads, transitively, at BOTH kinds: the physical sources and the
+  intermediate virtual tables, because a requirement on an intermediate would otherwise gate nothing.
+  The refusal names only the table the client asked for — naming an input would be an existence oracle
+  for a table the session may not read.
+- **Nothing is permitted before the policy is indexed.** The gate reads the ACTIVE definition and
+  denies until it has seen one: an empty index admits every table and looks exactly like a working
+  gate, so a wiring regression has to be a loud deny rather than a silent allow.
+- Enforcement points: metadata delivery (filtered to entitled resources — applications, panels,
+  commands and actions; **not** tables), `SUBSCRIBE`/`QUERY` (table/view check, plus its inputs),
+  `ACTION_PARAMS_GET` (the client-supplied `table_ref`, which reaches a servicer that reads rows under
+  it), `COMMAND` (command check), workspace/settings access (owner-only).
 - **Role downgrade is retroactive** (#100): when `TOKEN_REFRESH` — or a reconnect (`RESUME`) — shrinks
   the role set, the server re-runs the `SUBSCRIBE` check against every ACTIVE subscription and drops any
   the new roles no longer entitle, emitting a terminal `SUBSCRIBE_REJECT{UNAUTHORIZED}` on that stream

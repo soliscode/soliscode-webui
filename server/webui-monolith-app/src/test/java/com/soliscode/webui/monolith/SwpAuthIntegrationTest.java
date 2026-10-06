@@ -1,7 +1,11 @@
 package com.soliscode.webui.monolith;
 
+import java.io.InputStream;
 import java.net.URI;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -26,8 +30,14 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.ActionParams;
+import com.soliscode.webui.protocol.v1.ActionParamsGet;
 import com.soliscode.webui.protocol.v1.Error;
 import com.soliscode.webui.protocol.v1.ErrorCode;
 import com.soliscode.webui.protocol.v1.Hello;
@@ -55,6 +65,21 @@ class SwpAuthIntegrationTest {
     private static final String AUDIENCE = "webui-api";
     private static final MockOidc IDP = createIdp();
 
+    /**
+     * A param-less VIRTUAL table over the {@code trader}-gated source — the laundering shape (#203).
+     *
+     * <p>Declares no {@code requiredRoles} of its own, so its gate is entirely its input's. Param-less
+     * on purpose: that is what makes its contract's {@code reached} set empty, which is the case a
+     * gate written over {@code reached} would have missed and the one a subscription has to be
+     * REMEMBERED for to be re-checked on a downgrade.
+     */
+    private static final String DERIVED_VIEW = "prices-view";
+
+    /** A GLOBAL action from the bundled document: it belongs to no view, so the ref check stands alone. */
+    private static final String GLOBAL_ACTION = "global:#open-watchlist";
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     @LocalServerPort
     private int port;
 
@@ -75,6 +100,41 @@ class SwpAuthIntegrationTest {
         registry.add("webui.oidc.jwks-uri", () -> jwks());
         // Gate the market-data table on `trader` so a downgrade to `viewer` de-entitles an active sub (#100).
         registry.add("webui.rbac.tables." + MarketDataBackend.TABLE_REF, () -> "trader");
+        registry.add("webui.metadata.bundled", SwpAuthIntegrationTest::spliceDerivedView);
+    }
+
+    /**
+     * The bundled document plus {@link #DERIVED_VIEW}, written beside it and pointed at.
+     *
+     * <p>The document is spliced rather than edited in place because the dev-harness app is what every
+     * other suite in this module boots, and a virtual table added there would change all of them. The
+     * gate under test is config-driven ({@code webui.rbac.tables.prices}), so the table it gates needs
+     * no document change — only something that READS it needs to exist.
+     */
+    private static String spliceDerivedView() {
+        try {
+            final JsonNode root;
+            try (InputStream in = SwpAuthIntegrationTest.class
+                    .getResourceAsStream("/metadata/dev-harness.json")) {
+                root = MAPPER.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+            final ObjectNode view = ((ArrayNode) root.path("tables")).addObject();
+            view.put("id", DERIVED_VIEW);
+            view.put("type", "virtual");
+            view.putArray("key").add("symbol");
+            final ObjectNode filter = view.putArray("pipeline").addObject();
+            filter.put("op", "filter");
+            filter.put("input", MarketDataBackend.TABLE_REF);
+            filter.put("expr", "symbol != \"\"");
+            final Path dir = Path.of(SwpAuthIntegrationTest.class.getResource("/").toURI())
+                    .resolve("metadata");
+            Files.createDirectories(dir);
+            Files.writeString(dir.resolve("auth.json"), MAPPER.writeValueAsString(root),
+                    StandardCharsets.UTF_8);
+            return "/metadata/auth.json";
+        } catch (final Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static String jwks() {
@@ -284,6 +344,124 @@ class SwpAuthIntegrationTest {
                     "no delta may stream after the unauthorized drop");
         } finally {
             session.close();
+        }
+    }
+
+    /**
+     * A downgrade drops a subscription whose INPUT the new roles no longer entitle (#203).
+     *
+     * <p>Two guards in one frame, and neither had an assertion before this test. The sweep's conjunct
+     * over the contract is one; the other is the branch that REMEMBERS the contract of a subscription
+     * with no scope of its own — a param-less virtual table has an empty {@code reached} set, so
+     * before #203 it fell through to "forget this one" and the sweep then had nothing but the
+     * subscribed id to re-check. Dropping either leaves `prices-view` streaming to a session that has
+     * just lost the role its source requires: gated at SUBSCRIBE, ungated on DOWNGRADE, which is the
+     * drift the one-method composite exists to prevent.
+     *
+     * <p>{@code prices-view} itself declares no roles, so every refusal here is its input's.
+     */
+    @Test
+    void aRoleDowngradeDropsASubscriptionWhoseINPUTTheNewRolesNoLongerEntitle() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        final int subId = 11;
+        try {
+            hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
+                    Subscribe.newBuilder().setTableRef(DERIVED_VIEW)
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+            final SwpFrame subscribed = await(client, MsgType.MSG_TYPE_SUBSCRIBED, 5_000);
+            assertNotNull(subscribed, "a virtual table over a table this session MAY read is served");
+            assertEquals(subId, subscribed.subId());
+
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_TOKEN_REFRESH, 0, 0,
+                    TokenRefresh.newBuilder()
+                            .setToken(token(List.of("viewer"), Instant.now().plus(Duration.ofMinutes(10))))
+                            .build()));
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+            assertNotNull(reject, "the sub over a now-forbidden INPUT should be dropped");
+            assertEquals(subId, reject.subId(), "the reject targets it");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    ((SubscribeReject) reject.payload()).getCode());
+            assertNull(await(client, MsgType.MSG_TYPE_DELTA, 500),
+                    "and no delta may stream after the drop");
+        } finally {
+            session.close();
+        }
+    }
+
+    /** ...and it is refused at ADMISSION too, for a session that never held the input's role. */
+    @Test
+    void aVirtualTableOverAForbiddenInputIsRefusedAtSubscribe() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session, token(List.of("viewer"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, 12, 0,
+                    Subscribe.newBuilder().setTableRef(DERIVED_VIEW)
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+            assertNotNull(reject, "a view over a table this session may not read is refused");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    ((SubscribeReject) reject.payload()).getCode());
+            assertEquals("not entitled to " + DERIVED_VIEW,
+                    ((SubscribeReject) reject.payload()).getMessage(),
+                    "and the message does not name the input — that would be an existence oracle");
+            assertNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, 500), "nothing is served");
+        } finally {
+            session.close();
+        }
+    }
+
+    /**
+     * The same question at the ACTION_PARAMS_GET table check, which is the ONLY gate on that ref.
+     *
+     * <p>{@code table_ref} is client-supplied and reaches a servicer that reads rows under it. For a
+     * GLOBAL action {@code ActionParamsRules.tableBelongsToAction} answers true whatever the ref is —
+     * there is no view table to match it against — so resource RBAC stands alone there, and a ref
+     * naming an ungated view over a gated source would be the laundering the subscribe gate refuses.
+     *
+     * <p>Both directions, because the deny direction alone would also pass against a gate that
+     * refused everything: a `trader` gets {@code NOT_PARAMETERIZED} — the action is real, it simply
+     * targets a panel — which proves the request got PAST the table check.
+     */
+    @Test
+    void anActionParamsRequestCannotNameAViewOverAForbiddenInput() throws Exception {
+        final Client denied = new Client();
+        final Session deniedSession = connect(denied);
+        try {
+            hello(deniedSession, token(List.of("viewer"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(denied, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            send(deniedSession, new SwpFrame(2, MsgType.MSG_TYPE_ACTION_PARAMS_GET, 0, 91L,
+                    ActionParamsGet.newBuilder().setAction(GLOBAL_ACTION).setTableRef(DERIVED_VIEW)
+                            .build()));
+            final SwpFrame reply = await(denied, MsgType.MSG_TYPE_ACTION_PARAMS, 5_000);
+            assertNotNull(reply, "no ACTION_PARAMS");
+            assertEquals("ACTION_PARAMS_UNKNOWN_ACTION",
+                    ((ActionParams) reply.payload()).getError().getCode(),
+                    "a forbidden ref folds into UNKNOWN — a distinct code would prove it exists");
+        } finally {
+            deniedSession.close();
+        }
+
+        final Client allowed = new Client();
+        final Session allowedSession = connect(allowed);
+        try {
+            hello(allowedSession, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(allowed, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            send(allowedSession, new SwpFrame(2, MsgType.MSG_TYPE_ACTION_PARAMS_GET, 0, 92L,
+                    ActionParamsGet.newBuilder().setAction(GLOBAL_ACTION).setTableRef(DERIVED_VIEW)
+                            .build()));
+            final SwpFrame reply = await(allowed, MsgType.MSG_TYPE_ACTION_PARAMS, 5_000);
+            assertNotNull(reply, "no ACTION_PARAMS");
+            assertEquals("ACTION_PARAMS_NOT_PARAMETERIZED",
+                    ((ActionParams) reply.payload()).getError().getCode(),
+                    "an entitled session gets past the table check to the action's own kind");
+        } finally {
+            allowedSession.close();
         }
     }
 

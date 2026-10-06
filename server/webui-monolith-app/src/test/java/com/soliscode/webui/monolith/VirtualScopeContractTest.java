@@ -196,6 +196,82 @@ class VirtualScopeContractTest {
     }
 
     /**
+     * ...and the INPUT set carries every table on the way, not just the source at the bottom (#203).
+     *
+     * <p>The physical closure is the read set — an intermediate materialises nothing of its own, so it
+     * is right that `physicalSourceClosure` drops it. It is wrong for the ROLE GATE: a
+     * {@code requiredRoles} on `mid2` would gate nothing if subscribing `top3` only had to satisfy
+     * `files2`, which is #203's own defect (an inert declaration) one layer up. Both sets come off the
+     * same record so a reader cannot pick the wrong one by accident.
+     */
+    @Test
+    void theINPUTSetNamesEveryTableOnTheWayDownAndTheCLOSUREOnlyTheSource() {
+        final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + TWO_PARAM_SOURCE + ", "
+                + LOW + ", " + MID_OVER_LOW + ", " + TOP_OVER_MID2 + " ] }");
+        final Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
+        params.put("files2", twoParamSourceParams());
+        final VirtualScopeContract contract =
+                VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("files2"));
+
+        assertEquals(Set.of("mid2", "low", "files2"), contract.of("top3").inputs(),
+                "every table a subscription to `top3` reads, at either kind");
+        assertEquals(Set.of("files2"), contract.of("top3").closure(),
+                "...while the read set is the physical source alone");
+        assertEquals(Set.of("files2"), contract.of("low").inputs(),
+                "the bottom intermediate reads only the source");
+        assertEquals(Set.of(), contract.of("files2").inputs(),
+                "and a physical table reads nothing — a physical subscribe pays for no walk");
+    }
+
+    /**
+     * A DIAMOND's shared intermediate, and the source beneath it, are in the input set ONCE.
+     *
+     * <p>Two routes reach `low`, and `files2` is reached only through it. Both must be in
+     * `diamond`'s inputs or their `requiredRoles` stops being asked about, which is the species of
+     * defect #203 exists to abolish — so a graph that is not a tree is pinned rather than assumed.
+     *
+     * <p>What this does NOT pin, because the claim turned out to be false: that the walk's set has to
+     * be a PATH set. A first draft said a seen set would lose `files2` on whichever branch came
+     * second. Mutation says otherwise — deleting the `remove` left this green — and the reason is that
+     * every sub-walk merges into the same accumulator, so a re-walk can only reproduce what the first
+     * one contributed. It is a seen set now, and the cost argument is in its javadoc.
+     */
+    @Test
+    void aDiamondReachesTheSharedIntermediateFromBOTHRoutes() {
+        final String leftBranch = """
+            { "id": "l", "type": "virtual", "key": ["tenant","dir","name"],
+              "params": [ {"id":"lt","column":"tenant","type":"string","required":true},
+                          {"id":"ld","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "low", "expr": "name != \\"\\"",
+                              "paramMap": { "low": { "lt": {"ref":"lt"}, "ld": {"ref":"ld"} } } } ] }""";
+        final String rightBranch = """
+            { "id": "r", "type": "virtual", "key": ["tenant","dir","name"],
+              "params": [ {"id":"rt","column":"tenant","type":"string","required":true},
+                          {"id":"rd","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "low", "expr": "name != \\"\\"",
+                              "paramMap": { "low": { "lt": {"ref":"rt"}, "ld": {"ref":"rd"} } } } ] }""";
+        final String join = """
+            { "id": "diamond", "type": "virtual", "key": ["tenant","dir","name"],
+              "params": [ {"id":"t","column":"tenant","type":"string","required":true},
+                          {"id":"d","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "union", "inputs": ["l", "r"],
+                              "paramMap": { "l": { "lt": {"ref":"t"}, "ld": {"ref":"d"} },
+                                            "r": { "rt": {"ref":"t"}, "rd": {"ref":"d"} } } } ] }""";
+        final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + TWO_PARAM_SOURCE + ", "
+                + LOW + ", " + leftBranch + ", " + rightBranch + ", " + join + " ] }");
+        final Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
+        params.put("files2", twoParamSourceParams());
+        final VirtualScopeContract contract =
+                VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("files2"));
+
+        assertEquals(Set.of("l", "r", "low", "files2"), contract.of("diamond").inputs(),
+                "both branches, their shared intermediate, and the source under it");
+    }
+
+
+    /**
      * One outer param CANNOT feed two inner params in different columns — and that is 5a's rule.
      *
      * <p>Worth pinning because it is the shape a review proposed as a composition test, and the

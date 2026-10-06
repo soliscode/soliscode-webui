@@ -102,11 +102,18 @@ class SwpScopeRefusalIntegrationTest {
         Files.writeString(dir.resolve("refusing.json"), MAPPER.writeValueAsString(root),
                 StandardCharsets.UTF_8);
         registry.add("webui.metadata.bundled", () -> "/metadata/refusing.json");
-        // The SUBSCRIBE role gate reads CONFIG, not the document: `ResourceAuthorizer` is an explicit
-        // MVP bridge (`webui.rbac.tables.<ref>`) until the metadata service supplies requiredRoles per
-        // resource. A document-only `requiredRoles` gates what a session SEES, never what it may
-        // subscribe to — which is a live gap for the bundled demo-system tables, filed separately.
-        registry.add("webui.rbac.tables." + RefusingPullPlugin.SECRET_TABLE_ID, () -> "nobody");
+        // Since #203 the SUBSCRIBE role gate reads the DOCUMENT, so this table's own `requiredRoles`
+        // is what refuses a subscribe to it and to anything that reads it. The old comment here said a
+        // document-only `requiredRoles` "gates what a session SEES, never what it may subscribe to";
+        // both halves were wrong — it gated subscription (the config bridge nothing set) and it never
+        // gated visibility either, because `MetadataFilter` does not apply its role test to a table.
+        //
+        // The config key is left OFF deliberately: with it set, this test passed whether or not the
+        // document was ever read, which is the shape of an assertion that cannot fail.
+        //
+        // What that gate did to the test below is written at the test, not here: it refuses the view
+        // over the role-gated table BEFORE any source is asked, so the non-disclosure it asserts is
+        // now the gate's and `ScopeResolver`'s collapse is subsumed (see that method's javadoc).
     }
 
     private static void addRefusingSource(final ObjectNode root) {
@@ -392,13 +399,24 @@ class SwpScopeRefusalIntegrationTest {
     }
 
     /**
-     * ...but it names the input only when this session could read that input itself.
+     * ...and a view over an input this session may not read is refused without naming the input.
      *
      * <p>A `dev` principal holds no roles, so {@code refusable-secret} is one it may not subscribe to.
      * Naming it — or repeating a reason that says it takes an {@code id} and is refusable — would
      * disclose a role-gated table through a view that is not gated. The metadata filter does not strip
      * table definitions today, so this leaks nothing yet; the point is that it still leaks nothing
      * when that deferred hardening lands, because nothing would point back here.
+     *
+     * <p><strong>Which gate refuses this changed in #203, and so did this test.</strong> It used to
+     * reach {@code ScopeResolver.refusedBySource} and assert the COLLAPSE there — the branch that
+     * replaces a composed reason with "an input table will not serve this scope". The role gate now
+     * refuses the subscribe first, because {@code secret-view} reads a table the session may not read,
+     * and that refusal names only the id the caller already sent. Asserting the same non-disclosure
+     * over a frame that no longer reaches the collapse would be an assertion about code it does not
+     * run, so this now pins the gate: the UNAUTHORIZED code, a message that is exactly the one a
+     * refusal of the VIEW ITSELF would carry (so the two are indistinguishable), and a source that was
+     * never asked — which is what fails if the input half of the gate is removed, since the subscribe
+     * would then proceed to ask {@code refusable-secret} and come back with the composed reason.
      */
     @Test
     void aRefusalNeverNamesAnInputThisSessionMayNotRead() throws Exception {
@@ -410,11 +428,18 @@ class SwpScopeRefusalIntegrationTest {
 
             final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SUB, AWAIT_MS);
             assertNotNull(reject, "the subscription is still refused");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    ((SubscribeReject) reject.payload()).getCode(),
+                    "refused on ROLES, by the gate over its inputs");
             final String message = ((SubscribeReject) reject.payload()).getMessage();
             assertFalse(message.contains(RefusingPullPlugin.SECRET_TABLE_ID),
                     "a table this session cannot read must not be named: " + message);
             assertFalse(message.contains(RefusingPullPlugin.REASON),
                     "nor may the reason, which says what shape it is: " + message);
+            assertEquals("not entitled to " + VIRTUAL_OVER_SECRET, message,
+                    "and it is word for word what a refusal of the view's own gate says");
+            assertEquals(0, RefusingPullPlugin.ASKED.get(),
+                    "the source is not even asked about a scope this session may not read");
         } finally {
             session.close();
         }
