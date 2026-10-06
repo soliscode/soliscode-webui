@@ -4015,6 +4015,49 @@ describe('SolisGrid column chooser — reorder (#230)', () => {
   });
 
   /**
+   * A drag interrupted by TEARDOWN must not leave document listeners behind — and the chooser drag's
+   * cleanup hangs off `closeColumnMenu`, which `destroy()` happens to call, rather than off `destroy`
+   * directly the way the header's two drags do. So the guarantee is real but indirect, which is
+   * exactly the kind that a future reordering of `destroy()` breaks silently.
+   */
+  it('drops a chooser drag’s document listeners when the grid is destroyed mid-drag', () => {
+    // The LISTENERS, not a side effect of them. The obvious version of this test dispatched a
+    // mousemove + mouseup after `destroy()` and asserted no reorder was emitted — which passes
+    // whether or not the handlers are still installed, because the detached menu gives the drop no
+    // target. Mutation said so: deleting the cleanup changed nothing. So count the registrations.
+    const added: string[] = [];
+    const removed: string[] = [];
+    const origAdd = document.addEventListener.bind(document);
+    const origRemove = document.removeEventListener.bind(document);
+    vi.spyOn(document, 'addEventListener').mockImplementation((type, fn, opts) => {
+      if (type === 'mousemove' || type === 'mouseup') {
+        added.push(type);
+      }
+      origAdd(type, fn as EventListener, opts);
+    });
+    vi.spyOn(document, 'removeEventListener').mockImplementation((type, fn, opts) => {
+      if (type === 'mousemove' || type === 'mouseup') {
+        removed.push(type);
+      }
+      origRemove(type, fn as EventListener, opts);
+    });
+    try {
+      const { grid, container } = reorderable(3);
+      grid.openColumnChooser(10, 10);
+      rowOf('c0')
+        ?.querySelector<HTMLElement>('.sc-col-menu-grip')
+        ?.dispatchEvent(new MouseEvent('mousedown', { clientY: 0, bubbles: true }));
+      expect(added).toEqual(['mousemove', 'mouseup']); // the drag is armed
+
+      grid.destroy();
+      container.remove();
+      expect(removed).toEqual(['mousemove', 'mouseup']); // …and disarmed by the teardown
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  /**
    * The long list is the only list with a filter, so it is the only list this could break: filter to
    * find a column, move it, and without this the filter is gone and the list is long again.
    */
