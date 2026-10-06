@@ -1,5 +1,6 @@
 package com.soliscode.webui.metadata;
 
+import java.util.Map;
 import java.util.function.BiConsumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -22,6 +23,17 @@ import com.fasterxml.jackson.databind.JsonNode;
  * what is left after hiding, while publish sees the whole declared array at once. A guard that can only
  * count what survives cannot refuse the case where nothing does.
  *
+ * <p><b>A survivor is counted the way the CLIENT resolves one</b>, which is the whole of this rule's
+ * difficulty. `resolveColumnModel` drops a configured ref that is not in the live schema, so counting
+ * the raw array lets {@code [{ref: "sym", hidden: true}, {ref: "columnTheTableDropped"}]} publish and
+ * then render nothing — the stale ref looked like the survivor and the client never shows it. So the
+ * count is over refs the table actually declares.
+ *
+ * <p>And refusing requires that at least one ref RESOLVE: where NONE of them does, the client falls
+ * back to the whole schema (the "configured nothing" path), so every column shows and there is nothing
+ * to refuse. That is the difference between "this view hid everything it has" and "this view's column
+ * list has gone entirely stale", and only the first is this rule's business.
+ *
  * <p><b>Fenced, because it makes a previously-valid document invalid.</b> Below 1.20 the client does not
  * read {@code hidden} at all, so such a document renders every column today; refusing it unconditionally
  * would break it on upgrade. From 1.20 the flag means something and the all-hidden case is refused.
@@ -38,15 +50,17 @@ final class HiddenColumns {
     }
 
     /**
-     * Refuse a table view whose {@code config.columns} are every one of them hidden.
+     * Refuse a table view whose resolvable {@code config.columns} are every one of them hidden.
      *
-     * @param view     the view node
-     * @param base     the JSON pointer of {@code view}
-     * @param version  the document's {@code metadataVersion}
-     * @param err      the error sink
+     * @param view          the view node
+     * @param base          the JSON pointer of {@code view}
+     * @param tableColumns  table id → (column id → declared type); absent for a virtual table
+     * @param version       the document's {@code metadataVersion}
+     * @param err           the error sink
      */
-    static void check(final JsonNode view, final String base, final String version,
-            final BiConsumer<String, String> err) {
+    static void check(final JsonNode view, final String base,
+            final Map<String, Map<String, String>> tableColumns,
+            final String version, final BiConsumer<String, String> err) {
         if (MetadataVersions.below(version, 1, MINOR)) {
             return;
         }
@@ -57,10 +71,22 @@ final class HiddenColumns {
         if (!columns.isArray() || columns.isEmpty()) {
             return;   // declares none: the view falls back to the live schema, so nothing is hidden
         }
+        final Map<String, String> schema = tableColumns.get(view.path("table").asText(""));
+        if (schema == null) {
+            return;   // virtual table: the output schema is derived, so what resolves is not knowable
+        }
+        int resolvable = 0;
         for (final JsonNode column : columns) {
+            if (!schema.containsKey(column.path("ref").asText(""))) {
+                continue;   // the client drops this one, so it is not a survivor and not a column
+            }
+            resolvable++;
             if (!column.path(FIELD).asBoolean(false)) {
                 return;   // at least one column survives, which is all the rule asks
             }
+        }
+        if (resolvable == 0) {
+            return;   // nothing resolves: the client shows the whole schema, so nothing is hidden
         }
         err.accept(base + "/config/columns",
                 "every declared column is " + FIELD + ": the view would render no header, and the "

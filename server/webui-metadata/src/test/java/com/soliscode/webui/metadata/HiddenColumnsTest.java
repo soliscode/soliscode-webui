@@ -32,6 +32,24 @@ class HiddenColumnsTest {
             }
             """;
 
+    /** A virtual table whose view hides its only declared column — derived schema, so left alone. */
+    private static final String VIRTUAL = """
+            {
+              "metadataVersion": "1.20",
+              "app": { "id": "a", "version": "1.0.0" },
+              "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
+              "tables": [
+                { "id": "t", "type": "source", "source": "s", "key": ["sym"],
+                  "columns": [ { "id": "sym", "type": "string" } ] },
+                { "id": "v", "type": "virtual", "key": ["sym"],
+                  "pipeline": [ { "op": "project", "input": "t", "columns": ["sym"] } ] }
+              ],
+              "panels": [ { "id": "panel.x", "title": "X",
+                "view": { "id": "grid", "type": "table", "table": "v",
+                  "config": { "columns": [ { "ref": "sym", "hidden": true } ] } } } ]
+            }
+            """;
+
     private static String doc(final String version, final String columns) {
         return APP.formatted(version, columns);
     }
@@ -79,6 +97,44 @@ class HiddenColumnsTest {
                     "view": { "id": "grid", "type": "table", "table": "t", "config": {} } } ]
                 }
                 """));
+    }
+
+    /**
+     * A STALE ref is not a survivor (review finding). The client drops a configured column that is not
+     * in the live schema, so a view declaring one real hidden column beside a ref the table no longer
+     * has resolves to zero visible columns — and the raw-array count saw the stale ref as the survivor
+     * and let it publish. This is the realistic shape of the bug: a table drops a column, the view
+     * still lists it, and some other column is declared off.
+     */
+    @Test
+    void aRefTheTableNoLongerHasDoesNotCountAsTheSurvivor() {
+        assertTrue(assertThrows(MetadataValidationException.class,
+                () -> new MetadataRepository().publish(doc("1.20",
+                        "{ \"ref\": \"sym\", \"hidden\": true }, { \"ref\": \"wasDropped\" }")))
+                .getMessage().contains("render no header"));
+    }
+
+    /**
+     * …but where NONE of the refs resolves, the client falls back to the whole schema — the same path
+     * as declaring no columns at all — so every column shows and there is nothing to refuse. This is
+     * the case the obvious fix for the one above gets wrong: intersecting with the schema and then
+     * asking "are all of them hidden" answers YES for an empty intersection, and refuses a view that
+     * renders perfectly well.
+     */
+    @Test
+    void aColumnListThatHasGoneENTIRELYStaleIsNotRefused() {
+        assertDoesNotThrow(() -> new MetadataRepository().publish(doc("1.20",
+                "{ \"ref\": \"goneA\", \"hidden\": true }, { \"ref\": \"goneB\", \"hidden\": true }")));
+    }
+
+    /**
+     * A VIRTUAL table is left alone, the same split {@code searchable} makes: its output schema is
+     * derived by pipeline reconcile, so what resolves is not knowable here, and failing closed would
+     * refuse a view that works.
+     */
+    @Test
+    void aVirtualTableIsLeftAlone() {
+        assertDoesNotThrow(() -> new MetadataRepository().publish(VIRTUAL));
     }
 
     /**

@@ -53,6 +53,16 @@ not shown until the user turns it on. Ten columns declared, four on, six one cli
 is the only way back, and which looks exactly like a broken panel. Refused at publish from 1.20; a view
 declaring no `columns` at all is untouched, being the live-schema case rather than an all-hidden one.
 
+**The refusal counts a survivor the way the CLIENT resolves one**, which is the whole of its
+difficulty, and the first version got it wrong (MR review). `resolveColumnModel` drops a configured ref
+that is not in the live schema, so counting the raw array let `[{ref: "sym", hidden: true}, {ref:
+"columnTheTableDropped"}]` publish and then render nothing: the stale ref looked like the survivor. And
+the obvious fix — intersect with the schema, then ask "are they all hidden" — answers *yes* for an
+empty intersection and refuses a view that renders perfectly well, because where NO ref resolves the
+client falls back to the whole schema. So the rule needs both: at least one ref must resolve, and among
+those that do, at least one must be visible. A virtual table is left alone, the same split §5 of
+ADR-0040 makes for `searchable`.
+
 Fenced because it is a new field: an older server rejects the document outright, so the client's reader
 is gated to match. Honouring it below the fence would mean a document that hides columns on a new
 client and shows them on an old one.
@@ -128,6 +138,14 @@ It is the first tab stop when present, so **navigation must still reach the list
 single-character keys plus Backspace/Delete are swallowed, and Arrow/Home/End/Enter/Tab fall through to
 the menu's own handler. (Found by mutation: making the box unconditional broke four roving-focus tests,
 which is what sent me looking at what the box did to the keys it saw.)
+
+**And a filtered-out row is not navigable.** The roving list is built before any filtering, so the
+arrows would otherwise walk into rows that are not on screen — and since `focus()` on a `display: none`
+element does nothing, ArrowDown out of the box would look *dead* until the user had pressed through
+every excluded row, on the one list long enough to have a filter (MR review). For the same reason
+**Alt+Arrow moves relative to the row the list SHOWS**, not to the logical neighbour: moving past a
+hidden row looks like nothing happened, so the user presses again. With no filter active the shown
+neighbour *is* the logical one, so this is one rule, not a special case.
 
 **Reset columns is last**, because it is the destructive row and a roving focus that opened on it would
 be a trap. It **removes** the overrides rather than writing the declared values into them: materialising

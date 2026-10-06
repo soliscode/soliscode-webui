@@ -110,6 +110,12 @@ chooser is the only way back and which looks exactly like a broken panel. Refuse
 A view that declares **no** `columns` array is untouched: that is the "take the live schema" case, not
 an all-hidden one.
 
+The count is over refs the **table actually declares**, because the client drops a configured ref that
+is not in the live schema — otherwise a stale ref beside a hidden one passes the check and then renders
+nothing. For the same reason a column list that has gone *entirely* stale is **not** refused: nothing
+resolves, so the client falls back to the whole schema and every column shows. A virtual table is left
+alone, like `searchable`, its output schema being pipeline reconcile's business.
+
 **Fenced because it is a new field, so an older server would reject the document outright** — the
 client's reader is gated to match, and below 1.20 the flag is ignored rather than honoured. Honouring
 it below the fence would mean a document that hides columns on a new client and shows them on an old

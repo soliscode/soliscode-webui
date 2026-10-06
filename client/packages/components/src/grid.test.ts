@@ -4062,7 +4062,7 @@ describe('SolisGrid column chooser — reorder (#230)', () => {
    * find a column, move it, and without this the filter is gone and the list is long again.
    */
   it('restores the filter across a reorder reopen', () => {
-    const { grid, container, order } = reorderable(12);
+    const { grid, container } = reorderable(12);
     grid.openColumnChooser(10, 10);
     const box = document.querySelector<HTMLInputElement>('.sc-col-menu-search');
     expect(box).not.toBeNull();
@@ -4077,10 +4077,50 @@ describe('SolisGrid column chooser — reorder (#230)', () => {
     expect(shown()).toEqual(['c1', 'c10', 'c11']);
 
     altArrow('c1', 'ArrowDown');
-    expect(order()[1]).toBe('c2'); // the move landed
+    // The move targets the row the LIST SHOWS, so c1 goes past c10 — not past c2, which the filter
+    // is hiding. Moving past a hidden neighbour looks like nothing happened, and the user presses
+    // again (#230 review). With no filter active the shown neighbour IS the logical one.
+    expect(shown()).toEqual(['c10', 'c1', 'c11']);
     // …and the rebuilt chooser still carries the filter, text and effect both.
     expect(document.querySelector<HTMLInputElement>('.sc-col-menu-search')?.value).toBe('c1');
-    expect(shown()).toEqual(['c1', 'c10', 'c11']);
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
+   * The roving focus must not walk into rows the filter is hiding (#230 review). In a browser
+   * `focus()` on a `display: none` element does nothing, so ArrowDown out of the filter box would
+   * look dead until the user had pressed through every excluded row — on the long list, which is the
+   * only list that has a filter at all. jsdom computes no layout and focuses a hidden element
+   * happily, so it cannot show that symptom; what it CAN show is which element ends up focused,
+   * which is the cause.
+   */
+  it('skips filtered-out rows when arrowing through the chooser', () => {
+    const { grid, container } = reorderable(12);
+    grid.openColumnChooser(10, 10);
+    const box = document.querySelector<HTMLInputElement>('.sc-col-menu-search');
+    if (box) {
+      box.value = 'c1';
+      box.dispatchEvent(new Event('input'));
+    }
+    // Shown: c1, c10, c11 — so c0 and c2..c9 are hidden and must be skipped, not stepped through.
+    expect(document.activeElement).toBe(box);
+    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement?.closest<HTMLElement>('.sc-col-menu-item')?.dataset['col']).toBe(
+      'c1'
+    );
+    // …and onward through the SHOWN rows only. Two more presses cross c1's pin toggles into c10.
+    const seen = new Set<string>();
+    for (let i = 0; i < 6; i += 1) {
+      document
+        .querySelector<HTMLElement>('.sc-col-menu')
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      const col = document.activeElement?.closest<HTMLElement>('.sc-col-menu-item')?.dataset['col'];
+      if (col !== undefined) {
+        seen.add(col);
+      }
+    }
+    expect([...seen].sort()).toEqual(['c1', 'c10', 'c11']);
     grid.destroy();
     container.remove();
   });

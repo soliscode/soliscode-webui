@@ -92,7 +92,10 @@ framework's **Columns** control, which dispatches through the view (the action l
 invocation context, not a DOM event, so there is nothing to measure) and then opens at the grid's own
 top-left, where the Shift+F10 path also opens — and the header right-click, which opens at the pointer.
 
-**Reorder from the chooser** is a grip drag within the list, or Alt+↑/Alt+↓ on the focused row
+**Reorder from the chooser** is a grip drag within the list, or Alt+↑/Alt+↓ on the focused row — which
+moves it past the next row the list SHOWS (the filter hides rows, and moving past a hidden one looks
+like a no-op; with no filter active that is the logical neighbour anyway), and the roving focus skips
+hidden rows for the same reason
 (advertised through `aria-keyshortcuts`; the grip is `aria-hidden`, and is deliberately not a second
 focus stop per row). The list is the LOGICAL order, so it can place a hidden column and needs no
 pin-region constraint — unlike the header drag, which is render-ordered and refuses a cross-region

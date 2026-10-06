@@ -2330,13 +2330,37 @@ export class SolisGrid {
     // Roving tabindex: exactly one item is the tab stop; arrows move focus, Enter/Space activate the
     // focused control (a `click`, which its own handler turns into the visibility/pin change + close).
     let current = 0;
-    const focusAt = (index: number): void => {
+    /**
+     * Is this control REACHABLE — i.e. not inside a row the filter has hidden (#230 review)?
+     *
+     * The roving list is built once, before any filtering, so without this the arrows walk into rows
+     * that are not on screen. In a browser `focus()` on a `display: none` element does nothing, so
+     * ArrowDown out of the filter box looks dead until the user has pressed through every excluded
+     * row — on the long list, which is the only list that HAS a filter. jsdom computes no layout, so
+     * it focuses them happily and cannot show the symptom; the cause is still visible in which
+     * element ends up focused, which is what the test asserts.
+     */
+    const reachable = (el: HTMLElement): boolean =>
+      el.closest<HTMLElement>('.sc-col-menu-item')?.hidden !== true;
+    /** `dir` is the direction of travel, so a skip continues the way the user was going. */
+    const focusAt = (index: number, dir: 1 | -1 = 1): void => {
       if (items.length === 0) {
         return;
       }
-      const next = ((index % items.length) + items.length) % items.length;
+      const wrap = (i: number): number => ((i % items.length) + items.length) % items.length;
+      let next = wrap(index);
+      // Bounded by the list length: where NOTHING is reachable (every row filtered out) this lands
+      // back where it started rather than spinning.
+      for (let tries = 0; tries < items.length; tries += 1) {
+        const el = items[next];
+        if (el !== undefined && reachable(el)) {
+          break;
+        }
+        next = wrap(next + dir);
+      }
       items.forEach((el, i) => {
-        el.tabIndex = i === next ? 0 : -1;
+        // Only the focused item is a tab stop, and an unreachable one is never it.
+        el.tabIndex = i === next && reachable(el) ? 0 : -1;
       });
       current = next;
       items[next]?.focus();
@@ -2358,19 +2382,19 @@ export class SolisGrid {
       switch (event.key) {
         case 'ArrowDown':
           event.preventDefault();
-          focusAt(current + 1);
+          focusAt(current + 1, 1);
           break;
         case 'ArrowUp':
           event.preventDefault();
-          focusAt(current - 1);
+          focusAt(current - 1, -1);
           break;
         case 'Home':
           event.preventDefault();
-          focusAt(0);
+          focusAt(0, 1);
           break;
         case 'End':
           event.preventDefault();
-          focusAt(items.length - 1);
+          focusAt(items.length - 1, -1);
           break;
         case 'Enter':
         case ' ': {
@@ -2425,12 +2449,35 @@ export class SolisGrid {
     focusAt(preferred >= 0 ? preferred : 0);
   }
 
-  /** Move a chooser row one slot up (-1) or down (+1) in the LOGICAL order; a no-op at either end. */
+  /**
+   * Move a chooser row one slot up (-1) or down (+1); a no-op at either end.
+   *
+   * The target is the next row the LIST SHOWS, not the next one in the logical order — they differ
+   * only while the filter is hiding rows, and then the shown one is the right answer (#230 review).
+   * Moving past a filtered-out neighbour looks like nothing happened, so the user presses again, and
+   * again: the whole point of the filter is to work on a long list without seeing the rest of it.
+   * With no filter active every row is shown and this IS logical adjacency.
+   */
   private moveChooserColumn(id: string, delta: -1 | 1, x: number, y: number): void {
     const index = this.columnMenu.findIndex((descriptor) => descriptor.id === id);
-    const target = index < 0 ? undefined : this.columnMenu[index + delta];
+    if (index < 0) {
+      return;
+    }
+    let target: ColumnDescriptor | undefined;
+    for (let i = index + delta; i >= 0 && i < this.columnMenu.length; i += delta) {
+      const candidate = this.columnMenu[i];
+      const row = this.columnMenuEl?.querySelector<HTMLElement>(
+        `.sc-col-menu-item[data-col="${candidate?.id ?? ''}"]`
+      );
+      // `hidden` is the filter's doing; a row the chooser never rendered (no element) is not a
+      // candidate either, since the user cannot be asking to move past something they cannot see.
+      if (candidate !== undefined && row !== null && row !== undefined && !row.hidden) {
+        target = candidate;
+        break;
+      }
+    }
     if (target === undefined) {
-      return; // already first/last — nothing to swap with
+      return; // nothing shown beyond this row in that direction
     }
     this.reorderFromChooser(id, target.id, delta < 0 ? 'before' : 'after', x, y);
   }

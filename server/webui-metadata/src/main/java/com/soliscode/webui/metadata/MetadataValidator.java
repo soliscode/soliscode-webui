@@ -842,7 +842,8 @@ public final class MetadataValidator {
                     root.path("metadataVersion").asText(""), this::err);
             // A view whose columns are ALL `hidden` would render no header — and the column chooser is
             // reached from one, so there would be no way back (1.20).
-            HiddenColumns.check(view, base, root.path("metadataVersion").asText(""), this::err);
+            HiddenColumns.check(view, base, tableColumns,
+                    root.path("metadataVersion").asText(""), this::err);
             // A command may be named at the view top level or in its config (form views).
             final String configCommand = view.path("config").path("command").asText("");
             final String command = configCommand.isEmpty() ? view.path("command").asText("") : configCommand;
