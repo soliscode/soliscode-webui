@@ -164,10 +164,13 @@ entitled session — host introspection, not business data. Posture:
 
 - **The operative gate is the DOCUMENT** (#203): `ResourceAuthorizer` indexes the active
   definition on every activation, so each table's `requiredRoles` gates SUBSCRIBE — and so do
-  the `requiredRoles` of every physical table a virtual table's pipeline reads, since a
-  derived table with no gate of its own would otherwise launder a gated source. `threads`
-  carries `system.read` as of #203; it previously had none, which was invisible only while
-  the declaration gated nothing.
+  the `requiredRoles` of every table a virtual table's pipeline reads, transitively and at BOTH
+  kinds (the physical sources and the intermediate virtual tables), since a derived table with
+  no gate of its own would otherwise launder a gated source and a requirement on an
+  intermediate would gate nothing. The same composite guards the `ACTION_PARAMS_GET`
+  `table_ref`, which is client-supplied and reaches a servicer that reads rows under it.
+  `threads` carries `system.read` as of #203; it previously had none, which was invisible only
+  while the declaration gated nothing.
 
   This paragraph used to say the operative gate was `webui.rbac.tables.<table>` configuration
   and that the metadata field was "validated but not yet read at subscribe time". That was

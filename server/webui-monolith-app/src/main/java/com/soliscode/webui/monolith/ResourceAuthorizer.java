@@ -31,7 +31,20 @@ import com.soliscode.webui.metadata.AppDefinition;
  * its role test to apps, panels, commands and actions and never to a table. The declaration was inert.
  *
  * <p>It now indexes the active definition on every activation, which is what the MVP comment always
- * said would happen "without changing the enforcement points" — and the four of them are unchanged.
+ * said would happen "without changing the enforcement points". Three of the four enforcement points
+ * still ask exactly what they asked before; the subscribe gate, the role-downgrade sweep and the
+ * {@code ACTION_PARAMS_GET} table check now ask {@link #canRead} instead of {@link #canSubscribe} —
+ * the same question, plus the same question about every table the named one READS. The fourth, the
+ * metadata filter, is untouched: it never applied a role test to a table at all.
+ *
+ * <h2>ONE deployment, ONE app</h2>
+ *
+ * <p>This index is global while {@code MetadataRepository} keeps an active version per app id, so it
+ * rests on an assumption worth writing down rather than leaving to be discovered: a deployment serves
+ * ONE app. {@code MetadataService.activeAppId} is a single last-writer-wins field, the served source
+ * set is frozen at boot, and nothing in production republishes at all. An activation under a different
+ * app id would merge a second app's table requirements into this index, where an empty requirement
+ * could overwrite a real one — so it logs at ERROR rather than passing for a supported configuration.
  *
  * <h2>The composition is a CONJUNCTION of disjunctions, and the distinction is the whole rule</h2>
  *
@@ -69,7 +82,7 @@ public final class ResourceAuthorizer {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** The index before any activation has been seen: it DENIES, and says so when asked. */
-    private static final Policy NOT_INDEXED = new Policy(Set.of(), Map.of(), false);
+    private static final Policy NOT_INDEXED = new Policy("", Set.of(), Map.of(), false);
 
     private static volatile ResourceAuthorizer instance;
 
@@ -114,8 +127,16 @@ public final class ResourceAuthorizer {
     void onActivated(final AppDefinition definition) {
         try {
             final JsonNode root = MAPPER.readTree(definition.json());
+            final Policy previous = policy;
+            if (previous.indexed() && !previous.appId().equals(definition.appId())) {
+                // See the class javadoc: one deployment, one app. NOT a refusal — refusing would leave
+                // the new app's gated tables answering from the old app's index, which admits them.
+                log.error("RBAC policy indexed for app={} over app={} — this index is per-deployment"
+                        + " and assumes ONE app; another app's requirements are now merged into it",
+                        definition.appId(), previous.appId());
+            }
             final Set<String> appRoles = rolesOf(root.path("app"));
-            final Map<String, Set<String>> tables = new LinkedHashMap<>(policy.tables());
+            final Map<String, Set<String>> tables = new LinkedHashMap<>(previous.tables());
             for (final JsonNode table : root.path("tables")) {
                 final String id = table.path("id").asText("");
                 if (!id.isEmpty()) {
@@ -127,7 +148,7 @@ public final class ResourceAuthorizer {
                     tables.put(id, rolesOf(table));
                 }
             }
-            policy = new Policy(appRoles, Map.copyOf(tables), true);
+            policy = new Policy(definition.appId(), appRoles, Map.copyOf(tables), true);
             log.info("RBAC policy indexed: app={} appRoles={} gatedTables={}", definition.appId(),
                     appRoles, tables.entrySet().stream().filter(e -> !e.getValue().isEmpty())
                             .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
@@ -180,21 +201,38 @@ public final class ResourceAuthorizer {
     }
 
     /**
-     * Whether {@code roles} may read every PHYSICAL table a subscription's contract reads (#203).
+     * Whether {@code roles} may read {@code tableRef} AND every table it reads (#203).
      *
-     * <p>Lives here, beside {@code canSubscribe}, because two callers ask it — the subscribe gate and
-     * the role-downgrade sweep — and a gate applied at admission but not on downgrade holds only until
-     * someone's roles change, which is the one moment it exists for. One implementation, so they
-     * cannot drift.
+     * <p>A virtual table's own {@code requiredRoles} is its door; its ROWS come from its inputs. So a
+     * virtual table that declares no roles over a gated source hands out exactly the data the source's
+     * gate exists to withhold, and checking the named table alone is the bypass — reachable by an
+     * author simply forgetting a line. This is the composite every reader of a table asks, and it
+     * lives here, in one implementation, because three callers ask it: the subscribe gate, the
+     * role-downgrade sweep and the {@code ACTION_PARAMS_GET} table check. A gate applied at admission
+     * and not on downgrade holds only until someone's roles change, which is the one moment it exists
+     * for; a gate applied at subscribe and not where a client-supplied {@code table_ref} reaches a
+     * servicer that will read rows under it is the same hole with a different door.
      *
-     * <p>The CLOSURE rather than {@code reached()}: `reached` is derived from params, so a virtual
-     * table that declares none has an empty one and a non-empty closure — and that is precisely the
-     * laundering case, a virtual table with no gate of its own over a gated source. True for a null
-     * contract and for a physical table, whose closure is empty.
+     * <p>{@code inputs}, not {@code closure} and not {@code reached()}. {@code reached} is derived
+     * from params, so a virtual table that declares none has an empty one — and that is precisely the
+     * laundering case. {@code closure} is the transitive PHYSICAL set, which drops intermediate
+     * virtual tables by construction, so a requirement on one would gate nothing. {@code inputs} is
+     * every table the pipeline reads at either kind. Empty for a physical table and for a null
+     * contract (an unknown or unserved table), so this costs a physical subscribe nothing.
+     *
+     * <p><strong>What this does NOT cover</strong>, so it is not mistaken for coverage: the contract a
+     * live subscription committed to is the one the sweep re-authorizes against, and
+     * {@code VirtualScopeContract.Table.equals} projects the inputs out — so a republish that
+     * re-points a virtual table at a differently-gated source with an identical output schema fences
+     * nobody. Within doc 09 (which asks for the sweep on a ROLE change), and a gap — see #233.
+     *
+     * @param contract the subscription's contract for {@code tableRef}, or null when it has none
      */
-    boolean canSubscribeInputs(final Set<String> roles, final VirtualScopeContract.Table contract) {
-        return contract == null
-                || contract.closure().stream().allMatch(member -> canSubscribe(roles, member));
+    public boolean canRead(final Set<String> roles, final String tableRef,
+            final VirtualScopeContract.Table contract) {
+        return canSubscribe(roles, tableRef)
+                && (contract == null
+                        || contract.inputs().stream().allMatch(input -> canSubscribe(roles, input)));
     }
 
     /** Any-of: no requirement, or the session holds one of the required roles. */
@@ -202,7 +240,11 @@ public final class ResourceAuthorizer {
         return required.isEmpty() || !Collections.disjoint(roles, required);
     }
 
-    /** The indexed policy: the app's gate, each table's gate, and whether anything has been indexed. */
-    private record Policy(Set<String> appRoles, Map<String, Set<String>> tables, boolean indexed) {
+    /**
+     * The indexed policy: whose app it is, the app's gate, each table's gate, and whether anything has
+     * been indexed at all.
+     */
+    private record Policy(String appId, Set<String> appRoles, Map<String, Set<String>> tables,
+            boolean indexed) {
     }
 }

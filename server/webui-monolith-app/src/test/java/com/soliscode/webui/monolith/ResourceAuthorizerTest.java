@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -164,6 +165,11 @@ class ResourceAuthorizerTest {
         assertEquals(Set.of(), authz.requiredRoles("unconfigured-table"));
     }
 
+    /** A contract that reads {@code inputs} and nothing else — what a virtual table's gate sees. */
+    private static VirtualScopeContract.Table reading(final String... inputs) {
+        return new VirtualScopeContract.Table(List.of(), Set.of(), Set.of(), Set.of(inputs));
+    }
+
     /**
      * A virtual table's INPUTS are gated too (#203) — the laundering case.
      *
@@ -171,23 +177,67 @@ class ResourceAuthorizerTest {
      * virtual table that declares none, over a gated source, would hand out exactly the data the
      * source's gate exists to withhold — and an author creates that by forgetting one line.
      *
-     * <p>Over the CLOSURE, not `reached()`: `reached` is derived from params, so a virtual table that
-     * declares none has an empty one — which is `memory-by-process` in demo-system, the motivating
-     * example, so a check over `reached` would have been vacuous for the very case it closes.
+     * <p>Over {@code inputs}, not `reached()`: `reached` is derived from params, so a virtual table
+     * that declares none has an empty one — which is `memory-by-process` in demo-system, the
+     * motivating example, so a check over `reached` would have been vacuous for the very case it
+     * closes.
      */
     @Test
     void aVirtualTablesInputsAreGatedEvenWhenItsOwnGateIsEmpty() {
         final ResourceAuthorizer authz = authorizer(null, null, "\"admin\"");
-        // `derived` declares nothing of its own; its closure reaches the gated `prices`.
-        final VirtualScopeContract.Table derived = new VirtualScopeContract.Table(
-                java.util.List.of(), java.util.Set.of(), Set.of("prices"));
+        // `derived` declares nothing of its own; it reads the gated `prices`.
+        final VirtualScopeContract.Table derived = reading("prices");
 
-        assertFalse(authz.canSubscribeInputs(Set.of("viewer"), derived),
+        assertFalse(authz.canRead(Set.of("viewer"), "derived", derived),
                 "a virtual table with no gate of its own must not launder a gated input");
-        assertTrue(authz.canSubscribeInputs(Set.of("admin"), derived));
-        // A physical table's closure is empty, so this costs it nothing.
-        assertTrue(authz.canSubscribeInputs(Set.of("viewer"),
-                new VirtualScopeContract.Table(java.util.List.of(), java.util.Set.of(), Set.of())));
-        assertTrue(authz.canSubscribeInputs(Set.of("viewer"), null), "no contract, nothing to check");
+        assertTrue(authz.canRead(Set.of("admin"), "derived", derived));
+        // A physical table reads nothing, so this costs it nothing.
+        assertTrue(authz.canRead(Set.of("viewer"), "open", reading()));
+        assertTrue(authz.canRead(Set.of("viewer"), "open", null), "no contract, nothing to check");
+    }
+
+    /**
+     * Both halves of {@code canRead} are live: the named table's OWN gate still refuses.
+     *
+     * <p>Without this the inputs conjunct could be the whole method — the composite would read
+     * `inputs` and forget the door it was built to extend, and every other test here goes on passing
+     * because they ask about tables that read nothing.
+     */
+    @Test
+    void theNamedTablesOwnGateIsHalfOfCanRead() {
+        final ResourceAuthorizer authz = authorizer(null, null, "\"admin\"");
+
+        assertFalse(authz.canRead(Set.of("viewer"), "prices", reading()),
+                "the table's own requiredRoles still refuses it, contract or no contract");
+        assertTrue(authz.canRead(Set.of("admin"), "prices", reading()));
+    }
+
+    /**
+     * An INTERMEDIATE virtual table's requirement is live too — the defect one layer up.
+     *
+     * <p>`physicalSourceClosure` expands a virtual input into its sources and drops the input itself
+     * (pinned by {@code VirtualTableSpecParserTest}), so a gate over the closure would leave a
+     * `requiredRoles` on an intermediate gating NOTHING: `top` over gated `mid` over open `src` would
+     * serve `mid`'s rows to a role-less session. That is #203's own defect — a declaration its author
+     * believes gates something — surviving a layer up, and the schema permits exactly it.
+     */
+    @Test
+    void anIntermediateVirtualTablesRequirementIsGatedToo() {
+        final MockEnvironment env = new MockEnvironment();
+        final ResourceAuthorizer authz = new ResourceAuthorizer(env, null);
+        authz.onActivated(new AppDefinition("a", "1", "e1", """
+                { "app": { "id": "a" },
+                  "tables": [ { "id": "src" },
+                              { "id": "mid", "type": "virtual", "requiredRoles": ["admin"] },
+                              { "id": "top", "type": "virtual" } ] }
+                """));
+        // What `top` READS: the intermediate AND, through it, the open source. Its physical closure
+        // would be {src} alone, which is what made the requirement on `mid` inert.
+        final VirtualScopeContract.Table top = reading("mid", "src");
+
+        assertFalse(authz.canRead(Set.of("viewer"), "top", top),
+                "an intermediate's gate must not be bypassable by subscribing the table above it");
+        assertTrue(authz.canRead(Set.of("admin"), "top", top));
+        assertTrue(authz.canRead(Set.of("viewer"), "src", reading()), "the source itself is open");
     }
 }

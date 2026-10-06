@@ -217,6 +217,18 @@ final class ScopeResolver {
      * scope on every read whatever this returns, so every way of getting no answer — no source, no
      * instance, a throw, a deadline, a full permit pool — serves the subscription.
      *
+     * <p><strong>{@code mayRead} is SUBSUMED since #203, and kept deliberately.</strong> Say which it
+     * is, because a guard that cannot fire looks exactly like one that does: the subscribe gate now
+     * refuses before this is reached unless the session may read every table the subscription's
+     * contract names, {@code asked} is drawn from that same contract ({@code reached}'s physical
+     * tables, or {@code tableRef} itself), and a refusal's table id always comes from {@code asked} —
+     * {@code DefaultPluginHost.refuseScopes} builds it from the scope it asked about. So no
+     * client-reachable path now answers false here, and no integration test can reach the collapse:
+     * what the suite pins end to end is the earlier refusal, which does not name the input either
+     * ({@code SwpScopeRefusalIntegrationTest.aRefusalNeverNamesAnInputThisSessionMayNotRead}). The
+     * branch stays because it is free and because it is what holds if that gate is ever narrowed —
+     * {@code closure} to {@code reached} would be enough — not because anything exercises it.
+     *
      * @param mayRead whether this session could subscribe to a given table in its own right
      */
     static String refusedBySource(final MarketDataBackend backend, final String tableRef,

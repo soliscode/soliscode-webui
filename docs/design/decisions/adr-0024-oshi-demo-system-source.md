@@ -74,10 +74,12 @@ Adopt OSHI, confined as follows:
    `dev` profile and is refused outright under `prod`.
 
    One correction while amending: the original also implied the inert field still gated what a session
-   SAW. It did not — `MetadataFilter` applies its role test to the app, panels, commands and actions and
-   never to a table, so before #203 a table's `requiredRoles` gated **nothing at all**. Tables exclude command lines/paths/environment and are documented and
-   tested only under the `dev` accept-all profile. No production use is endorsed by this
-   decision.
+   SAW. It did not — `MetadataFilter` applies its role test to the app, panels, commands and actions
+   and never to a table, so before #203 a table's `requiredRoles` gated **nothing at all**.
+
+   The rest of the original item stands: tables exclude command lines/paths/environment and are
+   documented and tested only under the `dev` accept-all profile. No production use is endorsed by
+   this decision.
 
 ## Consequences
 

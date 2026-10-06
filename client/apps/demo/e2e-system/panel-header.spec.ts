@@ -16,7 +16,7 @@ const HEADER = '[data-panel-header="panel.processes"]';
 async function boot(page: Page): Promise<void> {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 20_000 });
-  await expect(page.locator(`${PANEL} .sc-row`).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(`${PANEL} .sc-row[data-key]`).first()).toBeVisible({ timeout: 20_000 });
 }
 
 test('a one-view panel has ONE bar: the view toolbar is inside the panel header', async ({

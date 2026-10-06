@@ -10,9 +10,10 @@ webui:
   metadata:
     bundled: /metadata/demo-system.json
   # Subscribe-time RBAC now comes from the DOCUMENT: every table in demo-system.json that declares
-  # `requiredRoles: ["system.read"]` is gated at SUBSCRIBE as well as in the delivered metadata
-  # (#203). The `webui.rbac.tables.<ref>` bridge this block used to describe is deprecated — it still
-  # works and can only ever ADD a requirement, never cancel the document's.
+  # `requiredRoles: ["system.read"]` is gated at SUBSCRIBE, and so is anything that READS it (#203).
+  # Not in the delivered metadata, which never applied a role test to a table — see MetadataFilter.
+  # The `webui.rbac.tables.<ref>` bridge this block used to describe is deprecated — it still works
+  # and can only ever ADD a requirement, never cancel the document's.
   #
   # Which is why the dev principal is given the role: a dev accept-all session carries none by
   # default, so an authoritative document requirement would otherwise fail-close this demo — exactly

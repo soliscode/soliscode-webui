@@ -62,8 +62,13 @@ async function selectProcess(page: Page, index: number): Promise<string> {
   // `[data-key]` is what makes a row LIVE (#166): without it this also matches RETIRED POOL rows,
   // which are `display: none` and bound to nothing, so `nth(index)` can resolve one and the
   // `scrollIntoViewIfNeeded` below times out with "element is not visible" against a cell that is
-  // genuinely invisible. `processes.spec.ts` filters for exactly this reason; this file and
-  // `process-detail.spec.ts` did not, which is why the failure wandered between them.
+  // genuinely invisible. `processes.spec.ts` filters its INDEXED queries for exactly this reason;
+  // this file and `process-detail.spec.ts` did not, which is why the failure wandered between them.
+  //
+  // Every `.sc-row` query in this suite now filters, including the `.first()` boot waits — five of
+  // those were left bare, and a `.first()` re-resolves per poll, so a retired row there is a flake
+  // rather than a deterministic failure. That is a weaker symptom of the same defect, not a
+  // different one, which is why it outlived the first fix.
   const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row[data-key]`);
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(2);
   const cell = rows.nth(index).locator('[data-col="pid"]');

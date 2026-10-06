@@ -196,6 +196,35 @@ class VirtualScopeContractTest {
     }
 
     /**
+     * ...and the INPUT set carries every table on the way, not just the source at the bottom (#203).
+     *
+     * <p>The physical closure is the read set — an intermediate materialises nothing of its own, so it
+     * is right that `physicalSourceClosure` drops it. It is wrong for the ROLE GATE: a
+     * {@code requiredRoles} on `mid2` would gate nothing if subscribing `top3` only had to satisfy
+     * `files2`, which is #203's own defect (an inert declaration) one layer up. Both sets come off the
+     * same record so a reader cannot pick the wrong one by accident.
+     */
+    @Test
+    void theINPUTSetNamesEveryTableOnTheWayDownAndTheCLOSUREOnlyTheSource() {
+        final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + TWO_PARAM_SOURCE + ", "
+                + LOW + ", " + MID_OVER_LOW + ", " + TOP_OVER_MID2 + " ] }");
+        final Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
+        params.put("files2", twoParamSourceParams());
+        final VirtualScopeContract contract =
+                VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("files2"));
+
+        assertEquals(Set.of("mid2", "low", "files2"), contract.of("top3").inputs(),
+                "every table a subscription to `top3` reads, at either kind");
+        assertEquals(Set.of("files2"), contract.of("top3").closure(),
+                "...while the read set is the physical source alone");
+        assertEquals(Set.of("files2"), contract.of("low").inputs(),
+                "the bottom intermediate reads only the source");
+        assertEquals(Set.of(), contract.of("files2").inputs(),
+                "and a physical table reads nothing — a physical subscribe pays for no walk");
+    }
+
+    /**
      * One outer param CANNOT feed two inner params in different columns — and that is 5a's rule.
      *
      * <p>Worth pinning because it is the shape a review proposed as a composition test, and the

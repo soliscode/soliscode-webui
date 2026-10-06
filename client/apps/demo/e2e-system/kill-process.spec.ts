@@ -26,7 +26,7 @@ async function boot(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="shell-root"]')).toHaveAttribute('data-ready', 'true', {
     timeout: 20_000,
   });
-  await expect(page.locator(`${PANEL} .sc-row`).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(`${PANEL} .sc-row[data-key]`).first()).toBeVisible({ timeout: 20_000 });
 }
 
 /** Rows in VISUAL order — the pool recycles, so DOM order (`nth`) is recycle order, not position. */
