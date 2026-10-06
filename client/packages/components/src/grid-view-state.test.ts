@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  resetColumns,
   MIN_COLUMN_WIDTH,
   hideColumn,
   moveColumn,
@@ -183,5 +184,56 @@ describe('parseGridViewState', () => {
     expect(parseGridViewState({ expandedKeys: [] })).toEqual({});
     expect(parseGridViewState({ expandedKeys: 'a' })).toEqual({});
     expect(parseGridViewState({})).toEqual({});
+  });
+});
+
+/**
+ * "Reset columns" (tables.md T12, unimplemented until #230) restores the metadata-declared layout.
+ */
+describe('resetColumns', () => {
+  const full = {
+    columnOrder: ['b', 'a'],
+    columnWidths: { a: 80 },
+    hidden: { a: true, b: false },
+    pinned: { a: 'left' as const },
+    sort: [{ column: 'a', dir: 'asc' as const }],
+    filter: { clauses: [{ column: 'a', op: 'eq' as const, values: ['x'] }] },
+    search: 'AAPL',
+    expandedKeys: ['r1'],
+  };
+
+  it('drops every column-layout override', () => {
+    const reset = resetColumns(full);
+    expect(reset.columnOrder).toBeUndefined();
+    expect(reset.columnWidths).toBeUndefined();
+    expect(reset.hidden).toBeUndefined();
+    expect(reset.pinned).toBeUndefined();
+  });
+
+  /**
+   * ...and NOTHING else. A user resetting their columns has said nothing about what they were looking
+   * at; clearing their filter or search would be a second, unasked-for action under one label.
+   */
+  it('leaves query and navigation state alone', () => {
+    expect(resetColumns(full)).toEqual({
+      sort: full.sort,
+      filter: full.filter,
+      search: full.search,
+      expandedKeys: full.expandedKeys,
+    });
+  });
+
+  /**
+   * REMOVED, not materialised. Writing the declared values back would record them as the user's own
+   * choice — which is what an override map means — so a later republish could never move a column the
+   * reset had touched. "Reset" has to mean "untouched".
+   */
+  it('removes the maps rather than writing the defaults into them', () => {
+    expect(Object.hasOwn(resetColumns(full), 'hidden')).toBe(false);
+    expect(Object.hasOwn(resetColumns(full), 'pinned')).toBe(false);
+  });
+
+  it('is a no-op on a state that has no overrides', () => {
+    expect(resetColumns({ search: 'x' })).toEqual({ search: 'x' });
   });
 });

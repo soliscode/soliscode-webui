@@ -101,6 +101,29 @@ function withVisibility(
 }
 
 /**
+ * Drop every column-layout override, restoring the view's metadata-declared layout (tables.md T12,
+ * #230).
+ *
+ * <p>Exactly four fields — order, widths, visibility, pins — and the whole of each. `sort`, `filter`,
+ * `search` and `expandedKeys` are QUERY and NAVIGATION state, not column layout: a user who resets
+ * their columns has said nothing about what they were looking at, and clearing their filter would be
+ * a second, unasked-for action under one label.
+ *
+ * <p>The maps are REMOVED, not reset to the declared values. Materialising the defaults would write
+ * them as if the user had chosen them — and a written choice is exactly what the override maps mean,
+ * so the next republish could never move a column the reset had touched. "Reset" has to mean
+ * "untouched", or it is just another edit.
+ */
+export function resetColumns(state: GridViewState): GridViewState {
+  const { columnOrder, columnWidths, hidden, pinned, ...rest } = state;
+  void columnOrder;
+  void columnWidths;
+  void hidden;
+  void pinned;
+  return rest;
+}
+
+/**
  * Pin a column left/right, or unpin it (a client-only column-layout op — no server round-trip). `null`
  * explicitly unpins (overriding a metadata-pinned column); `'left'`/`'right'` pin to that side. Returns a
  * new state; the override map is null-prototype so an id like `__proto__` is stored as data (cf.
