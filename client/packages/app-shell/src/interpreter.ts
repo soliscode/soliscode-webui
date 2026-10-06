@@ -1872,6 +1872,8 @@ interface SchemaGates {
   v115: boolean;
   /** 1.16+: a source table's `mode` — whether the framework PULLS it (ADR-0035 §4). */
   v116: boolean;
+  /** 1.20+: a view column may declare `hidden` — available in the chooser, off by default (#230). */
+  v120: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -2010,6 +2012,10 @@ export function parseAppModel(json: string): AppModel {
     // definition has carried it since 1.16 and the client simply never looked, which is why this is
     // a model field and not a metadata version bump.
     v116: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 16,
+    // 1.20 (#230): a view column's `hidden`. Gated because an OLDER document that happens to carry
+    // the key means nothing by it — publish did not validate it then, so reading it would make a
+    // column vanish from a view that has rendered it for a year.
+    v120: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 20,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3718,6 +3724,7 @@ function interpretTableConfig(
       flashOnChange: c['flashOnChange'] === true,
       pinned: pinnedOf(c['pinned']),
       searchable: c['searchable'] === true,
+      hidden: gates.v120 && c['hidden'] === true,
     }));
 
   const columnGroups: ColumnGroup[] = arr(config['columnGroups'])
