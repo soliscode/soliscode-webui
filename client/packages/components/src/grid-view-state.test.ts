@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  resetColumns,
   MIN_COLUMN_WIDTH,
   hideColumn,
   moveColumn,
@@ -32,20 +33,23 @@ describe('setColumnPin', () => {
 describe('hideColumn / showColumn', () => {
   it('hides a column and normalizes columnOrder to the full order (so its position is kept)', () => {
     const next = hideColumn({}, 'b', ['a', 'b', 'c']);
-    expect(next.hidden).toEqual(['b']);
+    expect(next.hidden).toEqual({ b: true });
     expect(next.columnOrder).toEqual(['a', 'b', 'c']); // full order persisted, incl. the hidden id
   });
 
-  it('does not duplicate an already-hidden id and preserves other state', () => {
-    const next = hideColumn({ hidden: ['b'], columnWidths: { a: 80 } }, 'b', ['a', 'b']);
-    expect(next.hidden).toEqual(['b']);
+  it('re-hiding is idempotent and preserves other state', () => {
+    const next = hideColumn({ hidden: { b: true }, columnWidths: { a: 80 } }, 'b', ['a', 'b']);
+    expect(next.hidden).toEqual({ b: true });
     expect(next.columnWidths).toEqual({ a: 80 });
   });
 
   it('shows a hidden column (position restored from the full columnOrder)', () => {
     const hiddenState = hideColumn({}, 'b', ['a', 'b', 'c']);
     const shown = showColumn(hiddenState, 'b');
-    expect(shown.hidden).toEqual([]);
+    // `false`, NOT absent (#230): absent means "untouched", which falls back to the metadata default —
+    // so showing a column the author declared `hidden` has to record the choice, or it would not
+    // survive a remount. This is the whole reason the field is a map rather than a list of ids.
+    expect(shown.hidden).toEqual({ b: false });
     expect(shown.columnOrder).toEqual(['a', 'b', 'c']); // b still positioned between a and c
   });
 });
@@ -63,7 +67,7 @@ describe('moveColumn', () => {
 
   it('carries hidden columns along untouched (they stay in the logical order)', () => {
     // b is hidden but still in the logical order; moving a after c leaves b in place.
-    expect(moveColumn({ hidden: ['b'] }, order, 'a', 'c', 'after').columnOrder).toEqual([
+    expect(moveColumn({ hidden: { b: true } }, order, 'a', 'c', 'after').columnOrder).toEqual([
       'b',
       'c',
       'a',
@@ -120,22 +124,34 @@ describe('parseGridViewState', () => {
     const state = parseGridViewState({
       columnOrder: ['a', 'b', '', 3],
       columnWidths: { a: 100, b: 'wide', c: Number.NaN, d: 50 },
-      hidden: ['c', 7],
+      hidden: { c: true, d: 'yes', e: 1 },
       pinned: { a: 'left', b: null, c: 'nope', d: 'right' },
       sort: [{ column: 'a', dir: 'desc' }, { column: '', dir: 'asc' }, { dir: 'asc' }, 5],
     });
     expect(state).toEqual({
       columnOrder: ['a', 'b'],
       columnWidths: { a: 100, d: 50 },
-      hidden: ['c'],
+      hidden: { c: true },
       pinned: { a: 'left', b: null, d: 'right' },
       sort: [{ column: 'a', dir: 'desc' }],
     });
   });
 
+  /**
+   * The LEGACY shape still parses (#230). `hidden` was a flat array of hidden ids before it became an
+   * override map, view state carries no version to migrate on, and those documents are in persisted
+   * workspaces right now — so an array reads as "these ids hidden, everything else untouched", which
+   * is exactly what it meant when there was no metadata default to fall back to.
+   */
+  it('reads the legacy hidden array as hidden-ids-only overrides', () => {
+    expect(parseGridViewState({ hidden: ['b', 'c'] }).hidden).toEqual({ b: true, c: true });
+    // ...with the same defensiveness the array shape always had.
+    expect(parseGridViewState({ hidden: ['b', '', 7] }).hidden).toEqual({ b: true });
+  });
+
   it('omits empty column-layout fields (columnOrder/columnWidths/hidden/pinned) entirely', () => {
     expect(
-      parseGridViewState({ columnOrder: [], columnWidths: {}, hidden: [], pinned: {} })
+      parseGridViewState({ columnOrder: [], columnWidths: {}, hidden: {}, pinned: {} })
     ).toEqual({});
   });
 
@@ -168,5 +184,56 @@ describe('parseGridViewState', () => {
     expect(parseGridViewState({ expandedKeys: [] })).toEqual({});
     expect(parseGridViewState({ expandedKeys: 'a' })).toEqual({});
     expect(parseGridViewState({})).toEqual({});
+  });
+});
+
+/**
+ * "Reset columns" (tables.md T12, unimplemented until #230) restores the metadata-declared layout.
+ */
+describe('resetColumns', () => {
+  const full = {
+    columnOrder: ['b', 'a'],
+    columnWidths: { a: 80 },
+    hidden: { a: true, b: false },
+    pinned: { a: 'left' as const },
+    sort: [{ column: 'a', dir: 'asc' as const }],
+    filter: { clauses: [{ column: 'a', op: 'eq' as const, values: ['x'] }] },
+    search: 'AAPL',
+    expandedKeys: ['r1'],
+  };
+
+  it('drops every column-layout override', () => {
+    const reset = resetColumns(full);
+    expect(reset.columnOrder).toBeUndefined();
+    expect(reset.columnWidths).toBeUndefined();
+    expect(reset.hidden).toBeUndefined();
+    expect(reset.pinned).toBeUndefined();
+  });
+
+  /**
+   * ...and NOTHING else. A user resetting their columns has said nothing about what they were looking
+   * at; clearing their filter or search would be a second, unasked-for action under one label.
+   */
+  it('leaves query and navigation state alone', () => {
+    expect(resetColumns(full)).toEqual({
+      sort: full.sort,
+      filter: full.filter,
+      search: full.search,
+      expandedKeys: full.expandedKeys,
+    });
+  });
+
+  /**
+   * REMOVED, not materialised. Writing the declared values back would record them as the user's own
+   * choice — which is what an override map means — so a later republish could never move a column the
+   * reset had touched. "Reset" has to mean "untouched".
+   */
+  it('removes the maps rather than writing the defaults into them', () => {
+    expect(Object.hasOwn(resetColumns(full), 'hidden')).toBe(false);
+    expect(Object.hasOwn(resetColumns(full), 'pinned')).toBe(false);
+  });
+
+  it('is a no-op on a state that has no overrides', () => {
+    expect(resetColumns({ search: 'x' })).toEqual({ search: 'x' });
   });
 });

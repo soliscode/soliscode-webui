@@ -524,7 +524,8 @@
             "action:panel:panel.x#p",
             "action:global:#g",
             "action:global:#chrome.refresh",
-            "action:global:#chrome.search"
+            "action:global:#chrome.search",
+            "action:global:#chrome.columns"
           ]
         }
       }

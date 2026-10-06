@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.16",
+  "metadataVersion": "1.20",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -374,7 +374,8 @@
             {
               "ref": "threadCount",
               "width": 100,
-              "align": "right"
+              "align": "right",
+              "hidden": true
             },
             {
               "ref": "startTime",

@@ -3697,3 +3697,453 @@ describe('SolisGrid value formatting (ADR-0034, #182)', () => {
     container.remove();
   });
 });
+
+/**
+ * The chooser gains a filter, a Reset row and a programmatic opener (#230).
+ *
+ * One chooser with two entry points — the header context menu and the view toolbar's Columns control
+ * — deliberately, because a second implementation would drift from this one. It is also the only way
+ * back from a view whose columns are all hidden, where there is no header cell to right-click.
+ */
+describe('SolisGrid column chooser — filter, reset, programmatic open (#230)', () => {
+  const many = (n: number): { id: string; title: string }[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `c${String(i)}`, title: `Col ${String(i)}` }));
+
+  function build(opts: { count: number; onReset?: () => void }): {
+    grid: SolisGrid;
+    container: HTMLElement;
+  } {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const columns = many(opts.count);
+    const grid = new SolisGrid(container, emptySource(), {
+      columns,
+      columnMenu: columns.map((c) => ({ ...c, hidden: false })),
+      onColumnVisibilityChange: () => undefined,
+      ...(opts.onReset ? { onColumnsReset: opts.onReset } : {}),
+    });
+    return { grid, container };
+  }
+
+  const menuRows = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>('.sc-col-menu-item:not(.sc-col-menu-reset)'),
+  ];
+
+  it('opens from coordinates, not only from a header right-click', () => {
+    const { grid, container } = build({ count: 3 });
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    grid.openColumnChooser(40, 60);
+    expect(document.querySelector('.sc-col-menu')).not.toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('reports canChooseColumns, so a host can decide whether to offer the control', () => {
+    const { grid, container } = build({ count: 3 });
+    expect(grid.canChooseColumns()).toBe(true);
+    grid.destroy();
+    container.remove();
+
+    const bare = document.createElement('div');
+    document.body.appendChild(bare);
+    const noMenu = new SolisGrid(bare, emptySource(), { columns: [{ id: 'a', title: 'A' }] });
+    expect(noMenu.canChooseColumns()).toBe(false);
+    noMenu.destroy();
+    bare.remove();
+  });
+
+  /** The filter is the point of the pattern: a long list is what a header drag cannot handle. */
+  it('filters the list by title once the list is long enough to need it', () => {
+    const { grid, container } = build({ count: 12 });
+    grid.openColumnChooser(10, 10);
+    const box = document.querySelector<HTMLInputElement>('.sc-col-menu-search');
+    expect(box).not.toBeNull();
+    expect(menuRows().filter((r) => !r.hidden)).toHaveLength(12);
+
+    if (box) {
+      box.value = 'Col 1';
+      box.dispatchEvent(new Event('input'));
+    }
+    // "Col 1", "Col 10", "Col 11" — a substring match, not a prefix one.
+    expect(
+      menuRows()
+        .filter((r) => !r.hidden)
+        .map((r) => r.dataset['col'])
+    ).toEqual(['c1', 'c10', 'c11']);
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
+   * The filter is the FIRST tab stop when present, so a user must be able to arrow out of it into the
+   * list it filters. Found by mutation: making the box unconditional broke four roving-focus tests,
+   * which is what sent me looking at what the box does to the keys it sees. Typing is swallowed so a
+   * letter does not drive the roving focus; navigation is not.
+   */
+  it('lets ArrowDown move from the filter into the list', () => {
+    const { grid, container } = build({ count: 12 });
+    grid.openColumnChooser(10, 10);
+    const box = document.querySelector<HTMLInputElement>('.sc-col-menu-search');
+    expect(document.activeElement).toBe(box);
+
+    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).not.toBe(box);
+    expect(document.activeElement?.closest('.sc-col-menu-item')).not.toBeNull();
+
+    grid.destroy();
+    container.remove();
+  });
+
+  /** A filter over four rows costs a row and saves nothing (ADR-0027: no control that does nothing). */
+  it('omits the filter on a short list', () => {
+    const { grid, container } = build({ count: 4 });
+    grid.openColumnChooser(10, 10);
+    expect(document.querySelector('.sc-col-menu-search')).toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('offers Reset only when wired, and closes after firing it', () => {
+    const unwired = build({ count: 3 });
+    unwired.grid.openColumnChooser(10, 10);
+    expect(document.querySelector('.sc-col-menu-reset')).toBeNull();
+    unwired.grid.destroy();
+    unwired.container.remove();
+
+    let reset = 0;
+    const wired = build({
+      count: 3,
+      onReset: () => {
+        reset += 1;
+      },
+    });
+    wired.grid.openColumnChooser(10, 10);
+    document.querySelector<HTMLElement>('.sc-col-menu-reset')?.click();
+    expect(reset).toBe(1);
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    wired.grid.destroy();
+    wired.container.remove();
+  });
+});
+
+/**
+ * Reordering from inside the chooser (#230): a grip for the pointer, Alt+Arrow for the keyboard.
+ *
+ * The header drag can only reorder what is on screen, and only within a pin region — so a hidden
+ * column had no way to be placed, and a wide table's far-apart columns could not be brought together
+ * without a horizontal scroll mid-drag. The chooser list is the LOGICAL order, which is the order
+ * these operations act on.
+ */
+describe('SolisGrid column chooser — reorder (#230)', () => {
+  /**
+   * A host that behaves like the table view: apply the move to the logical order, then re-resolve by
+   * calling `setColumns`. That round trip is the thing under test — `setColumns` closes the chooser,
+   * so without the reopen a keyboard user would get exactly one move per open.
+   */
+  function reorderable(count: number): {
+    grid: SolisGrid;
+    container: HTMLElement;
+    order: () => string[];
+    moves: { draggedId: string; targetId: string; position: 'before' | 'after' }[];
+  } {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    let order = Array.from({ length: count }, (_, i) => `c${String(i)}`);
+    const moves: { draggedId: string; targetId: string; position: 'before' | 'after' }[] = [];
+    const menu = (): { id: string; title: string; hidden: boolean }[] =>
+      order.map((id) => ({ id, title: id.toUpperCase(), hidden: false }));
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: menu().map(({ id, title }) => ({ id, title })),
+      columnMenu: menu(),
+      onColumnVisibilityChange: () => undefined,
+      onColumnReorder: (draggedId, targetId, position) => {
+        moves.push({ draggedId, targetId, position });
+        const without = order.filter((id) => id !== draggedId);
+        const at = without.indexOf(targetId);
+        order = [
+          ...without.slice(0, position === 'before' ? at : at + 1),
+          draggedId,
+          ...without.slice(position === 'before' ? at : at + 1),
+        ];
+        grid.setColumns(
+          menu().map(({ id, title }) => ({ id, title })),
+          undefined,
+          menu()
+        );
+      },
+    });
+    return { grid, container, order: () => order, moves };
+  }
+
+  const rowOf = (id: string): HTMLElement | null =>
+    document.querySelector<HTMLElement>(`.sc-col-menu-item[data-col="${id}"]`);
+  const labelOf = (id: string): HTMLElement | null | undefined =>
+    rowOf(id)?.querySelector<HTMLElement>('.sc-col-menu-label');
+  const altArrow = (id: string, key: 'ArrowUp' | 'ArrowDown'): void => {
+    labelOf(id)?.dispatchEvent(new KeyboardEvent('keydown', { key, altKey: true, bubbles: true }));
+  };
+
+  /**
+   * The whole point of keeping the chooser open: the row WALKS. Two presses, two slots — which only
+   * works because the reopen puts focus back on the moved row, so the second press has a target.
+   */
+  it('walks a column down the list on repeated Alt+ArrowDown', () => {
+    const { grid, container, order, moves } = reorderable(4);
+    grid.openColumnChooser(10, 10);
+    labelOf('c0')?.focus();
+
+    altArrow('c0', 'ArrowDown');
+    expect(order()).toEqual(['c1', 'c0', 'c2', 'c3']);
+    expect(document.querySelector('.sc-col-menu')).not.toBeNull(); // survived the host's rebuild
+    expect(document.activeElement).toBe(labelOf('c0')); // …focused on the row that moved
+
+    altArrow('c0', 'ArrowDown');
+    expect(order()).toEqual(['c1', 'c2', 'c0', 'c3']);
+    expect(moves).toEqual([
+      { draggedId: 'c0', targetId: 'c1', position: 'after' },
+      { draggedId: 'c0', targetId: 'c2', position: 'after' },
+    ]);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('moves a column up, and does nothing at either end of the list', () => {
+    const { grid, container, order, moves } = reorderable(3);
+    grid.openColumnChooser(10, 10);
+
+    altArrow('c2', 'ArrowUp');
+    expect(order()).toEqual(['c0', 'c2', 'c1']);
+
+    altArrow('c0', 'ArrowUp'); // already first
+    altArrow('c1', 'ArrowDown'); // already last
+    expect(moves).toHaveLength(1);
+    expect(document.querySelector('.sc-col-menu')).not.toBeNull(); // a no-op leaves the chooser alone
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
+   * A PLAIN arrow still moves focus and nothing else — the reason the Alt check sits ahead of the
+   * roving-focus switch rather than inside it.
+   */
+  it('leaves plain arrows as focus navigation', () => {
+    const { grid, container, order, moves } = reorderable(3);
+    grid.openColumnChooser(10, 10);
+    labelOf('c0')?.focus();
+    labelOf('c0')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(moves).toEqual([]);
+    expect(order()).toEqual(['c0', 'c1', 'c2']);
+    expect(document.activeElement).not.toBe(labelOf('c0')); // focus moved, the column did not
+    grid.destroy();
+    container.remove();
+  });
+
+  it('drags a row onto another with the grip, marking the dragged and hovered rows', () => {
+    const { grid, container, order, moves } = reorderable(4);
+    grid.openColumnChooser(10, 10);
+    const grip = rowOf('c0')?.querySelector<HTMLElement>('.sc-col-menu-grip');
+    expect(grip).not.toBeNull();
+    grip?.dispatchEvent(new MouseEvent('mousedown', { clientY: 0, bubbles: true }));
+    rowOf('c2')?.dispatchEvent(new MouseEvent('mousemove', { clientY: 40, bubbles: true }));
+    expect(rowOf('c0')?.classList.contains('sc-col-menu-dragging')).toBe(true);
+    expect(rowOf('c2')?.classList.contains('sc-col-menu-drop')).toBe(true);
+
+    rowOf('c2')?.dispatchEvent(new MouseEvent('mouseup', { clientY: 40, bubbles: true }));
+    // Dragging DOWN drops after the target, so an adjacent drop swaps rather than doing nothing.
+    expect(moves).toEqual([{ draggedId: 'c0', targetId: 'c2', position: 'after' }]);
+    expect(order()).toEqual(['c1', 'c2', 'c0', 'c3']);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('drops BEFORE the target when dragging up the list', () => {
+    const { grid, container, order } = reorderable(4);
+    grid.openColumnChooser(10, 10);
+    rowOf('c3')
+      ?.querySelector<HTMLElement>('.sc-col-menu-grip')
+      ?.dispatchEvent(new MouseEvent('mousedown', { clientY: 60, bubbles: true }));
+    rowOf('c1')?.dispatchEvent(new MouseEvent('mousemove', { clientY: 20, bubbles: true }));
+    rowOf('c1')?.dispatchEvent(new MouseEvent('mouseup', { clientY: 20, bubbles: true }));
+    expect(order()).toEqual(['c0', 'c3', 'c1', 'c2']);
+    grid.destroy();
+    container.remove();
+  });
+
+  /** A press that never moves is a press, not a drag — the grip must not reorder on a stray click. */
+  it('ignores a grip press that does not move past the threshold', () => {
+    const { grid, container, moves } = reorderable(3);
+    grid.openColumnChooser(10, 10);
+    rowOf('c0')
+      ?.querySelector<HTMLElement>('.sc-col-menu-grip')
+      ?.dispatchEvent(new MouseEvent('mousedown', { clientY: 10, bubbles: true }));
+    rowOf('c1')?.dispatchEvent(new MouseEvent('mousemove', { clientY: 12, bubbles: true })); // 2px
+    rowOf('c1')?.dispatchEvent(new MouseEvent('mouseup', { clientY: 12, bubbles: true }));
+    expect(moves).toEqual([]);
+    expect(rowOf('c1')?.classList.contains('sc-col-menu-drop')).toBe(false);
+    grid.destroy();
+    container.remove();
+  });
+
+  /** ADR-0027: no affordance for something the host has not wired. */
+  it('renders no grip and advertises no shortcut when reorder is not wired', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      columnMenu: [
+        { id: 'a', title: 'A', hidden: false },
+        { id: 'b', title: 'B', hidden: false },
+      ],
+      onColumnVisibilityChange: () => undefined,
+    });
+    grid.openColumnChooser(10, 10);
+    expect(document.querySelector('.sc-col-menu-grip')).toBeNull();
+    expect(labelOf('a')?.getAttribute('aria-keyshortcuts')).toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('advertises the keyboard move on the row, for a screen reader that cannot see the grip', () => {
+    const { grid, container } = reorderable(3);
+    grid.openColumnChooser(10, 10);
+    expect(labelOf('c0')?.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown');
+    expect(
+      document.querySelector<HTMLElement>('.sc-col-menu-grip')?.getAttribute('aria-hidden')
+    ).toBe('true');
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
+   * A drag interrupted by TEARDOWN must not leave document listeners behind — and the chooser drag's
+   * cleanup hangs off `closeColumnMenu`, which `destroy()` happens to call, rather than off `destroy`
+   * directly the way the header's two drags do. So the guarantee is real but indirect, which is
+   * exactly the kind that a future reordering of `destroy()` breaks silently.
+   */
+  it('drops a chooser drag’s document listeners when the grid is destroyed mid-drag', () => {
+    // The LISTENERS, not a side effect of them. The obvious version of this test dispatched a
+    // mousemove + mouseup after `destroy()` and asserted no reorder was emitted — which passes
+    // whether or not the handlers are still installed, because the detached menu gives the drop no
+    // target. Mutation said so: deleting the cleanup changed nothing. So count the registrations.
+    const added: string[] = [];
+    const removed: string[] = [];
+    const origAdd = document.addEventListener.bind(document);
+    const origRemove = document.removeEventListener.bind(document);
+    vi.spyOn(document, 'addEventListener').mockImplementation((type, fn, opts) => {
+      if (type === 'mousemove' || type === 'mouseup') {
+        added.push(type);
+      }
+      origAdd(type, fn as EventListener, opts);
+    });
+    vi.spyOn(document, 'removeEventListener').mockImplementation((type, fn, opts) => {
+      if (type === 'mousemove' || type === 'mouseup') {
+        removed.push(type);
+      }
+      origRemove(type, fn as EventListener, opts);
+    });
+    try {
+      const { grid, container } = reorderable(3);
+      grid.openColumnChooser(10, 10);
+      rowOf('c0')
+        ?.querySelector<HTMLElement>('.sc-col-menu-grip')
+        ?.dispatchEvent(new MouseEvent('mousedown', { clientY: 0, bubbles: true }));
+      expect(added).toEqual(['mousemove', 'mouseup']); // the drag is armed
+
+      grid.destroy();
+      container.remove();
+      expect(removed).toEqual(['mousemove', 'mouseup']); // …and disarmed by the teardown
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  /**
+   * The long list is the only list with a filter, so it is the only list this could break: filter to
+   * find a column, move it, and without this the filter is gone and the list is long again.
+   */
+  it('restores the filter across a reorder reopen', () => {
+    const { grid, container } = reorderable(12);
+    grid.openColumnChooser(10, 10);
+    const box = document.querySelector<HTMLInputElement>('.sc-col-menu-search');
+    expect(box).not.toBeNull();
+    if (box) {
+      box.value = 'c1';
+      box.dispatchEvent(new Event('input'));
+    }
+    const shown = (): (string | undefined)[] =>
+      [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item[data-col]')]
+        .filter((row) => !row.hidden)
+        .map((row) => row.dataset['col']);
+    expect(shown()).toEqual(['c1', 'c10', 'c11']);
+
+    altArrow('c1', 'ArrowDown');
+    // The move targets the row the LIST SHOWS, so c1 goes past c10 — not past c2, which the filter
+    // is hiding. Moving past a hidden neighbour looks like nothing happened, and the user presses
+    // again (#230 review). With no filter active the shown neighbour IS the logical one.
+    expect(shown()).toEqual(['c10', 'c1', 'c11']);
+    // …and the rebuilt chooser still carries the filter, text and effect both.
+    expect(document.querySelector<HTMLInputElement>('.sc-col-menu-search')?.value).toBe('c1');
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
+   * The roving focus must not walk into rows the filter is hiding (#230 review). In a browser
+   * `focus()` on a `display: none` element does nothing, so ArrowDown out of the filter box would
+   * look dead until the user had pressed through every excluded row — on the long list, which is the
+   * only list that has a filter at all. jsdom computes no layout and focuses a hidden element
+   * happily, so it cannot show that symptom; what it CAN show is which element ends up focused,
+   * which is the cause.
+   */
+  it('skips filtered-out rows when arrowing through the chooser', () => {
+    const { grid, container } = reorderable(12);
+    grid.openColumnChooser(10, 10);
+    const box = document.querySelector<HTMLInputElement>('.sc-col-menu-search');
+    if (box) {
+      box.value = 'c1';
+      box.dispatchEvent(new Event('input'));
+    }
+    // Shown: c1, c10, c11 — so c0 and c2..c9 are hidden and must be skipped, not stepped through.
+    expect(document.activeElement).toBe(box);
+    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement?.closest<HTMLElement>('.sc-col-menu-item')?.dataset['col']).toBe(
+      'c1'
+    );
+    // …and onward through the SHOWN rows only. Two more presses cross c1's pin toggles into c10.
+    const seen = new Set<string>();
+    for (let i = 0; i < 6; i += 1) {
+      document
+        .querySelector<HTMLElement>('.sc-col-menu')
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      const col = document.activeElement?.closest<HTMLElement>('.sc-col-menu-item')?.dataset['col'];
+      if (col !== undefined) {
+        seen.add(col);
+      }
+    }
+    expect([...seen].sort()).toEqual(['c1', 'c10', 'c11']);
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
+   * Escape after a reorder returns focus to whatever OPENED the chooser — not to the grid. The reopen
+   * builds a fresh menu while the old one is being torn down, so it would otherwise capture `body` as
+   * its opener and the fallback would strand focus on the grid root.
+   */
+  it('keeps the original opener across a reopen, so Escape still returns focus there', () => {
+    const { grid, container } = reorderable(3);
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    grid.openColumnChooser(10, 10);
+    altArrow('c0', 'ArrowDown');
+    document
+      .querySelector<HTMLElement>('.sc-col-menu')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    grid.destroy();
+    container.remove();
+    opener.remove();
+  });
+});

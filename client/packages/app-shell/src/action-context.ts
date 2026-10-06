@@ -45,6 +45,17 @@ export interface ScopeContextInput {
    * reads them. `view.refreshable` cost 1.16 only because it needed the table's `mode`, which was new.
    */
   viewSearchable?: boolean;
+  /**
+   * View scope only: this view has columns the user can show, hide, reorder and pin (#230).
+   *
+   * One derived boolean with one definition, like its two neighbours: the view is a TABLE. That is the
+   * whole condition — a chart or a gauge has no column model, and every table has one, including a
+   * view that declares no columns at all (it falls back to the live schema). False means the control is
+   * ABSENT rather than rendered-and-inert.
+   *
+   * Needs no metadataVersion of its own: the view's type is as old as views.
+   */
+  viewColumnsChoosable?: boolean;
   selection?: SelectionSnapshot;
   /** Row-scope only: the row's column values + its primary key. */
   row?: { columns: Record<string, unknown>; key: string };
@@ -67,6 +78,7 @@ export function buildScopeContext(input: ScopeContextInput): ExprContext {
       refreshable: input.viewRefreshable ?? false,
       refreshing: input.viewRefreshing ?? false,
       searchable: input.viewSearchable ?? false,
+      columnsChoosable: input.viewColumnsChoosable ?? false,
     };
   }
   if (input.selection !== undefined) {

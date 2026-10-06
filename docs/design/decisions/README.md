@@ -50,6 +50,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0039](adr-0039-repoint-is-not-host-driven.md) | `Subscription.repoint` is not host-driven, and the host has nowhere to drive it from (amends ADR-0035) | Accepted |
 | [ADR-0040](adr-0040-search-action-replaces-loaded-rows-find.md) | A Search action replaces the loaded-rows find (amends ADR-0028) | Accepted |
 | [ADR-0041](adr-0041-ui-font-is-a-standard-property.md) | The UI font is a standard property, not a theme token | Accepted |
+| [ADR-0042](adr-0042-column-chooser.md) | The column chooser lists declared columns, and a column may be declared off (amends ADR-0028) | Accepted |
 
 ## Format
 

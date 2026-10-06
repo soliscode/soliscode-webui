@@ -63,16 +63,35 @@ strategy), protocol: [../system/08-protocol.md](../system/08-protocol.md).
   view toolbar wherever the view can answer a search — or by **Cmd/Ctrl+F** with the focus inside the
   view. Escape (or the close button) hides it and clears the query, which also clears the server
   filter. A column opts in with `searchable`, which must name a **text** column (`string`/`enum`),
-  refused at publish from metadataVersion 1.19 — `contains` cannot match anything else.
+  refused at publish from metadataVersion 1.19 — `contains` cannot match anything else. Search matches
+  every column the view declares `searchable`, **whether or not that column is currently on screen**:
+  the set is a property of the view, not of the user's column layout, so hiding a column does not
+  silently narrow a search and showing one does not silently widen it (#230). A row can therefore
+  match on a column the user cannot see — which is the same thing that already happens for a column
+  scrolled out of the viewport.
 - T10. Active sort/filter/search are reflected in header affordances and a removable filter chip
   row, and are persisted in panel view state.
 
 ### Column layout
 
-- T11. Users can show/hide (column chooser in panel settings menu and context menu), reorder
-  (header drag), resize (edge drag, double-click autosize), and pin columns left or right.
+- T11. Users can show/hide, reorder, resize (edge drag, double-click autosize), and pin columns left
+  or right. Show/hide, reorder and pin live in **one column chooser** with two ways in: the framework's
+  **Columns** control, a button pinned to the view toolbar of every table view, and a right-click on a
+  column header. One chooser rather than two surfaces, because a second implementation would drift
+  from the first — and the toolbar control is the only way in from a view whose columns are all hidden,
+  where there is no header cell left to right-click (#230). The chooser lists **every declared column**
+  in the view's logical order, hidden ones included, with a filter box once the list is long enough to
+  need one. Reorder is a grip drag within that list (or **Alt+↑ / Alt+↓** on the focused row) as well
+  as a header drag; the chooser list is the logical order, so it can place a hidden column, which a
+  header drag cannot. Columns the view does not declare are **not** offered: the view's column set is
+  curated metadata, not a default the user overrides (ADR-0042).
 - T12. Column layout (visibility, order, widths, pinning) persists in per-panel view state within
-  the Workspace; "Reset columns" restores the view's metadata-declared layout.
+  the Workspace; **Reset columns** (last row of the chooser) restores the view's metadata-declared
+  layout. It *removes* the overrides rather than writing the declared values into them — materialising
+  them would record the defaults as the user's own choice, after which a republish could never move a
+  column the reset had touched. It clears the column layout and **nothing else**: a user resetting
+  their columns has said nothing about their sort, filter or search, and clearing those would be a
+  second unasked-for action under one label.
 - T13. Column groups render as a two-row header per the view's `columnGroups` config; moving a
   grouped column is constrained within its group; groups can be collapsed to a representative
   column where declared.

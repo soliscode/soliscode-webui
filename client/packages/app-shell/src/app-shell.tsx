@@ -577,6 +577,13 @@ interface LiveAdopt {
    * view registers unconditionally. A view whose search turns out to be unrunnable says so itself.
    */
   registerSearch: (viewKey: string, openSearch: () => void) => () => void;
+  /**
+   * Each mounted table view's `openColumns()`, for DISPATCH only (#230).
+   *
+   * Like {@link registerSearch} this is not a visibility signal — `viewIsTable` answers that from the
+   * model — so a registration never repaints a toolbar.
+   */
+  registerColumns: (viewKey: string, openColumns: () => void) => () => void;
   registerBadge: (panelId: string, badge: BadgeControl) => () => void;
   onReload: (panelId: string) => void;
 }
@@ -915,6 +922,7 @@ function mountPanel(
         liveAdopt?.registerView,
         liveAdopt?.registerRefresh,
         liveAdopt?.registerSearch,
+        liveAdopt?.registerColumns,
         visibility,
         selectionRegistry,
         viewStateRegistry,
@@ -999,6 +1007,7 @@ function mountViewContent(
   registerView?: LiveAdopt['registerView'],
   registerRefresh?: LiveAdopt['registerRefresh'],
   registerSearch?: LiveAdopt['registerSearch'],
+  registerColumns?: LiveAdopt['registerColumns'],
   visibility?: PanelVisibility,
   selectionRegistry?: ViewSelectionRegistry,
   /** Per-view subscription state (ADR-0035 §4): the view writes, the view toolbar renders. */
@@ -1071,10 +1080,15 @@ function mountViewContent(
       mounted.openSearch && registerSearch
         ? registerSearch(viewKey, mounted.openSearch)
         : undefined;
+    const unregisterColumns =
+      mounted.openColumns && registerColumns
+        ? registerColumns(viewKey, mounted.openColumns)
+        : undefined;
     return () => {
       unregister?.();
       unregisterRefresh?.();
       unregisterSearch?.();
+      unregisterColumns?.();
       disposeLink();
       mounted.dispose();
       toolbar?.dispose();
@@ -1315,6 +1329,20 @@ function isTextColumnType(type: string | undefined): boolean {
  * A VIRTUAL table's column types are not declared, so the type test is skipped there rather than
  * failing closed — the same accommodation `ColumnFormats` makes server-side for the same reason.
  */
+/**
+ * Does this view have a column model the user can rearrange (#230)?
+ *
+ * The view is a TABLE — that is the whole condition. A chart or a gauge has no columns; every table
+ * has them, including one that declares none (it falls back to the live schema, which is exactly the
+ * case where a chooser is most useful). Model-derived like its neighbours, so the control is right
+ * from the first paint rather than after a repaint.
+ */
+function viewIsTable(model: AppModel, panelId: string, viewId: string): boolean {
+  const panel = model.panels.get(panelId);
+  const view = panel ? panelViews(panel).find((leaf) => leaf.id === viewId) : undefined;
+  return view?.type === 'table';
+}
+
 function viewIsSearchable(model: AppModel, panelId: string, viewId: string): boolean {
   const panel = model.panels.get(panelId);
   const view = panel ? panelViews(panel).find((leaf) => leaf.id === viewId) : undefined;
@@ -1408,6 +1436,8 @@ function MainShell({
    * toolbars: a view learns it can search only when its schema arrives, after the toolbar first drew.
    */
   const viewSearchesRef = useRef(new Map<string, () => void>());
+  /** Each mounted table view's `openColumns()`, keyed `${panelId}/${viewId}` (#230) — dispatch only. */
+  const viewColumnsRef = useRef(new Map<string, () => void>());
   /**
    * View keys with a refresh in flight — what disables the control while it waits.
    *
@@ -1449,6 +1479,15 @@ function MainShell({
         return () => {
           if (viewSearchesRef.current.get(viewKey) === openSearch) {
             viewSearchesRef.current.delete(viewKey);
+          }
+        };
+      },
+      registerColumns: (viewKey, openColumns) => {
+        // DISPATCH only, like `registerSearch` — the Columns control's visibility is model-derived.
+        viewColumnsRef.current.set(viewKey, openColumns);
+        return () => {
+          if (viewColumnsRef.current.get(viewKey) === openColumns) {
+            viewColumnsRef.current.delete(viewKey);
           }
         };
       },
@@ -3162,6 +3201,7 @@ function MainShell({
               // this bar offers — the same repaint set the view caption uses (#131).
               viewRefreshable={viewIsRefreshable(current, panelId, viewId)}
               viewSearchable={viewIsSearchable(current, panelId, viewId)}
+              viewColumnsChoosable={viewIsTable(current, panelId, viewId)}
               viewRefreshing={refreshingViewsRef.current.has(viewKey)}
               selectionStore={store}
               settingsService={settingsService}
@@ -5559,6 +5599,16 @@ function MainShell({
         // Absent means the view cannot search, and the guard already hid the control — so this is the
         // belt to that braces rather than a path a user reaches.
         viewSearchesRef.current.get(`${panelId}/${viewId}`)?.();
+        return;
+      }
+      if (target.kind === 'builtin' && target.action === 'columns') {
+        const panelId = (ctx['panel'] as { id?: unknown } | undefined)?.id;
+        const viewId = (ctx['view'] as { id?: unknown } | undefined)?.id;
+        if (typeof panelId !== 'string' || typeof viewId !== 'string') {
+          return;
+        }
+        // Absent means no table view is mounted under that key, and the guard already hid the control.
+        viewColumnsRef.current.get(`${panelId}/${viewId}`)?.();
         return;
       }
       if (target.kind === 'builtin' && target.action === 'refresh') {

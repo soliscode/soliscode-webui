@@ -64,6 +64,9 @@ const ALIASES = Object.freeze({
   // `search`, so this alias renames rather than shadows — the guard below would fail the build if it
   // ever did.
   search: 'magnifying-glass',
+  // #230's Columns action. Eager for the same reason as `search` above — framework chrome is drawn
+  // before the shell connects. Phosphor has no `columns`, so this alias renames rather than shadows.
+  columns: 'columns',
   settings: 'gear',
   stop: 'stop',
   table: 'table',

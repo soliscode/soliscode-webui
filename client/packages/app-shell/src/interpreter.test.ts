@@ -902,6 +902,7 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
         flashOnChange: false,
         pinned: 'left',
         searchable: true,
+        hidden: false, // 1.0 document: `hidden` is 1.20, so it is never read here
       },
       {
         ref: 'qty',
@@ -913,6 +914,7 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
         flashOnChange: true,
         pinned: undefined,
         searchable: false,
+        hidden: false,
       },
       {
         ref: 'note',
@@ -923,6 +925,7 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
         flashOnChange: false,
         pinned: undefined,
         searchable: false,
+        hidden: false,
       },
     ]);
   });
@@ -3126,5 +3129,57 @@ describe('a column `format` reaches the render path (ADR-0034, #182)', () => {
     expect(columnOf(doc('table', 42))?.format).toBeUndefined();
     expect(columnOf(doc('table', { roundingMode: 'halfEven' }))?.format).toBeUndefined();
     expect(columnOf(doc('table', ''))?.format).toBeUndefined();
+  });
+});
+
+/**
+ * A view column's `hidden` is read only from metadataVersion 1.20 (#230).
+ *
+ * Gated because an OLDER document that happens to carry the key means nothing by it — publish did not
+ * validate it then — so reading it would make a column vanish from a view that has rendered it for a
+ * year. The same reason every other column field carries its own fence.
+ */
+describe('view column `hidden` (#230)', () => {
+  const doc = (version: string): string =>
+    JSON.stringify({
+      metadataVersion: version,
+      app: { id: 'a', version: '1.0.0' },
+      tables: [
+        {
+          id: 't',
+          type: 'source',
+          key: ['sym'],
+          columns: [
+            { id: 'sym', type: 'string' },
+            { id: 'qty', type: 'int64' },
+          ],
+        },
+      ],
+      panels: [
+        {
+          id: 'p',
+          title: 'P',
+          view: {
+            type: 'table',
+            table: 't',
+            config: { columns: [{ ref: 'sym' }, { ref: 'qty', hidden: true }] },
+          },
+        },
+      ],
+    });
+
+  const hiddenFlags = (version: string): (boolean | undefined)[] => {
+    const model = parseAppModel(doc(version));
+    const panel = model.panels.get('p');
+    const view = panel === undefined ? undefined : panelViews(panel)[0];
+    return (view?.tableConfig?.columns ?? []).map((c) => c.hidden);
+  };
+
+  it('is read at 1.20', () => {
+    expect(hiddenFlags('1.20')).toEqual([false, true]);
+  });
+
+  it('is NOT read below the fence, so an older document keeps rendering the column', () => {
+    expect(hiddenFlags('1.19')).toEqual([false, false]);
   });
 });

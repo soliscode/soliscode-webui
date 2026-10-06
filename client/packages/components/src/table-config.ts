@@ -53,6 +53,17 @@ export interface TableColumnConfig {
   pinned?: 'left' | 'right';
   /** Include this column in full-text search (tables.md T9); applies to text columns. */
   searchable?: boolean;
+  /**
+   * Declare the column AVAILABLE but off by default (tables.md T11, metadataVersion 1.20, #230).
+   *
+   * It is listed in the chooser and can be shown by the user; it just does not start on screen. This
+   * is what makes "add a column" mean something — the alternative, opening the chooser to the table's
+   * whole schema, would offer columns with no title, format, width or editable binding declared.
+   *
+   * A DEFAULT, not a state: the user's own show/hide overrides it, and `GridViewState.hidden` records
+   * which way they chose so the two can be told apart.
+   */
+  hidden?: boolean;
 }
 
 /** A header group spanning columns (grid.md header groups; doc 07 `columnGroups`). */

@@ -18,7 +18,9 @@ interface SolisGridProps extends PanelHostProps {        // see layout-manager.m
 }
 // View-state schema (persisted in Workspace):
 interface GridViewState { columnOrder: string[]; columnWidths: Record<string, number>;
-  pinned: Record<string, 'left'|'right'>; hidden: string[];
+  // pinned/hidden are OVERRIDE maps, not lists: a declared default needs an explicit counter-value
+  // (`null` = explicitly unpinned, `false` = explicitly shown), and absent means untouched (ADR-0042).
+  pinned: Record<string, 'left'|'right'|null>; hidden: Record<string, boolean>;
   sort: SortSpec[]; userFilter?: FilterSpec; expandedKeys: RowKey[]; }
 // Extension points:
 registerCellRenderer(type: string, r: CellRendererFactory): void;   // returns CellUpdater
@@ -74,13 +76,36 @@ cell element into a per-frame flash batch; after DOM writes, the batch applies `
 setting) removes expired classes in batches — no per-cell timers, no style thrash.
 
 **Column features.** Resize (header drag, double-click autofit), reorder (header drag with drop
-indicator), pin left/right, header groups from `columnGroups`, show/hide via the panel header
-menu. All mutate `GridViewState` (persisted via the workspace) and re-render the header through
-React; body cells re-bind on the next frame. **Pin/unpin** is a per-column toggle in the header
-column chooser (right-click): each row carries left/right pin buttons (the active side pressed);
-clicking the active side unpins, the other side switches it. It writes a `GridViewState.pinned`
-override (`'left'`/`'right'`, or `null` to explicitly unpin a metadata-pinned column) and
-resolveColumnModel re-derives the left → centre → right render order — a client-only layout op.
+indicator, or the chooser list), pin left/right, header groups from `columnGroups`, show/hide via the
+chooser. All mutate `GridViewState` (persisted via the workspace) and re-render the header through
+React; body cells re-bind on the next frame. **Pin/unpin** is a per-column toggle in the column
+chooser: each row carries left/right pin buttons (the active side pressed); clicking the active side
+unpins, the other side switches it. It writes a `GridViewState.pinned` override (`'left'`/`'right'`, or
+`null` to explicitly unpin a metadata-pinned column) and resolveColumnModel re-derives the left →
+centre → right render order — a client-only layout op.
+
+**The column chooser** (ADR-0042) lists **every declared column** in logical order, hidden ones
+included: a `role=menu` of `menuitemcheckbox` rows with pin toggles, a filter box above
+`SEARCHABLE_COLUMN_COUNT` (8) columns, and a **Reset columns** row last where `onColumnsReset` is wired.
+Two entry points, one implementation: `openColumnChooser(x?, y?)` — called with no anchor by the
+framework's **Columns** control, which dispatches through the view (the action layer carries an
+invocation context, not a DOM event, so there is nothing to measure) and then opens at the grid's own
+top-left, where the Shift+F10 path also opens — and the header right-click, which opens at the pointer.
+
+**Reorder from the chooser** is a grip drag within the list, or Alt+↑/Alt+↓ on the focused row — which
+moves it past the next row the list SHOWS (the filter hides rows, and moving past a hidden one looks
+like a no-op; with no filter active that is the logical neighbour anyway), and the roving focus skips
+hidden rows for the same reason
+(advertised through `aria-keyshortcuts`; the grip is `aria-hidden`, and is deliberately not a second
+focus stop per row). The list is the LOGICAL order, so it can place a hidden column and needs no
+pin-region constraint — unlike the header drag, which is render-ordered and refuses a cross-region
+drop. **The grid never self-reorders**: it emits `onColumnReorder` and the host re-resolves and calls
+`setColumns`, which closes the chooser — so a chooser-initiated reorder arms a reopen for the
+synchronous window of that emit, refocused on the row that moved — carrying the original opener across
+(or the next Escape would strand focus on the grid) and the filter text with it (or the long list, the
+only one with a filter, would be the only one that cannot be reordered without re-typing). Armed around the emit and cleared in a
+`finally`: a host that does not rebuild synchronously leaves the chooser closed rather than having it
+reappear at some later column change.
 
 **Editing flow.** Double-click/Enter on an `editable` column opens the registered cell editor
 (anchored overlay). Commit: client-side validation from the bound command's param schema
@@ -110,10 +135,13 @@ loaded window.
 Focus + selection are derived presentation (a composing pseudo-element ring + a row overlay, cleared on
 rebind/recycle, reconciled each render), preserved across re-binds by `rowKey`, not element identity;
 the root carries `aria-rowcount`/`aria-colcount`/`aria-multiselectable` with per-row `aria-rowindex` and
-per-cell `aria-colindex`. The **header column chooser is fully keyboard-operable** (Q5): Shift+F10 / the
+per-cell `aria-colindex`. The **column chooser is fully keyboard-operable** (Q5): Shift+F10 / the
 ContextMenu key opens it from the focused grid; it is a `role=menu` of `menuitemcheckbox` items with a
-roving tabindex, arrow/Home/End navigation, Enter/Space to toggle a visibility/pin item, and Escape/Tab
-to close and return focus to the grid (issue #53). **Clipboard** covers the whole selection the client
+roving tabindex, arrow/Home/End navigation, Enter/Space to toggle a visibility/pin item, Alt+↑/Alt+↓ to
+move the focused column, and Escape/Tab to close and return focus to **whatever opened it** — the grid
+for Shift+F10, the toolbar control where that opened it (issue #53, ADR-0042). Where the filter box is
+present it is the first tab stop, and only single-character keys (plus Backspace/Delete) are swallowed
+there, so arrows still reach the list it filters. **Clipboard** covers the whole selection the client
 has *observed*: each selected row is snapshotted by value when loaded, so Ctrl/Cmd+C still copies a
 selected row after it scrolls out of the loaded window (the loaded row is preferred for freshness; a
 selected key never observed here — e.g. an off-window link selection — is simply absent). **Range

@@ -107,6 +107,7 @@ export {
   moveColumn,
   hideColumn,
   showColumn,
+  resetColumns,
   setColumnPin,
   MIN_COLUMN_WIDTH,
 } from './grid-view-state.js';
