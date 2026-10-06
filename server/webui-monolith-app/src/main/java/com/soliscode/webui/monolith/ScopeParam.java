@@ -23,12 +23,18 @@ import com.soliscode.webui.metadata.ParamValues;
  * @param provenance where the value may come from: {@code client}, {@code literal} or {@code principal}
  * @param values     the enumeration the value must belong to, or empty for unconstrained
  * @param pattern    the regex the value must match, or null for unconstrained
+ * @param literalValue a {@code literal} param's declared value, already coerced to {@link #type};
+ *                     null for every other provenance, and for a {@code literal} declared below the
+ *                     metadataVersion that defines the member (#187)
  */
 public record ScopeParam(String id, String column, String type, boolean required,
-        String provenance, List<String> values, Pattern pattern) {
+        String provenance, List<String> values, Pattern pattern, Object literalValue) {
 
     /** A param whose value comes from the session and from nothing else (§6). */
     public static final String PROVENANCE_PRINCIPAL = "principal";
+
+    /** A param whose value comes from the table DECLARATION and from nothing else (§6, #187). */
+    public static final String PROVENANCE_LITERAL = "literal";
 
 
     public ScopeParam {
@@ -44,10 +50,25 @@ public record ScopeParam(String id, String column, String type, boolean required
                 ? node.path("values").valueStream().map(JsonNode::asText).toList()
                 : List.of();
         final String regex = node.path("pattern").asText("");
-        return new ScopeParam(id, node.path("column").asText(id), node.path("type").asText("string"),
-                node.path("required").asBoolean(false),
-                node.path("provenance").asText("client"), enumeration,
-                regex.isEmpty() ? null : Pattern.compile(regex));
+        final String type = node.path("type").asText("string");
+        final String provenance = node.path("provenance").asText("client");
+        // Coerced HERE, once, through the same `ParamValues.fromLiteral` publish validated it with.
+        //
+        // Not stored as text and re-coerced: that is exactly how `values` came to differ between the
+        // two sides (`ScopeResolutionTest.aJsonNumericEntrySurvivesTheTextRoundTripItIsStoredThrough`)
+        // — publish read `values: [1.0]` as a JSON number while this parse stored `asText()` and the
+        // runtime coerced the STRING back, so publish approved an entry the runtime could never match.
+        // One function on one node cannot disagree with itself.
+        //
+        // Null for a document below the fence, which is a real state and not a defensive one: such a
+        // document's `value` is deliberately unread, so the param has nothing to inject and
+        // `VirtualScopeChecks.alwaysPresent` must ask about the VALUE rather than the provenance.
+        final Object literal = PROVENANCE_LITERAL.equals(provenance)
+                ? ParamValues.fromLiteral(type, node.path("value"))
+                : null;
+        return new ScopeParam(id, node.path("column").asText(id), type,
+                node.path("required").asBoolean(false), provenance, enumeration,
+                regex.isEmpty() ? null : Pattern.compile(regex), literal);
     }
 
     /**
@@ -66,12 +87,18 @@ public record ScopeParam(String id, String column, String type, boolean required
         }
         return required == that.required && id.equals(that.id) && column.equals(that.column)
                 && Objects.equals(type, that.type) && Objects.equals(provenance, that.provenance)
-                && values.equals(that.values) && Objects.equals(regex(), that.regex());
+                && values.equals(that.values) && Objects.equals(regex(), that.regex())
+                // The literal's VALUE is part of this param's identity (#187, MR design gate): a
+                // pinned scope that changes must make `VirtualTableService.unchanged()` answer false,
+                // or the table is not rebuilt and its subscribers are not fenced — they keep being
+                // served the old scope. Omitting it here is the same defect as #119's, where widening
+                // a value's type silently re-pointed every identity comparison on it.
+                && Objects.equals(literalValue, that.literalValue);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, column, type, required, provenance, values, regex());
+        return Objects.hash(id, column, type, required, provenance, values, regex(), literalValue);
     }
 
     /** The pattern as its SOURCE, which is the part that carries meaning. */
@@ -79,9 +106,23 @@ public record ScopeParam(String id, String column, String type, boolean required
         return pattern == null ? null : pattern.pattern();
     }
 
-    /** Whether a client may supply this param's value at all (§6: a principal param's may not). */
+    /**
+     * Whether a client may supply this param's value at all (§6).
+     *
+     * <p>A {@code principal} param's value comes from the session; a {@code literal}'s comes from the
+     * table declaration (#187). Neither is the caller's to choose, and a client-supplied value for
+     * one is <b>rejected, not overridden</b> — silently preferring the declared value would hide a
+     * client that believes it is choosing.
+     *
+     * <p><b>Unfenced</b>, unlike the {@code value} member itself. The convention this repo follows for
+     * a rule that changes a previously-valid document's behaviour is to fence it (#223, #230), and the
+     * convention is set aside here deliberately: the pre-#187 behaviour is a constraint the document
+     * states and the server did not enforce, so fencing the refusal would preserve that for every
+     * ≤1.20 document indefinitely. What breaks is a document that relied on {@code literal} behaving
+     * as {@code client}, which is the bug.
+     */
     public boolean clientSuppliable() {
-        return !PROVENANCE_PRINCIPAL.equals(provenance);
+        return !PROVENANCE_PRINCIPAL.equals(provenance) && !PROVENANCE_LITERAL.equals(provenance);
     }
 
     /**
@@ -148,8 +189,9 @@ public record ScopeParam(String id, String column, String type, boolean required
      * digits a client typed; an author who needs to constrain the spelling wants a `string` param.
      */
     private static String text(final Object value) {
-        return value instanceof final java.math.BigDecimal decimal
-                ? decimal.toPlainString()
-                : String.valueOf(value);
+        // Delegated, not duplicated (#187 MR review): publish checks a `literal`'s declared value
+        // against the same pattern, so a second copy of this rule is a second answer to "what does
+        // this pattern constrain" — the drift the javadoc above warns about, one module over.
+        return ParamValues.constraintText(value);
     }
 }

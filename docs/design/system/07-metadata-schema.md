@@ -94,6 +94,42 @@ numeric column publishes today, and refusing it unconditionally would break it o
 client still declines to offer the control for such a column, so the behaviour is the same at every
 version and 1.19 adds only the diagnostic.
 
+### A `literal` param carries its `value` (source + virtual tables, metadataVersion 1.21)
+
+ADR-0035 §6 says a `literal` param's value comes from **the table declaration**. Until 1.21 there was
+nowhere for it to come from: no `value` member was parsed anywhere, so the declaration could not be
+honoured — only two things could happen, and neither is what it says. Either the **client** supplied
+the value (it was accepted exactly like a `client` param's, which is the constraint the document states
+and the server did not enforce) or nothing supplied it and the table was read **unscoped**.
+
+```json
+{ "id": "dir", "type": "string", "provenance": "literal", "value": "/srv/data" }
+```
+
+- **A `literal` param must declare a `value`** from 1.21, and **only** a `literal` may: a `value` on a
+  `client` or `principal` param is refused, being the "literal default" §6 names as a publish error.
+- The value is validated against the param's declared **type**, and against its own `values`/`pattern`
+  — a declaration that violates its own constraint would be injected and then rejected at every
+  subscribe, which is a table nobody can read.
+- It takes the **literal** kind rule, not the looser `values`-entry rule: an `int64` value is `4821`,
+  not `"4821"`, and a `decimal` takes the string form (`"1.50"`) because JSON parsing a number loses
+  the scale. The two rules differ only because applying the strict one to `values` entries would have
+  been an unversioned tightening of documents that already published; a new member carries no such debt.
+- At subscribe the value is **injected** from the declaration, whether or not the param is `required`,
+  and a client that sends one is **refused**. That refusal is *not* version-gated: fencing it would
+  preserve the hole for every older document indefinitely.
+
+Fenced at 1.21 because it is a new member and a new refusal. A `literal` param declared below the fence
+carries no value, so nothing fills it — unchanged, and still unusable, which is what the fence means.
+
+**And a view may not scope a column whose param the client cannot supply** — `literal` or `principal`.
+Nothing refused that before, so such a document published cleanly and then failed *every* scoped
+subscribe: the client does not see provenance, so it sends the value as a source param and the resolver
+rejects it. Refused at publish from 1.21, which is where §6 says this belongs — "publish errors rather
+than runtime ones, because the document says statically that they are wrong". Fenced for the one reason
+a publish refusal always is here: for a bundled document it is not an error, it is a server that will
+not boot.
+
 ### A view column may be declared `hidden` (table views, metadataVersion 1.20)
 
 `"hidden": true` on a table view's column means **available but off**: the column is part of the view,
@@ -966,7 +1002,7 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.20** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.21** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -977,8 +1013,8 @@ contrast lint (Q5).
   #182; **1.14** a source table's `params`, **1.15** a table view's `params` and **1.16** a source
   table's `mode`/`refreshMs`, and **1.17** a virtual table's `params` plus a stage's `paramMap` —
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
-  `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230 —
-  each extends ADR-0015): the server
+  `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
+  **1.21** a `literal` table param's `value` — ADR-0035 §6, #187 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

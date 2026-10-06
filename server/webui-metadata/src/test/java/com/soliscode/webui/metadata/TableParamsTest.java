@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -33,7 +34,8 @@ final class TableParamsTest {
                       { "id": "path", "type": "string" },
                       { "id": "dir", "type": "string" },
                       { "id": "sizeBytes", "type": "int64" },
-                      { "id": "ratio", "type": "float64" }
+                      { "id": "ratio", "type": "float64" },
+                      { "id": "rate", "type": "decimal" }
                     ],
                     "params": %s
                   } ]
@@ -601,5 +603,205 @@ final class TableParamsTest {
         accepts(doc("1.14", "[\"dir\", \"path\"]",
                 "[ { \"id\": \"" + "d".repeat(128) + "\", \"column\": \"dir\","
                         + " \"type\": \"string\" } ]"));
+    }
+
+    /**
+     * A `literal` param carries its value (#187, metadataVersion 1.21).
+     *
+     * <p>ADR-0035 §6 says a literal's value comes from the table declaration, and before this member
+     * there was nowhere for it to come from — so the declaration could only be refused, never
+     * honoured: either the CLIENT supplied it (accepted like a `client` param, which is the whole
+     * defect) or nothing did and the table was read unscoped.
+     */
+    @Test
+    void acceptsALiteralParamThatDeclaresItsValue() {
+        accepts(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/home\" } ]"));
+    }
+
+    @Test
+    void refusesALiteralParamWithNoValue() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\" } ]"),
+                "must declare one");
+    }
+
+    /**
+     * FENCED, and the fence is what makes the requirement above adoptable: a document that could not
+     * have declared a `value` is not told it must. A valueless literal at 1.20 publishes exactly as it
+     * did — it is still unusable, which is this issue, but it is not newly refused.
+     */
+    @Test
+    void theSameValuelessLiteralPublishesBelowTheFence() {
+        accepts(doc("1.20", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\" } ]"));
+    }
+
+    @Test
+    void refusesAValueBelowTheFenceRatherThanReadingIt() {
+        rejects(doc("1.20", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/home\" } ]"),
+                "requires metadataVersion 1.21");
+    }
+
+    /** §6's "literal default": an author-side value for a param whose value is not theirs to fix. */
+    @Test
+    void refusesAValueOnAClientParam() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"value\": \"/home\" } ]"),
+                "only a 'literal' param carries a 'value'");
+    }
+
+    @Test
+    void refusesAValueOnAPrincipalParam() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"principal\","
+                        + " \"value\": \"/home\" } ]"),
+                "its value comes from the session");
+    }
+
+    /**
+     * The LITERAL kind rule, not the `values`-entry rule — they differ, and for a reason that does not
+     * apply here. `entryKindMatches` pins the kind for `decimal` alone because applying the full rule
+     * to entries would have been an unversioned tightening of documents that already published; a
+     * member no document can have yet carries no such debt, and a `value` SUBSTITUTES a value exactly
+     * as a `paramMap` literal does.
+     */
+    @Test
+    void aLiteralValueTakesTheLiteralKindRule() {
+        rejects(doc("1.21", "[\"sizeBytes\", \"path\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"provenance\": \"literal\","
+                        + " \"value\": \"4821\" } ]"),
+                "is not a valid int64");
+        accepts(doc("1.21", "[\"sizeBytes\", \"path\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"provenance\": \"literal\","
+                        + " \"value\": 4821 } ]"));
+    }
+
+    /** A `1.0` on an int64 is a DIFFERENT value, not a narrower spelling — refused, not rounded. */
+    @Test
+    void aFloatingLiteralIsNotAnInt64Value() {
+        rejects(doc("1.21", "[\"sizeBytes\", \"path\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"provenance\": \"literal\","
+                        + " \"value\": 1.5 } ]"),
+                "is not a valid int64");
+    }
+
+    /**
+     * The declaration must satisfy ITSELF. A value outside the param's own `values` would be injected
+     * at every subscribe and rejected at every subscribe — a table nobody can read, for a reason only
+     * this check can name.
+     */
+    @Test
+    void refusesALiteralValueOutsideItsOwnValues() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/tmp\", \"values\": [\"/home\", \"/etc\"] } ]"),
+                "is not one of this param's own 'values'");
+        accepts(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/etc\", \"values\": [\"/home\", \"/etc\"] } ]"));
+    }
+
+    @Test
+    void refusesALiteralValueThatItsOwnPatternRejects() {
+        rejects(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"etc\", \"pattern\": \"^/.*\" } ]"),
+                "does not match this param's own 'pattern'");
+        accepts(doc("1.21", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/etc\", \"pattern\": \"^/.*\" } ]"));
+    }
+
+    /**
+     * The decimal rendering is ONE rule, shared (#187 MR review).
+     *
+     * <p>A `BigDecimal` has two string forms — `1E-7` and `0.0000001` — and publish checks a literal's
+     * declared value against the param's pattern while the runtime checks a client's value against the
+     * same pattern. The first version of this check rendered with `String.valueOf` while the runtime
+     * used `toPlainString`, so one declaration meant two things on either side of a publish: exactly
+     * the split that already happened for `values`, and which the runtime renderer's own comment
+     * predicted. The pattern below matches the plain form and not the exponent form, so it passes only
+     * if publish renders the way the runtime does.
+     */
+    @Test
+    void aDecimalLiteralIsCheckedAgainstItsPatternTheWayTheRuntimeRendersIt() {
+        accepts(doc("1.21", "[\"rate\", \"path\"]",
+                "[ { \"id\": \"rate\", \"type\": \"decimal\", \"provenance\": \"literal\","
+                        + " \"value\": \"0.0000001\", \"pattern\": \"^0\\\\.0+1$\" } ]"));
+    }
+
+    /**
+     * One mistake, one complaint. A `values` entry that does not coerce is already reported by the
+     * constraint check; saying the literal is "not one of" a list that cannot be read would be a
+     * second error about the same declaration, and possibly a wrong one.
+     */
+    @Test
+    void anUnreadableValuesListIsReportedOnceNotTwice() {
+        final List<MetadataError> errors = errorsFor(doc("1.21", "[\"sizeBytes\", \"path\"]",
+                "[ { \"id\": \"sizeBytes\", \"type\": \"int64\", \"provenance\": \"literal\","
+                        + " \"value\": 4821, \"values\": [\"not-a-number\"] } ]"));
+        assertEquals(1, errors.stream().filter(e -> e.path().endsWith("/value")
+                || e.path().endsWith("/values")).count(),
+                "one mistake, one complaint: " + errors);
+    }
+
+    /**
+     * A view may not scope a column whose param the client cannot supply (#187 MR review, 1.21).
+     *
+     * <p>The gap this closes **publishes clean and fails every scoped subscribe**: nothing refused a
+     * view param naming a `literal` or `principal` param's column, the client does not see provenance
+     * so it sends the value as a source param, and the resolver rejects it because that value is not
+     * the caller's to choose. Publish demanding one thing while runtime forbids it is worse than
+     * either rule alone, and §6 already says which way it goes — such a document is out of contract,
+     * and these are "publish errors rather than runtime ones".
+     */
+    @Test
+    void refusesAViewParamThatScopesALiteralParamsColumn() {
+        rejects(virtualWithView("1.21",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"literal\","
+                        + " \"value\": \"/home\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"big\","
+                        + " \"params\": { \"folder\": { \"scopes\": \"dir\" } } }"),
+                "takes its value from the table declaration");
+    }
+
+    /**
+     * The `principal` half is a pre-existing hole of the same shape, closed here because it is the
+     * same check — refusing one and not the other leaves the identical defect one column over, which
+     * is how a rule enforced in two places comes to mean two things.
+     */
+    @Test
+    void refusesAViewParamThatScopesAPrincipalParamsColumn() {
+        rejects(virtualWithView("1.21",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"principal\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"big\","
+                        + " \"params\": { \"folder\": { \"scopes\": \"dir\" } } }"),
+                "takes its value from the session");
+    }
+
+    /**
+     * FENCED at 1.21, and only because a publish refusal is the one tightening this repo cannot apply
+     * retroactively: for a bundled document it is not an error, it is a server that will not boot.
+     * Below the fence the subscribe-time refusal stands, which is the status quo.
+     */
+    @Test
+    void theSameContradictionStillPublishesBelowTheFence() {
+        accepts(virtualWithView("1.17",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"provenance\": \"principal\" } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"big\","
+                        + " \"params\": { \"folder\": { \"scopes\": \"dir\" } } }"));
+    }
+
+    /** ...and a CLIENT param's column is exactly what a view param is for. */
+    @Test
+    void acceptsAViewParamThatScopesAClientParamsColumn() {
+        accepts(virtualWithView("1.21",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"required\": true } ]",
+                "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"big\","
+                        + " \"params\": { \"folder\": { \"scopes\": \"dir\" } } }"));
     }
 }

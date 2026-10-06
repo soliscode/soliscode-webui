@@ -151,6 +151,28 @@ public final class ParamValues {
     }
 
     /**
+     * A coerced value as a {@code pattern} constrains it — the ONE rendering, for both sides (#187).
+     *
+     * <p>A {@code BigDecimal} has two string forms: {@code 1E-7} through {@code toString()} and
+     * {@code 0.0000001} through {@code toPlainString()}. Publish checks a {@code literal} param's
+     * declared value against its own pattern and the runtime checks a client's value against the
+     * same pattern, so the two must render identically or the declaration means different things on
+     * either side of a publish. The first version of #187's check used {@code String.valueOf} here
+     * and the runtime used {@code toPlainString}, which is exactly the split that already happened
+     * once for {@code values} — and the comment on the runtime's own renderer predicted it: "leaving
+     * each caller to pick would reintroduce the drift this typed signature exists to remove."
+     *
+     * <p>So the rule lives in the module BOTH callers can reach, and neither has a copy. A pattern on
+     * a numeric param therefore constrains the canonical form rather than the digits anyone typed; an
+     * author who needs to constrain the spelling wants a {@code string} param.
+     */
+    public static String constraintText(final Object value) {
+        return value instanceof final java.math.BigDecimal decimal
+                ? decimal.toPlainString()
+                : String.valueOf(value);
+    }
+
+    /**
      * Whether a `values` ENTRY's JSON kind is admissible.
      *
      * <p>Narrower than {@link #kindMatches}, and deliberately: an entry enumerates permissible values

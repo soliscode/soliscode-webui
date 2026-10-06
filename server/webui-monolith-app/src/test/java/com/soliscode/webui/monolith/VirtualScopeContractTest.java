@@ -216,8 +216,8 @@ class VirtualScopeContractTest {
 
     private static List<ScopeParam> twoParamSourceParams() {
         return List.of(
-                new ScopeParam("tenant", "tenant", "string", true, "client", List.of(), null),
-                new ScopeParam("dir", "dir", "string", true, "client", List.of(), null));
+                new ScopeParam("tenant", "tenant", "string", true, "client", List.of(), null, null),
+                new ScopeParam("dir", "dir", "string", true, "client", List.of(), null, null));
     }
 
     private static VirtualScopeContract twoLevel(final String topTable) {
@@ -240,7 +240,7 @@ class VirtualScopeContractTest {
 
     private static List<ScopeParam> sourceParams() {
         return List.of(new ScopeParam("dir", "dir", "string", true, "client",
-                List.of("/home", "/etc"), null));
+                List.of("/home", "/etc"), null, null));
     }
 
     private static VirtualTableCatalog parse(final String json) {
@@ -504,8 +504,8 @@ class VirtualScopeContractTest {
         final java.util.Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
         catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
         params.put("vault", List.of(
-                new ScopeParam("tenant", "tenant", "string", true, "client", List.of(), null),
-                new ScopeParam("dir", "dir", "string", true, "client", List.of(), null)));
+                new ScopeParam("tenant", "tenant", "string", true, "client", List.of(), null, null),
+                new ScopeParam("dir", "dir", "string", true, "client", List.of(), null, null)));
         final VirtualScopeContract two =
                 VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("vault"));
 

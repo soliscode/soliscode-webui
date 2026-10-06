@@ -89,7 +89,7 @@ class VirtualTableDemandTest {
         final DemandCoordinator coordinator = inlineCoordinator(publisher);
         final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();
         tables.put("files", new TableHandle(new MaterializedTable("files"), List.of(),
-                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null))));
+                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null, null))));
         new VirtualTableService(tables, (ref, schema) -> { }, coordinator, Set.of(), Set.of("files"))
                 .onActivated(def("{ \"tables\": [ " + SCOPED_SOURCE + """
                     , {"id":"big","type":"virtual","key":["dir","name"],
@@ -118,7 +118,7 @@ class VirtualTableDemandTest {
         final DemandCoordinator coordinator = inlineCoordinator(publisher);
         final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();
         tables.put("files", new TableHandle(new MaterializedTable("files"), List.of(),
-                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null))));
+                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null, null))));
         new VirtualTableService(tables, (ref, schema) -> { }, coordinator, Set.of(), Set.of("files"))
                 .onActivated(def("{ \"tables\": [ " + SCOPED_SOURCE + """
                     , {"id":"pinned","type":"virtual","key":["dir","name"],
@@ -146,7 +146,7 @@ class VirtualTableDemandTest {
         final DemandCoordinator coordinator = inlineCoordinator(publisher);
         final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();
         tables.put("files", new TableHandle(new MaterializedTable("files"), List.of(),
-                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null))));
+                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null, null))));
         final VirtualTableService service = new VirtualTableService(tables, (ref, schema) -> { },
                 coordinator, Set.of(), Set.of("files"));
         final String withBig = "{ \"tables\": [ " + SCOPED_SOURCE + """
