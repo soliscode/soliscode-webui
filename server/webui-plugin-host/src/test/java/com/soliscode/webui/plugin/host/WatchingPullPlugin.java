@@ -82,20 +82,37 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
     /**
      * Tear the statics down, and RELEASE ANY PARKED READ LAST (#232).
      *
-     * <p>The order is the whole of this method. A read parked on {@link #hold} wakes inside
-     * {@code snapshot} and asks {@code this != instance} — so {@code instance} must already be null
-     * when the latch is counted down, or the read it releases passes a guard armed against it and
-     * repopulates what the lines above just cleared. The countdown used to come three statements
-     * early, which made exactly that happen: {@code PAST_HOLD} came back as {@code {a=1}} and
-     * {@code aReadReleasedByTeardownDoesNotRepopulateTheCountersItCleared} failed about one run in
-     * twenty, and every run with a 50ms park in the window.
+     * <p>The order is the whole of this method, and it has two halves. The GUARD IS ARMED FIRST and
+     * the RELEASE COMES LAST; the clears sit between them, where nothing can observe them.
      *
-     * <p>The invariant the second guard in {@code snapshot} documents — "reset() clears these maps and
-     * only THEN counts the latch down" — was true of the MAPS and false of {@code instance}, the one
-     * field the guard actually reads. A release must be the last thing a teardown does, because
-     * everything the released work touches has to be torn down before it can look.
+     * <p>A read parked on {@link #hold} wakes inside {@code snapshot} and asks {@code this != instance}.
+     * The countdown used to come three statements before {@code instance = null}, so the read it
+     * released passed a guard armed specifically against it and repopulated what the clears had just
+     * emptied: {@code PAST_HOLD} came back as {@code {a=1}} and
+     * {@code aReadReleasedByTeardownDoesNotRepopulateTheCountersItCleared} failed about one run in
+     * twenty. The invariant the second guard documents — "reset() clears these maps and only THEN
+     * counts the latch down" — was true of the MAPS and false of {@code instance}, the one field the
+     * guard actually reads.
+     *
+     * <p><b>Arming first is the fix; releasing last is the shape.</b> Measured, not assumed: with
+     * {@code instance} nulled first, the early release no longer reproduces even with a park in its
+     * window, so the null alone is sufficient. It has to be FIRST rather than merely before the
+     * release, because a park can also end by TIMEOUT or by a test's own {@code countDown}, and
+     * neither carries a happens-before edge from anything here — a null published after the clears
+     * leaves a window those wakes land in, every run with a 200ms park widening it (MR review).
+     *
+     * <p>The countdown stays last anyway. It costs nothing, it keeps released work from running
+     * concurrently with the clears at all rather than relying on one guard to make that harmless, and
+     * it is the rule #231 established in this module's other fixture: a release is the last thing a
+     * teardown does.
      */
     static void reset() {
+        // FIRST, not merely before the release: a parked read can also wake by TIMEOUT or by a test's
+        // own countDown, and neither carries a happens-before edge from anything this method does. A
+        // null published after the clears leaves a window in which such a read passes the guard and
+        // repopulates them — small, and it reproduced every run with a 200ms park widening it. Armed
+        // from the first statement, the guard covers every way of waking rather than one of them.
+        instance = null;   // ...so a stale instance's late release is dropped rather than recorded
         READS.clear();
         PAST_HOLD.clear();
         RELEASED.clear();
@@ -103,7 +120,6 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
         LAST_SEEN.set(0);
         REPORTED.set(0);
         SUBSCRIPTIONS_CLOSED.set(0);
-        instance = null;   // ...so a stale instance's late release is dropped rather than recorded
         final CountDownLatch held = hold;
         hold = null;       // cleared before the release, so a read ARRIVING now does not park either
         if (held != null) {
