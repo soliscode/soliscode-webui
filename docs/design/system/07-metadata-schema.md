@@ -94,6 +94,27 @@ numeric column publishes today, and refusing it unconditionally would break it o
 client still declines to offer the control for such a column, so the behaviour is the same at every
 version and 1.19 adds only the diagnostic.
 
+### A view column may be declared `hidden` (table views, metadataVersion 1.20)
+
+`"hidden": true` on a table view's column means **available but off**: the column is part of the view,
+the column chooser lists it, and the user can turn it on — it simply is not shown until they do. It is
+the declarative half of the chooser (tables.md T11, ADR-0042), and what makes a wide table shippable
+with a sane default screen: ten columns declared, four on by default, the other six one click away.
+
+**It is a DEFAULT, not a state.** A user's own show/hide is an override recorded per column, so a
+column the author declared `hidden` and the user turned on stays on across a remount, and one left
+untouched follows the declaration if a later publish changes it.
+
+**A view may not declare every column `hidden`.** The result is a table with no columns at all, whose
+chooser is the only way back and which looks exactly like a broken panel. Refused at publish from 1.20.
+A view that declares **no** `columns` array is untouched: that is the "take the live schema" case, not
+an all-hidden one.
+
+**Fenced because it is a new field, so an older server would reject the document outright** — the
+client's reader is gated to match, and below 1.20 the flag is ignored rather than honoured. Honouring
+it below the fence would mean a document that hides columns on a new client and shows them on an old
+one.
+
 ### `sourceOptions` (source tables, metadataVersion 1.18)
 
 Optional per-table options the source's plugin reads — a string → string map. The two bundled plugins
@@ -254,7 +275,8 @@ A single-view panel uses the `view` shorthand:
         { "ref": "bid", "format": "#,##0.00", "flashOnChange": true },
         { "ref": "ask", "format": "#,##0.00", "flashOnChange": true },
         { "ref": "last", "format": "#,##0.00", "flashOnChange": true },
-        { "ref": "volume", "format": "#,##0" }
+        { "ref": "volume", "format": "#,##0" },
+        { "ref": "exchange", "hidden": true }
       ],
       "columnGroups": [ { "title": "Quote", "children": ["bid", "ask", "last"] } ],
       "defaultSort": [ { "column": "symbol", "dir": "asc" } ],
@@ -938,7 +960,7 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.19** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.20** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -949,7 +971,8 @@ contrast lint (Q5).
   #182; **1.14** a source table's `params`, **1.15** a table view's `params` and **1.16** a source
   table's `mode`/`refreshMs`, and **1.17** a virtual table's `params` plus a stage's `paramMap` —
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
-  `searchable` must name a TEXT column, #223 — each extends ADR-0015): the server
+  `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230 —
+  each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
