@@ -398,13 +398,17 @@ final class ScopeStateTest {
 
         static final String PLUGIN_ID = "test.scope-state";
 
+        /** Fires once a read has ENTERED, counted itself, and decided whether it owns the hold —
+         *  in that order, so a waiter can rely on all three (#231). */
         final CountDownLatch entered = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
         final AtomicBoolean truncate = new AtomicBoolean();
         final AtomicBoolean blockFirst = new AtomicBoolean();
         /** Snapshots ASKED FOR — incremented on ENTRY, so it says a read STARTED and never that its
          *  answer landed. Ordering a step on this alone races the apply; since 5c-i the state map
-         *  seeds UNREAD, so waiting for a real value is the stronger wait. */
+         *  seeds UNREAD, so waiting for a real value is the stronger wait. Written BEFORE
+         *  {@link #entered} counts down (#231), which is what makes awaiting that latch a valid way
+         *  to read this at all. */
         final AtomicInteger calls = new AtomicInteger();
         /** Arm before a RE-open, so the fresh materialisation is still reading while a test looks. */
         final AtomicBoolean blockNext = new AtomicBoolean();
@@ -422,14 +426,24 @@ final class ScopeStateTest {
 
         @Override
         public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
-            entered.countDown();
             calls.incrementAndGet();
             // Decided on ENTRY, before any blocking — as a real source does, since the answer
             // describes what it read. Reading the flag on the way OUT made a held-open snapshot come
             // back carrying whatever the test had switched to meanwhile, which is how the
             // superseded-answer test came to prove nothing.
             final boolean cut = truncate.get();
-            if (blockFirst.get() && held.compareAndSet(false, true)) {
+            // Claim the hold BEFORE the latch, for the same reason the counter is written before it.
+            final boolean mine = blockFirst.get() && held.compareAndSet(false, true);
+            // THE LATCH IS LAST (#231). Everything a waiter may rely on — the entry count, and which
+            // read owns the hold — is already true when `entered` fires, so `await()` returning is a
+            // happens-before edge for all of it. Released first, as it was, it licensed observations
+            // of state this method had not written yet, and both ways of getting that wrong were
+            // live: `calls` read as 0 by the test that asserts exactly one read is in flight, and a
+            // re-demanded SECOND read winning the `held` CAS because the first had not reached it,
+            // which inverts which read is blocked and quietly dissolves the superseded-answer test's
+            // premise. Both reproduce every run with a 50ms park in the window this closes.
+            entered.countDown();
+            if (mine) {
                 try {
                     // Only the FIRST read blocks, and only until the test lets it go — a seam kept
                     // for a test that needs a materialisation to still be running.
