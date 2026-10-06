@@ -79,20 +79,52 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
     public WatchingPullPlugin() {
     }
 
+    /**
+     * Tear the statics down, and RELEASE ANY PARKED READ LAST (#232).
+     *
+     * <p>The order is the whole of this method, and it has two halves. The GUARD IS ARMED FIRST and
+     * the RELEASE COMES LAST; the clears sit between them, where nothing can observe them.
+     *
+     * <p>A read parked on {@link #hold} wakes inside {@code snapshot} and asks {@code this != instance}.
+     * The countdown used to come three statements before {@code instance = null}, so the read it
+     * released passed a guard armed specifically against it and repopulated what the clears had just
+     * emptied: {@code PAST_HOLD} came back as {@code {a=1}} and
+     * {@code aReadReleasedByTeardownDoesNotRepopulateTheCountersItCleared} failed about one run in
+     * twenty. The invariant the second guard documents — "reset() clears these maps and only THEN
+     * counts the latch down" — was true of the MAPS and false of {@code instance}, the one field the
+     * guard actually reads.
+     *
+     * <p><b>Arming first is the fix; releasing last is the shape.</b> Measured, not assumed: with
+     * {@code instance} nulled first, the early release no longer reproduces even with a park in its
+     * window, so the null alone is sufficient. It has to be FIRST rather than merely before the
+     * release, because a park can also end by TIMEOUT or by a test's own {@code countDown}, and
+     * neither carries a happens-before edge from anything here — a null published after the clears
+     * leaves a window those wakes land in, every run with a 200ms park widening it (MR review).
+     *
+     * <p>The countdown stays last anyway. It costs nothing, it keeps released work from running
+     * concurrently with the clears at all rather than relying on one guard to make that harmless, and
+     * it is the rule #231 established in this module's other fixture: a release is the last thing a
+     * teardown does.
+     */
     static void reset() {
+        // FIRST, not merely before the release: a parked read can also wake by TIMEOUT or by a test's
+        // own countDown, and neither carries a happens-before edge from anything this method does. A
+        // null published after the clears leaves a window in which such a read passes the guard and
+        // repopulates them — small, and it reproduced every run with a 200ms park widening it. Armed
+        // from the first statement, the guard covers every way of waking rather than one of them.
+        instance = null;   // ...so a stale instance's late release is dropped rather than recorded
         READS.clear();
         PAST_HOLD.clear();
         RELEASED.clear();
         HANDED.clear();
         LAST_SEEN.set(0);
         REPORTED.set(0);
-        final CountDownLatch held = hold;
-        if (held != null) {
-            held.countDown();
-        }
-        hold = null;
         SUBSCRIPTIONS_CLOSED.set(0);
-        instance = null;   // ...so a stale instance's late release is dropped rather than recorded
+        final CountDownLatch held = hold;
+        hold = null;       // cleared before the release, so a read ARRIVING now does not park either
+        if (held != null) {
+            held.countDown();   // LAST — see above
+        }
     }
 
     @Override
@@ -148,9 +180,12 @@ public final class WatchingPullPlugin implements DataSourcePlugin {
             }
         }
         // The SAME guard as the top of this method, asked again — because the latch above is where a
-        // read waits across a teardown (MR review). `reset()` clears these maps and only THEN counts the
-        // latch down, so a read released by it would wake and repopulate what was just cleared. The top
-        // guard cannot see that: this read passed it before the latch existed.
+        // read waits across a teardown (MR review). `reset()` tears every static down and counts the
+        // latch down LAST, so a read released by it wakes to find `instance` already null and adds
+        // nothing. The top guard cannot see that: this read passed it before the latch existed.
+        //
+        // That ordering is load-bearing and was wrong until #232: the countdown came three statements
+        // before `instance = null`, so the released read passed a guard armed against it.
         //
         // It matters more than the usual stale-counter tidiness: `awaitPastHold` is an ABSOLUTE count,
         // so one stale increment makes the next test's wait return immediately and re-opens the very
