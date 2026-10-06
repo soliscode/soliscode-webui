@@ -4015,6 +4015,34 @@ describe('SolisGrid column chooser — reorder (#230)', () => {
   });
 
   /**
+   * The long list is the only list with a filter, so it is the only list this could break: filter to
+   * find a column, move it, and without this the filter is gone and the list is long again.
+   */
+  it('restores the filter across a reorder reopen', () => {
+    const { grid, container, order } = reorderable(12);
+    grid.openColumnChooser(10, 10);
+    const box = document.querySelector<HTMLInputElement>('.sc-col-menu-search');
+    expect(box).not.toBeNull();
+    if (box) {
+      box.value = 'c1';
+      box.dispatchEvent(new Event('input'));
+    }
+    const shown = (): (string | undefined)[] =>
+      [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item[data-col]')]
+        .filter((row) => !row.hidden)
+        .map((row) => row.dataset['col']);
+    expect(shown()).toEqual(['c1', 'c10', 'c11']);
+
+    altArrow('c1', 'ArrowDown');
+    expect(order()[1]).toBe('c2'); // the move landed
+    // …and the rebuilt chooser still carries the filter, text and effect both.
+    expect(document.querySelector<HTMLInputElement>('.sc-col-menu-search')?.value).toBe('c1');
+    expect(shown()).toEqual(['c1', 'c10', 'c11']);
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
    * Escape after a reorder returns focus to whatever OPENED the chooser — not to the grid. The reopen
    * builds a fresh menu while the old one is being torn down, so it would otherwise capture `body` as
    * its opener and the fallback would strand focus on the grid root.

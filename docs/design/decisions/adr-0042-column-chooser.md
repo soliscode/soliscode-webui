@@ -115,7 +115,9 @@ rather than popping it open at some later unrelated column change.
 
 The reopened chooser must also **carry the original opener across**. It is built while the old menu is
 being torn down, so it would otherwise capture `body` as its opener and the next Escape would strand
-focus on the grid instead of returning it to the control that opened the chooser.
+focus on the grid instead of returning it to the control that opened the chooser. It carries the
+**filter text** across for the same kind of reason: the long list is the only list with a filter (§6),
+so losing it on each move would make it the only list that cannot be reordered without re-typing.
 
 ### 6. A filter above eight columns, and Reset last
 

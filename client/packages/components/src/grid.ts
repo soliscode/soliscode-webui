@@ -795,7 +795,13 @@ export class SolisGrid {
    * synchronously simply leaves the chooser closed rather than popping it open at the next unrelated
    * column change.
    */
-  private chooserReopen?: { x: number; y: number; focusId: string; opener?: HTMLElement };
+  private chooserReopen?: {
+    x: number;
+    y: number;
+    focusId: string;
+    opener?: HTMLElement;
+    filter?: string;
+  };
   // Pinned-column layout: when any column is pinned the grid switches to fixed-width content (so the
   // body scrolls horizontally) and pins stay put via position:sticky at these cumulative offsets.
   private pinned = false;
@@ -2179,7 +2185,7 @@ export class SolisGrid {
     );
   }
 
-  private openColumnMenu(x: number, y: number, focusColumnId?: string): void {
+  private openColumnMenu(x: number, y: number, focusColumnId?: string, filterText?: string): void {
     this.closeColumnMenu();
     if (this.columnMenu.length === 0) {
       return;
@@ -2196,6 +2202,7 @@ export class SolisGrid {
     // A filter over the list (#230). Only where the list is long enough to need one: on a four-column
     // grid it is a control that costs a row and saves nothing, which ADR-0027 asks us not to render.
     const rows = new Map<string, HTMLElement>();
+    let seedFilter: (() => void) | undefined;
     if (this.columnMenu.length > SEARCHABLE_COLUMN_COUNT) {
       const search = document.createElement('input');
       search.type = 'search';
@@ -2203,13 +2210,21 @@ export class SolisGrid {
       search.placeholder = 'Filter columns…';
       search.setAttribute('aria-label', 'Filter columns');
       search.tabIndex = -1;
-      search.addEventListener('input', () => {
+      const applyFilter = (): void => {
         const needle = search.value.trim().toLowerCase();
         for (const [id, row] of rows) {
           const descriptor = this.columnMenu.find((d) => d.id === id);
           row.hidden = needle !== '' && !(descriptor?.title ?? id).toLowerCase().includes(needle);
         }
-      });
+      };
+      search.addEventListener('input', applyFilter);
+      if (filterText !== undefined && filterText !== '') {
+        // A reopen after a chooser reorder (#230) restores the filter, because losing it would make the
+        // long list — the only list with a filter at all — the one list you cannot reorder without
+        // re-typing. Seeded before the rows are built, so `applyFilter` runs below once they exist.
+        search.value = filterText;
+        seedFilter = applyFilter;
+      }
       // TYPING must not be read as the roving-focus keys — but navigation must still reach them, or
       // the box becomes a trap: it is the first tab stop when present, so a user who cannot arrow out
       // of it cannot reach the list it filters. Only single-character keys are swallowed; Arrow/Home/
@@ -2309,6 +2324,8 @@ export class SolisGrid {
       menu.appendChild(reset);
       items.push(reset);
     }
+
+    seedFilter?.(); // the rows exist now, so a restored filter can hide the ones it excludes
 
     // Roving tabindex: exactly one item is the tab stop; arrows move focus, Enter/Space activate the
     // focused control (a `click`, which its own handler turns into the visibility/pin change + close).
@@ -2432,7 +2449,14 @@ export class SolisGrid {
     x: number,
     y: number
   ): void {
-    this.chooserReopen = { x, y, focusId: draggedId, opener: this.columnMenuOpener };
+    const filter = this.columnMenuEl?.querySelector<HTMLInputElement>('.sc-col-menu-search')?.value;
+    this.chooserReopen = {
+      x,
+      y,
+      focusId: draggedId,
+      opener: this.columnMenuOpener,
+      ...(filter !== undefined ? { filter } : {}),
+    };
     try {
       this.onColumnReorder?.(draggedId, targetId, position);
     } finally {
@@ -3062,7 +3086,7 @@ export class SolisGrid {
     // menu over the new `columnMenu` — never a stale list.
     const reopen = this.chooserReopen;
     if (reopen !== undefined) {
-      this.openColumnMenu(reopen.x, reopen.y, reopen.focusId);
+      this.openColumnMenu(reopen.x, reopen.y, reopen.focusId, reopen.filter);
       // The reopened menu captured ITS opener from the menu that was being torn down (so, `body`);
       // carry the original across, or the next Escape would drop focus instead of returning it.
       this.columnMenuOpener = reopen.opener;

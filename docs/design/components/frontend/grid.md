@@ -98,8 +98,9 @@ focus stop per row). The list is the LOGICAL order, so it can place a hidden col
 pin-region constraint — unlike the header drag, which is render-ordered and refuses a cross-region
 drop. **The grid never self-reorders**: it emits `onColumnReorder` and the host re-resolves and calls
 `setColumns`, which closes the chooser — so a chooser-initiated reorder arms a reopen for the
-synchronous window of that emit, refocused on the row that moved (and carrying the original opener
-across, or the next Escape would strand focus on the grid). Armed around the emit and cleared in a
+synchronous window of that emit, refocused on the row that moved — carrying the original opener across
+(or the next Escape would strand focus on the grid) and the filter text with it (or the long list, the
+only one with a filter, would be the only one that cannot be reordered without re-typing). Armed around the emit and cleared in a
 `finally`: a host that does not rebuild synchronously leaves the chooser closed rather than having it
 reappear at some later column change.
 
