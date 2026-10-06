@@ -4329,3 +4329,92 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
     ).toBe('both');
   });
 });
+
+/**
+ * The framework's **Columns** control (#230): the column chooser, reached from the view toolbar.
+ *
+ * The chooser itself lives in the grid and is covered there; what this pins is the shell half — the
+ * control is offered on a TABLE and only a table, and pressing it reaches THAT view's grid.
+ */
+describe('AppShell — the Columns control (#230)', () => {
+  const columnsButton = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>('[data-action="chrome.columns"]');
+
+  /** A one-panel document whose single view is a table or a gauge — the only axis under test. */
+  function def(viewType: 'table' | 'chart'): string {
+    return JSON.stringify({
+      // 1.20 (this issue); the action PIN MODEL needs 1.9+, without which no framework control can be
+      // pinned into a view toolbar at all.
+      metadataVersion: '1.20',
+      app: { id: 'dev-harness', version: '0.1.0', title: 'Dev Harness' },
+      tables: [{ id: 'prices', type: 'source', key: ['symbol'], columns: PRICES_COLUMNS }],
+      panels: [
+        {
+          id: 'panel.prices',
+          title: 'Prices',
+          view:
+            viewType === 'table'
+              ? {
+                  type: 'table',
+                  table: 'prices',
+                  config: {
+                    columns: [{ ref: 'symbol' }, { ref: 'price' }],
+                    defaultSort: [{ column: 'symbol', dir: 'asc' }],
+                  },
+                }
+              : {
+                  type: 'chart',
+                  table: 'prices',
+                  config: {
+                    chartType: 'gauge',
+                    gauge: { keyValue: 'AAPL', column: 'price', min: 0, max: 100 },
+                  },
+                },
+        },
+      ],
+      menus: [
+        { id: 'menu.main', title: 'Market', items: [{ type: 'builtin', action: 'notifications' }] },
+      ],
+    });
+  }
+
+  afterEach(() => {
+    document.querySelector('.sc-col-menu')?.remove();
+  });
+
+  it('offers Columns on a table view and opens that view’s chooser', async () => {
+    const definition = def('table');
+    const conn = makeConnection();
+    conn.setDefinition(definition);
+    const mounted = render(<AppShell model={parseAppModel(definition)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    conn.emitSubscribed(PRICES_SCHEMA_ECHO);
+    await waitFor(() => {
+      expect(columnsButton()).not.toBeNull();
+    });
+
+    act(() => {
+      columnsButton()?.click();
+    });
+    // The dispatch reached the VIEW's own grid — the shell never learns a grid or a sub id.
+    const rows = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item[data-col]')];
+    expect(rows.map((row) => row.dataset['col'])).toEqual(['symbol', 'price']);
+    mounted.unmount();
+  });
+
+  /**
+   * A chart has no column model, so the control is ABSENT rather than present-and-inert. "Is it a
+   * table" is the whole condition — unlike Search, nothing about it needs the live schema, which is
+   * why it can be model-derived and right from the first paint.
+   */
+  it('withholds Columns from a view with no columns', async () => {
+    const definition = def('chart');
+    const conn = makeConnection();
+    conn.setDefinition(definition);
+    const mounted = render(<AppShell model={parseAppModel(definition)} connection={conn.client} />);
+    await openViaCatalog('Prices');
+    conn.emitSubscribed(PRICES_SCHEMA_ECHO);
+    expect(columnsButton()).toBeNull();
+    mounted.unmount();
+  });
+});

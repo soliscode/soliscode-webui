@@ -41,6 +41,7 @@ export interface ActionToolbarProps {
   viewRefreshable?: boolean;
   /** Whether this view can answer a server-side search (#223) — gates the Search control. */
   viewSearchable?: boolean;
+  viewColumnsChoosable?: boolean;
   /** Whether a refresh this view asked for is still in flight (slice 4d). */
   viewRefreshing?: boolean;
   /** The view's selection snapshot store — the toolbar re-renders + re-evaluates guards on a set change. */
@@ -85,6 +86,7 @@ export function ActionToolbar({
   viewId,
   viewRefreshable,
   viewSearchable,
+  viewColumnsChoosable,
   viewRefreshing,
   selectionStore,
   settingsService,
@@ -129,8 +131,18 @@ export function ActionToolbar({
         viewRefreshable,
         viewRefreshing,
         viewSearchable,
+        viewColumnsChoosable,
       }),
-    [appId, panelId, viewId, selection, viewRefreshable, viewRefreshing, viewSearchable]
+    [
+      appId,
+      panelId,
+      viewId,
+      selection,
+      viewRefreshable,
+      viewRefreshing,
+      viewSearchable,
+      viewColumnsChoosable,
+    ]
   );
 
   // Members first, then the inline/overflow split — shared with the panel header so the two surfaces

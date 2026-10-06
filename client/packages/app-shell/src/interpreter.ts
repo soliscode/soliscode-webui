@@ -1385,6 +1385,7 @@ export const LINK_PANEL_FROM_LIST_ACTION = 'chrome.link-panel-from-list';
 const UNLINK_PANEL_ACTION = 'chrome.unlink-panel';
 const REFRESH_ACTION = 'chrome.refresh';
 const SEARCH_ACTION = 'chrome.search';
+const COLUMNS_ACTION = 'chrome.columns';
 
 /**
  * Every action the FRAMEWORK registers of its own accord.
@@ -1400,6 +1401,7 @@ export const FRAMEWORK_ACTION_IDS: readonly string[] = [
   UNLINK_PANEL_ACTION,
   REFRESH_ACTION,
   SEARCH_ACTION,
+  COLUMNS_ACTION,
 ];
 
 /**
@@ -1631,6 +1633,38 @@ function searchAction(schema19: boolean): ActionModel {
     menuLocation: 'Search',
     toolbars: { 'view-toolbar': 'pinned' },
     visibleWhen: compile('view.searchable'),
+    ...(schema19 ? { pinModel: true } : {}),
+  };
+}
+
+/**
+ * The framework-emitted **Columns** control (#230) — the column chooser, reached from the view toolbar.
+ *
+ * The same shape as {@link searchAction}: global registration, a button pinned to the view toolbar, a
+ * `menuLocation` (from 1.9 a header renders its overflow through `buildMenu`, which omits an action
+ * declaring no menu path — an unpinned control without one would be unreachable), and dispatch through
+ * a per-view registry so the shell never learns a grid.
+ *
+ * <p><b>Not the panel settings gear</b>, which tables.md T11 named before ADR-0028 existed. That
+ * popover renders setting DECLARATIONS filtered to what the panel consumes; column layout is per-panel
+ * view STATE, so hosting the chooser there would mean a carve-out in a surface whose whole design is
+ * "render the declarations that apply". T11 is amended rather than quietly diverged from.
+ *
+ * <p>No `enabledWhen`: opening a chooser is local and idempotent, so there is no in-flight state a
+ * second press could collide with.
+ */
+function columnsAction(schema19: boolean): ActionModel {
+  return {
+    id: COLUMNS_ACTION,
+    scopedId: formatActionId({ kind: 'global' }, COLUMNS_ACTION),
+    label: 'Columns',
+    icon: 'columns' satisfies BuiltinIcon,
+    description: 'Show, hide, reorder and pin this view’s columns',
+    target: { kind: 'builtin', action: 'columns' },
+    control: 'button',
+    menuLocation: 'Columns',
+    toolbars: { 'view-toolbar': 'pinned' },
+    visibleWhen: compile('view.columnsChoosable'),
     ...(schema19 ? { pinModel: true } : {}),
   };
 }
@@ -2151,6 +2185,7 @@ export function parseAppModel(json: string): AppModel {
   // `view-toolbar` inherits into every view's bar. Its guard then decides where it appears.
   actions.register({ kind: 'global' }, refreshAction(gates.v19));
   actions.register({ kind: 'global' }, searchAction(gates.v19));
+  actions.register({ kind: 'global' }, columnsAction(gates.v19));
 
   // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
   // blank id / the framework-only `action` type) are dropped, and `chrome.*` / `theme.*` / `dialog.*`

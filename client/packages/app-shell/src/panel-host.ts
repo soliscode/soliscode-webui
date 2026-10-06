@@ -45,6 +45,16 @@ export interface MountedView {
    * late is better than present-and-inert.
    */
   openSearch?: () => void;
+  /**
+   * Open this view's column chooser, now (#230).
+   *
+   * Exposed by the VIEW like {@link openSearch}, because the grid is the thing that has a column
+   * model. Unlike `openSearch`, presence here is NOT the visibility signal: whether a view HAS
+   * columns to choose is "is it a table", which the model answers (`viewIsTable`), so the control is
+   * right from the first paint. Every table view registers this unconditionally — including one
+   * whose columns are all hidden, which is precisely the state only this control can get out of.
+   */
+  openColumns?: () => void;
 }
 
 /** A view-mounter's handle to its panel's persisted state + selection + link overlay. */

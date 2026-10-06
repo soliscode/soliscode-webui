@@ -1283,3 +1283,121 @@ describe('mountTableView — the server-side search entry points (#223)', () => 
     mounted.dispose();
   });
 });
+
+/**
+ * The column chooser's dispatch seam (#230): the framework's Columns control reaches the grid through
+ * the view, because the view is what holds the grid.
+ */
+describe('mountTableView — the column chooser entry point (#230)', () => {
+  let container: HTMLElement;
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+  afterEach(() => {
+    container.remove();
+    document.querySelector('.sc-col-menu')?.remove();
+  });
+
+  const status = (): string => container.querySelector('.sc-table-status')?.textContent ?? '';
+
+  it('opens the chooser on the grid, positioned from the grid itself', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 10 });
+
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    expect(mounted.openColumns).toBeDefined();
+    mounted.openColumns?.();
+    expect(document.querySelector('.sc-col-menu')).not.toBeNull();
+    mounted.dispose();
+  });
+
+  /**
+   * Registered UNCONDITIONALLY, including where every column is hidden — which is the one state with
+   * no header cell left to right-click, so the toolbar control is the only way back.
+   */
+  it('still opens when every column is hidden', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      panelHost({ initialViewState: { hidden: { symbol: true } } })
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 10 });
+
+    mounted.openColumns?.();
+    const rows = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item[data-col]')];
+    expect(rows.map((row) => row.dataset['col'])).toEqual(['symbol']);
+    mounted.dispose();
+  });
+
+  /**
+   * Pressed before SUBSCRIBED there is no column model to list, so it SAYS so rather than latching the
+   * press the way search does: a chooser that pops up unprompted a second later is worse than one
+   * that explains itself, and a control that silently does nothing looks broken.
+   */
+  it('explains itself when pressed before the schema arrives', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    mounted.openColumns?.();
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    expect(status()).toContain('Columns are available once');
+    mounted.dispose();
+  });
+
+  /** Reset drops the overrides and re-resolves — the declared order comes back. */
+  it('resets the column layout from the chooser', () => {
+    const h = makeHarness();
+    const saved: unknown[] = [];
+    const mounted = mountTableView(
+      container,
+      view(
+        tableConfig({
+          columns: [
+            { ref: 'symbol', flashOnChange: false, searchable: true },
+            { ref: 'price', flashOnChange: false },
+          ],
+        })
+      ),
+      h.connection,
+      createFrameScheduler(),
+      panelHost({
+        initialViewState: { columnOrder: ['price', 'symbol'], hidden: { symbol: true } },
+        setViewState: (state) => saved.push(state),
+      })
+    );
+    h.emitSubscribed({
+      schema: [
+        { id: 'symbol', type: 1 },
+        { id: 'price', type: 2 },
+      ],
+      totalRows: 10,
+    });
+    mounted.openColumns?.();
+    document.querySelector<HTMLElement>('.sc-col-menu-reset')?.click();
+
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).not.toHaveProperty('columnOrder');
+    expect(saved[0]).not.toHaveProperty('hidden');
+    // …and the grid rebuilt on the declared order, with the hidden column back.
+    expect(
+      [...container.querySelectorAll<HTMLElement>('.sc-grid-header .sc-cell')].map(
+        (cell) => cell.dataset['col']
+      )
+    ).toEqual(['symbol', 'price']);
+    mounted.dispose();
+  });
+});

@@ -203,6 +203,7 @@ describe('what a `toolbars` entry grants an INHERITED action (ADR-0029 §6)', ()
       'action:panel:panel.x#export',
       'action:global:#chrome.refresh',
       'action:global:#chrome.search',
+      'action:global:#chrome.columns',
     ]);
   });
 });

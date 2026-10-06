@@ -922,6 +922,21 @@ export function mountTableView(
     openSearch: () => {
       openSearchNow(true);
     },
+    // The framework's Columns control dispatches through here (#230), registered unconditionally for
+    // the same reason: a grid with nothing to choose simply opens nothing (`openColumnChooser` is a
+    // no-op there), and the alternative — registering only when the grid says it can — would make the
+    // all-hidden view, the one case with no header cell to right-click, the one case with no way back.
+    openColumns: () => {
+      if (grid === undefined) {
+        // Pressed before SUBSCRIBED: there is no column model yet, so there is nothing to list. SAY so
+        // rather than latching it the way `openSearch` does — a chooser that pops up unprompted a
+        // second later is worse than one that explains itself, and a control that silently does
+        // nothing is a control that looks broken.
+        setStatus('Columns are available once this view\u2019s data arrives.');
+        return;
+      }
+      grid.openColumnChooser();
+    },
     dispose: () => {
       container.removeEventListener('keydown', onFindChord);
       offDelta();

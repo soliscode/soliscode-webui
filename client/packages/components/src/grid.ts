@@ -553,6 +553,10 @@ const STYLES = `
 /* Pin toggles (tables.md T11): per-column left/right pin buttons; the active side is filled. */
 .sc-col-menu-pins{display:flex;gap:2px}
 .sc-col-menu-search{display:block;box-sizing:border-box;width:calc(100% - 16px);margin:2px 8px 4px;padding:2px 6px;font:inherit;border:1px solid var(--sc-color-border, #ccc);border-radius:2px;background:var(--sc-form-input-bg, #fff);color:var(--sc-form-input-text, inherit)}
+.sc-col-menu-grip{cursor:grab;color:var(--sc-color-text-secondary, #8c8c8c);padding-right:2px;line-height:1}
+.sc-col-menu-grip:active{cursor:grabbing}
+.sc-col-menu-dragging{opacity:0.5}
+.sc-col-menu-drop{box-shadow:inset 0 0 0 1px var(--sc-color-primary, #1677ff)}
 .sc-col-menu-reset{border-top:1px solid var(--sc-color-border, #ccc);margin-top:4px;padding-top:6px;cursor:pointer;color:var(--sc-color-text-secondary, #8c8c8c)}
 .sc-col-menu-reset:hover{color:var(--sc-color-text, inherit)}
 .sc-col-pin{cursor:pointer;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-color-bg-surface, #fff);color:inherit;font:inherit;font-size:12px;line-height:1.3;padding:0 5px}
@@ -777,6 +781,21 @@ export class SolisGrid {
   private columnMenuCleanup?: () => void;
   /** The element focused when the column menu opened, restored when it closes by keyboard/activation. */
   private columnMenuOpener?: HTMLElement;
+  /** The in-flight chooser drag's document listeners, so a close mid-drag cannot leave them behind. */
+  private activeChooserDrag?: {
+    onMove: (event: MouseEvent) => void;
+    onUp: (event: MouseEvent) => void;
+  };
+  /**
+   * Armed for the duration of a chooser-initiated reorder (#230).
+   *
+   * A reorder is emitted to the HOST, which re-resolves and calls {@link setColumns} — and that closes
+   * the chooser. Without this the chooser would vanish on every move, so one move is all a keyboard
+   * user gets. Armed around the emit and cleared in a `finally`, so a host that does not rebuild
+   * synchronously simply leaves the chooser closed rather than popping it open at the next unrelated
+   * column change.
+   */
+  private chooserReopen?: { x: number; y: number; focusId: string; opener?: HTMLElement };
   // Pinned-column layout: when any column is pinned the grid switches to fixed-width content (so the
   // body scrolls horizontally) and pins stay put via position:sticky at these cumulative offsets.
   private pinned = false;
@@ -896,8 +915,7 @@ export class SolisGrid {
           ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu')
         ) {
           event.preventDefault();
-          const rect = root.getBoundingClientRect();
-          this.openColumnMenu(rect.left + 8, rect.top + 8);
+          this.openColumnChooser();
           return;
         }
         // Navigation + selection keys act only when the grid root itself has focus — never while a cell
@@ -2140,7 +2158,16 @@ export class SolisGrid {
    *
    * <p>A no-op where the grid has no chooser to open, so a caller never has to ask first.
    */
-  openColumnChooser(x: number, y: number): void {
+  openColumnChooser(x?: number, y?: number): void {
+    if (x === undefined || y === undefined) {
+      // No anchor: the view toolbar's control dispatches through the action layer, which carries an
+      // invocation CONTEXT and not a DOM event, so there is no element to measure. Open where the
+      // keyboard entry point opens — the grid's own top-left — rather than threading a DOM node
+      // through the action layer for one control.
+      const rect = this.root.getBoundingClientRect();
+      this.openColumnMenu(rect.left + 8, rect.top + 8);
+      return;
+    }
     this.openColumnMenu(x, y);
   }
 
@@ -2152,7 +2179,7 @@ export class SolisGrid {
     );
   }
 
-  private openColumnMenu(x: number, y: number): void {
+  private openColumnMenu(x: number, y: number, focusColumnId?: string): void {
     this.closeColumnMenu();
     if (this.columnMenu.length === 0) {
       return;
@@ -2206,6 +2233,24 @@ export class SolisGrid {
       item.className = 'sc-col-menu-item';
       item.dataset['col'] = descriptor.id;
 
+      // Reorder affordance (#230): a grip for the pointer, Alt+Arrow for the keyboard. The grip is NOT
+      // a focus stop — it is the pointer half of one operation, and a second stop per row would double
+      // the arrow presses it takes to cross the list. The keyboard half is advertised on the label
+      // instead, via `aria-keyshortcuts`, which is what a screen reader announces.
+      if (this.onColumnReorder) {
+        item.classList.add('sc-col-menu-reorderable');
+        const grip = document.createElement('span');
+        grip.className = 'sc-col-menu-grip';
+        grip.textContent = '\u283f'; // ⠿ — the conventional drag grip
+        grip.setAttribute('aria-hidden', 'true');
+        grip.title = 'Drag to reorder (or Alt+\u2191 / Alt+\u2193)';
+        grip.addEventListener('mousedown', (event) => {
+          event.preventDefault(); // no text selection while dragging a row
+          this.beginChooserReorder(descriptor.id, event.clientY, x, y);
+        });
+        item.appendChild(grip);
+      }
+
       // Visibility toggle (checkbox + title). Disabled for the last visible column (hiding it would
       // collapse the header + make the chooser unreachable); a non-clickable label when not wired.
       const label = document.createElement('span');
@@ -2215,6 +2260,9 @@ export class SolisGrid {
         label.setAttribute('role', 'menuitemcheckbox');
         label.setAttribute('aria-checked', descriptor.hidden ? 'false' : 'true');
         label.tabIndex = -1;
+        if (this.onColumnReorder) {
+          label.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
+        }
         if (!descriptor.hidden && visibleCount <= 1) {
           // Focusable but inert, so a keyboard user can see the item exists and why it can't be toggled.
           label.classList.add('sc-col-menu-item-disabled');
@@ -2277,6 +2325,19 @@ export class SolisGrid {
       items[next]?.focus();
     };
     menu.addEventListener('keydown', (event) => {
+      // Alt+Arrow MOVES the focused column; a plain Arrow moves focus. Checked before the switch
+      // below, which would otherwise read the modified key as navigation and swallow it.
+      if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        event.preventDefault();
+        const row = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+          '.sc-col-menu-item[data-col]'
+        );
+        const id = row?.dataset['col'];
+        if (id !== undefined) {
+          this.moveChooserColumn(id, event.key === 'ArrowUp' ? -1 : 1, x, y);
+        }
+        return;
+      }
       switch (event.key) {
         case 'ArrowDown':
           event.preventDefault();
@@ -2336,7 +2397,111 @@ export class SolisGrid {
     // Remember what had focus so a keyboard/activation close returns focus there (not to `body`) — the
     // grid root when opened via Shift+F10, which works even on a selection-only grid (issue #53 review).
     this.columnMenuOpener = (document.activeElement as HTMLElement | null) ?? undefined;
-    focusAt(0); // move focus into the menu so it is immediately keyboard-operable
+    // Move focus into the menu so it is immediately keyboard-operable — onto the column that just
+    // moved when this is a reopen, so Alt+Arrow can be pressed again and the row walks the list.
+    const preferred =
+      focusColumnId === undefined
+        ? -1
+        : items.findIndex(
+            (el) => el.closest<HTMLElement>('[data-col]')?.dataset['col'] === focusColumnId
+          );
+    focusAt(preferred >= 0 ? preferred : 0);
+  }
+
+  /** Move a chooser row one slot up (-1) or down (+1) in the LOGICAL order; a no-op at either end. */
+  private moveChooserColumn(id: string, delta: -1 | 1, x: number, y: number): void {
+    const index = this.columnMenu.findIndex((descriptor) => descriptor.id === id);
+    const target = index < 0 ? undefined : this.columnMenu[index + delta];
+    if (target === undefined) {
+      return; // already first/last — nothing to swap with
+    }
+    this.reorderFromChooser(id, target.id, delta < 0 ? 'before' : 'after', x, y);
+  }
+
+  /**
+   * Emit a chooser reorder and keep the chooser open across the host's rebuild (#230).
+   *
+   * The grid never self-reorders: the host re-resolves the column model and calls {@link setColumns},
+   * which is also what closes this menu — so the reopen is armed around the emit. See
+   * {@link chooserReopen} for why it is armed only for that synchronous window.
+   */
+  private reorderFromChooser(
+    draggedId: string,
+    targetId: string,
+    position: 'before' | 'after',
+    x: number,
+    y: number
+  ): void {
+    this.chooserReopen = { x, y, focusId: draggedId, opener: this.columnMenuOpener };
+    try {
+      this.onColumnReorder?.(draggedId, targetId, position);
+    } finally {
+      this.chooserReopen = undefined;
+    }
+  }
+
+  /**
+   * Pointer drag of a chooser row: arm on the grip's mousedown, become a reorder once the pointer has
+   * actually moved, and on release move the dragged column to whichever row it was dropped on. Mouse
+   * events rather than HTML5 drag-and-drop, matching {@link beginReorder} in the header.
+   */
+  private beginChooserReorder(columnId: string, startY: number, x: number, y: number): void {
+    this.endChooserDrag(); // defensive
+    const rowOf = (id: string): HTMLElement | null | undefined =>
+      this.columnMenuEl?.querySelector<HTMLElement>(`.sc-col-menu-item[data-col="${id}"]`);
+    let moved = false;
+    let hovered: HTMLElement | undefined;
+    const onMove = (event: MouseEvent): void => {
+      if (!moved) {
+        if (Math.abs(event.clientY - startY) <= REORDER_THRESHOLD_PX) {
+          return; // not yet a drag: a grip press that never moves must leave the list alone
+        }
+        moved = true;
+        rowOf(columnId)?.classList.add('sc-col-menu-dragging');
+      }
+      const row = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+        '.sc-col-menu-item[data-col]'
+      );
+      const next = row?.dataset['col'] === columnId ? undefined : (row ?? undefined);
+      if (next !== hovered) {
+        hovered?.classList.remove('sc-col-menu-drop');
+        next?.classList.add('sc-col-menu-drop');
+        hovered = next;
+      }
+    };
+    const onUp = (event: MouseEvent): void => {
+      this.endChooserDrag();
+      hovered?.classList.remove('sc-col-menu-drop');
+      rowOf(columnId)?.classList.remove('sc-col-menu-dragging');
+      if (!moved) {
+        return; // a click on the grip, not a drag
+      }
+      const targetId = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+        '.sc-col-menu-item[data-col]'
+      )?.dataset['col'];
+      if (targetId === undefined || targetId === columnId) {
+        return;
+      }
+      const from = this.columnMenu.findIndex((descriptor) => descriptor.id === columnId);
+      const to = this.columnMenu.findIndex((descriptor) => descriptor.id === targetId);
+      if (from < 0 || to < 0) {
+        return;
+      }
+      // Drop AFTER the target when dragging down the list, BEFORE when dragging up — so an adjacent
+      // drop swaps the two rather than being a no-op.
+      this.reorderFromChooser(columnId, targetId, from < to ? 'after' : 'before', x, y);
+    };
+    this.activeChooserDrag = { onMove, onUp };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
+  private endChooserDrag(): void {
+    if (this.activeChooserDrag) {
+      document.removeEventListener('mousemove', this.activeChooserDrag.onMove);
+      document.removeEventListener('mouseup', this.activeChooserDrag.onUp);
+      this.activeChooserDrag = undefined;
+    }
   }
 
   /** Close the chooser and return focus to the element that opened it (fallback: the grid root). */
@@ -2351,6 +2516,7 @@ export class SolisGrid {
   }
 
   private closeColumnMenu(): void {
+    this.endChooserDrag(); // a chooser that closes mid-drag must not leave document listeners behind
     if (this.columnMenuEl) {
       this.columnMenuEl.remove();
       this.columnMenuEl = undefined;
@@ -2891,6 +3057,16 @@ export class SolisGrid {
     // A header-row-count change (flat ↔ grouped) changes the body height, hence the visible range —
     // re-emit the viewport so the subscription window matches the new layout.
     this.onScroll();
+    // This rebuild IS the response to a chooser reorder: put the chooser back, focused on the row that
+    // moved (#230). `closeColumnMenu` above has already torn down the old one, so this builds a fresh
+    // menu over the new `columnMenu` — never a stale list.
+    const reopen = this.chooserReopen;
+    if (reopen !== undefined) {
+      this.openColumnMenu(reopen.x, reopen.y, reopen.focusId);
+      // The reopened menu captured ITS opener from the menu that was being torn down (so, `body`);
+      // carry the original across, or the next Escape would drop focus instead of returning it.
+      this.columnMenuOpener = reopen.opener;
+    }
   }
 
   private toggleSort(column: string): void {
