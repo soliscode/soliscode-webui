@@ -54,13 +54,28 @@ Adopt OSHI, confined as follows:
    under every profile); OSHI loads only when the active metadata starts the source. The
    `demo-system` launch adds `--enable-native-access=ALL-UNNAMED` (Java 25 restricted native
    access); `dev`/`demo` launches need no flag.
-5. **Demo-only exposure posture**: the **operative** subscribe-time control is
-   `webui.rbac.tables.<table>` configuration (`ResourceAuthorizer`'s documented MVP bridge);
-   `application-demo-system.yaml` ships it commented with guidance — dev accept-all
-   principals carry no roles, so an active requirement would fail-closed the demo itself —
-   and a real-IdP deployment uncomments it. The metadata `requiredRoles` field is declared
-   as the forward-looking source of truth but is inert until the Metadata-Service RBAC
-   bridge lands. Tables exclude command lines/paths/environment and are documented and
+5. **Demo-only exposure posture** — **AMENDED by #203; this paragraph's original decision is
+   reversed.** It said the **operative** subscribe-time control was `webui.rbac.tables.<table>`
+   configuration (`ResourceAuthorizer`'s documented MVP bridge), shipped commented in
+   `application-demo-system.yaml` with the reason given — dev accept-all principals carry no roles, so
+   an active requirement would fail-closed the demo itself — and that the metadata `requiredRoles`
+   field was "declared as the forward-looking source of truth but inert until the Metadata-Service RBAC
+   bridge lands".
+
+   **That bridge is #203, and the metadata field is now the policy.** `ResourceAuthorizer` indexes the
+   active document on every activation, so every `requiredRoles` in `demo-system.json` gates SUBSCRIBE —
+   including, since #203, `threads`, which had none and was the one ungated door into the same source.
+   The config property survives deprecated: it can only ever ADD a requirement, never cancel the
+   document's, so a deployment that set it is not loosened on upgrade.
+
+   The fail-closed hazard this paragraph correctly predicted is answered by `webui.oidc.dev-roles`,
+   which names the roles a DEV accept-all principal holds (`system.read` for this profile). It cannot
+   reach production by construction: DEV mode already requires both `webui.oidc.dev-mode=true` and the
+   `dev` profile and is refused outright under `prod`.
+
+   One correction while amending: the original also implied the inert field still gated what a session
+   SAW. It did not — `MetadataFilter` applies its role test to the app, panels, commands and actions and
+   never to a table, so before #203 a table's `requiredRoles` gated **nothing at all**. Tables exclude command lines/paths/environment and are documented and
    tested only under the `dev` accept-all profile. No production use is endorsed by this
    decision.
 

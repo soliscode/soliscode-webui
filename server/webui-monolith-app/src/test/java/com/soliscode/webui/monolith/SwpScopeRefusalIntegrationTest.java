@@ -102,11 +102,15 @@ class SwpScopeRefusalIntegrationTest {
         Files.writeString(dir.resolve("refusing.json"), MAPPER.writeValueAsString(root),
                 StandardCharsets.UTF_8);
         registry.add("webui.metadata.bundled", () -> "/metadata/refusing.json");
-        // The SUBSCRIBE role gate reads CONFIG, not the document: `ResourceAuthorizer` is an explicit
-        // MVP bridge (`webui.rbac.tables.<ref>`) until the metadata service supplies requiredRoles per
-        // resource. A document-only `requiredRoles` gates what a session SEES, never what it may
-        // subscribe to — which is a live gap for the bundled demo-system tables, filed separately.
-        registry.add("webui.rbac.tables." + RefusingPullPlugin.SECRET_TABLE_ID, () -> "nobody");
+        // Since #203 the SUBSCRIBE role gate reads the DOCUMENT, so this table's own `requiredRoles`
+        // is what makes `mayRead` answer false and the composed refusal collapse. The old comment here
+        // said a document-only `requiredRoles` "gates what a session SEES, never what it may subscribe
+        // to"; both halves were wrong — it gated subscription (the config bridge nothing set) and it
+        // never gated visibility either, because `MetadataFilter` does not apply its role test to a
+        // table at all.
+        //
+        // The config key is left OFF deliberately: with it set, this test passed whether or not the
+        // document was ever read, which is the shape of an assertion that cannot fail.
     }
 
     private static void addRefusingSource(final ObjectNode root) {

@@ -162,14 +162,25 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
 The `processes` table publishes host process names, owning users, and lifetimes to any
 entitled session — host introspection, not business data. Posture:
 
-- **The operative gate is configuration**: `ResourceAuthorizer` resolves subscribe-time
-  required roles from `webui.rbac.tables.<table>` config, per its documented MVP bridge; the
-  metadata `requiredRoles` field is validated but **not yet read at subscribe time** (the
-  table still declares it as the forward-looking source of truth, inert until the
-  Metadata-Service RBAC bridge lands — recorded follow-up). `application-demo-system.yaml`
-  ships the property **commented, with guidance** (the `webui.oidc.issuer` precedent): dev
-  accept-all principals carry an empty role set, so an active requirement would fail-closed
-  the demo itself; a real-IdP deployment uncomments it alongside its issuer config.
+- **The operative gate is the DOCUMENT** (#203): `ResourceAuthorizer` indexes the active
+  definition on every activation, so each table's `requiredRoles` gates SUBSCRIBE — and so do
+  the `requiredRoles` of every physical table a virtual table's pipeline reads, since a
+  derived table with no gate of its own would otherwise launder a gated source. `threads`
+  carries `system.read` as of #203; it previously had none, which was invisible only while
+  the declaration gated nothing.
+
+  This paragraph used to say the operative gate was `webui.rbac.tables.<table>` configuration
+  and that the metadata field was "validated but not yet read at subscribe time". That was
+  true, and it was the defect: nothing outside tests set the property, so the declaration
+  gated **nothing at all** — not subscription, and not visibility either, because
+  `MetadataFilter` applies its role test to the app, panels, commands and actions and never to
+  a table. The config property survives **deprecated** and can only ever ADD a requirement,
+  never cancel the document's, so a deployment that set it is not loosened on upgrade.
+
+  The fail-closed hazard the old guidance correctly named — dev accept-all principals carry an
+  empty role set — is answered by **`webui.oidc.dev-roles`**, which this profile sets to
+  `system.read`. It cannot reach production: DEV mode requires both `webui.oidc.dev-mode=true`
+  and the `dev` profile, and is refused under `prod`.
 - The app is **demo/dev-only**: `demo-system` is documented and tested only alongside `dev`.
   Running the source in a production assembly is a deliberate operator act (drop the plugin
   jar into `webui.plugins.dir` on an adapter) and inherits the standard doc-09 entitlement

@@ -1,32 +1,98 @@
 package com.soliscode.webui.monolith;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import jakarta.annotation.PostConstruct;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.metadata.AppDefinition;
+
 /**
  * Resource-level RBAC (doc 09 §Authorization): a subscribe is allowed only if the session's roles
- * intersect the resource's {@code requiredRoles} (empty ⇒ any authenticated user). The role set
- * comes from the access token's {@code realm_access.roles} (re-evaluated on every TOKEN_REFRESH).
+ * satisfy the resource's {@code requiredRoles}. The role set comes from the access token's
+ * {@code realm_access.roles} (re-evaluated on every TOKEN_REFRESH).
  *
- * <p>MVP bridge: until the Metadata Service (doc 07, M3) supplies {@code requiredRoles} per
- * resource, they are read from configuration — {@code webui.rbac.tables.<tableRef>} as a
- * comma-separated role list. Unset ⇒ no required roles. The Metadata Service replaces this without
- * changing the enforcement points.
+ * <p><b>The DOCUMENT is the policy (#203).</b> This class used to read
+ * {@code webui.rbac.tables.<tableRef>} from configuration and nothing else — an MVP bridge whose own
+ * javadoc said "until the Metadata Service supplies {@code requiredRoles} per resource" — and nothing
+ * outside tests ever set that property. So every {@code requiredRoles} in a bundled document gated
+ * nothing at all: not subscription, and not visibility either, because {@code MetadataFilter} applies
+ * its role test to apps, panels, commands and actions and never to a table. The declaration was inert.
+ *
+ * <p>It now indexes the active definition on every activation, which is what the MVP comment always
+ * said would happen "without changing the enforcement points" — and the four of them are unchanged.
+ *
+ * <h2>The composition is a CONJUNCTION of disjunctions, and the distinction is the whole rule</h2>
+ *
+ * <p>{@code requiredRoles} is <b>any-of</b>: holding one of the named roles is enough. So combining two
+ * sources by UNION <i>adds alternatives</i> and LOOSENS the gate — a design review caught exactly that
+ * mistake here, where the first draft of this change reasoned "more required roles ⇒ fewer sessions
+ * admitted", which is true of a conjunction and false of this disjunction. A config requirement of
+ * {@code viewer} unioned with a document requirement of {@code admin} would have admitted a
+ * viewer-only session to an admin-only table.
+ *
+ * <p>So each source is its own gate and all of them must pass:
+ * <pre>
+ *   satisfies(app roles) && satisfies(table's document roles) && satisfies(table's config roles)
+ *   satisfies(S) = S is empty || S intersects the session's roles
+ * </pre>
+ * Every conjunct can only ever remove sessions, so the deprecated config override can only ADD a
+ * requirement — never cancel one — which is the property that lets it keep working untouched.
+ *
+ * <h2>Deny by default, because the alternative is invisible</h2>
+ *
+ * <p>The index starts as {@link #NOT_INDEXED} and that state DENIES. An empty map would admit every
+ * table, and the window is real: {@code MetadataService.publishBundled} does not notify listeners, so
+ * the only thing that delivers the active document is the immediate reconcile inside
+ * {@code subscribe(...)} — and a registration missed on bean ordering would never be retried, since in
+ * production nothing republishes. An allow-all gate looks exactly like a working one; a deny-all gate
+ * does not. Hence the constructor injection too: Spring fully initializes {@code MetadataService}
+ * (including its {@code @PostConstruct} publish) before this constructor runs, so the reconcile below
+ * cannot find a blank service.
  */
 @Component
 public final class ResourceAuthorizer {
+
+    private static final Logger log = LoggerFactory.getLogger(ResourceAuthorizer.class);
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** The index before any activation has been seen: it DENIES, and says so when asked. */
+    private static final Policy NOT_INDEXED = new Policy(Set.of(), Map.of(), false);
 
     private static volatile ResourceAuthorizer instance;
 
     private final Environment env;
 
-    public ResourceAuthorizer(final Environment environment) {
+    private final MetadataService metadata;
+
+    private volatile Policy policy = NOT_INDEXED;
+
+    public ResourceAuthorizer(final Environment environment, final MetadataService metadataService) {
         this.env = environment;
+        this.metadata = metadataService;
         instance = this;
+    }
+
+    /**
+     * Register for activations, which also reconciles against the already-active version.
+     *
+     * <p>Separate from the constructor so a listener callback cannot run against a half-built object.
+     */
+    @PostConstruct
+    void indexActiveDefinition() {
+        metadata.subscribe(this::onActivated);
     }
 
     /** The running authorizer, or null before startup (container-instantiated endpoints use this). */
@@ -34,7 +100,64 @@ public final class ResourceAuthorizer {
         return instance;
     }
 
-    /** The roles required to subscribe to {@code tableRef} (empty ⇒ any authenticated user). */
+    /**
+     * Re-index on activation. Never throws: {@code MetadataService} logs and continues on a listener
+     * error, so a throw here would leave the previous policy in place with only a warn line to say so.
+     *
+     * <p>A parse failure keeps the PREVIOUS policy rather than clearing it, because clearing is the
+     * open direction. It is also unreachable for a document that reaches activation — the same string
+     * has already been through {@code MetadataValidator} and the virtual-table parser — but written
+     * this way so that it does not depend on remaining unreachable.
+     */
+    // Package-private so a test can drive the REAL activation path rather than a seam that bypasses
+    // it: the index, the app gate and the deny-by-default sentinel are all only observable through it.
+    void onActivated(final AppDefinition definition) {
+        try {
+            final JsonNode root = MAPPER.readTree(definition.json());
+            final Set<String> appRoles = rolesOf(root.path("app"));
+            final Map<String, Set<String>> tables = new LinkedHashMap<>(policy.tables());
+            for (final JsonNode table : root.path("tables")) {
+                final String id = table.path("id").asText("");
+                if (!id.isEmpty()) {
+                    // PUT, not merge: a table present with an empty `requiredRoles` is a deliberate
+                    // loosening and takes effect. A table ABSENT from this document keeps whatever it
+                    // required before — the served source set is frozen at boot, so a table dropped
+                    // from the document can still be subscribed, and forgetting its requirement
+                    // would open it.
+                    tables.put(id, rolesOf(table));
+                }
+            }
+            policy = new Policy(appRoles, Map.copyOf(tables), true);
+            log.info("RBAC policy indexed: app={} appRoles={} gatedTables={}", definition.appId(),
+                    appRoles, tables.entrySet().stream().filter(e -> !e.getValue().isEmpty())
+                            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
+        } catch (final RuntimeException | com.fasterxml.jackson.core.JacksonException e) {
+            // ERROR, not warn: a security policy that has stopped tracking the document is not a
+            // routine condition, and the previous policy staying in force is the quiet part.
+            log.error("RBAC policy NOT re-indexed for app={} — the previous policy stays in force",
+                    definition.appId(), e);
+        }
+    }
+
+    /** {@code requiredRoles} on a node, or empty. */
+    private static Set<String> rolesOf(final JsonNode node) {
+        final JsonNode required = node.path("requiredRoles");
+        if (!required.isArray()) {
+            return Set.of();
+        }
+        return required.valueStream().filter(JsonNode::isTextual).map(JsonNode::asText)
+                .filter(role -> !role.isBlank()).collect(Collectors.toUnmodifiableSet());
+    }
+
+    /**
+     * The roles {@code tableRef} requires from CONFIGURATION (empty ⇒ no configured requirement).
+     *
+     * @deprecated since #203 the document's {@code requiredRoles} is the policy. This override
+     *     survives so a deployment that set it is not silently loosened on upgrade, and it can only
+     *     ever ADD a requirement — see the class javadoc on why that needs a conjunction. Move the
+     *     requirement into the table's declaration.
+     */
+    @Deprecated(since = "#203")
     public Set<String> requiredRoles(final String tableRef) {
         final String configured = env.getProperty("webui.rbac.tables." + tableRef, "");
         return Arrays.stream(configured.split(","))
@@ -43,12 +166,43 @@ public final class ResourceAuthorizer {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
-    /** True iff {@code roles} satisfy {@code tableRef}'s requirement (intersection, or no requirement). */
+    /** True iff {@code roles} satisfy every gate over {@code tableRef} — see the class javadoc. */
     public boolean canSubscribe(final Set<String> roles, final String tableRef) {
-        final Set<String> required = requiredRoles(tableRef);
-        if (required.isEmpty()) {
-            return true; // any authenticated user
+        final Policy current = policy;
+        if (!current.indexed()) {
+            // Before the first activation nothing is known, and "nothing is known" is not "nothing is
+            // required". Denying here is visible; admitting is not.
+            return false;
         }
-        return roles.stream().anyMatch(required::contains);
+        return satisfies(roles, current.appRoles())
+                && satisfies(roles, current.tables().getOrDefault(tableRef, Set.of()))
+                && satisfies(roles, requiredRoles(tableRef));
+    }
+
+    /**
+     * Whether {@code roles} may read every PHYSICAL table a subscription's contract reads (#203).
+     *
+     * <p>Lives here, beside {@code canSubscribe}, because two callers ask it — the subscribe gate and
+     * the role-downgrade sweep — and a gate applied at admission but not on downgrade holds only until
+     * someone's roles change, which is the one moment it exists for. One implementation, so they
+     * cannot drift.
+     *
+     * <p>The CLOSURE rather than {@code reached()}: `reached` is derived from params, so a virtual
+     * table that declares none has an empty one and a non-empty closure — and that is precisely the
+     * laundering case, a virtual table with no gate of its own over a gated source. True for a null
+     * contract and for a physical table, whose closure is empty.
+     */
+    boolean canSubscribeInputs(final Set<String> roles, final VirtualScopeContract.Table contract) {
+        return contract == null
+                || contract.closure().stream().allMatch(member -> canSubscribe(roles, member));
+    }
+
+    /** Any-of: no requirement, or the session holds one of the required roles. */
+    private static boolean satisfies(final Set<String> roles, final Set<String> required) {
+        return required.isEmpty() || !Collections.disjoint(roles, required);
+    }
+
+    /** The indexed policy: the app's gate, each table's gate, and whether anything has been indexed. */
+    private record Policy(Set<String> appRoles, Map<String, Set<String>> tables, boolean indexed) {
     }
 }

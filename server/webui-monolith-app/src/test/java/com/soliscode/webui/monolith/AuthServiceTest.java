@@ -1,5 +1,7 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Set;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -41,5 +43,33 @@ class AuthServiceTest {
         env.setActiveProfiles("dev");
         final AuthPrincipal principal = new AuthService(env).authenticate("ignored");
         assertEquals("dev", principal.subject());
+    }
+
+    /**
+     * A DEV principal carries the roles the deployment names (#203).
+     *
+     * <p>Empty by default, which is what it always was — and which became a problem the moment the
+     * document's `requiredRoles` started gating SUBSCRIBE: a bundled app that gates a table has no dev
+     * session holding the role, so the demo fails closed. That is precisely why
+     * `application-demo-system.yaml` shipped its `webui.rbac.tables` block commented out, saying so.
+     */
+    @Test
+    void aDevPrincipalCarriesTheConfiguredRoles() throws Exception {
+        final MockEnvironment env = new MockEnvironment();
+        env.setProperty("webui.oidc.dev-mode", "true");
+        env.setActiveProfiles("dev");
+        env.setProperty("webui.oidc.dev-roles", " system.read , extra ,,");
+        assertEquals(Set.of("system.read", "extra"),
+                new AuthService(env).authenticate("anything").roles(),
+                "trimmed, blanks dropped — the same parse the rbac bridge uses");
+    }
+
+    /** ...and none by default, so no existing dev deployment gains a role it did not ask for. */
+    @Test
+    void aDevPrincipalCarriesNoRolesByDefault() throws Exception {
+        final MockEnvironment env = new MockEnvironment();
+        env.setProperty("webui.oidc.dev-mode", "true");
+        env.setActiveProfiles("dev");
+        assertEquals(Set.of(), new AuthService(env).authenticate("anything").roles());
     }
 }

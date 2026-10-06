@@ -380,7 +380,8 @@ final class ResumableSession {
         final List<DroppedSub> dropped = new ArrayList<>();
         for (final int subId : List.copyOf(views.keySet())) {
             final String tableRef = subTableRefs.get(subId);
-            if (tableRef != null && authorizer.canSubscribe(roles, tableRef)) {
+            if (tableRef != null && authorizer.canSubscribe(roles, tableRef)
+                    && authorizer.canSubscribeInputs(roles, subScopeContracts.get(subId))) {
                 continue;
             }
             dropSub(subId);
@@ -1075,6 +1076,26 @@ final class ResumableSession {
                     .build());
             return;
         }
+        // ...and every PHYSICAL table this one reads (#203). A virtual table's own `requiredRoles` is
+        // its door; its rows come from its inputs, so a virtual table that declares none over a gated
+        // source would hand out exactly the data the source's gate exists to withhold. Checking the
+        // named table alone is the bypass, and it is reachable by an author simply forgetting a line.
+        //
+        // The CLOSURE, not `reached()`: `reached` is built from params, so for a virtual table that
+        // declares none — `memory-by-process` in demo-system, the motivating example — it is EMPTY and
+        // a loop over it would be vacuous for the very case this closes. The closure is the transitive
+        // physical source set and is populated for every served virtual table. Empty for a physical
+        // table, so this costs a physical subscribe nothing.
+        if (!authorizer.canSubscribeInputs(roles, read.contract())) {
+            // The INPUT's id is not disclosed, for the reason `ScopeResolver.refusedBySource` collapses
+            // a refusal reason: naming a table this session may not read is an existence oracle. The
+            // id the caller asked for is theirs already.
+            send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
+                    .setMessage("not entitled to " + tableRef)
+                    .build());
+            return;
+        }
         final MarketDataBackend.TableHandle handle = lookup.get();
         // Tree descriptor: validate parent_key is a real column BEFORE tearing down the live sub, so a
         // typo rejects without disturbing an existing subscription on this subId (doc 08 §Tree views).
@@ -1222,9 +1243,16 @@ final class ResumableSession {
                 // having agreed to B, and it could then never self-fence: every later comparison
                 // against B says "unchanged".
                 subScopeContracts.put(subId, read.contract());
-            } else if (!read.contract().reached().isEmpty()) {
+            } else if (!read.contract().reached().isEmpty()
+                    || !read.contract().closure().isEmpty()) {
                 // No scope of its own, but it READS one — a literal-pinned pipeline. It still has a
                 // contract, so it still has to notice when that contract changes.
+                //
+                // ...OR it has a CLOSURE (#203): a virtual table with no params has an empty `reached`
+                // and a non-empty closure, so this branch used to fall through to the `remove` below
+                // and the role sweep then had nothing but the subscribed id to re-check. That is the
+                // drift the closure check at subscribe would otherwise acquire the moment a role
+                // changed: gated at SUBSCRIBE, ungated on DOWNGRADE.
                 scopes.remove(subId);
                 subScopeContracts.put(subId, read.contract());
             } else {

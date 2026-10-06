@@ -34,7 +34,9 @@ async function show(page: Page, title: string, panel: string): Promise<void> {
 async function boot(page: Page): Promise<void> {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 20_000 });
-  await expect(page.locator(`${PROCESSES} .sc-row`).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(`${PROCESSES} .sc-row[data-key]`).first()).toBeVisible({
+    timeout: 20_000,
+  });
 }
 
 /** Open the Threads panel from the catalog — it is not in the first-run layout. */
@@ -57,7 +59,12 @@ async function openThreads(page: Page): Promise<void> {
  * by row, so reading it after the click is the only account of what actually happened.
  */
 async function selectProcess(page: Page, index: number): Promise<string> {
-  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row`);
+  // `[data-key]` is what makes a row LIVE (#166): without it this also matches RETIRED POOL rows,
+  // which are `display: none` and bound to nothing, so `nth(index)` can resolve one and the
+  // `scrollIntoViewIfNeeded` below times out with "element is not visible" against a cell that is
+  // genuinely invisible. `processes.spec.ts` filters for exactly this reason; this file and
+  // `process-detail.spec.ts` did not, which is why the failure wandered between them.
+  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row[data-key]`);
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(2);
   const cell = rows.nth(index).locator('[data-col="pid"]');
   await cell.scrollIntoViewIfNeeded();
@@ -69,7 +76,7 @@ async function selectProcess(page: Page, index: number): Promise<string> {
 
 /** The distinct `pid` values the Threads grid is currently showing. */
 async function shownPids(page: Page): Promise<string[]> {
-  const cells = page.locator(`${THREADS} .sc-grid-body .sc-row [data-col="pid"]`);
+  const cells = page.locator(`${THREADS} .sc-grid-body .sc-row[data-key] [data-col="pid"]`);
   const texts = await cells.allTextContents();
   return [...new Set(texts.map((t) => t.trim()).filter((t) => t !== ''))];
 }
