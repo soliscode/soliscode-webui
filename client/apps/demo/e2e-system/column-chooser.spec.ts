@@ -13,6 +13,9 @@ import { expect, test } from './fixtures';
 // honours it — the gap #226 and #227 were both filed for ("no bundled app declared the control").
 
 const PANEL = '[data-sc-panel="panel.processes"]';
+// The processes panel has ONE view, so its toolbar is FOLDED into the panel header (#158) and is not
+// inside the panel element — addressed by its own `data-view-toolbar`, as kill-process.spec.ts does.
+const TOOLBAR = '.sc-view-toolbar[data-view-toolbar="panel.processes/processes"]';
 const MENU = '.sc-col-menu';
 
 async function boot(page: Page): Promise<void> {
@@ -41,7 +44,7 @@ test('a column declared hidden is off on arrival and the chooser turns it on', a
   expect(onArrival).toContain('pid'); // …and the rest of the view is there
 
   // The chooser still LISTS it, which is the whole point of "available but off".
-  const columns = page.locator(`${PANEL} .sc-view-toolbar [data-action="chrome.columns"]`).first();
+  const columns = page.locator(`${TOOLBAR} [data-action="chrome.columns"]`);
   await expect(columns).toBeVisible();
   await columns.click();
   await expect(page.locator(MENU)).toBeVisible();

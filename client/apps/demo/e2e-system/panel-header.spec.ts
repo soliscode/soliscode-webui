@@ -42,10 +42,28 @@ test('the actions sit on the RIGHT, with the settings gear farthest right', asyn
   const kill = await box(`${HEADER} [data-action="kill-process"]`);
   const gear = await box(`${HEADER} [data-panel-settings-trigger="panel.processes"]`);
 
-  // Right-justified: the first action starts past the middle of the bar. Asserting merely "the gear
-  // is right of the actions" would pass with everything packed on the left, which is the layout
-  // this replaced.
-  expect(kill.x).toBeGreaterThan(header.x + header.width / 2);
+  // Right-justified, asserted as "the whitespace is all on the LEFT and the row ends flush right".
+  //
+  // This was `kill.x > header.x + header.width / 2` — the first action past the midpoint — which is a
+  // proxy for right-justification that holds only while the group is narrow enough. #230 pinned a
+  // fourth framework control into the view toolbar and the group grew past the midpoint, so the
+  // assertion failed on a layout that is exactly as right-justified as before. Measured then, in a
+  // 640px header: overflow 8..32, then 145px of nothing, then link-panel 177..255, kill 261..316,
+  // force-kill 316..409, search 409..488, columns 488..578, the view-toolbar overflow 578..602 and
+  // the gear 608..632. The two facts that make that "right-justified" are independent of how many
+  // controls there are, and they are what this now asserts.
+  const gaps = await page.locator(HEADER).evaluate((el) => {
+    const boxes = [...el.querySelectorAll('[data-action],[data-panel-settings-trigger]')]
+      .map((n) => n.getBoundingClientRect())
+      .sort((a, b) => a.x - b.x);
+    return boxes.slice(1).map((b, i) => b.x - (boxes[i]?.right ?? 0));
+  });
+  // The gap after the surface menu is the FIRST one, and it dominates every gap inside the group —
+  // which is what "packed on the left" would invert.
+  const [leading, ...inner] = gaps;
+  expect(leading).toBeGreaterThan(Math.max(...inner, 0) * 2);
+  // …and the row ends flush at the header's right edge, which packing left could not do.
+  expect(gear.x + gear.width).toBeGreaterThan(header.x + header.width - 16);
   // The gear is last, and by a real margin — not merely tied.
   expect(gear.x).toBeGreaterThan(kill.x + kill.width);
   // Nothing sticks out past it.
@@ -104,7 +122,24 @@ test('a panel whose view has NO toolbar actions folds nothing — and shows no e
   // left, a spacer, then the pinned actions, then the gear last. Asserting the sequence rather than a
   // set means a control that moves sides fails here too, which is the change a screenshot would catch
   // and a count never would.
-  expect(kids).toEqual(['panel-header-overflow', 'spacer', 'chrome.link-panel', 'settings-gear']);
+  //
+  // The SECOND 'spacer' is the folded-slot ANCHOR, and it has been there since a framework control
+  // was first pinned into every view toolbar (`chrome.refresh`, `chrome.search`): `foldable` is a
+  // STATIC check that asks whether the view has toolbar MEMBERS, deliberately not evaluating their
+  // guards (app-shell.tsx says why — the guards need a selection that function cannot see). So this
+  // panel gets a slot, and its toolbar then renders nothing into it. Verified against main, not
+  // assumed: this expectation already failed there, and nobody had run this suite since #223.
+  //
+  // It costs no height and draws no border, because the anchor is `display: contents` and the slot
+  // is empty — so the claim this test is NAMED for still holds, and the `.sc-view-toolbar` count of
+  // 0 above is the part that says so. What went stale is the DOM shape, not the behaviour.
+  expect(kids).toEqual([
+    'panel-header-overflow',
+    'spacer',
+    'chrome.link-panel',
+    'spacer',
+    'settings-gear',
+  ]);
 
   // …and the same claim GEOMETRICALLY, because the array above reads DOM order. The header's layout
   // comment says DOM order is visual order here — "the gap is a spacer, not `row-reverse` or

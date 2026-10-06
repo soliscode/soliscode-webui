@@ -12,11 +12,22 @@ import { expect, test, openPanels } from './fixtures';
 const TOOLBAR = '.sc-view-toolbar[data-view-toolbar="panel.prices/view0"]';
 const MENU = '.sc-col-menu';
 
-/** The grid header's columns, by id and in render order. */
+/**
+ * The grid header's DATA columns, by id and in render order.
+ *
+ * The row-action column is filtered out: it is chrome rather than data — synthesised by the grid from
+ * the view's row actions, never declared — so it is in the header and deliberately NOT in the chooser
+ * (`ROW_ACTION_COLUMN_ID`, a `\u0000`-prefixed sentinel that cannot collide with a real ref). The
+ * first run of this spec asserted it as a column, which is how it earned this comment.
+ */
 const headerOrder = (page: Page): Promise<string[]> =>
   page
     .locator('.sc-grid-header .sc-cell[data-col]')
-    .evaluateAll((cells) => cells.map((cell) => (cell as HTMLElement).dataset['col'] ?? ''));
+    .evaluateAll((cells) =>
+      cells
+        .map((cell) => (cell as HTMLElement).dataset['col'] ?? '')
+        .filter((id) => !id.startsWith('\u0000'))
+    );
 
 /** The chooser's rows, by id and in logical order — hidden columns included. */
 const chooserOrder = (page: Page): Promise<string[]> =>
@@ -44,6 +55,8 @@ test('the Columns control opens the chooser, hides a column, and Reset puts it b
 
   // The chooser lists every DECLARED column — not the table's schema, which has more.
   await expect(page.locator(MENU)).toBeVisible();
+  // Exactly the declared columns — and NOT the row-action column the header carries beside them,
+  // which is chrome the user must not be able to hide, reorder or pin.
   expect(await chooserOrder(page)).toEqual(['symbol', 'price', 'bidSize', 'askSize']);
 
   // Hide one: the header loses it, and the chooser closes on the deliberate action.
