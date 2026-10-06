@@ -42,9 +42,17 @@ import com.soliscode.webui.metadata.AppDefinition;
  * <p>This index is global while {@code MetadataRepository} keeps an active version per app id, so it
  * rests on an assumption worth writing down rather than leaving to be discovered: a deployment serves
  * ONE app. {@code MetadataService.activeAppId} is a single last-writer-wins field, the served source
- * set is frozen at boot, and nothing in production republishes at all. An activation under a different
- * app id would merge a second app's table requirements into this index, where an empty requirement
- * could overwrite a real one — so it logs at ERROR rather than passing for a supported configuration.
+ * set is frozen at boot, and nothing in production republishes at all.
+ *
+ * <p>An activation under a DIFFERENT app id therefore <b>denies everything</b> instead of merging.
+ * Merging cannot be made safe: the other app's tables are still subscribable (frozen source set), so
+ * an empty {@code requiredRoles} in the new document would CLEAR a gate this deployment is still
+ * enforcing, and the new app's app-level gate replaces the old one wholesale. Both are loosenings, and
+ * the strict composition — every app's requirement, conjoined — is machinery this index does not have
+ * and an unsupported configuration does not earn. So the policy reverts to the deny-all sentinel while
+ * REMEMBERING whose app this deployment serves: only an activation of that app can restore it, the
+ * second app can never be served, and the ERROR says so. A visible refusal on a configuration nothing
+ * supports is the cheap failure; a silently loosened gate is not.
  *
  * <h2>The composition is a CONJUNCTION of disjunctions, and the distinction is the whole rule</h2>
  *
@@ -128,12 +136,16 @@ public final class ResourceAuthorizer {
         try {
             final JsonNode root = MAPPER.readTree(definition.json());
             final Policy previous = policy;
-            if (previous.indexed() && !previous.appId().equals(definition.appId())) {
-                // See the class javadoc: one deployment, one app. NOT a refusal — refusing would leave
-                // the new app's gated tables answering from the old app's index, which admits them.
-                log.error("RBAC policy indexed for app={} over app={} — this index is per-deployment"
-                        + " and assumes ONE app; another app's requirements are now merged into it",
+            if (!previous.appId().isEmpty() && !previous.appId().equals(definition.appId())) {
+                // See the class javadoc: one deployment, one app, and a second one is refused rather
+                // than merged. The REMEMBERED id is the app this deployment serves, not the intruder,
+                // so a repeat of the intruder stays denied and an activation of the right app recovers.
+                log.error("RBAC policy NOT indexed: app={} is not the app this deployment serves"
+                        + " ({}), and two policies cannot be merged without loosening one — every"
+                        + " subscribe is refused until that app is activated again",
                         definition.appId(), previous.appId());
+                policy = new Policy(previous.appId(), Set.of(), Map.of(), false);
+                return;
             }
             final Set<String> appRoles = rolesOf(root.path("app"));
             final Map<String, Set<String>> tables = new LinkedHashMap<>(previous.tables());

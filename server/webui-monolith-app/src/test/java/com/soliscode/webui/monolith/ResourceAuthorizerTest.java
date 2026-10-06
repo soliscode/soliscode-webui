@@ -240,4 +240,39 @@ class ResourceAuthorizerTest {
         assertTrue(authz.canRead(Set.of("admin"), "top", top));
         assertTrue(authz.canRead(Set.of("viewer"), "src", reading()), "the source itself is open");
     }
+
+    /**
+     * A SECOND app id denies everything rather than merging two policies.
+     *
+     * <p>The index is global while {@code MetadataRepository} keeps an active version per app id. A
+     * merge cannot be made safe: the first app's tables are still subscribable (the served source set
+     * is frozen at boot), so an empty {@code requiredRoles} in the intruder's document would CLEAR a
+     * gate still being enforced, and its app-level gate replaces the first one wholesale. Both are
+     * loosenings — which is the direction that must never happen by accident.
+     *
+     * <p>The remembered app is the one this deployment SERVES, not the intruder: a repeat of the
+     * intruder stays denied, and an activation of the right app recovers the real policy. Without
+     * that, two republishes would get where one could not.
+     */
+    @Test
+    void aSecondAppIdDeniesEverythingRatherThanMergingTwoPolicies() {
+        final ResourceAuthorizer authz = new ResourceAuthorizer(new MockEnvironment(), null);
+        authz.onActivated(new AppDefinition("a", "1", "e1", doc(null, "\"admin\"")));
+        assertTrue(authz.canSubscribe(Set.of("admin"), "prices"), "app `a` is indexed");
+
+        // `b` declares the SAME table id with no roles at all — the loosening a merge would apply.
+        authz.onActivated(new AppDefinition("b", "1", "e1", doc(null, null)));
+        assertFalse(authz.canSubscribe(Set.of("admin"), "prices"),
+                "a foreign document must not clear a gate this deployment is enforcing");
+        assertFalse(authz.canSubscribe(Set.of("admin"), "open"),
+                "...and the refusal is total, not per-table: nothing is indexed any more");
+
+        authz.onActivated(new AppDefinition("b", "2", "e2", doc(null, null)));
+        assertFalse(authz.canSubscribe(Set.of("admin"), "prices"),
+                "a REPEAT of the intruder stays denied — the remembered app is the one served");
+
+        authz.onActivated(new AppDefinition("a", "3", "e3", doc(null, "\"admin\"")));
+        assertTrue(authz.canSubscribe(Set.of("admin"), "prices"), "and the right app recovers");
+        assertFalse(authz.canSubscribe(Set.of("viewer"), "prices"), "...with its gate intact");
+    }
 }

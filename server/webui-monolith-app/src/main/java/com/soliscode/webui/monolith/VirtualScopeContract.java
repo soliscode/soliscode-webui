@@ -381,20 +381,31 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * wrong for the role gate: a {@code requiredRoles} on an intermediate would gate nothing, which
      * is the inert declaration #203 exists to abolish. Walks {@code immediateInputs} rather than the
      * {@code paramMap}, so an input nothing maps is still counted — a gate does not depend on a scope
-     * travelling. {@code visiting} makes a cycle the parser already refuses terminate anyway.
+     * travelling.
+     *
+     * <p><strong>{@code seen} is a SEEN set, not a path set.</strong> {@code reach} removes on the way
+     * out because it builds one entry per ROUTE and two routes to one table are two scopes. A gate is
+     * a UNION, so walking a member twice can only reproduce what the first walk returned — and with a
+     * path set each diamond doubles the walks of everything beneath it, which is exponential in the
+     * depth of a diamond lattice. That is not hypothetical next door: {@code reach} has exactly that
+     * shape, and a generated 22-diamond document (66 tables) does not get through {@code compose} in
+     * ten seconds — measured, and filed as #234. This walk does not add a second one.
+     *
+     * <p>A cycle the parser already refuses terminates either way, and the member's own id is added
+     * before the recursion short-circuits, so the gate still asks about it — the conservative
+     * direction.
      */
     private static Set<String> inputClosure(final String table,
-            final Map<String, VirtualTableCatalog.Compiled> served, final Set<String> visiting) {
+            final Map<String, VirtualTableCatalog.Compiled> served, final Set<String> seen) {
         final VirtualTableCatalog.Compiled compiled = served.get(table);
-        if (compiled == null || !visiting.add(table)) {
-            return Set.of();   // physical, unserved, or a cycle
+        if (compiled == null || !seen.add(table)) {
+            return Set.of();   // physical, unserved, or already walked (a diamond, or a cycle)
         }
         final Set<String> all = new LinkedHashSet<>();
         for (final String input : compiled.immediateInputs()) {
             all.add(input);
-            all.addAll(inputClosure(input, served, visiting));
+            all.addAll(inputClosure(input, served, seen));
         }
-        visiting.remove(table);
         return all;
     }
 

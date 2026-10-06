@@ -225,6 +225,53 @@ class VirtualScopeContractTest {
     }
 
     /**
+     * A DIAMOND's shared intermediate, and the source beneath it, are in the input set ONCE.
+     *
+     * <p>Two routes reach `low`, and `files2` is reached only through it. Both must be in
+     * `diamond`'s inputs or their `requiredRoles` stops being asked about, which is the species of
+     * defect #203 exists to abolish — so a graph that is not a tree is pinned rather than assumed.
+     *
+     * <p>What this does NOT pin, because the claim turned out to be false: that the walk's set has to
+     * be a PATH set. A first draft said a seen set would lose `files2` on whichever branch came
+     * second. Mutation says otherwise — deleting the `remove` left this green — and the reason is that
+     * every sub-walk merges into the same accumulator, so a re-walk can only reproduce what the first
+     * one contributed. It is a seen set now, and the cost argument is in its javadoc.
+     */
+    @Test
+    void aDiamondReachesTheSharedIntermediateFromBOTHRoutes() {
+        final String leftBranch = """
+            { "id": "l", "type": "virtual", "key": ["tenant","dir","name"],
+              "params": [ {"id":"lt","column":"tenant","type":"string","required":true},
+                          {"id":"ld","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "low", "expr": "name != \\"\\"",
+                              "paramMap": { "low": { "lt": {"ref":"lt"}, "ld": {"ref":"ld"} } } } ] }""";
+        final String rightBranch = """
+            { "id": "r", "type": "virtual", "key": ["tenant","dir","name"],
+              "params": [ {"id":"rt","column":"tenant","type":"string","required":true},
+                          {"id":"rd","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "low", "expr": "name != \\"\\"",
+                              "paramMap": { "low": { "lt": {"ref":"rt"}, "ld": {"ref":"rd"} } } } ] }""";
+        final String join = """
+            { "id": "diamond", "type": "virtual", "key": ["tenant","dir","name"],
+              "params": [ {"id":"t","column":"tenant","type":"string","required":true},
+                          {"id":"d","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "union", "inputs": ["l", "r"],
+                              "paramMap": { "l": { "lt": {"ref":"t"}, "ld": {"ref":"d"} },
+                                            "r": { "rt": {"ref":"t"}, "rd": {"ref":"d"} } } } ] }""";
+        final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + TWO_PARAM_SOURCE + ", "
+                + LOW + ", " + leftBranch + ", " + rightBranch + ", " + join + " ] }");
+        final Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
+        params.put("files2", twoParamSourceParams());
+        final VirtualScopeContract contract =
+                VirtualScopeContract.compose(catalog.virtualTables(), params::get, Set.of("files2"));
+
+        assertEquals(Set.of("l", "r", "low", "files2"), contract.of("diamond").inputs(),
+                "both branches, their shared intermediate, and the source under it");
+    }
+
+
+    /**
      * One outer param CANNOT feed two inner params in different columns — and that is 5a's rule.
      *
      * <p>Worth pinning because it is the shape a review proposed as a composition test, and the
