@@ -3697,3 +3697,131 @@ describe('SolisGrid value formatting (ADR-0034, #182)', () => {
     container.remove();
   });
 });
+
+/**
+ * The chooser gains a filter, a Reset row and a programmatic opener (#230).
+ *
+ * One chooser with two entry points — the header context menu and the view toolbar's Columns control
+ * — deliberately, because a second implementation would drift from this one. It is also the only way
+ * back from a view whose columns are all hidden, where there is no header cell to right-click.
+ */
+describe('SolisGrid column chooser — filter, reset, programmatic open (#230)', () => {
+  const many = (n: number): { id: string; title: string }[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `c${String(i)}`, title: `Col ${String(i)}` }));
+
+  function build(opts: { count: number; onReset?: () => void }): {
+    grid: SolisGrid;
+    container: HTMLElement;
+  } {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const columns = many(opts.count);
+    const grid = new SolisGrid(container, emptySource(), {
+      columns,
+      columnMenu: columns.map((c) => ({ ...c, hidden: false })),
+      onColumnVisibilityChange: () => undefined,
+      ...(opts.onReset ? { onColumnsReset: opts.onReset } : {}),
+    });
+    return { grid, container };
+  }
+
+  const menuRows = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>('.sc-col-menu-item:not(.sc-col-menu-reset)'),
+  ];
+
+  it('opens from coordinates, not only from a header right-click', () => {
+    const { grid, container } = build({ count: 3 });
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    grid.openColumnChooser(40, 60);
+    expect(document.querySelector('.sc-col-menu')).not.toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('reports canChooseColumns, so a host can decide whether to offer the control', () => {
+    const { grid, container } = build({ count: 3 });
+    expect(grid.canChooseColumns()).toBe(true);
+    grid.destroy();
+    container.remove();
+
+    const bare = document.createElement('div');
+    document.body.appendChild(bare);
+    const noMenu = new SolisGrid(bare, emptySource(), { columns: [{ id: 'a', title: 'A' }] });
+    expect(noMenu.canChooseColumns()).toBe(false);
+    noMenu.destroy();
+    bare.remove();
+  });
+
+  /** The filter is the point of the pattern: a long list is what a header drag cannot handle. */
+  it('filters the list by title once the list is long enough to need it', () => {
+    const { grid, container } = build({ count: 12 });
+    grid.openColumnChooser(10, 10);
+    const box = document.querySelector<HTMLInputElement>('.sc-col-menu-search');
+    expect(box).not.toBeNull();
+    expect(menuRows().filter((r) => !r.hidden)).toHaveLength(12);
+
+    if (box) {
+      box.value = 'Col 1';
+      box.dispatchEvent(new Event('input'));
+    }
+    // "Col 1", "Col 10", "Col 11" — a substring match, not a prefix one.
+    expect(
+      menuRows()
+        .filter((r) => !r.hidden)
+        .map((r) => r.dataset['col'])
+    ).toEqual(['c1', 'c10', 'c11']);
+    grid.destroy();
+    container.remove();
+  });
+
+  /**
+   * The filter is the FIRST tab stop when present, so a user must be able to arrow out of it into the
+   * list it filters. Found by mutation: making the box unconditional broke four roving-focus tests,
+   * which is what sent me looking at what the box does to the keys it sees. Typing is swallowed so a
+   * letter does not drive the roving focus; navigation is not.
+   */
+  it('lets ArrowDown move from the filter into the list', () => {
+    const { grid, container } = build({ count: 12 });
+    grid.openColumnChooser(10, 10);
+    const box = document.querySelector<HTMLInputElement>('.sc-col-menu-search');
+    expect(document.activeElement).toBe(box);
+
+    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).not.toBe(box);
+    expect(document.activeElement?.closest('.sc-col-menu-item')).not.toBeNull();
+
+    grid.destroy();
+    container.remove();
+  });
+
+  /** A filter over four rows costs a row and saves nothing (ADR-0027: no control that does nothing). */
+  it('omits the filter on a short list', () => {
+    const { grid, container } = build({ count: 4 });
+    grid.openColumnChooser(10, 10);
+    expect(document.querySelector('.sc-col-menu-search')).toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('offers Reset only when wired, and closes after firing it', () => {
+    const unwired = build({ count: 3 });
+    unwired.grid.openColumnChooser(10, 10);
+    expect(document.querySelector('.sc-col-menu-reset')).toBeNull();
+    unwired.grid.destroy();
+    unwired.container.remove();
+
+    let reset = 0;
+    const wired = build({
+      count: 3,
+      onReset: () => {
+        reset += 1;
+      },
+    });
+    wired.grid.openColumnChooser(10, 10);
+    document.querySelector<HTMLElement>('.sc-col-menu-reset')?.click();
+    expect(reset).toBe(1);
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    wired.grid.destroy();
+    wired.container.remove();
+  });
+});

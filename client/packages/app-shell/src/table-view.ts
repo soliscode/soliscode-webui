@@ -13,6 +13,7 @@ import {
   buildEditParams,
   hideColumn,
   moveColumn,
+  resetColumns,
   parseGridViewState,
   preflightEditBinding,
   resizeColumn,
@@ -788,6 +789,13 @@ export function mountTableView(
         // edges), re-resolve, and rebuild. No subscription round-trip.
         const logicalOrder = resolve().allColumns.map((descriptor) => descriptor.id);
         viewState = moveColumn(viewState, logicalOrder, draggedId, targetId, position);
+        applyLayoutChange();
+      },
+      onColumnsReset: () => {
+        // Drop the whole column-layout overlay (tables.md T12, #230) and re-resolve: order, widths,
+        // visibility and pins all fall back to what the view declares. Client-only, like every other
+        // column-layout op — no subscription round-trip.
+        viewState = resetColumns(viewState);
         applyLayoutChange();
       },
       onColumnVisibilityChange: (column, visible) => {

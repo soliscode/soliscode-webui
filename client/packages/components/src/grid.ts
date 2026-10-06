@@ -208,6 +208,11 @@ export interface SolisGridOptions {
   /** Invoked with a column id + its new visibility when the user toggles it in the column chooser. */
   onColumnVisibilityChange?: (id: string, visible: boolean) => void;
   /**
+   * Drop every column-layout override, restoring the view's declared layout (tables.md T12, #230).
+   * Absent ⇒ the chooser offers no Reset row, per ADR-0027: no control that does nothing.
+   */
+  onColumnsReset?: () => void;
+  /**
    * Invoked with a column id + its new pin side (`'left'`/`'right'`, or `null` to unpin) when the user
    * toggles pinning in the column chooser (tables.md T11/T12). Providing it renders the chooser's pin
    * toggles. A client-only layout op — persisted in view state, no subscription round-trip.
@@ -473,6 +478,14 @@ function treeMeta(row: PanelRow): { depth: number; hasChildren: boolean } {
   };
 }
 
+/**
+ * Column count above which the chooser offers a filter box (#230).
+ *
+ * A filter over four rows costs a row and saves nothing — the control that does nothing ADR-0027 asks
+ * us not to render. The list is the thing that grows, so the threshold rides on its length.
+ */
+const SEARCHABLE_COLUMN_COUNT = 8;
+
 /** Pointer travel (px) before a header mousedown is treated as a reorder drag rather than a sort click. */
 const REORDER_THRESHOLD_PX = 4;
 
@@ -539,6 +552,9 @@ const STYLES = `
 .sc-col-menu-item-disabled{color:var(--sc-color-text-disabled, #aaa);cursor:default}
 /* Pin toggles (tables.md T11): per-column left/right pin buttons; the active side is filled. */
 .sc-col-menu-pins{display:flex;gap:2px}
+.sc-col-menu-search{display:block;box-sizing:border-box;width:calc(100% - 16px);margin:2px 8px 4px;padding:2px 6px;font:inherit;border:1px solid var(--sc-color-border, #ccc);border-radius:2px;background:var(--sc-form-input-bg, #fff);color:var(--sc-form-input-text, inherit)}
+.sc-col-menu-reset{border-top:1px solid var(--sc-color-border, #ccc);margin-top:4px;padding-top:6px;cursor:pointer;color:var(--sc-color-text-secondary, #8c8c8c)}
+.sc-col-menu-reset:hover{color:var(--sc-color-text, inherit)}
 .sc-col-pin{cursor:pointer;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-color-bg-surface, #fff);color:inherit;font:inherit;font-size:12px;line-height:1.3;padding:0 5px}
 .sc-col-pin-active{background:var(--sc-color-primary, #2563eb);color:#fff;border-color:var(--sc-color-primary, #2563eb)}
 .sc-grid-body{flex:1;overflow:auto;position:relative}
@@ -667,6 +683,7 @@ export class SolisGrid {
     position: 'before' | 'after'
   ) => void;
   private readonly onColumnVisibilityChange?: (id: string, visible: boolean) => void;
+  private readonly onColumnsReset?: () => void;
   private readonly onColumnPinChange?: (id: string, pin: 'left' | 'right' | null) => void;
   private readonly onCellEdit?: (rowKey: string, columnId: string, value: string) => void;
   private readonly onRowActivate?: (key: string) => void;
@@ -819,6 +836,7 @@ export class SolisGrid {
     this.onColumnResize = options.onColumnResize;
     this.onColumnReorder = options.onColumnReorder;
     this.onColumnVisibilityChange = options.onColumnVisibilityChange;
+    this.onColumnsReset = options.onColumnsReset;
     this.onColumnPinChange = options.onColumnPinChange;
     this.columnMenu = options.columnMenu ?? [];
     this.onCellEdit = options.onCellEdit;
@@ -2112,6 +2130,28 @@ export class SolisGrid {
    * focus to the grid. Focus moves into the menu on open (WAI-ARIA menu pattern) whether opened by the
    * header context-menu or the keyboard (Shift+F10 / the ContextMenu key).
    */
+  /**
+   * Open the column chooser at viewport coordinates (#230) — the SAME chooser the header context menu
+   * opens, reached from the view toolbar's Columns control.
+   *
+   * <p>One chooser with two entry points, deliberately: a second implementation would drift from this
+   * one, and this one is also the only way back from a view whose columns are all hidden, where there
+   * is no header cell to right-click.
+   *
+   * <p>A no-op where the grid has no chooser to open, so a caller never has to ask first.
+   */
+  openColumnChooser(x: number, y: number): void {
+    this.openColumnMenu(x, y);
+  }
+
+  /** Whether this grid HAS a column chooser — the host's cue for whether to offer the control. */
+  canChooseColumns(): boolean {
+    return (
+      this.columnMenu.length > 0 &&
+      (this.onColumnVisibilityChange !== undefined || this.onColumnPinChange !== undefined)
+    );
+  }
+
   private openColumnMenu(x: number, y: number): void {
     this.closeColumnMenu();
     if (this.columnMenu.length === 0) {
@@ -2125,6 +2165,42 @@ export class SolisGrid {
     menu.style.top = `${String(y)}px`;
     const items: HTMLElement[] = []; // focusable controls in visual order, for the roving tabindex
     const visibleCount = this.columnMenu.filter((descriptor) => !descriptor.hidden).length;
+
+    // A filter over the list (#230). Only where the list is long enough to need one: on a four-column
+    // grid it is a control that costs a row and saves nothing, which ADR-0027 asks us not to render.
+    const rows = new Map<string, HTMLElement>();
+    if (this.columnMenu.length > SEARCHABLE_COLUMN_COUNT) {
+      const search = document.createElement('input');
+      search.type = 'search';
+      search.className = 'sc-col-menu-search';
+      search.placeholder = 'Filter columns…';
+      search.setAttribute('aria-label', 'Filter columns');
+      search.tabIndex = -1;
+      search.addEventListener('input', () => {
+        const needle = search.value.trim().toLowerCase();
+        for (const [id, row] of rows) {
+          const descriptor = this.columnMenu.find((d) => d.id === id);
+          row.hidden = needle !== '' && !(descriptor?.title ?? id).toLowerCase().includes(needle);
+        }
+      });
+      // TYPING must not be read as the roving-focus keys — but navigation must still reach them, or
+      // the box becomes a trap: it is the first tab stop when present, so a user who cannot arrow out
+      // of it cannot reach the list it filters. Only single-character keys are swallowed; Arrow/Home/
+      // End/Tab/Enter fall through to the menu's own handler, and Escape closes as everywhere else.
+      search.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          this.closeColumnMenuRestoringFocus();
+          return;
+        }
+        if (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete') {
+          event.stopPropagation();
+        }
+      });
+      menu.appendChild(search);
+      items.push(search);
+    }
+
     for (const descriptor of this.columnMenu) {
       const item = document.createElement('div');
       item.className = 'sc-col-menu-item';
@@ -2165,7 +2241,25 @@ export class SolisGrid {
         items.push(left, right);
         item.appendChild(pins);
       }
+      rows.set(descriptor.id, item);
       menu.appendChild(item);
+    }
+
+    // Reset columns (tables.md T12, #230) — last, because it is the destructive one and a roving focus
+    // that opens on it would be a trap. Offered only when wired, per ADR-0027.
+    if (this.onColumnsReset) {
+      const reset = document.createElement('div');
+      reset.className = 'sc-col-menu-item sc-col-menu-reset';
+      reset.setAttribute('role', 'menuitem');
+      reset.tabIndex = -1;
+      reset.textContent = 'Reset columns';
+      reset.title = 'Restore the order, widths, visibility and pinning this view declares';
+      reset.addEventListener('click', () => {
+        this.onColumnsReset?.();
+        this.closeColumnMenuRestoringFocus();
+      });
+      menu.appendChild(reset);
+      items.push(reset);
     }
 
     // Roving tabindex: exactly one item is the tab stop; arrows move focus, Enter/Space activate the

@@ -3170,7 +3170,8 @@ describe('view column `hidden` (#230)', () => {
 
   const hiddenFlags = (version: string): (boolean | undefined)[] => {
     const model = parseAppModel(doc(version));
-    const view = panelViews(model.panels.get('p') as PanelModel)[0];
+    const panel = model.panels.get('p');
+    const view = panel === undefined ? undefined : panelViews(panel)[0];
     return (view?.tableConfig?.columns ?? []).map((c) => c.hidden);
   };
 
