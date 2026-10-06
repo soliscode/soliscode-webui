@@ -122,7 +122,7 @@ export function resolveColumnModel(
   });
   const ordered = projectGroupsContiguous(desired, groupOf);
 
-  const hidden = new Set(state.hidden ?? []);
+  const hiddenOverrides = state.hidden ?? {};
   const widths = state.columnWidths ?? {};
   const pins = state.pinned ?? {};
   const editableByColumn = new Map<string, EditBinding>();
@@ -138,12 +138,13 @@ export function resolveColumnModel(
     const cfg = configByRef.get(id);
     const title = cfg?.title ?? humanizeColumnTitle(id);
     const pin = effectivePin(id, cfg?.pinned, pins);
-    const descriptor: ColumnDescriptor = { id, title, hidden: hidden.has(id) };
+    const isHidden = effectiveHidden(id, cfg?.hidden, hiddenOverrides);
+    const descriptor: ColumnDescriptor = { id, title, hidden: isHidden };
     if (pin !== undefined) {
       descriptor.pinned = pin; // surfaced to the column chooser so its pin toggle shows the current side
     }
     allColumns.push(descriptor);
-    if (hidden.has(id)) {
+    if (isHidden) {
       continue;
     }
     const leaf: ResolvedLeafColumn = {
@@ -241,6 +242,25 @@ function projectGroupsContiguous(desired: string[], groupOf: Map<string, string>
     }
   }
   return result;
+}
+
+/**
+ * Is this column hidden — the user's override if they have one, else the metadata default (#230).
+ *
+ * The twin of {@link effectivePin}, deliberately: both answer "declared default, overridable per
+ * panel", and `Object.hasOwn` is what separates an explicit choice from an untouched column. A column
+ * the author declares hidden and the user shows reads `false` here; one nobody has touched reads the
+ * declaration.
+ */
+function effectiveHidden(
+  id: string,
+  metadataHidden: boolean | undefined,
+  overrides: Record<string, boolean>
+): boolean {
+  if (Object.hasOwn(overrides, id)) {
+    return overrides[id] ?? false;
+  }
+  return metadataHidden ?? false;
 }
 
 function effectivePin(

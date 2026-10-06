@@ -111,7 +111,7 @@ describe('resolveColumnModel', () => {
   it('excludes hidden columns from leaves but keeps their position for a later unhide', () => {
     const cfg = config({ columns: [col('a'), col('b'), col('c')] });
     expect(
-      resolveColumnModel(cfg, ['a', 'b', 'c'], { hidden: ['b'] }).leaves.map((l) => l.id)
+      resolveColumnModel(cfg, ['a', 'b', 'c'], { hidden: { b: true } }).leaves.map((l) => l.id)
     ).toEqual(['a', 'c']);
     // Unhiding (no hidden) restores b between a and c — its position was never lost.
     expect(resolveColumnModel(cfg, ['a', 'b', 'c'], NO_STATE).leaves.map((l) => l.id)).toEqual([
@@ -249,7 +249,7 @@ describe('resolveColumnModel', () => {
     const model = resolveColumnModel(
       config({ columns: [col('a'), col('b'), col('c')] }),
       ['a', 'b', 'c'],
-      { hidden: ['b'] }
+      { hidden: { b: true } }
     );
     expect(model.leaves.map((l) => l.id)).toEqual(['a', 'c']); // b hidden from the rendered leaves
     expect(model.allColumns).toEqual([
@@ -272,5 +272,67 @@ describe('resolveColumnModel', () => {
       NO_STATE
     );
     expect(model.headerRows).toHaveLength(1);
+  });
+});
+
+/**
+ * A column can be declared available-but-off, and the user's own choice overrides it (#230).
+ *
+ * The pair that makes this work is `effectiveHidden` + the override MAP: a flat list of hidden ids
+ * cannot tell "the user showed this" from "the user never touched it", so a declared default could
+ * never be overridden in a way that survives, and a republish that newly hid a column could never
+ * reach a panel that already had state. `pinned` answered the identical question first; this follows
+ * it rather than inventing a second shape.
+ */
+describe('resolveColumnModel — declared `hidden` and its override (#230)', () => {
+  const cols = () => [col('a'), { ...col('b'), hidden: true }, col('c')];
+
+  it('leaves a declared-hidden column out of the rendered leaves', () => {
+    const model = resolveColumnModel(config({ columns: cols() }), ['a', 'b', 'c'], {});
+    expect(model.leaves.map((l) => l.id)).toEqual(['a', 'c']);
+  });
+
+  it('still lists it in the chooser, where it can be turned on', () => {
+    const model = resolveColumnModel(config({ columns: cols() }), ['a', 'b', 'c'], {});
+    expect(model.allColumns.map((d) => `${d.id}:${String(d.hidden)}`)).toEqual([
+      'a:false',
+      'b:true',
+      'c:false',
+    ]);
+  });
+
+  it('an explicit show beats the declaration', () => {
+    const model = resolveColumnModel(config({ columns: cols() }), ['a', 'b', 'c'], {
+      hidden: { b: false },
+    });
+    expect(model.leaves.map((l) => l.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('an explicit hide beats a declaration of visible', () => {
+    const model = resolveColumnModel(config({ columns: cols() }), ['a', 'b', 'c'], {
+      hidden: { a: true },
+    });
+    expect(model.leaves.map((l) => l.id)).toEqual(['c']);
+  });
+
+  /**
+   * The case the map exists for: an untouched column follows the declaration, so an author who newly
+   * hides a column reaches panels that already have state. With a list of ids this was impossible —
+   * the id simply would not be in the list, and the republish would silently do nothing.
+   */
+  it('an untouched column follows the declaration even when OTHER columns were overridden', () => {
+    const model = resolveColumnModel(config({ columns: cols() }), ['a', 'b', 'c'], {
+      hidden: { c: true },
+    });
+    expect(model.leaves.map((l) => l.id)).toEqual(['a']);
+  });
+
+  /** A hidden column's pin is latent: it resolves, and applies the moment the column is shown. */
+  it('keeps a declared pin on a hidden column, to apply when it is shown', () => {
+    const columns = [col('a'), { ...col('b'), hidden: true, pinned: 'left' as const }];
+    const hiddenModel = resolveColumnModel(config({ columns }), ['a', 'b'], {});
+    expect(hiddenModel.allColumns.find((d) => d.id === 'b')?.pinned).toBe('left');
+    const shown = resolveColumnModel(config({ columns }), ['a', 'b'], { hidden: { b: false } });
+    expect(shown.leaves.find((l) => l.id === 'b')?.pinned).toBe('left');
   });
 });

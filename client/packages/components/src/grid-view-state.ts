@@ -13,8 +13,19 @@ export interface GridViewState {
   columnOrder?: string[];
   /** User column widths in px, by id. */
   columnWidths?: Record<string, number>;
-  /** Columns the user hid (ids). */
-  hidden?: string[];
+  /**
+   * Visibility OVERRIDES by id — `true` the user hid it, `false` the user explicitly showed it, an
+   * absent id falls back to the column's metadata default (#230). The same shape as {@link pinned},
+   * for the same reason: once a column can be declared `hidden` there has to be a state meaning "the
+   * user chose to show this", and a flat list of hidden ids cannot express it — absence would mean
+   * both "untouched" and "explicitly shown", so a republish that newly hides a column could never
+   * reach a panel that already had state.
+   *
+   * A legacy `string[]` still parses (view state is unversioned and persisted documents carry it);
+   * {@link parseGridViewState} reads it as "these ids hidden, everything else untouched", which is
+   * exactly what it meant.
+   */
+  hidden?: Record<string, boolean>;
   /**
    * Pin overrides by id. `'left'`/`'right'` pin; `null` explicitly unpins a metadata-pinned column;
    * an absent id falls back to the column's metadata default.
@@ -64,17 +75,29 @@ export function resizeColumn(state: GridViewState, id: string, width: number): G
  * so the hidden column keeps its position and unhiding restores it (resolves the deferred reorder gap).
  */
 export function hideColumn(state: GridViewState, id: string, fullOrder: string[]): GridViewState {
-  const hidden = state.hidden ?? [];
-  return {
-    ...state,
-    columnOrder: [...fullOrder],
-    hidden: hidden.includes(id) ? hidden : [...hidden, id],
-  };
+  return { ...state, columnOrder: [...fullOrder], hidden: withVisibility(state.hidden, id, true) };
 }
 
-/** Show a previously-hidden column; its position is restored from the (full) columnOrder. */
+/**
+ * Show a column; its position is restored from the (full) columnOrder.
+ *
+ * Writes `false` rather than deleting the entry (#230): deleting would mean "untouched", which falls
+ * back to the metadata default — so showing a column the author declared `hidden` would not survive a
+ * remount. The override has to record the choice, not the absence of one.
+ */
 export function showColumn(state: GridViewState, id: string): GridViewState {
-  return { ...state, hidden: (state.hidden ?? []).filter((h) => h !== id) };
+  return { ...state, hidden: withVisibility(state.hidden, id, false) };
+}
+
+/** One override write, null-prototype like {@link setColumnPin}'s, so an id like `__proto__` is data. */
+function withVisibility(
+  current: GridViewState['hidden'],
+  id: string,
+  isHidden: boolean
+): Record<string, boolean> {
+  const hidden = Object.assign(Object.create(null) as Record<string, boolean>, current);
+  hidden[id] = isHidden;
+  return hidden;
 }
 
 /**
@@ -137,7 +160,7 @@ export function parseGridViewState(value: unknown): GridViewState {
   if (columnOrder) {
     state.columnOrder = columnOrder;
   }
-  const hidden = stringArray(record['hidden']);
+  const hidden = hiddenRecord(record['hidden']);
   if (hidden) {
     state.hidden = hidden;
   }
@@ -190,6 +213,32 @@ function numberRecord(value: unknown): Record<string, number> | undefined {
   for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
     if (typeof v === 'number' && Number.isFinite(v)) {
       out[key] = v;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Parse the visibility overrides, accepting BOTH shapes (#230).
+ *
+ * The current shape is a record of overrides, like `pinned`. The legacy shape — a flat array of hidden
+ * ids — is still in persisted workspaces, and view state carries no version to migrate on, so it is
+ * read here as "these ids hidden, everything else untouched", which is precisely what it meant when
+ * there was no metadata default to fall back to.
+ */
+function hiddenRecord(value: unknown): Record<string, boolean> | undefined {
+  const out: Record<string, boolean> = Object.create(null) as Record<string, boolean>;
+  if (Array.isArray(value)) {
+    for (const id of value) {
+      if (typeof id === 'string' && id !== '') {
+        out[id] = true;
+      }
+    }
+  } else if (typeof value === 'object' && value !== null) {
+    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof v === 'boolean') {
+        out[key] = v;
+      }
     }
   }
   return Object.keys(out).length > 0 ? out : undefined;
