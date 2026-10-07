@@ -151,6 +151,12 @@ final class ResumableSession {
     private final SessionLimits limits;
     // The session's role set (doc 09); re-evaluated on every TOKEN_REFRESH / resume.
     private volatile Set<String> roles;
+
+    /** How a forced drop is reported, and which kind is audited (#233). */
+    private final SubscriptionRejects rejects;
+
+    /** WHICH live subscriptions must go, asked of the gate as it stands now (#233). */
+    private final SubscriptionSweep sweep;
     /**
      * The SCOPE each live subscription holds (ADR-0035): sub id → (table, params).
      *
@@ -286,6 +292,12 @@ final class ResumableSession {
         this.conflation = new ConflationScheduler(this::onConflatedFlush);
         this.conflation.start(DEFAULT_CADENCE_MS);
         this.frameMetrics = swpFrameMetrics;
+        // Everything mutable by SUPPLIER: a pooled sweep reads the roles, the contract and the bindings
+        // while the socket thread may be changing them, and the snapshot it must use is the live one.
+        this.rejects = new SubscriptionRejects(this::send, id, principal.subject(), () -> roles);
+        this.sweep = new SubscriptionSweep(resourceAuthorizer, () -> roles,
+                ref -> dataBackend.scopeContract().of(ref), subScopeContracts::get, subTableRefs::get,
+                this::dropSub, () -> List.copyOf(views.keySet()));
     }
 
     /**
@@ -310,10 +322,6 @@ final class ResumableSession {
         return total;
     }
 
-    /** A subscription dropped by a role change: its id and table, kept to emit the terminal reject (#100). */
-    private record DroppedSub(int subId, String tableRef) {
-    }
-
     /**
      * Mid-session (TOKEN_REFRESH) reauthorize: swap the cached role set (doc 09) and, on a CHANGE, drop +
      * reject every active subscription the new roles no longer entitle (#100). The socket is already bound
@@ -323,9 +331,9 @@ final class ResumableSession {
     boolean updateRolesAndReauthorize(final Set<String> newRoles) {
         final boolean changed = !newRoles.equals(this.roles);
         this.roles = newRoles;
-        if (changed) {
-            rejectDropped(dropForbiddenSubscriptions());
-        }
+        // UNCONDITIONAL since #233 (it was `if (changed)`): the answer can move without the roles moving,
+        // because a republish changes what a subscription READS. `changed` is now only the #68 nudge.
+        rejects.unauthorized(dropForbiddenSubscriptions());
         return changed;
     }
 
@@ -349,9 +357,12 @@ final class ResumableSession {
             }
             this.socket = null; // detach the old socket first → writeBytes buffers while we fence
             this.bound = false;
-            final boolean changed = !newRoles.equals(this.roles);
             this.roles = newRoles;
-            dropped = changed ? dropForbiddenSubscriptions() : List.of();
+            // UNCONDITIONAL since #233. `changed ? ... : List.of()` WAS the hole: a session that detaches,
+            // misses an activation and resumes with the SAME token was never re-authorized, and `resume()`
+            // then replays every sub id still in `views` — including one whose table now reads a source
+            // this session may not read.
+            dropped = dropForbiddenSubscriptions();
             // The minor is per-binding and must be visible BEFORE the session re-attaches: a
             // version-gated push (NOTIFICATION_GAP, #51) racing the rebind must never gate on the
             // previous binding's version (a downgraded reconnect would receive an undecodable frame).
@@ -363,64 +374,20 @@ final class ResumableSession {
             stale = List.copyOf(pendingStaleRejects);
             pendingStaleRejects.clear();
         }
-        rejectDropped(dropped);
-        rejectStale(stale);
+        rejects.unauthorized(dropped);
+        rejects.stale(stale);
         return true;
     }
 
     /**
      * Drop (deregister + remove) every active subscription the current roles no longer entitle, returning
      * them so the caller can emit the terminal rejects once the socket is writable. Mirrors the subscribe-
-     * time {@link ResourceAuthorizer#canRead} — the SAME method, over the contract that subscription
-     * committed to; a sub with no remembered {@code tableRef} (should not happen) is dropped too —
-     * fail closed, this is security code. {@code dropSub} deregisters conflation,
-     * which drains any in-flight flush and fences future ones, so once this returns no forbidden DELTA can
-     * be produced. The {@code views} snapshot tolerates the {@code dropSub} mutation mid-iteration.
+     * time gate, as {@link SubscriptionSweep} asks it. {@code dropSub} deregisters conflation, which
+     * drains any in-flight flush and fences future ones, so once this returns no forbidden DELTA can be
+     * produced.
      */
     private List<DroppedSub> dropForbiddenSubscriptions() {
-        final List<DroppedSub> dropped = new ArrayList<>();
-        for (final int subId : List.copyOf(views.keySet())) {
-            final String tableRef = subTableRefs.get(subId);
-            if (tableRef != null
-                    && authorizer.canRead(roles, tableRef, subScopeContracts.get(subId))) {
-                continue;
-            }
-            dropSub(subId);
-            dropped.add(new DroppedSub(subId, tableRef == null ? "" : tableRef));
-        }
-        return dropped;
-    }
-
-    /**
-     * Emit a terminal {@code SUBSCRIBE_REJECT}{@code UNAUTHORIZED} for each dropped subscription (the socket
-     * must be writable). The stream was already deregistered by {@link #dropForbiddenSubscriptions}, so no
-     * DELTA can follow the reject on that sub; the client treats a structural reject as a stream teardown.
-     */
-    private void rejectDropped(final List<DroppedSub> dropped) {
-        if (dropped.isEmpty()) {
-            return;
-        }
-        // Durable authorization-denial audit (doc 09, #101) + app log FIRST, so a failed reject socket-write
-        // below can't lose the record. recordSubscriptionRevoked never throws (it catches its own sink
-        // failures). The gateway is null only before startup; appId from the metadata service singleton.
-        final AuditGateway audit = AuditGateway.instance();
-        final MetadataService md = MetadataService.instance();
-        final String appId = md == null ? "" : md.activeAppId();
-        for (final DroppedSub d : dropped) {
-            if (audit != null) {
-                audit.recordSubscriptionRevoked(sessionId, subject, appId, d.subId(), d.tableRef(), roles);
-            }
-            log.info("SWP forced subscription drop on role change: session={} subject={} subId={} table={} "
-                    + "roles={}", sessionId, subject, d.subId(), d.tableRef(), roles);
-        }
-        // THEN emit the terminal rejects (the stream was already deregistered, so no delta follows; a
-        // socket-write failure here no longer skips the audit above).
-        for (final DroppedSub d : dropped) {
-            send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
-                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
-                    .setMessage("no longer entitled to " + d.tableRef())
-                    .build());
-        }
+        return sweep.run(true).forbidden();
     }
 
     /**
@@ -457,8 +424,38 @@ final class ResumableSession {
             }
         }
         if (deliverNow) {
-            rejectStale(dropped);
+            rejects.stale(dropped);
         }
+    }
+
+    /**
+     * Re-authorize every active subscription after an ACTIVATION and drop what this session may no longer
+     * read (doc 09, #233). Pooled per session by {@code SessionManager.reauthorizeAll} on BOTH edges that
+     * can change the answer — the republished contract and the re-indexed RBAC policy — because nothing
+     * orders those two metadata listeners. Select and drop under {@code lifecycleLock} so this is atomic
+     * with detach/bind; emit OUTSIDE it, because a socket write must not be held under a session lock.
+     * Both exactly as {@link #invalidateSchemaChangedSubscriptions} does from the same pool.
+     *
+     * <p><strong>Bound only.</strong> A detached session is covered by the RESUME sweep, unconditional
+     * since #233 — it drops before {@code resume()} replays. Queueing here would need
+     * {@code pendingStaleRejects} to carry a KIND (it flushes as STALE, no audit), which is a second
+     * mechanism for a case already covered. {@link SubscriptionSweep} says why a sub with no readable
+     * binding is dropped as indeterminate rather than denied.
+     *
+     * <p>UNCOVERED rather than passing: the interleavings this guards — an activation landing inside a
+     * subscribe's unbounded view build, and the mid-install/mid-move window — cannot be placed by this
+     * suite. A detach between the lock release and the send loses that reject, as on the refresh path.
+     */
+    void reauthorizeNow() {
+        final SubscriptionSweep.Dropped dropped;
+        synchronized (lifecycleLock) {
+            if (closed || !bound) {
+                return;
+            }
+            dropped = sweep.run(false);
+        }
+        rejects.unauthorized(dropped.forbidden());
+        rejects.stale(dropped.indeterminate());
     }
 
     /**
@@ -469,17 +466,6 @@ final class ResumableSession {
         return a.equals(b) && List.copyOf(a.keySet()).equals(List.copyOf(b.keySet()));
     }
 
-    /** Emit a terminal {@code SUBSCRIBE_REJECT} {@code STALE} for each schema-invalidated subscription. */
-    private void rejectStale(final List<DroppedSub> stale) {
-        for (final DroppedSub d : stale) {
-            log.info("SWP schema-change subscription drop: session={} subId={} table={}",
-                    sessionId, d.subId(), d.tableRef());
-            send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
-                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE)
-                    .setMessage("table schema changed; re-subscribe to " + d.tableRef())
-                    .build());
-        }
-    }
 
     String sessionId() {
         return sessionId;
@@ -1213,7 +1199,21 @@ final class ResumableSession {
             // Register the scope so the demand coordinator can union it. A scoped table is only fed
             // BECAUSE something demanded this scope, so the entry and the subscription must have the
             // same lifetime exactly — see dropSub and closeResources, which are both teardown paths.
-            if (!backend.settledAt(generation)) {
+            // THREE inputs to one decision, re-checked where it becomes durable. `settledAt` owns the
+            // CONTRACT generation. `views.containsKey` owns this view, which a pooled re-authorization can
+            // now have dropped underneath us — without it the puts below would leave
+            // `subTableRefs`/`subScopeContracts` behind for a view that is gone, the stale-entry class the
+            // branches below close by exhaustion. `canKeep` owns the POLICY, which has no generation and
+            // is the input no sweep could catch here: this subscribe was authorized before an unbounded
+            // view build, and until `views.put` ran there was nothing for a sweep to find (#233). The
+            // PINNED contract on both sides, because `settledAt` already owns a contract that moved.
+            //
+            // UNCOVERED, and measured rather than assumed: removing either new conjunct leaves the whole
+            // suite green, because each guards an interleaving no test here can place — an activation
+            // landing inside ONE subscribe. Recorded so nobody reads green as coverage (the precedent is
+            // `MarketDataBackend`'s note on the same class of race).
+            if (!backend.settledAt(generation) || !views.containsKey(subId)
+                    || !authorizer.canKeep(roles, tableRef, read.contract(), read.contract())) {
                 // An activation replaced the contract between the validation above and this install.
                 // The validation is therefore about a contract that is gone, and the activation's
                 // own fence could not have seen this subscription — it is not registered yet, so
@@ -1254,7 +1254,7 @@ final class ResumableSession {
             }
             if (contractRaced) {
                 // Nothing further is installed: this sub id points at nothing now.
-                log.info("SWP scope-contract race on subscribe: session={} subId={} table={}",
+                log.info("SWP contract/policy race on subscribe: session={} subId={} table={}",
                         sessionId, subId, tableRef);
             } else {
             // Remembered so a later SUBSCRIBE_UPDATE recompiles its filter / a role downgrade can
@@ -1281,7 +1281,7 @@ final class ResumableSession {
             }
         }
         if (contractRaced) {
-            rejectStale(List.of(new DroppedSub(subId, tableRef)));
+            rejects.stale(List.of(new DroppedSub(subId, tableRef)));
             onScopesChanged.run();
             return;
         }
@@ -1692,7 +1692,7 @@ final class ResumableSession {
                 // forever afterwards.
                 final String dropped = liveRef;
                 dropSub(subId);
-                rejectStale(List.of(new DroppedSub(subId, dropped)));
+                rejects.stale(List.of(new DroppedSub(subId, dropped)));
                 return;
             }
             final MarketDataBackend.TableHandle handle =
@@ -1735,7 +1735,7 @@ final class ResumableSession {
                 // named an empty table in the reject the client is meant to act on.
                 final String dropped = liveRef;
                 dropSub(subId);
-                rejectStale(List.of(new DroppedSub(subId, dropped)));
+                rejects.stale(List.of(new DroppedSub(subId, dropped)));
                 return;
             }
             filter = scopedFilter(update.getFilter(), fieldTypes, held, handle);
@@ -1754,14 +1754,19 @@ final class ResumableSession {
         dropSub(subId);
     }
 
-    private void dropSub(final int subId) {
+    /** @return whether this call removed a LIVE subscription (false if something else got there first). */
+    private boolean dropSub(final int subId) {
         requireSubsBeforeSend();
         synchronized (subsLock) {
-            dropSubLocked(subId);
+            return dropSubLocked(subId);
         }
     }
 
-    private void dropSubLocked(final int subId) {
+    /**
+     * @return whether a live view was removed — the only honest basis for auditing and rejecting a drop
+     *     once more than one thread can perform one (#233)
+     */
+    private boolean dropSubLocked(final int subId) {
         final SubscriptionView view = views.remove(subId);
         if (view != null) {
             view.close();
@@ -1776,6 +1781,7 @@ final class ResumableSession {
         if (scopes.remove(subId) != null) {
             onScopesChanged.run();
         }
+        return view != null;
     }
 
     /** Typed reject for an unparseable/invalid user filter (tables.md T8; doc 08 §SUBSCRIBE_REJECT). */

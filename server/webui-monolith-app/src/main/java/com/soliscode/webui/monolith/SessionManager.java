@@ -316,6 +316,28 @@ public final class SessionManager {
     }
 
     /**
+     * An ACTIVATION landed: across every session, re-authorize every live subscription and drop what it
+     * may no longer read (doc 09, #233). Called on BOTH edges that can change the answer — the republished
+     * scope contract and the re-indexed RBAC policy — because nothing orders those two metadata listeners,
+     * and the sweep is idempotent (it drops what is forbidden NOW, and reports only what it removed).
+     *
+     * <p>Dispatched per session off the activation thread, exactly as {@link #invalidateTableSchema} is and
+     * for the same reason: a slow socket write must not block metadata activation. Detached sessions are
+     * skipped by the session itself — their re-authorization happens at RESUME, before any replay.
+     */
+    void reauthorizeAll() {
+        for (final ResumableSession session : byToken.values()) {
+            broadcastPool.execute(() -> {
+                try {
+                    session.reauthorizeNow();
+                } catch (final RuntimeException e) {
+                    log.warn("re-authorization of session {} failed", session.sessionId(), e);
+                }
+            });
+        }
+    }
+
+    /**
      * A virtual table republished with a new output schema (#45): across every session, fence + STALE-reject
      * the subscriptions on {@code tableRef} whose captured schema differs from {@code newSchema}, so their
      * clients re-subscribe. Dispatched per session off the reconcile thread (a slow socket write must not

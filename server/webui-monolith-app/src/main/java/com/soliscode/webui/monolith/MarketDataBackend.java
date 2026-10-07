@@ -20,6 +20,7 @@ import jakarta.annotation.PreDestroy;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -57,6 +58,7 @@ import com.soliscode.webui.view.MaterializedTable;
  * classpath-bundled sources (#206) rather than replacing them.
  */
 @Component
+@DependsOn("resourceAuthorizer")
 public final class MarketDataBackend {
 
     /** The single demo source table id for M1. */
@@ -236,6 +238,19 @@ public final class MarketDataBackend {
         virtualTableService.onActivationComplete(() -> {
             final SessionManager sessions = SessionManager.instance();
             if (sessions != null) {
+                // RE-AUTHORIZE FIRST (#233): a republish can re-point a virtual table at a differently
+                // gated source, and the contract fence does not catch it (`Table.equals` projects the
+                // input set out, and must). Before `publishAllSubStates`, so no sub state is published
+                // for a subscription this is about to drop.
+                //
+                // This sweep must see the NEW rbac policy, and `MetadataService` notifies listeners in
+                // REGISTRATION order — which is bean-creation order. Hence the `@DependsOn` on this
+                // class: it makes "the authorizer has indexed this definition before the hook below
+                // runs" a fact rather than a hope. `ResourceAuthorizer` sweeps too, after indexing, so
+                // the answer does not depend on that order being preserved; mutation-testing showed
+                // that second sweep changes nothing TODAY, and it is kept because an activation is
+                // rare, the sweep is idempotent, and a wrong answer here is a disclosure.
+                sessions.reauthorizeAll();
                 sessions.publishAllSubStates();
             }
         });
