@@ -142,6 +142,55 @@ risk a design review cannot see. When a change touches what parses untrusted inp
 **Round 1 returning Criticals means the design was not ready for review**, not that the review worked.
 Treat the round count as a signal about preparation.
 
+### Safety claims: a citation is not a proof
+
+**Written after #233 spent nine review rounds on seven Blockers that were all one mistake.** The
+reconnaissance above is about what the code DOES — call sites, consumers, placement. These are claims
+about what CANNOT HAPPEN, and they fail differently: *"detached sessions are covered at RESUME"*, *"a
+re-point reaches no row the subscriber was not already receiving"*, *"the generation guard catches that
+race"*, *"`unserve` fences them, so no subscriber is left"*. Every one was universally quantified and
+discharged with a citation — and a citation proves an instance, never a universal. Each failed at the
+quantifier's boundary, on the case the cited code did not reach.
+
+> **A safety claim needs an ENUMERATION or an IMPOSSIBILITY, never an example.** Either list the paths
+> by which the bad thing could happen and close each, or make the bad state unreachable.
+
+The checks, in hit-rate order. The first three are minutes each and would have caught five of the seven:
+
+- **Quote the whole statement into the design, not the call.** `dropForbiddenSubscriptions()` was cited
+  as proof that RESUME re-authorizes; the line reads `dropped = changed ? dropForbiddenSubscriptions()
+  : List.of()`. Pasting it would have ended that round before it started. Same for a null-guarded
+  comparison written as a conjunction (`was != null && now != null && ...`, which answers *false* for
+  the one-null case that mattered).
+- **"X already handles this" — follow X to where its effect LANDS**, not to the call that schedules it.
+  Thread, queue, lock. Twice the answer was "it is enqueued on `broadcastPool`", which is not the same
+  claim as "it has happened".
+- **Name the variable each guard guards, then list the decision's OTHER inputs.** `settledAt` guards the
+  contract generation. The decision also depended on the RBAC policy, which had no generation and so no
+  guard — invisible until written down as two inputs rather than one race.
+- **For a comparison used as a gate, write down what it does NOT constrain.** "Same physical sources"
+  does not constrain an intermediate's predicate; "same input ids" does not constrain what those ids
+  compile to; `Table.equals` deliberately constrains neither. Every one of those gaps shipped as a
+  Blocker first.
+- **Treat an ordering-dependent claim as FALSE until the ordering is enforced.** If the argument is
+  about which of two asynchronous things gets there first, it is not a containment. #233's fix only
+  worked once it made the unsafe state unreachable (a re-pointed table does not keep the output its
+  subscribers are attached to) instead of racing it with a faster sweep.
+- **An ABSENCE needs an instrument that can see the whole window.** `await(type)` consumes and discards,
+  so an absence asserted through it covers only "and nothing afterwards". Assert over a recorded frame
+  list, and expect the stronger claim to fail — in #233 it did, because it was false rather than merely
+  unproven.
+
+**Express every claim as a mutation**: *if I break this, that test fails.* A claim with no such sentence
+is unverified, and the honest move is to say so at the site (`UNCOVERED, not passing`) rather than let
+green stand in for it. #233's mutation ledger retired two guards built on false premises and one dead
+reporting path that had cost a design round of its own.
+
+**Check what the OBSERVER can see, not just that the state exists.** Two rounds were spent designing for
+a window that no caller could be inside, because every writer and every reader of it hold the same lock.
+Establishing that a window exists is half the work; the other half is whether the code being written can
+ever observe it.
+
 ## Slices and steps: what may be cut
 
 **Written after #184's slice 6 spent three design-gate rounds on its own CUT rather than its content.**
