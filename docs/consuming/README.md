@@ -156,12 +156,18 @@ and the build went green with `Tests run: 0` and the kit never run. ADR-0037 gav
 which keeps the hand-off without the leak.
 
 **A build-level backstop, and its limit.** Surefire's `failIfNoTests` defaults to **false**, so a module
-that discovers *nothing* still reports `Tests run: 0` under BUILD SUCCESS. Setting it to `true` in your
-own build makes that case loud, and is worth doing. But the count is per **module**, not per class: it
-fires only when the module discovers no tests at all, so a single other test class of your own keeps it
-silent while the kit sits unrun. So the two instruments cover different halves — `failIfNoTests` catches
-"nothing ran", the skip count below catches "the kit ran and tested almost nothing" — and neither
-substitutes for the other. (This repo sets it; #215.)
+where *no test ran* still reports `Tests run: 0` under BUILD SUCCESS. Setting it to `true` in your own
+build makes that case loud, and is worth doing — `tools/plugin-template` sets it, so a project started
+from the template already has it. But it is per **module**, not per class: it fires only when nothing in
+the module ran, so a single other test class of your own keeps it silent while the kit sits unrun. The
+two instruments cover different halves — `failIfNoTests` catches "nothing ran at all", the skip count
+below catches "the kit ran and tested almost nothing" — and neither substitutes for the other. (This
+repo sets it; #215.)
+
+It is also worth knowing *why* the kit cannot go quiet on you: it carries `junit-jupiter` at **compile**
+scope, so the engine is present whenever your subclass compiles. A test base distributed with the
+framework at *test* scope gives you no such guarantee — your imports would prove the API is there, and
+the API is a different jar from the engine.
 
 Subclass `AbstractDataSourcePluginTck`. It pins what the host relies on and cannot check per call —
 lifecycle idempotence, per-key listener ordering, error containment, and that delivery **ceases and does
