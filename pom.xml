@@ -254,18 +254,25 @@
              SCOPE, recorded because #216 nearly rested on the opposite. The count is per MODULE,
              so a class-level zero stays silent behind any sibling test. That hazard is STRUCTURAL,
              not textual: a class whose whole suite comes from a base in ANOTHER artifact runs only
-             if the consumer gets the test ENGINE, and what its own imports prove is the presence of
-             the API — a different jar. The sites are therefore enumerated by shape, not by which
-             annotations they happen to import today:
+             if the consumer gets the test ENGINE, and an import proves only that the API is on the
+             path — a different jar. So the criterion is the shape, never which annotations a file
+             happens to name today. Enumerating it takes a grep plus that filter, because the grep
+             alone also matches same-module bases (webui-audit, webui-repository-sql) and
+             webui-datasource-tck's own self-tests:
 
-               grep -rln "extends Abstract" server tools | grep src/test
+               grep -rln "extends Abstract" server tools | grep src/test     # 23 candidates
+                 keep those whose base lives in a DIFFERENT module           # 11 classes
 
-             Eleven classes. Nine inherit from webui-datasource-tck, which carries junit-jupiter at
-             COMPILE scope (ADR-0037), so for them the engine cannot be absent. The two exposed ones
-             are webui-transport-{inproc,kafka}, whose base is in webui-transport-spi where
-             junit-jupiter is at TEST scope — that is #216, which this flag does not discharge.
-             (KafkaTransportContractTest imports org.junit.jupiter.api.Tag and so would fail to
-             compile rather than go quiet; one line of insulation, not a property of the structure.)
+             Nine of the eleven inherit from webui-datasource-tck, which carries junit-jupiter at
+             COMPILE scope (ADR-0037): the engine cannot be absent, so they are immune by
+             construction. The other two are webui-transport-{inproc,kafka}, inheriting from
+             webui-transport-spi, which publishes its contract suite as a test-jar and keeps
+             junit-jupiter at TEST scope — so it hands the consumer no engine. They run today only
+             because each consumer declares org.junit.jupiter:junit-jupiter itself
+             (webui-transport-inproc/pom.xml, webui-transport-kafka/pom.xml). That is a fact about
+             each consumer, not a property of the publishing artifact, which is exactly why #216
+             stays open and why this flag does not discharge it: a consumer that stops declaring it,
+             or any future one outside this reactor, goes quiet with nothing to catch it.
 
              Out of scope, and deliberate: classes that run nothing for other reasons — an abstract
              *Test base such as AbstractTransportContractTest, which matches surefire's `**/*Test.java`
