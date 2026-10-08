@@ -44,7 +44,9 @@ async function show(page: Page, title: string, panel: string): Promise<void> {
 async function boot(page: Page): Promise<void> {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 20_000 });
-  await expect(page.locator(`${PROCESSES} .sc-row[data-key]`).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(`${PROCESSES} .sc-row[data-key]`).first()).toBeVisible({
+    timeout: 20_000,
+  });
 }
 
 /** Open the detail panel from the catalog — it is not in the first-run layout. */
