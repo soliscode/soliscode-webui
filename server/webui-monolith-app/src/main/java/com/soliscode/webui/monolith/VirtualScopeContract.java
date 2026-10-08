@@ -437,9 +437,11 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      *
      * <p>Cycles are refused twice upstream in any case — {@code MetadataValidator}'s acyclicity rule and
      * {@code VirtualTableSpecParser}, which cannot resolve one — so a cut cannot happen for a document
-     * that reaches `compose`. This guard is for termination, not for correctness: if a cut ever did
-     * happen, the partial walk would be cached, which is no worse than today's per-route partial walks
-     * and is a stack overflow better.
+     * that reaches `compose`. This guard is for TERMINATION, not for correctness, and the distinction is
+     * worth stating exactly: for an invalid cyclic catalog carrying real scope maps, a participant first
+     * entered under another member of the cycle is cached WITH that cut, so a later direct read of it
+     * can differ from what a fresh per-root walk would have produced. Not "no worse than before" —
+     * different. It is unreachable for any document, and it is a stack overflow better.
      *
      * <p>{@code get} then {@code put}, never {@code computeIfAbsent}: this function recurses into the
      * same map, which a mapping function may not do.
