@@ -325,6 +325,9 @@ final class VirtualTableService implements MetadataChangeListener {
                 republishContract(feeds, desired, activation.contract());
                 return;
             }
+            // WHICH tables may NOT keep their output table (#233), computed BEFORE the teardown clears
+            // `running`, because it needs the OLD graph as well as the new one.
+            final Set<String> inputsMoved = tablesWhoseInputsMoved(desired);
             // Teardown in REVERSE dependency order; keep a persisting id's prior Running (its output table + its
             // schema) so the rebuild can reuse the table when the schema is unchanged.
             final List<String> teardownOrder = new ArrayList<>(running.keySet());
@@ -345,7 +348,8 @@ final class VirtualTableService implements MetadataChangeListener {
             // Rebuild in dependency order (an upstream output exists + is seeded before a downstream taps it).
             desired.forEach((id, compiled) -> {
                 try {
-                    instantiate(id, compiled, catalog, desired, retained.get(id));
+                    instantiate(id, compiled, catalog, desired, retained.get(id),
+                            inputsMoved.contains(id));
                 } catch (final RuntimeException e) {
                     // The catalog already validated + compiled this spec, so a build/subscribe failure here is
                     // unexpected — isolate it so one bad virtual table can't abort the whole reconcile and leave a
@@ -524,29 +528,36 @@ final class VirtualTableService implements MetadataChangeListener {
 
     private void instantiate(final String id, final VirtualTableCatalog.Compiled compiled,
             final VirtualTableCatalog catalog, final Map<String, VirtualTableCatalog.Compiled> desired,
-            final Running retained) {
+            final Running retained, final boolean inputsMoved) {
         // Reuse the prior output table ONLY when the announced schema is byte-identical (same columns, types,
         // and order): a persisting id then keeps its live subscribers attached — they converge via the reseed
         // diff, not stranded. A schema CHANGE gets a FRESH table so no live subscriber keeps receiving rows under the
         // stale schema it captured at subscribe time (its SUBSCRIBE_UPDATE filters would also compile against
         // stale fields); those subscribers stall on the now-detached table until they re-subscribe. Proactively
         // dropping / re-subscribing them on a schema change is the tracked subscription-layer follow-up (#45).
-        // ...and ONLY when the PHYSICAL SOURCE SET is unchanged (#233). Reuse keeps live subscribers
-        // attached and converges them with the reseed diff — which means that on a re-point the diff
-        // delivers rows from the NEW sources to subscriptions admitted against the old ones, into their
-        // conflation buffers, where a timer flush can send them before any re-authorization has run. The
-        // post-activation sweep cannot close that: it is pooled, and this reseed has already committed.
-        // A FRESH table is the structural answer — the old subscribers are detached and receive nothing
-        // from the new sources at all — and it is the mechanism a schema change already relies on.
+        // ...and ONLY when this table reads the same set of tables it read before (#233). Reuse keeps
+        // live subscribers attached and converges them with the reseed diff — so on a re-point the diff
+        // delivers rows from the NEW inputs to subscriptions admitted against the OLD ones, into their
+        // conflation buffers, where a timer flush can send them before any re-authorization has run. No
+        // sweep can close that: it is pooled, and this reseed has already committed. A FRESH table is the
+        // structural answer — the old subscribers are detached and receive nothing from the new inputs at
+        // all — and it is the mechanism a schema change already relies on.
         //
-        // The PHYSICAL closure, not the input ids: it is rename-invariant, so renaming an intermediate
-        // still reuses the table and fences nobody (`renamingAnIntermediateIsNotAContractChange` states
-        // why that matters). Re-pointing at a different declared table over the SAME physical sources is
-        // deliberately not here either: no row reaches a subscriber that it was not already receiving, so
-        // the entitlement question that remains is the sweep's, and the sweep's latency discloses nothing.
-        final boolean sourcesMoved = retained != null
-                && !retained.compiled().physicalSourceClosure().equals(compiled.physicalSourceClosure());
-        final boolean reuse = retained != null && !sourcesMoved
+        // The INPUT SET the role gate authorizes over (`VirtualScopeContract.inputClosure`), not the
+        // physical closure. A first draft compared the physical closure, to stay rename-invariant, and
+        // argued that re-pointing at a different declared table over the same sources "reaches no row the
+        // subscriber was not already receiving". That is false: an intermediate can WIDEN the predicate,
+        // so `top` over `narrow(prices)` re-pointed at `wide(prices)` shows rows it never showed — which
+        // is exactly what an author gating `wide` is withholding.
+        //
+        // The cost, stated rather than finessed: a cosmetic RENAME of an intermediate changes this set
+        // too, so it fences the subscribers of the table above — the blip
+        // `renamingAnIntermediateIsNotAContractChange` was installed to avoid, at the seam it governs
+        // (the contract comparison, which this does not touch). Distinguishing a rename from a re-point
+        // needs the inputs' REQUIREMENTS, which lives in the authorizer's index, and the containment of a
+        // disclosure is not a thing to make conditional on cross-component ordering. One extra
+        // re-subscribe on a republish, and nothing republishes in production.
+        final boolean reuse = retained != null && !inputsMoved
                 && sameSchema(retained.compiled().outputSchema(), compiled.outputSchema());
         final MaterializedTable output = reuse ? retained.output() : new MaterializedTable(id);
         final Map<String, Map<String, FieldType>> inputSchemas = new LinkedHashMap<>();
@@ -609,9 +620,31 @@ final class VirtualTableService implements MetadataChangeListener {
             // what this case needs. Its cost, named: a re-subscribe racing this fence carries a non-empty
             // schema too, so it can be dropped once as well — self-correcting, one extra re-subscribe, and
             // only on a republish.
-            invalidator.schemaChanged(id, sourcesMoved ? Map.of() : compiled.outputSchema());
+            invalidator.schemaChanged(id, inputsMoved ? Map.of() : compiled.outputSchema());
         }
         log.info("virtual table instantiated + served: {} over {}", id, compiled.immediateInputs());
+    }
+
+    /**
+     * The persisting ids whose INPUT SET changed — the set the role gate authorizes over (#233).
+     *
+     * <p>Compared over the same walk the gate uses ({@code VirtualScopeContract.inputClosure}) rather
+     * than a second implementation of "what does this table read": the set that decides whether a reseed
+     * may reach existing subscribers and the set those subscribers are authorized against have to be the
+     * same set. An id absent from {@code running} is new and has no subscribers to protect.
+     */
+    private Set<String> tablesWhoseInputsMoved(final Map<String, VirtualTableCatalog.Compiled> desired) {
+        final Map<String, VirtualTableCatalog.Compiled> before = new LinkedHashMap<>();
+        running.forEach((id, current) -> before.put(id, current.compiled()));
+        final Set<String> moved = new LinkedHashSet<>();
+        desired.forEach((id, compiled) -> {
+            if (before.containsKey(id)
+                    && !VirtualScopeContract.inputClosure(id, before, new LinkedHashSet<>())
+                            .equals(VirtualScopeContract.inputClosure(id, desired, new LinkedHashSet<>()))) {
+                moved.add(id);
+            }
+        });
+        return moved;
     }
 
     /** Tear down every running virtual table (reverse dependency order) — detaches its input taps. */

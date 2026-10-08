@@ -183,6 +183,18 @@ class VirtualTableServiceTest {
                 "pipeline":[{"op":"filter","input":"mirror","expr":"qty > 100"}] }
             ] }""".formatted(PRICES_SOURCE, MIRROR_SOURCE);
 
+    /** Two intermediates over ONE source, narrow and wide, so a re-point can keep the sources fixed. */
+    private static final String TOP_OVER_TWO_INTERMEDIATES = """
+            { "tables": [
+            %1$s,
+              { "id":"narrow","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 1000"}] },
+              { "id":"wide","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 0"}] },
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"%2$s","expr":"qty > 0"}] }
+            ] }""";
+
     /** An intermediate and the table above it, so a RENAME of the intermediate can be compared. */
     private static final String OVER_INTERMEDIATE = """
             { "tables": [
@@ -391,14 +403,43 @@ class VirtualTableServiceTest {
     }
 
     /**
-     * ...and renaming an intermediate does neither: same sources, same schema, so the table is REUSED.
+     * Re-pointing at a different DECLARED table over the same physical source replaces the table too.
      *
-     * <p>This is the property `renamingAnIntermediateIsNotAContractChange` protects, held at the other
-     * seam: the re-point rule compares the PHYSICAL source set, which a rename cannot change, so a
-     * cosmetic edit still fences nobody.
+     * <p>A draft compared the physical closure, so this case reused the table, on the argument that the
+     * same sources reach "no row the subscriber was not already receiving". That is false, and this is
+     * the counter-example: an intermediate can WIDEN the predicate, so the table above shows rows it
+     * never showed — which is precisely what an author who gates the wider table is withholding.
      */
     @Test
-    void renamingAnIntermediateReusesTheTableAndFencesNobody() {
+    void aRePointAtAWiderIntermediateOverTheSameSourceAlsoReplacesTheTable() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(TOP_OVER_TWO_INTERMEDIATES.formatted(PRICES_SOURCE, "narrow")));
+        final MaterializedTable first = tables.get("big").table();
+        fenced.clear();
+
+        service.onActivated(def(TOP_OVER_TWO_INTERMEDIATES.formatted(PRICES_SOURCE, "wide")));
+
+        assertNotSame(first, tables.get("big").table(),
+                "the same physical source is not the same INPUT SET, and the rows differ");
+        assertEquals(Map.of(), fenced.get("big"), "so its subscribers are fenced");
+    }
+
+    /**
+     * A RENAME fences too, and that cost is the deliberate one.
+     *
+     * <p>`renamingAnIntermediateIsNotAContractChange` exists to stop a cosmetic edit dropping every
+     * subscriber of the table above, and it still governs the seam it was written for — the contract
+     * comparison, which this does not touch. Here the rename changes the set this table READS, and
+     * telling that apart from a re-point needs the inputs' REQUIREMENTS, which live in the authorizer's
+     * index; making the containment of a disclosure conditional on cross-component ordering is the worse
+     * trade. So this is asserted rather than left to be discovered: one extra re-subscribe, on a
+     * republish, and nothing republishes in production.
+     */
+    @Test
+    void renamingAnIntermediateFencesTheTableAboveToo() {
         final Map<String, TableHandle> tables = tablesWith(seededPrices());
         final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
         final VirtualTableService service = new VirtualTableService(tables, fenced::put);
@@ -409,8 +450,8 @@ class VirtualTableServiceTest {
 
         service.onActivated(def(OVER_INTERMEDIATE.formatted(PRICES_SOURCE, "middle")));
 
-        assertSame(first, tables.get("big").table(), "a rename must not strand `big`'s subscribers");
-        assertFalse(fenced.containsKey("big"), "nor fence them: " + fenced);
+        assertNotSame(first, tables.get("big").table(), "the input set is spelled differently");
+        assertEquals(Map.of(), fenced.get("big"), "so `big`'s subscribers re-subscribe");
     }
 
     @Test

@@ -394,8 +394,13 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * <p>A cycle the parser already refuses terminates either way, and the member's own id is added
      * before the recursion short-circuits, so the gate still asks about it — the conservative
      * direction.
+     *
+     * <p>Package-private because {@code VirtualTableService} compares this same set across an
+     * activation to decide whether a table may keep its output table (#233). ONE walk for both
+     * readers: the set the gate authorizes over and the set that decides whether a reseed may reach
+     * existing subscribers have to be the same set, or one of them is answering about something else.
      */
-    private static Set<String> inputClosure(final String table,
+    static Set<String> inputClosure(final String table,
             final Map<String, VirtualTableCatalog.Compiled> served, final Set<String> seen) {
         final VirtualTableCatalog.Compiled compiled = served.get(table);
         if (compiled == null || !seen.add(table)) {

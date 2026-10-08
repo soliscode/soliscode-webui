@@ -538,14 +538,15 @@ class SwpAuthIntegrationTest {
     /**
      * A republish that re-points a live subscription at a gated source drops it (#233).
      *
-     * <p>Nothing else in the server notices this change. {@code filter} preserves the schema and the
-     * rebuild reuses the retained output table, so no schema fence fires and the subscription is NOT
-     * stranded — it keeps its view and is re-fed from the new input. Both tables are param-less, so the
-     * scope contracts compare equal and no contract fence fires either. The rows this session is served
-     * now come from a table it may not read, and only the activation re-authorization can say so.
+     * <p>No fence driven by SHAPE notices this: {@code filter} preserves the schema, and both tables are
+     * param-less so the scope contracts compare equal. What stops it is the rule that a table may keep
+     * its output table only while it reads the same set of tables (#233) — without that, the rebuild
+     * reuses the table, the reseed pushes the new input's rows at this subscription, and a conflation
+     * flush can deliver them before any re-authorization runs.
      */
     @Test
-    void aRepublishThatRePointsALiveSubscriptionAtAGatedSourceDropsIt() throws Exception {
+    void aRepublishThatRePointsALiveSubscriptionAtAGatedSourceDropsItBeforeAnyRowArrives()
+            throws Exception {
         final Client client = new Client();
         final Session session = connect(client);
         final int subId = 21;
@@ -562,10 +563,26 @@ class SwpAuthIntegrationTest {
             final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
             assertNotNull(reject, "the re-pointed subscription must be dropped");
             assertEquals(subId, reject.subId());
-            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+            // STALE, and that is the containment working rather than a weaker answer. The re-point
+            // changes what this table READS, so it does not keep its output table: the subscription is
+            // detached before any row from the new input exists, and the fence that follows a fresh
+            // table says "re-subscribe". The DENIAL then lands on that re-subscribe, from the gate.
+            // Were this UNAUTHORIZED instead, the drop would have come from the pooled sweep — i.e.
+            // AFTER a reseed had already pushed the new input's rows at this subscription.
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE,
                     ((SubscribeReject) reject.payload()).getCode(),
-                    "a DENIAL, not a stale re-subscribe: this session may not read what it now reads");
+                    "dropped structurally, before the new input could reach it");
             assertNull(await(client, MsgType.MSG_TYPE_DELTA, 500), "and nothing streams after it");
+
+            // ...and the re-subscribe is refused, which is where this session learns it is not entitled.
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
+                    Subscribe.newBuilder().setTableRef(DERIVED_VIEW)
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+            final SwpFrame refused = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+            assertNotNull(refused, "the re-subscribe must be answered");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    ((SubscribeReject) refused.payload()).getCode(),
+                    "now it is a denial: the table it asks for reads something it may not read");
         } finally {
             republish(document(MarketDataBackend.TABLE_REF, false));
             session.close();
@@ -645,7 +662,10 @@ class SwpAuthIntegrationTest {
             final SwpFrame reject = await(second, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
             assertNotNull(reject, "the same token must NOT mean the same answer");
             assertEquals(subId, reject.subId());
-            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+            // STALE here too, and for the same reason as the bound case: the re-point replaced the table
+            // while this session was away, so the fence queued for its return. What this pins is that the
+            // subscription does not come BACK — the resume neither continues nor replays it.
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE,
                     ((SubscribeReject) reject.payload()).getCode());
             assertNotNull(await(second, MsgType.MSG_TYPE_RESUMED, 5_000), "resume still completes");
             assertNull(await(second, MsgType.MSG_TYPE_DELTA, 500),

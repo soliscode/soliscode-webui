@@ -85,10 +85,17 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   subscribe path reads a scope contract under a generation and refuses to commit if the generation moved;
   since #233 it re-asks the POLICY at the same point, because the policy has no generation and an
   unbounded view build sits between the gate and the commit.
-- **A drop says only what the server knows.** `UNAUTHORIZED` is a denial and is audited
-  (`subscription.revoked`, doc 10). A re-authorization that cannot determine what a subscription is bound
-  to — it landed while the binding was being moved — drops it as `STALE` with no audit event, because
-  "revoked" must not come to mean "raced a republish".
+- **A drop says only what the server knows, and the two kinds are not interchangeable.** A withdrawn
+  entitlement is a denial: `UNAUTHORIZED`, with the durable `subscription.revoked` audit event (doc 10).
+  A STRUCTURAL drop is not: when a republish changes the set of tables a virtual table reads, that table
+  does not keep its output table, so its subscriptions are detached **before any row from the new inputs
+  exists** and are fenced with `STALE` — "re-subscribe". The denial, if the session is no longer
+  entitled, then lands on that re-subscribe, from the ordinary subscribe gate.
+  This is the containment for a re-point: no sweep can be fast enough, because the reseed of a REUSED
+  output table delivers the new inputs' rows to attached subscriptions before any post-activation work
+  is dispatched. Consequence worth knowing: a re-point that de-entitles a session produces no
+  `subscription.revoked` event, because no entitlement was evaluated when it was dropped — the sweep's
+  audited denial covers the case where entitlement changes and the pipeline does not.
 - **Role downgrade is retroactive** (#100): when `TOKEN_REFRESH` — or a reconnect (`RESUME`) — shrinks
   the role set, the server re-runs the `SUBSCRIBE` check against every ACTIVE subscription and drops any
   the new roles no longer entitle, emitting a terminal `SUBSCRIBE_REJECT{UNAUTHORIZED}` on that stream
