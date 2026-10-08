@@ -69,12 +69,12 @@ final class SubscriptionSweepTest {
         committed.put(7, reading("open"));
         current.put("derived", reading("prices"));   // re-pointed by a republish
 
-        final SubscriptionSweep.Dropped out = sweep().run(true);
+        final SubscriptionSweep.Dropped out = sweep().run();
 
         assertEquals(List.of(7), dropped, "the re-point must drop it");
         assertEquals(1, out.forbidden().size(), "and it is a DENIAL: audited, UNAUTHORIZED");
         assertEquals("derived", out.forbidden().get(0).tableRef());
-        assertTrue(out.indeterminate().isEmpty());
+        assertEquals(Set.of(), out.decidedUnder(), "carrying the roles the decision used");
     }
 
     /**
@@ -91,7 +91,7 @@ final class SubscriptionSweepTest {
         committed.put(7, reading("prices"));   // admitted when it read the gated source
         // `current` has no entry: un-served, so the contract is empty and "now" alone would allow it.
 
-        assertEquals(1, sweep().run(true).forbidden().size(),
+        assertEquals(1, sweep().run().forbidden().size(),
                 "the committed floor still refuses — an incomplete view may never permit");
     }
 
@@ -103,34 +103,12 @@ final class SubscriptionSweepTest {
         current.put("derived", reading("prices"));
         roles = Set.of("admin");
 
-        final SubscriptionSweep.Dropped out = sweep().run(true);
+        final SubscriptionSweep.Dropped out = sweep().run();
 
         assertTrue(dropped.isEmpty(), "entitled on both halves: nothing is dropped");
-        assertTrue(out.forbidden().isEmpty() && out.indeterminate().isEmpty());
-    }
-
-    /**
-     * An unreadable binding: the SAME state, two different things worth saying about it.
-     *
-     * <p>On the session's own socket thread a subscribe cannot be in flight, so a missing binding is
-     * "should not happen" and fails closed as a denial. On the activation pool it is ordinary — the sub is
-     * mid-install or mid-move — and calling that a revocation would make {@code subscription.revoked} mean
-     * "raced a republish". Dropped either way, because an incomplete view may never permit.
-     */
-    @Test
-    void anUnreadableBindingIsADenialOnItsOwnThreadAndMerelySTALEOnThePool() {
-        refs.put(7, null);   // in `views`, binding not readable
-        final SubscriptionSweep.Dropped ownThread = sweep().run(true);
-        assertEquals(1, ownThread.forbidden().size(), "fail closed on the session's own thread");
-        assertTrue(ownThread.indeterminate().isEmpty());
-
-        dropped.clear();
-        removed.clear();
-        final SubscriptionSweep.Dropped pooled = sweep().run(false);
-        assertEquals(1, pooled.indeterminate().size(), "...but the pool cannot call this a revocation");
-        assertTrue(pooled.forbidden().isEmpty());
-        assertEquals("", pooled.indeterminate().get(0).tableRef(),
-                "and it does not name a table it could not read");
+        assertTrue(out.forbidden().isEmpty());
+        assertEquals(Set.of("admin"), out.decidedUnder(),
+                "and the roles travel with the result, for the audit the emitter writes later");
     }
 
     /**
@@ -143,8 +121,8 @@ final class SubscriptionSweepTest {
         current.put("derived", reading("prices"));
         final SubscriptionSweep sweep = sweep();
 
-        assertEquals(1, sweep.run(false).forbidden().size(), "the first sweep removed it");
-        assertTrue(sweep.run(false).forbidden().isEmpty(),
+        assertEquals(1, sweep.run().forbidden().size(), "the first sweep removed it");
+        assertTrue(sweep.run().forbidden().isEmpty(),
                 "the second removed nothing, so it has nothing to report");
     }
 
@@ -162,12 +140,12 @@ final class SubscriptionSweepTest {
         refs.put(7, "derived");
         committed.put(7, reading("prices"));   // admitted when it read the gated source
         current.put("derived", reading("open"));   // since re-pointed at an open one
-        assertEquals(1, sweep().run(true).forbidden().size(), "the floor drops the LIVE subscription");
+        assertEquals(1, sweep().run().forbidden().size(), "the floor drops the LIVE subscription");
 
         dropped.clear();
         removed.clear();
         committed.remove(7);   // what a re-subscribe leaves behind: no floor, only what it reads now
-        assertTrue(sweep().run(true).forbidden().isEmpty(),
+        assertTrue(sweep().run().forbidden().isEmpty(),
                 "...and the re-subscribe is admitted, so the floor was a blip and not a denial");
     }
 
@@ -176,12 +154,12 @@ final class SubscriptionSweepTest {
     void aPhysicalSubscriptionIsJudgedByItsOwnGateAlone() {
         refs.put(7, "prices");
         // No committed contract and no current one: `canKeep` sees two empty input sets.
-        assertEquals(1, sweep().run(true).forbidden().size(), "`prices` requires `admin`");
+        assertEquals(1, sweep().run().forbidden().size(), "`prices` requires `admin`");
 
         dropped.clear();
         removed.clear();
         refs.clear();
         refs.put(8, "open");
-        assertTrue(sweep().run(true).forbidden().isEmpty(), "...and `open` requires nothing");
+        assertTrue(sweep().run().forbidden().isEmpty(), "...and `open` requires nothing");
     }
 }

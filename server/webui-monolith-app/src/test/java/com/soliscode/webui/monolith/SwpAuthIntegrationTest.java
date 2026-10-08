@@ -59,7 +59,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Security integration suite (M2 task 9 AC): real OIDC handshake against the in-process mock IdP. */
+/**
+ * Security integration suite (M2 task 9 AC): real OIDC handshake against the in-process mock IdP.
+ *
+ * <p><strong>No {@code @DirtiesContext}, deliberately</strong>, although the #233 tests below call
+ * {@code publishAndNotify} and so mutate this context's {@code MetadataService}. The argument is the one
+ * {@code SwpSubStateIntegrationTest} spells out for itself: this class's context key includes its own
+ * {@code webui.metadata.bundled} path, which no other class sets, so no later class can inherit the
+ * spliced definition — which is why {@code SwpVirtualTableIntegrationTest}, which republishes into the
+ * SHARED default context, carries {@code AFTER_CLASS} and this does not. Each republishing test also puts
+ * the baseline document back in a {@code finally}, so the other tests here are order-independent.
+ */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SwpAuthIntegrationTest {
 

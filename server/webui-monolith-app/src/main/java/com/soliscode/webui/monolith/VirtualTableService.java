@@ -531,7 +531,22 @@ final class VirtualTableService implements MetadataChangeListener {
         // stale schema it captured at subscribe time (its SUBSCRIBE_UPDATE filters would also compile against
         // stale fields); those subscribers stall on the now-detached table until they re-subscribe. Proactively
         // dropping / re-subscribing them on a schema change is the tracked subscription-layer follow-up (#45).
-        final boolean reuse = retained != null
+        // ...and ONLY when the PHYSICAL SOURCE SET is unchanged (#233). Reuse keeps live subscribers
+        // attached and converges them with the reseed diff — which means that on a re-point the diff
+        // delivers rows from the NEW sources to subscriptions admitted against the old ones, into their
+        // conflation buffers, where a timer flush can send them before any re-authorization has run. The
+        // post-activation sweep cannot close that: it is pooled, and this reseed has already committed.
+        // A FRESH table is the structural answer — the old subscribers are detached and receive nothing
+        // from the new sources at all — and it is the mechanism a schema change already relies on.
+        //
+        // The PHYSICAL closure, not the input ids: it is rename-invariant, so renaming an intermediate
+        // still reuses the table and fences nobody (`renamingAnIntermediateIsNotAContractChange` states
+        // why that matters). Re-pointing at a different declared table over the SAME physical sources is
+        // deliberately not here either: no row reaches a subscriber that it was not already receiving, so
+        // the entitlement question that remains is the sweep's, and the sweep's latency discloses nothing.
+        final boolean sourcesMoved = retained != null
+                && !retained.compiled().physicalSourceClosure().equals(compiled.physicalSourceClosure());
+        final boolean reuse = retained != null && !sourcesMoved
                 && sameSchema(retained.compiled().outputSchema(), compiled.outputSchema());
         final MaterializedTable output = reuse ? retained.output() : new MaterializedTable(id);
         final Map<String, Map<String, FieldType>> inputSchemas = new LinkedHashMap<>();
@@ -581,12 +596,20 @@ final class VirtualTableService implements MetadataChangeListener {
         tables.put(id, new TableHandle(output, columns(compiled.outputSchema()), compiled.params()));
         running.put(id, new Running(compiled, output, table));
         if (retained != null && !reuse) {
-            // A persisting id whose OUTPUT SCHEMA changed: the fresh table (registered above) has a different
-            // schema than live subscribers captured, and they're stranded on the now-detached old table —
-            // fence + STALE-reject them so they re-subscribe to the new schema (#45). Invalidate AFTER the
-            // fresh handle is registered so a racing re-subscribe attaches to the new table (and, carrying the
-            // new schema, is not itself invalidated).
-            invalidator.schemaChanged(id, compiled.outputSchema());
+            // A persisting id that got a FRESH table: its live subscribers are stranded on the now-detached
+            // old one — fence + STALE-reject them so they re-subscribe (#45). Invalidate AFTER the fresh
+            // handle is registered so a racing re-subscribe attaches to the new table.
+            //
+            // WHICH schema to announce is the difference between dropping them and dropping nobody. For a
+            // schema change, the new schema does it: the per-session check drops a subscription whose
+            // CAPTURED schema differs, and a sub that already re-subscribed to the fresh table carries the
+            // new one and is correctly left alone. For a re-point (#233) the schema is UNCHANGED, so that
+            // same compare would drop nobody and leave every subscriber silently stalled on a dead table.
+            // The empty schema is the "every subscriber of this id" convention `unserve` uses, and it is
+            // what this case needs. Its cost, named: a re-subscribe racing this fence carries a non-empty
+            // schema too, so it can be dropped once as well — self-correcting, one extra re-subscribe, and
+            // only on a republish.
+            invalidator.schemaChanged(id, sourcesMoved ? Map.of() : compiled.outputSchema());
         }
         log.info("virtual table instantiated + served: {} over {}", id, compiled.immediateInputs());
     }

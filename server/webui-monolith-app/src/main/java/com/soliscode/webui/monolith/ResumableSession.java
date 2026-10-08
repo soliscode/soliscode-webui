@@ -294,7 +294,7 @@ final class ResumableSession {
         this.frameMetrics = swpFrameMetrics;
         // Everything mutable by SUPPLIER: a pooled sweep reads the roles, the contract and the bindings
         // while the socket thread may be changing them, and the snapshot it must use is the live one.
-        this.rejects = new SubscriptionRejects(this::send, id, principal.subject(), () -> roles);
+        this.rejects = new SubscriptionRejects(this::send, id, principal.subject());
         this.sweep = new SubscriptionSweep(resourceAuthorizer, () -> roles,
                 ref -> dataBackend.scopeContract().of(ref), subScopeContracts::get, subTableRefs::get,
                 this::dropSub, () -> List.copyOf(views.keySet()));
@@ -333,7 +333,8 @@ final class ResumableSession {
         this.roles = newRoles;
         // UNCONDITIONAL since #233 (it was `if (changed)`): the answer can move without the roles moving,
         // because a republish changes what a subscription READS. `changed` is now only the #68 nudge.
-        rejects.unauthorized(dropForbiddenSubscriptions());
+        final SubscriptionSweep.Dropped dropped = dropForbiddenSubscriptions();
+        rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder());
         return changed;
     }
 
@@ -349,7 +350,7 @@ final class ResumableSession {
      */
     boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles,
             final int negotiatedMinor) {
-        final List<DroppedSub> dropped;
+        final SubscriptionSweep.Dropped dropped;
         final List<DroppedSub> stale;
         synchronized (lifecycleLock) {
             if (closed) {
@@ -374,7 +375,7 @@ final class ResumableSession {
             stale = List.copyOf(pendingStaleRejects);
             pendingStaleRejects.clear();
         }
-        rejects.unauthorized(dropped);
+        rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder());
         rejects.stale(stale);
         return true;
     }
@@ -386,8 +387,8 @@ final class ResumableSession {
      * drains any in-flight flush and fences future ones, so once this returns no forbidden DELTA can be
      * produced.
      */
-    private List<DroppedSub> dropForbiddenSubscriptions() {
-        return sweep.run(true).forbidden();
+    private SubscriptionSweep.Dropped dropForbiddenSubscriptions() {
+        return sweep.run();
     }
 
     /**
@@ -452,10 +453,9 @@ final class ResumableSession {
             if (closed || !bound) {
                 return;
             }
-            dropped = sweep.run(false);
+            dropped = sweep.run();
         }
-        rejects.unauthorized(dropped.forbidden());
-        rejects.stale(dropped.indeterminate());
+        rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder());
     }
 
     /**
@@ -1199,20 +1199,14 @@ final class ResumableSession {
             // Register the scope so the demand coordinator can union it. A scoped table is only fed
             // BECAUSE something demanded this scope, so the entry and the subscription must have the
             // same lifetime exactly — see dropSub and closeResources, which are both teardown paths.
-            // THREE inputs to one decision, re-checked where it becomes durable. `settledAt` owns the
-            // CONTRACT generation. `views.containsKey` owns this view, which a pooled re-authorization can
-            // now have dropped underneath us — without it the puts below would leave
-            // `subTableRefs`/`subScopeContracts` behind for a view that is gone, the stale-entry class the
-            // branches below close by exhaustion. `canKeep` owns the POLICY, which has no generation and
-            // is the input no sweep could catch here: this subscribe was authorized before an unbounded
-            // view build, and until `views.put` ran there was nothing for a sweep to find (#233). The
-            // PINNED contract on both sides, because `settledAt` already owns a contract that moved.
-            //
-            // UNCOVERED, and measured rather than assumed: removing either new conjunct leaves the whole
-            // suite green, because each guards an interleaving no test here can place — an activation
-            // landing inside ONE subscribe. Recorded so nobody reads green as coverage (the precedent is
-            // `MarketDataBackend`'s note on the same class of race).
-            if (!backend.settledAt(generation) || !views.containsKey(subId)
+            // TWO inputs to one decision, re-checked where it becomes durable: `settledAt` owns the
+            // CONTRACT generation, `canKeep` the POLICY — which has no generation, and which no sweep can
+            // catch here, because this subscribe was authorized before an unbounded view build and until
+            // `views.put` ran there was no subscription for an activation's sweep to find (#233). The
+            // PINNED contract on both sides, since `settledAt` already owns a contract that moved.
+            // UNCOVERED and measured: removing the policy conjunct leaves the whole suite green, because
+            // the interleaving it guards cannot be placed here. Recorded, not claimed.
+            if (!backend.settledAt(generation)
                     || !authorizer.canKeep(roles, tableRef, read.contract(), read.contract())) {
                 // An activation replaced the contract between the validation above and this install.
                 // The validation is therefore about a contract that is gone, and the activation's

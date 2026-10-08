@@ -161,6 +161,38 @@ class VirtualTableServiceTest {
                   "columns":[{"id":"qty2","type":"int64","expr":"qty * 2"}]}] }
             ] }""".formatted(PRICES_SOURCE);
 
+    /** A SECOND source with `prices`' exact schema, so a re-point changes the sources and not the shape. */
+    private static final String MIRROR_SOURCE = """
+              { "id":"mirror","type":"source","source":"s","key":["symbol"],
+                "columns":[{"id":"symbol","type":"string"},{"id":"qty","type":"int64"}] }""";
+
+    private static final String BIG_OVER_PRICES_WITH_MIRROR = """
+            { "tables": [
+            %s,
+            %s,
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 100"}] }
+            ] }""".formatted(PRICES_SOURCE, MIRROR_SOURCE);
+
+    /** The same id, the same output schema, a DIFFERENT physical source: the #233 re-point. */
+    private static final String BIG_OVER_MIRROR = """
+            { "tables": [
+            %s,
+            %s,
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"mirror","expr":"qty > 100"}] }
+            ] }""".formatted(PRICES_SOURCE, MIRROR_SOURCE);
+
+    /** An intermediate and the table above it, so a RENAME of the intermediate can be compared. */
+    private static final String OVER_INTERMEDIATE = """
+            { "tables": [
+            %1$s,
+              { "id":"%2$s","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 0"}] },
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"%2$s","expr":"qty > 100"}] }
+            ] }""";
+
     private static final String PRICES_ONLY = """
             { "tables": [ %s ] }""".formatted(PRICES_SOURCE);
 
@@ -326,6 +358,61 @@ class VirtualTableServiceTest {
      * stale binding is installed. With both edges, a subscribe overlapping any part of the window
      * sees a different generation at commit than it captured, whichever side it began on.
      */
+    /**
+     * A RE-POINT gets a fresh output table, so no row from the new sources reaches the old subscribers.
+     *
+     * <p>Reuse keeps live subscribers attached and converges them with the reseed diff — which on a
+     * re-point means delivering rows from the NEW physical sources to subscriptions admitted against the
+     * OLD ones, into their conflation buffers, where a flush can send them before the post-activation
+     * re-authorization has even been dispatched. A fresh table is the structural answer rather than a
+     * timing one: the old subscribers are detached, and the fence that follows tells them to re-subscribe.
+     *
+     * <p>The announced schema must be EMPTY here. The per-session check drops a subscription whose
+     * captured schema differs from the announced one, and on a re-point the schema is unchanged — so
+     * announcing it would drop nobody and leave every subscriber stalled on a dead table.
+     */
+    @Test
+    void aRePointAtDifferentSOURCESReplacesTheOutputTableAndFencesEverySubscriber() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices(), mirror());
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(BIG_OVER_PRICES_WITH_MIRROR));
+        final MaterializedTable first = tables.get("big").table();
+        fenced.clear();
+
+        service.onActivated(def(BIG_OVER_MIRROR));
+
+        assertNotSame(first, tables.get("big").table(),
+                "a re-point must NOT reuse the table its old subscribers are attached to");
+        assertEquals(Map.of(), fenced.get("big"),
+                "and it fences every subscriber of that id — the empty-schema convention, because the"
+                        + " output schema is unchanged and a schema compare would drop nobody");
+    }
+
+    /**
+     * ...and renaming an intermediate does neither: same sources, same schema, so the table is REUSED.
+     *
+     * <p>This is the property `renamingAnIntermediateIsNotAContractChange` protects, held at the other
+     * seam: the re-point rule compares the PHYSICAL source set, which a rename cannot change, so a
+     * cosmetic edit still fences nobody.
+     */
+    @Test
+    void renamingAnIntermediateReusesTheTableAndFencesNobody() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(OVER_INTERMEDIATE.formatted(PRICES_SOURCE, "mid")));
+        final MaterializedTable first = tables.get("big").table();
+        fenced.clear();
+
+        service.onActivated(def(OVER_INTERMEDIATE.formatted(PRICES_SOURCE, "middle")));
+
+        assertSame(first, tables.get("big").table(), "a rename must not strand `big`'s subscribers");
+        assertFalse(fenced.containsKey("big"), "nor fence them: " + fenced);
+    }
+
     @Test
     void theGenerationChangesAtBothEdgesOfARebuild() {
         final Map<String, TableHandle> tables = tablesWith(seededPrices());
@@ -641,6 +728,20 @@ class VirtualTableServiceTest {
         final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
         tables.put("prices", new TableHandle(prices, List.of()));
         return tables;
+    }
+
+    /** `prices` plus a second source of the SAME shape, for the re-point case (#233). */
+    private static Map<String, TableHandle> tablesWith(final MaterializedTable prices,
+            final MaterializedTable mirror) {
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        tables.put("mirror", new TableHandle(mirror, List.of()));
+        return tables;
+    }
+
+    private static MaterializedTable mirror() {
+        final MaterializedTable mirror = new MaterializedTable("mirror");
+        mirror.apply(upsert("TSLA", 400));
+        return mirror;
     }
 
     private static RecordDelta upsert(final String symbol, final long qty) {

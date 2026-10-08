@@ -33,49 +33,47 @@ record SubscriptionSweep(ResourceAuthorizer authorizer, Supplier<Set<String>> ro
         IntPredicate drop, Supplier<List<Integer>> subIds) {
 
     /**
-     * What one sweep removed, split by what can HONESTLY be said about it.
+     * What one sweep removed, and the roles it DECIDED under.
      *
-     * @param forbidden     the table is known and this session may not read it: a DENIAL, so the caller
-     *                      owes UNAUTHORIZED and the doc-10 {@code subscription.revoked} audit event
-     * @param indeterminate dropped because its binding could not be read at all, which is a different
-     *                      claim: STALE and no audit
+     * <p>The roles travel with the result because the emitter records them in the
+     * {@code subscription.revoked} audit event, and it runs after the lock is released: a TOKEN_REFRESH
+     * landing in between would otherwise have the audit name roles that were not the roles the denial was
+     * computed from — possibly ones that would now pass.
      */
-    record Dropped(List<DroppedSub> forbidden, List<DroppedSub> indeterminate) {
+    record Dropped(List<DroppedSub> forbidden, Set<String> decidedUnder) {
     }
 
     /**
      * Drop every subscription this session may no longer read.
      *
-     * <p>Two outcomes, because two different things can be wrong. A known, forbidden table is a denial.
-     * A sub with NO remembered binding is not known to be forbidden — it is mid-install ({@code views.put}
-     * precedes {@code subTableRefs.put}) or mid-move (a re-SUBSCRIBE clears the binding before building
-     * the new view) — and a thread that cannot identify a subscription cannot authorize it. It is dropped,
-     * because an incomplete view may never PERMIT, but reported as indeterminate: {@code revoked} in a
-     * security audit log must not come to mean "raced a republish".
+     * <p>A sub with no remembered binding is dropped too — fail closed, this is security code — and that
+     * is UNREACHABLE rather than merely unlikely, which is worth stating because an earlier draft built a
+     * second reporting path for it. The windows in which a sub sits in {@code views} with no binding are
+     * real (install writes {@code views} before {@code subTableRefs}; a re-SUBSCRIBE clears the binding
+     * before building the new view) but they are all inside {@code onSubscribe}, which every socket-thread
+     * dispatch runs under {@code lifecycleLock} via {@code runIfCurrent} — and every caller of this sweep
+     * holds that same lock. So no caller can observe one, and if that ever stops being true, the behaviour
+     * this leaves is the conservative one.
      *
      * <p>REF first, contract second, in that order, because the subscribe commits them the other way
      * round ({@code subScopeContracts} then {@code subTableRefs}, both under one {@code subsLock}): having
      * observed the later write we must observe the earlier, so a visible ref never carries a floor that is
      * merely not-yet-written. A null floor means "no inputs" — true for a physical table — not "unknown".
-     *
-     * @param failClosedOnUnknown true on the session's OWN socket thread, where a subscribe cannot be in
-     *                            flight and a missing binding really is "should not happen"; false for the
-     *                            pooled activation sweep, which can observe either window above
      */
-    Dropped run(final boolean failClosedOnUnknown) {
-        final List<DroppedSub> forbidden = new ArrayList<>();
-        final List<DroppedSub> indeterminate = new ArrayList<>();
+    Dropped run() {
+        final List<DroppedSub> dropped = new ArrayList<>();
         final Set<String> held = roles.get();
         for (final int subId : subIds.get()) {
             final String tableRef = tableRefs.apply(subId);
-            final boolean unknown = tableRef == null;
-            if ((!unknown && authorizer.canKeep(held, tableRef, current.apply(tableRef),
-                    committed.apply(subId))) || !drop.test(subId)) {
-                continue;   // entitled, or something removed it first: one drop, one reject, one audit
+            if (tableRef != null && authorizer.canKeep(held, tableRef, current.apply(tableRef),
+                    committed.apply(subId))) {
+                continue;   // entitled
             }
-            (unknown && !failClosedOnUnknown ? indeterminate : forbidden)
-                    .add(new DroppedSub(subId, unknown ? "" : tableRef));
+            if (drop.test(subId)) {
+                dropped.add(new DroppedSub(subId, tableRef == null ? "" : tableRef));
+            }
+            // else something removed it first — one drop, one reject, one audit
         }
-        return new Dropped(forbidden, indeterminate);
+        return new Dropped(dropped, held);
     }
 }

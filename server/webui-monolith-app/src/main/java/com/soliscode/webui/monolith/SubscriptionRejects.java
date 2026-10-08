@@ -2,7 +2,6 @@ package com.soliscode.webui.monolith;
 
 import java.util.List;
 import java.util.Set;
-import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,10 +31,8 @@ import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
  *
  * @param send    emits a frame on this session's socket; buffers-and-loses while detached, which is why
  *                every caller decides for itself whether the socket is bound before calling
- * @param roles   read LIVE for the audit record, because a reject may be emitted after the role swap that
- *                caused it
  */
-record SubscriptionRejects(Emit send, String sessionId, String subject, Supplier<Set<String>> roles) {
+record SubscriptionRejects(Emit send, String sessionId, String subject) {
 
     private static final Logger log = LoggerFactory.getLogger(SubscriptionRejects.class);
 
@@ -52,14 +49,17 @@ record SubscriptionRejects(Emit send, String sessionId, String subject, Supplier
      * {@code recordSubscriptionRevoked} never throws (it catches its own sink failures). The gateway is
      * null only before startup, and the app id comes from the metadata service singleton.
      */
-    void unauthorized(final List<DroppedSub> dropped) {
+    void unauthorized(final List<DroppedSub> dropped, final Set<String> decidedUnder) {
         if (dropped.isEmpty()) {
             return;
         }
         final AuditGateway audit = AuditGateway.instance();
         final MetadataService md = MetadataService.instance();
         final String appId = md == null ? "" : md.activeAppId();
-        final Set<String> held = roles.get();
+        // The roles the DECISION used, handed in rather than re-read here: this runs after the deciding
+        // lock was released, so a TOKEN_REFRESH landing in between would otherwise make the audit record
+        // roles that are not the roles the denial was computed from — possibly ones that would now pass.
+        final Set<String> held = decidedUnder;
         for (final DroppedSub d : dropped) {
             if (audit != null) {
                 audit.recordSubscriptionRevoked(sessionId, subject, appId, d.subId(), d.tableRef(), held);
