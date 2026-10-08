@@ -62,10 +62,15 @@ Three consequences are part of the decision, not side effects:
 - **The layering rules gain an exception, written down.** `docs/design/modules/README.md` rule 1
   enumerates SPI modules by name and says their external surface is "JDK + jakarta only"; rule 4 says
   plugin modules depend on `webui-datasource-spi` only. Both are amended rather than quietly broken.
-- The module's coverage gate is skipped. A conformance kit's ratio measures which capabilities its
-  reference doubles happen to declare, not how well it is tested, and it *drops every time the kit gains a
-  case* — a gate that penalises extending the kit. Precedent: `webui-transport-spi` does the same for its
-  contract suite. Its four self-tests are what actually hold it.
+- ~~The module's coverage gate is skipped.~~ **Corrected (#216): it is not, and deliberately so.** The
+  reasoning above — that a conformance kit's ratio measures which capabilities its reference doubles
+  declare rather than how well it is tested, and drops every time the kit gains a case — was a
+  forward-looking hypothesis, and `webui-datasource-tck/pom.xml` records that measurement refuted it: the
+  module clears the floor at LINE 0.8252 (288/349), 2.5 points of margin. Switching a gate off on day one
+  would mean never hearing about the exact regression the hypothesis worries about, so the gate stays and
+  the POM says to lower `jacoco.line.min` *there* with a measured number if it ever bites.
+  `webui-transport-spi` does skip jacoco for its contract suite, so the precedent cited was real — it just
+  was not followed here, and this bullet described the draft rather than what shipped.
 
 ## Alternatives considered
 
@@ -79,3 +84,40 @@ Three consequences are part of the decision, not side effects:
   both its consumers are in-reactor, it is an internal bus abstraction (ADR-0003), and no external author
   is asked to run it — so the hazard has no reachable victim today. Deferred with the reason recorded
   (#216), not overlooked.
+
+  **Resolved (#216): declined, and the deferral is stronger than it was.** The reason recorded above was
+  about *audience* — no reachable victim. Measurement upgraded it to a statement about *reachability*:
+  in this reactor there is no silent-zero path left for the transport contract suite. Every branch is
+  loud. Declaring only `junit-jupiter-api` still runs the suite, because Surefire 3.5.4 at default
+  settings resolves a matching engine itself; `junit-platform-commons` alone fails loudly, at test
+  compilation or at engine discovery depending on whether stale test classes are present; excluding the
+  engine
+  through Surefire gives `Tests run: 0` and then fails on `failIfNoTests` (#215); and removing JUnit from
+  either consumer is a *compile* error, because sibling test classes there import `org.junit` directly
+  (3 of `webui-transport-inproc`'s 5 test-tree files, 14 of `webui-transport-kafka`'s 15 — that 14
+  includes `KafkaTransportContractTest` itself, which names `@Tag`). The case where the
+  subclass is a module's *only* test — where that compile error does not arise — is exactly the case
+  `failIfNoTests` catches, since the module's executed count is zero. The two guards are complementary
+  and for **today's two consumers** they are exhaustive.
+
+  They are not a general partition, and the gap is worth naming because it is where this decision would
+  stop holding: the compile-error branch needs a sibling that imports **Jupiter**. A consumer whose
+  other tests ran on a different engine — jqwik, which this repo already uses in `webui-conflation`,
+  `webui-view-engine` and `webui-common` — would compile with Jupiter absent and keep the module's
+  executed count nonzero, so `failIfNoTests` would stay quiet while the inherited Jupiter suite
+  vanished. Neither transport consumer has a jqwik import today.
+
+  So a second published coordinate is not bought by anything: this SPI has no out-of-repo audience to
+  hand an engine to, which is the entire benefit compile scope confers. The structural shape remains
+  (test-jar + a subclass naming no JUnit type), so this is a decision about the current reactor, not a
+  permanent one. **Revisit when any of these becomes true**, each checkable rather than a matter of
+  judgement:
+
+  1. a consumer of the `webui-transport-spi` test-jar has **no direct `org.junit.jupiter` import in its
+     own test tree** (then removing Jupiter stops being a compile error);
+  2. a consumer's non-Jupiter tests can hold its executed count above zero (then `failIfNoTests` stops
+     firing) — the jqwik shape above;
+  3. a transport is implemented **outside this reactor** (then the audience changes, and none of our
+     build config reaches it).
+
+  The fix for all three is the one designed in this ADR, applied to `webui-transport-spi`.

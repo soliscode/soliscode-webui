@@ -165,9 +165,14 @@ below catches "the kit ran and tested almost nothing" — and neither substitute
 repo sets it; #215.)
 
 It is also worth knowing *why* the kit cannot go quiet on you: it carries `junit-jupiter` at **compile**
-scope, so the engine is present whenever your subclass compiles. A test base distributed with the
-framework at *test* scope gives you no such guarantee — your imports would prove the API is there, and
-the API is a different jar from the engine.
+scope, so adding the kit puts the Jupiter **API** on your test classpath, and that is the half that
+matters: with the API present, Surefire 3.5.4 at its default settings resolves a matching
+`junit-jupiter-engine` for you, even if you never declare one. Do not lean on that — it is a
+convenience of this Surefire's defaults, and `excludeJUnit5Engines`, an older or custom provider, or an
+offline build with no cached engine all change it (loudly, but they change it). Declare the engine, or
+take the kit, which brings both. A test base distributed at *test* scope gives you no such guarantee: a subclass that
+inherits its whole suite names no JUnit type, so **its compiling does not prove the API is present at
+all** — and with no API, Surefire has nothing to align to and discovers nothing.
 
 Subclass `AbstractDataSourcePluginTck`. It pins what the host relies on and cannot check per call —
 lifecycle idempotence, per-key listener ordering, error containment, and that delivery **ceases and does

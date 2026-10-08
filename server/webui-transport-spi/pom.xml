@@ -25,13 +25,27 @@
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
 
-    <!-- TEST scope, for the reason webui-datasource-spi gives at length (#213). This module had the
-         IDENTICAL leak and the identical comment — it was the "same pattern as the transport contract
-         suite" that one cited as precedent, so fixing one and leaving the other would have left the
-         repudiated rationale standing next door, presented as current practice.
+    <!-- TEST scope (#213), stated in full rather than by reference: #214 rewrote the
+         webui-datasource-spi paragraph this used to point at, so "the reason webui-datasource-spi gives
+         at length" no longer existed there (#216 flagged the dangling pointer; this is it fixed).
 
-         Both consumers of this test-jar (webui-transport-inproc, webui-transport-kafka) already declare
-         JUnit at test scope, so nothing here relied on the transitive edge either. -->
+         src/main references no JUnit type, so test scope is what this always was semantically. It sat at
+         COMPILE scope to hand JUnit to this test-jar's consumers, which handed it to every consumer of
+         the MAIN artifact too. webui-datasource-spi had the identical leak and the identical comment —
+         this module was the precedent that one cited — and #214 resolved that side by moving its kit to
+         webui-datasource-tck, an ordinary jar that can carry JUnit without leaking it (ADR-0037).
+
+         This module keeps its test-jar, and a test-jar carries no test-scoped dependencies, so it hands
+         its consumers no JUnit at all. Both (webui-transport-inproc, webui-transport-kafka) declare it
+         themselves. #216 measured whether anything could make that silent and closed as DECLINED:
+         removing JUnit from either consumer is a COMPILE error, because sibling test classes there
+         import org.junit directly; declaring only junit-jupiter-api still runs the suite, because
+         surefire (3.5.4, default settings) resolves a matching engine itself; and the shape that
+         evades both — the contract subclass being a module's only test — is caught by failIfNoTests
+         (#215), since the module's executed count is then zero. That pair is exhaustive for today's
+         two consumers, NOT in general: a consumer whose other tests ran on a different engine would
+         compile without Jupiter and keep the count nonzero. ADR-0037 lists the three checkable
+         conditions to revisit on, and its treatment stays pre-designed here. -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
