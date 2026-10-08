@@ -133,6 +133,7 @@ public final class ResourceAuthorizer {
     // Package-private so a test can drive the REAL activation path rather than a seam that bypasses
     // it: the index, the app gate and the deny-by-default sentinel are all only observable through it.
     void onActivated(final AppDefinition definition) {
+        boolean indexed = false;
         try {
             final JsonNode root = MAPPER.readTree(definition.json());
             final Policy previous = policy;
@@ -164,11 +165,31 @@ public final class ResourceAuthorizer {
             log.info("RBAC policy indexed: app={} appRoles={} gatedTables={}", definition.appId(),
                     appRoles, tables.entrySet().stream().filter(e -> !e.getValue().isEmpty())
                             .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
+            indexed = true;
         } catch (final RuntimeException | com.fasterxml.jackson.core.JacksonException e) {
             // ERROR, not warn: a security policy that has stopped tracking the document is not a
             // routine condition, and the previous policy staying in force is the quiet part.
             log.error("RBAC policy NOT re-indexed for app={} — the previous policy stays in force",
                     definition.appId(), e);
+        }
+        if (!indexed) {
+            return;
+        }
+        // OUTSIDE the try, and only on success: a live subscription authorized under the PREVIOUS policy
+        // must be re-asked (#233). The other edge — a republished scope contract — is swept by
+        // `MarketDataBackend`'s activation hook, which `@DependsOn` orders AFTER this listener, so that
+        // hook already sees this index and this sweep is redundant under the ordinary order. Mutation
+        // confirmed that: removing it fails no test. It stays because the order is an annotation away
+        // from changing, the sweep is idempotent, and the failure it would leave is a disclosure.
+        //
+        // A failure here must not be logged as "policy NOT re-indexed", which is why it is not in the try:
+        // the index IS in force, and only the sweep failed. NULL-GUARDED because this runs before there is
+        // a session manager: `SessionManager` depends on this bean and publishes its instance in its own
+        // `@PostConstruct`, so the first activation — the one reconciled inside `subscribe` above — sees
+        // null here, as do the tests that drive this method directly.
+        final SessionManager sessions = SessionManager.instance();
+        if (sessions != null) {
+            sessions.reauthorizeAll();
         }
     }
 
@@ -245,6 +266,39 @@ public final class ResourceAuthorizer {
         return canSubscribe(roles, tableRef)
                 && (contract == null
                         || contract.inputs().stream().allMatch(input -> canSubscribe(roles, input)));
+    }
+
+    /**
+     * Whether a LIVE subscription may keep running: {@link #canRead} of what its table reads NOW, and of
+     * what it read when the subscription was admitted (#233).
+     *
+     * <p><strong>A subscription's gate is MONOTONIC over its life: a republish may ADD requirements to it
+     * and never remove them.</strong> Two halves, and each closes something the other cannot.
+     *
+     * <p>NOW, because a republish that re-points a virtual table at a differently-gated source changes
+     * nothing the activation fence compares — {@code VirtualScopeContract.Table.equals} projects the
+     * input set out, and must, or a cosmetic rename of an intermediate would fence every subscriber of
+     * the table above it. The reconcile reuses the retained output table when the schema is unchanged, so
+     * the live subscription is not stranded on a detached table: it keeps its view and is re-fed from the
+     * NEW inputs. Without this half it streams rows from a source the session may not read.
+     *
+     * <p>THEN, because every way the current view can be EMPTIER than the committed one would check fewer
+     * inputs than the subscription was admitted against — a table this republish un-served, an id absent
+     * from the new document, a read landing mid-activation. An incomplete view may never PERMIT, and
+     * keeping the committed set as a floor closes all of those at once. The alternative was to prove that
+     * {@code VirtualTableService.unserve}'s empty-schema fence had already run, and that fence is enqueued
+     * on a pool — an ordering between two pooled tasks is not a thing to rest a gate on.
+     *
+     * <p>Costs one blip by design: a subscription whose roles shrink, on a table since re-pointed to
+     * something it may read, is dropped where {@code current} alone would allow it. Its re-subscribe is
+     * accepted against the current contract alone, so the floor binds only the live subscription.
+     *
+     * @param current   what {@code tableRef} reads now, from the active contract
+     * @param committed what it read when this subscription was admitted, or null when it remembered none
+     */
+    public boolean canKeep(final Set<String> roles, final String tableRef,
+            final VirtualScopeContract.Table current, final VirtualScopeContract.Table committed) {
+        return canRead(roles, tableRef, current) && canRead(roles, tableRef, committed);
     }
 
     /** Any-of: no requirement, or the session holds one of the required roles. */

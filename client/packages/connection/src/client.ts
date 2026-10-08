@@ -80,9 +80,10 @@ export interface SubscribeRejection {
    */
   terminal: boolean;
   /**
-   * True for the STALE reject: the table's output schema changed under this subscription — a virtual table
-   * republished with a different output schema (#45). Always {@link terminal}; the caller should remount /
-   * re-subscribe to pick up the new schema rather than surface the rejection text.
+   * True for the STALE reject: the server dropped this subscription and the client should re-subscribe.
+   * The table's output schema changed under it (#45), an activation raced its commit, or — since #233 — a
+   * re-authorization could not tell what it was bound to. Always {@link terminal}; the caller should
+   * remount / re-subscribe rather than surface the rejection text. NOT a denial: that is UNAUTHORIZED.
    */
   stale: boolean;
 }

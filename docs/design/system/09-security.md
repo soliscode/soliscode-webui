@@ -67,6 +67,39 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   commands and actions; **not** tables), `SUBSCRIBE`/`QUERY` (table/view check, plus its inputs),
   `ACTION_PARAMS_GET` (the client-supplied `table_ref`, which reaches a servicer that reads rows under
   it), `COMMAND` (command check), workspace/settings access (owner-only).
+- **Authorization is re-evaluated retroactively, on every edge that can change the answer** (#100,
+  #233). Four of them: `TOKEN_REFRESH`, `RESUME`, an activation that re-indexes the policy, and an
+  activation that republishes a scope contract. The last two matter because a document can change what a
+  table READS without changing who is asking: re-pointing a virtual table at a differently-gated source
+  moves no role and fences no subscriber (a scope contract deliberately compares equal across a source
+  swap, or renaming an intermediate would fence every subscriber above it), yet the rows now come from
+  somewhere else.
+- **A live subscription's gate is MONOTONIC: a republish may ADD requirements to it, never remove them.**
+  It must satisfy the gate of every table it reads NOW **and** every table it was authorized against when
+  it was admitted. The second half is what makes the first safe without reasoning about ordering: every
+  way the current view can be *emptier* than the committed one — a table just un-served, an id absent
+  from the new document, a read landing mid-activation — would otherwise check fewer inputs than
+  admission did, and an incomplete view must never PERMIT. A re-subscribe resets to the current contract,
+  so the floor binds only the live subscription.
+- **Every input to an authorization decision is re-checked where that decision becomes durable.** The
+  subscribe path reads a scope contract under a generation and refuses to commit if the generation moved;
+  since #233 it re-asks the POLICY at the same point, because the policy has no generation and an
+  unbounded view build sits between the gate and the commit.
+- **A drop says only what the server knows, and the two kinds are not interchangeable.** A withdrawn
+  entitlement is a denial: `UNAUTHORIZED`, with the durable `subscription.revoked` audit event (doc 10).
+  A STRUCTURAL drop is not: when a republish changes the set of tables a virtual table reads, that table
+  does not keep its output table, so its subscriptions are detached **before any row from the new inputs
+  exists** and are fenced with `STALE` — "re-subscribe". The denial, if the session is no longer
+  entitled, then lands on that re-subscribe, from the ordinary subscribe gate.
+  This is the containment for a re-point: no sweep can be fast enough, because the reseed of a REUSED
+  output table delivers the new inputs' rows to attached subscriptions before any post-activation work
+  is dispatched. The containment is therefore the fresh table, never the timing of a message.
+  Which of the two codes a client actually sees for a de-entitling re-point is a RACE, and so is whether
+  a `subscription.revoked` event is written for it: the structural fence and the re-authorization are
+  dispatched per session on the same unordered pool, and a resume can beat both. Guaranteed is that the
+  subscription is terminal, that no row from the new inputs reaches it, and that its re-subscribe is
+  refused by the gate. The audited denial is guaranteed only where entitlement changes and the pipeline
+  does not, which is the sweep acting alone.
 - **Role downgrade is retroactive** (#100): when `TOKEN_REFRESH` — or a reconnect (`RESUME`) — shrinks
   the role set, the server re-runs the `SUBSCRIBE` check against every ACTIVE subscription and drops any
   the new roles no longer entitle, emitting a terminal `SUBSCRIBE_REJECT{UNAUTHORIZED}` on that stream

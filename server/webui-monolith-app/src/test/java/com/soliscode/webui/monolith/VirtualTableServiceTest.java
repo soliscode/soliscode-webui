@@ -161,6 +161,81 @@ class VirtualTableServiceTest {
                   "columns":[{"id":"qty2","type":"int64","expr":"qty * 2"}]}] }
             ] }""".formatted(PRICES_SOURCE);
 
+    /** A SECOND source with `prices`' exact schema, so a re-point changes the sources and not the shape. */
+    private static final String MIRROR_SOURCE = """
+              { "id":"mirror","type":"source","source":"s","key":["symbol"],
+                "columns":[{"id":"symbol","type":"string"},{"id":"qty","type":"int64"}] }""";
+
+    private static final String BIG_OVER_PRICES_WITH_MIRROR = """
+            { "tables": [
+            %s,
+            %s,
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 100"}] }
+            ] }""".formatted(PRICES_SOURCE, MIRROR_SOURCE);
+
+    /** The same id, the same output schema, a DIFFERENT physical source: the #233 re-point. */
+    private static final String BIG_OVER_MIRROR = """
+            { "tables": [
+            %s,
+            %s,
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"mirror","expr":"qty > 100"}] }
+            ] }""".formatted(PRICES_SOURCE, MIRROR_SOURCE);
+
+    /** Two intermediates over ONE source, narrow and wide, so a re-point can keep the sources fixed. */
+    private static final String TOP_OVER_TWO_INTERMEDIATES = """
+            { "tables": [
+            %1$s,
+              { "id":"narrow","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 1000"}] },
+              { "id":"wide","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 0"}] },
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"%2$s","expr":"qty > 0"}] }
+            ] }""";
+
+    /** `top` unions two ids; whether `a` is a SOURCE or a view over `b` is the kind-change case. */
+    private static final String UNION_OVER_A_AND_B = """
+            { "tables": [
+            %1$s,
+              { "id":"b","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 0"}] },
+            %2$s,
+              { "id":"top","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"union","inputs":["a","b"]}] }
+            ] }""";
+
+    /** `a` as a SOURCE of `prices`' exact shape — the first activation. */
+    private static final String A_AS_A_SOURCE = """
+              { "id":"a","type":"source","source":"s","key":["symbol"],
+                "columns":[{"id":"symbol","type":"string"},{"id":"qty","type":"int64"}] }""";
+
+    /** ...and as a VIEW over `b`, which is the second activation's only difference. */
+    private static final String A_AS_A_VIEW = """
+              { "id":"a","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"b","expr":"qty > 100"}] }""";
+
+    /** The SAME intermediate id, with a predicate that can widen — the round-3 counter-example. */
+    private static final String OVER_WIDENING_INTERMEDIATE = """
+            { "tables": [
+            %1$s,
+              { "id":"mid","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > %2$s"}] },
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"mid","expr":"qty > 0"}] }
+            ] }""";
+
+    /** An intermediate and the table above it, so a RENAME of the intermediate can be compared. */
+    private static final String OVER_INTERMEDIATE = """
+            { "tables": [
+            %1$s,
+              { "id":"%2$s","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 0"}] },
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"%2$s","expr":"qty > 100"}] }
+            ] }""";
+
     private static final String PRICES_ONLY = """
             { "tables": [ %s ] }""".formatted(PRICES_SOURCE);
 
@@ -326,6 +401,143 @@ class VirtualTableServiceTest {
      * stale binding is installed. With both edges, a subscribe overlapping any part of the window
      * sees a different generation at commit than it captured, whichever side it began on.
      */
+    /**
+     * A RE-POINT gets a fresh output table, so no row from the new sources reaches the old subscribers.
+     *
+     * <p>Reuse keeps live subscribers attached and converges them with the reseed diff — which on a
+     * re-point means delivering rows from the NEW physical sources to subscriptions admitted against the
+     * OLD ones, into their conflation buffers, where a flush can send them before the post-activation
+     * re-authorization has even been dispatched. A fresh table is the structural answer rather than a
+     * timing one: the old subscribers are detached, and the fence that follows tells them to re-subscribe.
+     *
+     * <p>The announced schema must be EMPTY here. The per-session check drops a subscription whose
+     * captured schema differs from the announced one, and on a re-point the schema is unchanged — so
+     * announcing it would drop nobody and leave every subscriber stalled on a dead table.
+     */
+    @Test
+    void aRePointAtDifferentSOURCESReplacesTheOutputTableAndFencesEverySubscriber() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices(), mirror());
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(BIG_OVER_PRICES_WITH_MIRROR));
+        final MaterializedTable first = tables.get("big").table();
+        fenced.clear();
+
+        service.onActivated(def(BIG_OVER_MIRROR));
+
+        assertNotSame(first, tables.get("big").table(),
+                "a re-point must NOT reuse the table its old subscribers are attached to");
+        assertEquals(Map.of(), fenced.get("big"),
+                "and it fences every subscriber of that id — the empty-schema convention, because the"
+                        + " output schema is unchanged and a schema compare would drop nobody");
+    }
+
+    /**
+     * Re-pointing at a different DECLARED table over the same physical source replaces the table too.
+     *
+     * <p>A draft compared the physical closure, so this case reused the table, on the argument that the
+     * same sources reach "no row the subscriber was not already receiving". That is false, and this is
+     * the counter-example: an intermediate can WIDEN the predicate, so the table above shows rows it
+     * never showed — which is precisely what an author who gates the wider table is withholding.
+     */
+    @Test
+    void aRePointAtAWiderIntermediateOverTheSameSourceAlsoReplacesTheTable() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(TOP_OVER_TWO_INTERMEDIATES.formatted(PRICES_SOURCE, "narrow")));
+        final MaterializedTable first = tables.get("big").table();
+        fenced.clear();
+
+        service.onActivated(def(TOP_OVER_TWO_INTERMEDIATES.formatted(PRICES_SOURCE, "wide")));
+
+        assertNotSame(first, tables.get("big").table(),
+                "the same physical source is not the same INPUT SET, and the rows differ");
+        assertEquals(Map.of(), fenced.get("big"), "so its subscribers are fenced");
+    }
+
+    /**
+     * An intermediate that WIDENS under its own id replaces the table above it too (#233, round 3).
+     *
+     * <p>The input SET is identical here — `big` reads `mid` reads `prices`, before and after — so a rule
+     * comparing ids alone reuses the table, and the reseed then delivers `mid`'s newly admitted rows to
+     * `big`'s existing subscribers. Which is the disclosure, because the wider form is what an author
+     * would be gating. So the comparison is over what each closure member COMPILES TO as well.
+     */
+    @Test
+    void anIntermediateThatWidensUnderItsOwnIdAlsoReplacesTheTableAbove() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(OVER_WIDENING_INTERMEDIATE.formatted(PRICES_SOURCE, "1000")));
+        final MaterializedTable first = tables.get("big").table();
+        fenced.clear();
+
+        service.onActivated(def(OVER_WIDENING_INTERMEDIATE.formatted(PRICES_SOURCE, "0")));
+
+        assertNotSame(first, tables.get("big").table(),
+                "the same input IDS are not the same input pipeline — `mid` admits more rows now");
+        assertEquals(Map.of(), fenced.get("big"), "so `big`'s subscribers are fenced");
+    }
+
+    /**
+     * An id that changes KIND under a stable closure replaces the table above it (#233, round 4).
+     *
+     * <p>`top = union(a, b)` reads `{a, b}` whether `a` is a source or a view over `b`, so the closure
+     * SET is identical and the compiled-spec comparison is what has to notice — and it only does if a
+     * member present in one activation's compiled map and absent from the other's counts as moved. A
+     * draft answered false for both one-null shapes, which left this the last door open: the reseed
+     * would then deliver whatever the new `a` admits to `top`'s existing subscribers.
+     */
+    @Test
+    void anInputThatChangesKINDUnderAStableClosureAlsoReplacesTheTableAbove() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        tables.put("a", new TableHandle(new MaterializedTable("a"), List.of()));
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(UNION_OVER_A_AND_B.formatted(PRICES_SOURCE, A_AS_A_SOURCE)));
+        final MaterializedTable first = tables.get("top").table();
+        assertNotNull(first, "`top` is served with `a` as a SOURCE");
+        fenced.clear();
+
+        service.onActivated(def(UNION_OVER_A_AND_B.formatted(PRICES_SOURCE, A_AS_A_VIEW)));
+
+        assertNotSame(first, tables.get("top").table(),
+                "`a` is a view now, so what `top` serves changed although its closure did not");
+        assertEquals(Map.of(), fenced.get("top"), "so `top`'s subscribers are fenced");
+    }
+
+    /**
+     * A RENAME fences too, and that cost is the deliberate one.
+     *
+     * <p>`renamingAnIntermediateIsNotAContractChange` exists to stop a cosmetic edit dropping every
+     * subscriber of the table above, and it still governs the seam it was written for — the contract
+     * comparison, which this does not touch. Here the rename changes the set this table READS, and
+     * telling that apart from a re-point needs the inputs' REQUIREMENTS, which live in the authorizer's
+     * index; making the containment of a disclosure conditional on cross-component ordering is the worse
+     * trade. So this is asserted rather than left to be discovered: one extra re-subscribe, on a
+     * republish, and nothing republishes in production.
+     */
+    @Test
+    void renamingAnIntermediateFencesTheTableAboveToo() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(OVER_INTERMEDIATE.formatted(PRICES_SOURCE, "mid")));
+        final MaterializedTable first = tables.get("big").table();
+        fenced.clear();
+
+        service.onActivated(def(OVER_INTERMEDIATE.formatted(PRICES_SOURCE, "middle")));
+
+        assertNotSame(first, tables.get("big").table(), "the input set is spelled differently");
+        assertEquals(Map.of(), fenced.get("big"), "so `big`'s subscribers re-subscribe");
+    }
+
     @Test
     void theGenerationChangesAtBothEdgesOfARebuild() {
         final Map<String, TableHandle> tables = tablesWith(seededPrices());
@@ -641,6 +853,20 @@ class VirtualTableServiceTest {
         final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
         tables.put("prices", new TableHandle(prices, List.of()));
         return tables;
+    }
+
+    /** `prices` plus a second source of the SAME shape, for the re-point case (#233). */
+    private static Map<String, TableHandle> tablesWith(final MaterializedTable prices,
+            final MaterializedTable mirror) {
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        tables.put("mirror", new TableHandle(mirror, List.of()));
+        return tables;
+    }
+
+    private static MaterializedTable mirror() {
+        final MaterializedTable mirror = new MaterializedTable("mirror");
+        mirror.apply(upsert("TSLA", 400));
+        return mirror;
     }
 
     private static RecordDelta upsert(final String symbol, final long qty) {

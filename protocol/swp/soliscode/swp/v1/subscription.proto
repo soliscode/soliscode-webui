@@ -19,8 +19,12 @@ enum SubscribeRejectCode {
   SUBSCRIBE_REJECT_CODE_INVALID_FILTER = 4;
   // The hierarchy descriptor names a parent_key that is not a real column of the table.
   SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY = 5;
-  // The table's schema changed under this subscription (a virtual table republished with a different output
-  // schema): the stream is torn down and the client should re-subscribe to pick up the new schema (#45).
+  // The server dropped this subscription and the client should re-subscribe. Three reasons reach it, and
+  // the client's answer is the same for all three: the table's output schema changed under it (a virtual
+  // table republished with a different output schema, #45); an activation raced the subscribe's commit so
+  // nothing was installed (ADR-0035 slice 5c-ii); or a re-authorization could not determine what the
+  // subscription was bound to, because it landed while that binding was being moved (#233). NOT a denial —
+  // that is UNAUTHORIZED, and it is the one that is audited.
   SUBSCRIBE_REJECT_CODE_STALE = 6;
   // The subscription's `params` are not serveable (1.18, ADR-0035): an undeclared param, a value
   // outside the param's declared `values`/`pattern`, a client-supplied value for a `principal` param,

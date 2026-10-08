@@ -8,11 +8,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.websocket.ClientEndpointConfig;
 import jakarta.websocket.CloseReason;
@@ -25,6 +28,7 @@ import jakarta.websocket.WebSocketContainer;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -57,7 +61,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Security integration suite (M2 task 9 AC): real OIDC handshake against the in-process mock IdP. */
+/**
+ * Security integration suite (M2 task 9 AC): real OIDC handshake against the in-process mock IdP.
+ *
+ * <p><strong>No {@code @DirtiesContext}, deliberately</strong>, although the #233 tests below call
+ * {@code publishAndNotify} and so mutate this context's {@code MetadataService}. The argument is the one
+ * {@code SwpSubStateIntegrationTest} spells out for itself: this class's context key includes its own
+ * {@code webui.metadata.bundled} path, which no other class sets, so no later class can inherit the
+ * spliced definition — which is why {@code SwpVirtualTableIntegrationTest}, which republishes into the
+ * SHARED default context, carries {@code AFTER_CLASS} and this does not. Each republishing test also puts
+ * the baseline document back in a {@code finally}, so the other tests here are order-independent.
+ */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SwpAuthIntegrationTest {
 
@@ -75,13 +89,27 @@ class SwpAuthIntegrationTest {
      */
     private static final String DERIVED_VIEW = "prices-view";
 
+    /**
+     * A virtual table over the same gated source that DOES declare a requirement of its own.
+     *
+     * <p>Re-pointing {@link #DERIVED_VIEW} at this one changes what the subscription reads without
+     * changing its output schema or its scope contract — the shape #233 is about.
+     */
+    private static final String GATED_VIEW = "prices-gated";
+
     /** A GLOBAL action from the bundled document: it belongs to no view, so the ref check stands alone. */
     private static final String GLOBAL_ACTION = "global:#open-watchlist";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** Bumped per republish: {@code MetadataValidator} refuses a version whose content has changed. */
+    private static final AtomicInteger VERSIONS = new AtomicInteger();
+
     @LocalServerPort
     private int port;
+
+    @Autowired
+    private MetadataService metadata;
 
     private final SwpCodec codec = new SwpCodec();
 
@@ -113,28 +141,67 @@ class SwpAuthIntegrationTest {
      */
     private static String spliceDerivedView() {
         try {
-            final JsonNode root;
-            try (InputStream in = SwpAuthIntegrationTest.class
-                    .getResourceAsStream("/metadata/dev-harness.json")) {
-                root = MAPPER.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-            }
-            final ObjectNode view = ((ArrayNode) root.path("tables")).addObject();
-            view.put("id", DERIVED_VIEW);
-            view.put("type", "virtual");
-            view.putArray("key").add("symbol");
-            final ObjectNode filter = view.putArray("pipeline").addObject();
-            filter.put("op", "filter");
-            filter.put("input", MarketDataBackend.TABLE_REF);
-            filter.put("expr", "symbol != \"\"");
             final Path dir = Path.of(SwpAuthIntegrationTest.class.getResource("/").toURI())
                     .resolve("metadata");
             Files.createDirectories(dir);
-            Files.writeString(dir.resolve("auth.json"), MAPPER.writeValueAsString(root),
+            Files.writeString(dir.resolve("auth.json"), document(MarketDataBackend.TABLE_REF, false),
                     StandardCharsets.UTF_8);
             return "/metadata/auth.json";
         } catch (final Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * The bundled document plus two param-less virtual tables over the {@code trader}-gated source.
+     *
+     * <p>{@link #DERIVED_VIEW} reads {@code viewInput} — the SOURCE in the baseline, and
+     * {@link #GATED_VIEW} in the re-pointed variant. {@code GATED_VIEW} is a {@code filter} too, so the
+     * output schema is identical either way: schema reuse then suppresses the schema fence, and since
+     * neither table declares params their contracts compare EQUAL, so the contract fence stays silent
+     * as well. That is the whole point — in that document only a re-authorization can notice (#233).
+     *
+     * @param gateTheSource adds a DOCUMENT requirement to the source itself, which changes the POLICY
+     *                      while leaving every contract untouched — the other activation edge
+     */
+    private static String document(final String viewInput, final boolean gateTheSource) {
+        try {
+            final JsonNode root;
+            try (InputStream in = SwpAuthIntegrationTest.class
+                    .getResourceAsStream("/metadata/dev-harness.json")) {
+                root = MAPPER.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+            if (gateTheSource) {
+                for (final JsonNode table : root.path("tables")) {
+                    if (MarketDataBackend.TABLE_REF.equals(table.path("id").asText(""))) {
+                        ((ObjectNode) table).putArray("requiredRoles").add("ops");
+                    }
+                }
+            }
+            virtualFilter((ArrayNode) root.path("tables"), GATED_VIEW,
+                    MarketDataBackend.TABLE_REF).putArray("requiredRoles").add("ops");
+            virtualFilter((ArrayNode) root.path("tables"), DERIVED_VIEW, viewInput);
+            // A published version is IMMUTABLE, so every variant — including each restore of the
+            // baseline — publishes under its own.
+            ((ObjectNode) root.path("app")).put("version", "0.1." + VERSIONS.incrementAndGet());
+            return MAPPER.writeValueAsString(root);
+        } catch (final Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A param-less virtual table that filters {@code input} and so has {@code input}'s exact schema. */
+    private static ObjectNode virtualFilter(final ArrayNode tables, final String id,
+            final String input) {
+        final ObjectNode view = tables.addObject();
+        view.put("id", id);
+        view.put("type", "virtual");
+        view.putArray("key").add("symbol");
+        final ObjectNode filter = view.putArray("pipeline").addObject();
+        filter.put("op", "filter");
+        filter.put("input", input);
+        filter.put("expr", "symbol != \"\"");
+        return view;
     }
 
     private static String jwks() {
@@ -154,12 +221,24 @@ class SwpAuthIntegrationTest {
         private final BlockingQueue<SwpFrame> inbox = new LinkedBlockingQueue<>();
         private final CountDownLatch closed = new CountDownLatch(1);
 
+        /**
+         * Every frame, in arrival order, kept ALONGSIDE the queue.
+         *
+         * <p>{@link #await} consumes what it polls and DISCARDS what does not match, so the queue cannot
+         * answer "did a DELTA arrive before the reject?" — by the time it has found the reject, anything
+         * that preceded it is gone. A #233 test asserts exactly that absence, and asserting it against
+         * the queue would have proved only that nothing arrived AFTERWARDS.
+         */
+        private final List<SwpFrame> seen = Collections.synchronizedList(new ArrayList<>());
+
         @Override
         public void onOpen(final Session session, final EndpointConfig config) {
             session.addMessageHandler(ByteBuffer.class, (MessageHandler.Whole<ByteBuffer>) buf -> {
                 final byte[] bytes = new byte[buf.remaining()];
                 buf.get(bytes);
-                inbox.add(codec.decodeProto(bytes));
+                final SwpFrame frame = codec.decodeProto(bytes);
+                seen.add(frame);
+                inbox.add(frame);
             });
         }
 
@@ -462,6 +541,176 @@ class SwpAuthIntegrationTest {
                     "an entitled session gets past the table check to the action's own kind");
         } finally {
             allowedSession.close();
+        }
+    }
+
+    /** Re-point {@link #DERIVED_VIEW}, then put the baseline document back for the rest of the class. */
+    private void republish(final String json) throws Exception {
+        metadata.publishAndNotify(json);
+    }
+
+    /**
+     * A republish that re-points a live subscription at a gated source drops it (#233).
+     *
+     * <p>No fence driven by SHAPE notices this: {@code filter} preserves the schema, and both tables are
+     * param-less so the scope contracts compare equal. What stops it is the rule that a table may keep
+     * its output table only while it reads the same set of tables (#233) — without that, the rebuild
+     * reuses the table, the reseed pushes the new input's rows at this subscription, and a conflation
+     * flush can deliver them before any re-authorization runs.
+     */
+    @Test
+    void aRepublishThatRePointsALiveSubscriptionAtAGatedSourceDropsItBeforeAnyRowArrives()
+            throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        final int subId = 21;
+        try {
+            hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
+                    Subscribe.newBuilder().setTableRef(DERIVED_VIEW)
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, 5_000), "no SUBSCRIBED");
+
+            republish(document(GATED_VIEW, false));
+
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+            assertNotNull(reject, "the re-pointed subscription must be dropped");
+            assertEquals(subId, reject.subId());
+            // EITHER terminal code, and the race is real rather than tolerated out of laziness: this
+            // re-point replaces the table, so TWO observers race to drop the subscription — the
+            // structural fence that follows a fresh table (STALE, "re-subscribe") and the activation's
+            // re-authorization (UNAUTHORIZED, audited). Both are enqueued per session on the same
+            // unordered pool, so whichever arrives first drops it and the other finds nothing.
+            //
+            // What is NOT racy is the property this test exists for, asserted below: no row from the new
+            // input reaches this subscription, and the re-subscribe is refused. The containment is the
+            // FRESH TABLE — the subscription is detached before any such row exists — and not the
+            // timing of either message.
+            final SubscribeRejectCode code = ((SubscribeReject) reject.payload()).getCode();
+            assertTrue(code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE
+                            || code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    "terminal, by whichever observer got there first; was " + code);
+            // Nothing on that sub id AFTER the reject, asserted over `seen` so the claim is about ORDER
+            // rather than about a timeout: `await` consumes and discards, so a queue-based version of
+            // this says only "nothing arrived in the next 500ms".
+            //
+            // And the claim is deliberately that and no more. A first version asserted NO delta on the
+            // sub id at any point, and it failed — correctly: the subscription was served for a while
+            // before the republish, streaming rows from the OLD input, which this session was entitled
+            // to. The client cannot tell the two inputs apart either, since both serve the same schema
+            // and the same rows. So what is checked here is the client-visible consequence, while the
+            // containment itself — that the re-pointed table does not keep the output its subscribers
+            // are attached to, so no row from the NEW input can reach them — is pinned where it can be
+            // observed, in `VirtualTableServiceTest`.
+            final int rejectAt = client.seen.indexOf(reject);
+            assertTrue(rejectAt >= 0, "the reject is in the record");
+            assertTrue(client.seen.subList(rejectAt + 1, client.seen.size()).stream()
+                            .noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA && f.subId() == subId),
+                    "the drop is terminal: not one DELTA on that sub id after it");
+
+            // ...and the re-subscribe is refused, which is where this session learns it is not entitled.
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
+                    Subscribe.newBuilder().setTableRef(DERIVED_VIEW)
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+            final SwpFrame refused = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+            assertNotNull(refused, "the re-subscribe must be answered");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    ((SubscribeReject) refused.payload()).getCode(),
+                    "now it is a denial: the table it asks for reads something it may not read");
+        } finally {
+            republish(document(MarketDataBackend.TABLE_REF, false));
+            session.close();
+        }
+    }
+
+    /**
+     * ...and a republish that gates the SOURCE drops it too, with no contract change at all.
+     *
+     * <p>The other activation edge: the document's {@code requiredRoles} move, so the RBAC index moves
+     * and every contract stays byte-identical. Nothing a fence compares has changed.
+     */
+    @Test
+    void aRepublishThatGatesTheSourceDropsASubscriptionThatReadsIt() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        final int subId = 22;
+        try {
+            hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
+                    Subscribe.newBuilder().setTableRef(DERIVED_VIEW)
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, 5_000), "no SUBSCRIBED");
+
+            republish(document(MarketDataBackend.TABLE_REF, true));
+
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+            assertNotNull(reject, "a gate added to its input must drop it");
+            assertEquals(subId, reject.subId());
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    ((SubscribeReject) reject.payload()).getCode());
+        } finally {
+            republish(document(MarketDataBackend.TABLE_REF, false));
+            session.close();
+        }
+    }
+
+    /**
+     * A DETACHED session is re-authorized on RESUME even though its token is unchanged (#233).
+     *
+     * <p>This is the hole the first design round missed: the resume sweep used to run only when the role
+     * set CHANGED, so a session that detached, missed the activation and resumed with the same token was
+     * never re-checked — and {@code resume()} replays every sub id still in {@code views}, which would
+     * have delivered rows produced after the answer changed.
+     */
+    @Test
+    void aDetachedSessionIsReauthorizedOnResumeWithAnIdenticalToken() throws Exception {
+        final int subId = 23;
+        final String resumeToken;
+        final String sameToken = token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(10)));
+        final Client first = new Client();
+        final Session firstSocket = connect(first);
+        try {
+            hello(firstSocket, sameToken);
+            final SwpFrame welcome = await(first, MsgType.MSG_TYPE_WELCOME, 5_000);
+            assertNotNull(welcome, "no WELCOME");
+            resumeToken = ((Welcome) welcome.payload()).getResumeToken();
+            send(firstSocket, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
+                    Subscribe.newBuilder().setTableRef(DERIVED_VIEW)
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+            assertNotNull(await(first, MsgType.MSG_TYPE_SUBSCRIBED, 5_000), "no SUBSCRIBED");
+        } finally {
+            firstSocket.close();   // detach; the session is retained for a reconnect
+        }
+
+        final Client second = new Client();
+        final Session secondSocket = connect(second);
+        try {
+            republish(document(GATED_VIEW, false));
+            send(secondSocket, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder()
+                    .setToken(sameToken)
+                    .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2))
+                    .setResume(Resume.newBuilder().setSessionToken(resumeToken).setControlSeq(0))
+                    .build()));
+
+            final SwpFrame reject = await(second, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+            assertNotNull(reject, "the same token must NOT mean the same answer");
+            assertEquals(subId, reject.subId());
+            // Either code here too, for the same reason as the bound case — and a resume can even beat
+            // the queued stale reject and do the dropping itself. What this pins is that the
+            // subscription does not come BACK: the resume neither continues nor replays it.
+            final SubscribeRejectCode code = ((SubscribeReject) reject.payload()).getCode();
+            assertTrue(code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE
+                            || code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    "terminal, by whichever observer got there first; was " + code);
+            assertNotNull(await(second, MsgType.MSG_TYPE_RESUMED, 5_000), "resume still completes");
+            assertTrue(second.seen.stream().noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA
+                            && f.subId() == subId),
+                    "and not one DELTA for it across the whole resume — not replayed, not continued");
+        } finally {
+            republish(document(MarketDataBackend.TABLE_REF, false));
+            secondSocket.close();
         }
     }
 

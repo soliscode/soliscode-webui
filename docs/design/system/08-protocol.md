@@ -69,7 +69,7 @@ that uses an unsigned number agree on every value.
 |------|-----------|---------|
 | `SUBSCRIBE` | C→S | `{sub_id, view_ref or table_ref, filter, sort[], viewport{first,last,overscan}, hierarchyExpand[], hierarchy{parentKey}, cadence_ms, params{}}` — `params` (1.18) is the SCOPE, keyed by the table's declared param id; gated by `"table-params"` |
 | `SUBSCRIBED` | S→C | Confirms: schema (column ids/types), `total_rows`, initial flags |
-| `SUBSCRIBE_REJECT` | S→C | Code: `UNAUTHORIZED`, `UNKNOWN_TABLE`, `LIMIT_EXCEEDED`, `INVALID_FILTER`, `INVALID_HIERARCHY`, `INVALID_PARAMS` |
+| `SUBSCRIBE_REJECT` | S→C | Code: `UNAUTHORIZED`, `UNKNOWN_TABLE`, `LIMIT_EXCEEDED`, `INVALID_FILTER`, `INVALID_HIERARCHY`, `INVALID_PARAMS`, `STALE`. Two of them are terminal for a LIVE subscription and must not be confused: `UNAUTHORIZED` is a **denial** — this session may not read what that subscription reads, and it is the one that writes a `subscription.revoked` audit event (#101) — while `STALE` means only that the server dropped the stream and the client should **re-subscribe**: the table's output schema changed under it (#45), an activation raced its commit, or a re-authorization could not determine its binding (#233) |
 | `SUBSCRIBE_UPDATE` | C→S | Change filter/sort/expand without teardown. **Carries no `params`** — a re-scope is a fresh `SUBSCRIBE` (see 1.18 below) |
 | `VIEWPORT` | C→S | Scroll: new window `{first,last}` |
 | `SNAPSHOT` | S→C | Chunked viewport rows: `{chunk_seq, rows[], done}` — priority above deltas |
