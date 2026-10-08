@@ -93,9 +93,13 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   entitled, then lands on that re-subscribe, from the ordinary subscribe gate.
   This is the containment for a re-point: no sweep can be fast enough, because the reseed of a REUSED
   output table delivers the new inputs' rows to attached subscriptions before any post-activation work
-  is dispatched. Consequence worth knowing: a re-point that de-entitles a session produces no
-  `subscription.revoked` event, because no entitlement was evaluated when it was dropped — the sweep's
-  audited denial covers the case where entitlement changes and the pipeline does not.
+  is dispatched. The containment is therefore the fresh table, never the timing of a message.
+  Which of the two codes a client actually sees for a de-entitling re-point is a RACE, and so is whether
+  a `subscription.revoked` event is written for it: the structural fence and the re-authorization are
+  dispatched per session on the same unordered pool, and a resume can beat both. Guaranteed is that the
+  subscription is terminal, that no row from the new inputs reaches it, and that its re-subscribe is
+  refused by the gate. The audited denial is guaranteed only where entitlement changes and the pipeline
+  does not, which is the sweep acting alone.
 - **Role downgrade is retroactive** (#100): when `TOKEN_REFRESH` — or a reconnect (`RESUME`) — shrinks
   the role set, the server re-runs the `SUBSCRIBE` check against every ACTIVE subscription and drops any
   the new roles no longer entitle, emitting a terminal `SUBSCRIBE_REJECT{UNAUTHORIZED}` on that stream

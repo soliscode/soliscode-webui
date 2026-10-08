@@ -563,15 +563,20 @@ class SwpAuthIntegrationTest {
             final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
             assertNotNull(reject, "the re-pointed subscription must be dropped");
             assertEquals(subId, reject.subId());
-            // STALE, and that is the containment working rather than a weaker answer. The re-point
-            // changes what this table READS, so it does not keep its output table: the subscription is
-            // detached before any row from the new input exists, and the fence that follows a fresh
-            // table says "re-subscribe". The DENIAL then lands on that re-subscribe, from the gate.
-            // Were this UNAUTHORIZED instead, the drop would have come from the pooled sweep — i.e.
-            // AFTER a reseed had already pushed the new input's rows at this subscription.
-            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE,
-                    ((SubscribeReject) reject.payload()).getCode(),
-                    "dropped structurally, before the new input could reach it");
+            // EITHER terminal code, and the race is real rather than tolerated out of laziness: this
+            // re-point replaces the table, so TWO observers race to drop the subscription — the
+            // structural fence that follows a fresh table (STALE, "re-subscribe") and the activation's
+            // re-authorization (UNAUTHORIZED, audited). Both are enqueued per session on the same
+            // unordered pool, so whichever arrives first drops it and the other finds nothing.
+            //
+            // What is NOT racy is the property this test exists for, asserted below: no row from the new
+            // input reaches this subscription, and the re-subscribe is refused. The containment is the
+            // FRESH TABLE — the subscription is detached before any such row exists — and not the
+            // timing of either message.
+            final SubscribeRejectCode code = ((SubscribeReject) reject.payload()).getCode();
+            assertTrue(code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE
+                            || code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    "terminal, by whichever observer got there first; was " + code);
             assertNull(await(client, MsgType.MSG_TYPE_DELTA, 500), "and nothing streams after it");
 
             // ...and the re-subscribe is refused, which is where this session learns it is not entitled.
@@ -662,11 +667,13 @@ class SwpAuthIntegrationTest {
             final SwpFrame reject = await(second, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
             assertNotNull(reject, "the same token must NOT mean the same answer");
             assertEquals(subId, reject.subId());
-            // STALE here too, and for the same reason as the bound case: the re-point replaced the table
-            // while this session was away, so the fence queued for its return. What this pins is that the
-            // subscription does not come BACK — the resume neither continues nor replays it.
-            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE,
-                    ((SubscribeReject) reject.payload()).getCode());
+            // Either code here too, for the same reason as the bound case — and a resume can even beat
+            // the queued stale reject and do the dropping itself. What this pins is that the
+            // subscription does not come BACK: the resume neither continues nor replays it.
+            final SubscribeRejectCode code = ((SubscribeReject) reject.payload()).getCode();
+            assertTrue(code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE
+                            || code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    "terminal, by whichever observer got there first; was " + code);
             assertNotNull(await(second, MsgType.MSG_TYPE_RESUMED, 5_000), "resume still completes");
             assertNull(await(second, MsgType.MSG_TYPE_DELTA, 500),
                     "and the forbidden sub is not replayed from the resume buffer");

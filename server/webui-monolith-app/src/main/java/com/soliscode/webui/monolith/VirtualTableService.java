@@ -543,12 +543,10 @@ final class VirtualTableService implements MetadataChangeListener {
         // structural answer — the old subscribers are detached and receive nothing from the new inputs at
         // all — and it is the mechanism a schema change already relies on.
         //
-        // The INPUT SET the role gate authorizes over (`VirtualScopeContract.inputClosure`), not the
-        // physical closure. A first draft compared the physical closure, to stay rename-invariant, and
-        // argued that re-pointing at a different declared table over the same sources "reaches no row the
-        // subscriber was not already receiving". That is false: an intermediate can WIDEN the predicate,
-        // so `top` over `narrow(prices)` re-pointed at `wide(prices)` shows rows it never showed — which
-        // is exactly what an author gating `wide` is withholding.
+        // "Reads the same set" means the SET the role gate authorizes over AND what each member of it
+        // compiles to — see `tablesWhoseInputsMoved`. Two drafts were narrower and both were wrong the
+        // same way: the physical closure misses a re-point at a wider intermediate over the same source,
+        // and the id set alone misses that intermediate WIDENING under its own id.
         //
         // The cost, stated rather than finessed: a cosmetic RENAME of an intermediate changes this set
         // too, so it fences the subscribers of the table above — the blip
@@ -626,25 +624,55 @@ final class VirtualTableService implements MetadataChangeListener {
     }
 
     /**
-     * The persisting ids whose INPUT SET changed — the set the role gate authorizes over (#233).
+     * The persisting ids that may NOT keep their output table: the ones whose INPUT PIPELINE moved (#233).
      *
-     * <p>Compared over the same walk the gate uses ({@code VirtualScopeContract.inputClosure}) rather
-     * than a second implementation of "what does this table read": the set that decides whether a reseed
-     * may reach existing subscribers and the set those subscribers are authorized against have to be the
-     * same set. An id absent from {@code running} is new and has no subscribers to protect.
+     * <p>Two things have to match for a table to keep the output its live subscribers are attached to:
+     * the SET of tables it reads, and what each of those tables COMPILES TO. The set alone is not enough,
+     * and the counter-example is the one the third review round found: an intermediate can go from
+     * {@code filter(qty > 1000)} to {@code filter(qty > 0)} under the same id, so the set is identical
+     * while the rows reaching the table above it widen — which is exactly what an author gating the wider
+     * form is withholding. Comparing the compiled spec of every closure member covers that, and covers a
+     * changed id, an inserted or removed intermediate and a moved diamond branch with it.
+     *
+     * <p>The SET comes from the same walk the role gate authorizes over
+     * ({@code VirtualScopeContract.inputClosure}) rather than a second implementation of "what does this
+     * table read": the set that decides whether a reseed may reach existing subscribers and the set those
+     * subscribers are authorized against have to be the same set.
+     *
+     * <p>What this deliberately does NOT catch is a change to an input's {@code requiredRoles} alone: the
+     * pipeline is identical, so the rows a subscriber receives are exactly the rows it was already
+     * receiving, and no reseed can disclose anything new. The entitlement that was withdrawn is the
+     * post-activation sweep's to act on, and its latency costs only the continued delivery of rows this
+     * session has been reading all along.
+     *
+     * <p>An id absent from {@code running} is new and has no subscribers to protect; one that was skipped
+     * by a failed instantiate holds no output to reuse.
      */
     private Set<String> tablesWhoseInputsMoved(final Map<String, VirtualTableCatalog.Compiled> desired) {
         final Map<String, VirtualTableCatalog.Compiled> before = new LinkedHashMap<>();
         running.forEach((id, current) -> before.put(id, current.compiled()));
         final Set<String> moved = new LinkedHashSet<>();
         desired.forEach((id, compiled) -> {
-            if (before.containsKey(id)
-                    && !VirtualScopeContract.inputClosure(id, before, new LinkedHashSet<>())
-                            .equals(VirtualScopeContract.inputClosure(id, desired, new LinkedHashSet<>()))) {
+            if (!before.containsKey(id)) {
+                return;
+            }
+            final Set<String> was = VirtualScopeContract.inputClosure(id, before, new LinkedHashSet<>());
+            final Set<String> now = VirtualScopeContract.inputClosure(id, desired, new LinkedHashSet<>());
+            if (!was.equals(now) || now.stream().anyMatch(member -> recompiled(before, desired, member))) {
                 moved.add(id);
             }
         });
         return moved;
+    }
+
+    /** Whether a closure member compiles to something else now — a widened predicate, say (#233). */
+    private static boolean recompiled(final Map<String, VirtualTableCatalog.Compiled> before,
+            final Map<String, VirtualTableCatalog.Compiled> desired, final String member) {
+        // A PHYSICAL member is in neither map and compiles to nothing: its rows are its source's, and a
+        // source that changed shape is a schema change, which the reuse rule below already refuses.
+        final VirtualTableCatalog.Compiled was = before.get(member);
+        final VirtualTableCatalog.Compiled now = desired.get(member);
+        return was != null && now != null && !was.equals(now);
     }
 
     /** Tear down every running virtual table (reverse dependency order) — detaches its input taps. */

@@ -195,6 +195,16 @@ class VirtualTableServiceTest {
                 "pipeline":[{"op":"filter","input":"%2$s","expr":"qty > 0"}] }
             ] }""";
 
+    /** The SAME intermediate id, with a predicate that can widen — the round-3 counter-example. */
+    private static final String OVER_WIDENING_INTERMEDIATE = """
+            { "tables": [
+            %1$s,
+              { "id":"mid","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > %2$s"}] },
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"mid","expr":"qty > 0"}] }
+            ] }""";
+
     /** An intermediate and the table above it, so a RENAME of the intermediate can be compared. */
     private static final String OVER_INTERMEDIATE = """
             { "tables": [
@@ -425,6 +435,31 @@ class VirtualTableServiceTest {
         assertNotSame(first, tables.get("big").table(),
                 "the same physical source is not the same INPUT SET, and the rows differ");
         assertEquals(Map.of(), fenced.get("big"), "so its subscribers are fenced");
+    }
+
+    /**
+     * An intermediate that WIDENS under its own id replaces the table above it too (#233, round 3).
+     *
+     * <p>The input SET is identical here — `big` reads `mid` reads `prices`, before and after — so a rule
+     * comparing ids alone reuses the table, and the reseed then delivers `mid`'s newly admitted rows to
+     * `big`'s existing subscribers. Which is the disclosure, because the wider form is what an author
+     * would be gating. So the comparison is over what each closure member COMPILES TO as well.
+     */
+    @Test
+    void anIntermediateThatWidensUnderItsOwnIdAlsoReplacesTheTableAbove() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(OVER_WIDENING_INTERMEDIATE.formatted(PRICES_SOURCE, "1000")));
+        final MaterializedTable first = tables.get("big").table();
+        fenced.clear();
+
+        service.onActivated(def(OVER_WIDENING_INTERMEDIATE.formatted(PRICES_SOURCE, "0")));
+
+        assertNotSame(first, tables.get("big").table(),
+                "the same input IDS are not the same input pipeline — `mid` admits more rows now");
+        assertEquals(Map.of(), fenced.get("big"), "so `big`'s subscribers are fenced");
     }
 
     /**
