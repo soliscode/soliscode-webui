@@ -81,6 +81,11 @@
     <!-- Plugin versions -->
     <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
     <maven-surefire-plugin.version>3.5.4</maven-surefire-plugin.version>
+    <!-- #215, deliberately named after surefire's own user property: the flag's value has to come
+         from here, not be hard-coded in the <configuration> below, or `-DfailIfNoTests=false` —
+         the remedy surefire PRINTS when it fires — is inert, and that breaks the reactor-wide
+         `-Dtest=X -Dsurefire.failIfNoSpecifiedTests=false` idiom with an error message that lies. -->
+    <failIfNoTests>true</failIfNoTests>
     <maven-failsafe-plugin.version>3.5.4</maven-failsafe-plugin.version>
     <maven-enforcer-plugin.version>3.6.1</maven-enforcer-plugin.version>
     <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
@@ -233,15 +238,68 @@
             </annotationProcessorPaths>
           </configuration>
         </plugin>
+        <!-- failIfNoTests (#215): a module where NO TEST RAN fails, instead of reporting
+             `Tests run: 0` under BUILD SUCCESS and being indistinguishable from one that passed.
+             Surefire's default is false.
+
+             It is keyed to the EXECUTED count, not to the scan, so it covers two paths that print
+             two different messages: nothing found (`No tests to run!`) and found-but-all-filtered
+             (`No tests were executed!`, e.g. `-Dgroups=<unmatched>`). `-DskipTests` and
+             `-Dmaven.test.skip` short-circuit before it and stay green.
+
+             No module in the reactor can trip it today — all 26 jar modules carry 1..67 test
+             classes, and webui-bom is the only zero and is packaging=pom, where surefire never
+             binds — so this is a REGRESSION GUARD, not a fix for anything now in the tree.
+
+             SCOPE, recorded because #216 nearly rested on the opposite. The count is per MODULE,
+             so a class-level zero stays silent behind any sibling test. That hazard is STRUCTURAL,
+             not textual: a class whose whole suite comes from a base in ANOTHER artifact runs only
+             if the consumer gets the test ENGINE, and an import proves only that the API is on the
+             path — a different jar. So the criterion is the shape, never which annotations a file
+             happens to name today. Enumerating it takes a grep plus that filter, because the grep
+             alone also matches same-module bases (webui-audit, webui-repository-sql) and
+             webui-datasource-tck's own self-tests:
+
+               grep -rln "extends Abstract" server tools | grep src/test     # 23 candidates
+                 keep those whose base lives in a DIFFERENT module           # 11 classes
+
+             Nine of the eleven inherit from webui-datasource-tck, which carries junit-jupiter at
+             COMPILE scope (ADR-0037): the engine cannot be absent, so they are immune by
+             construction. The other two are webui-transport-{inproc,kafka}, inheriting from
+             webui-transport-spi, which publishes its contract suite as a test-jar and keeps
+             junit-jupiter at TEST scope — so it hands the consumer no engine. They run today only
+             because each consumer declares org.junit.jupiter:junit-jupiter itself
+             (webui-transport-inproc/pom.xml, webui-transport-kafka/pom.xml). That is a fact about
+             each consumer, not a property of the publishing artifact, which is exactly why #216
+             stays open and why this flag does not discharge it: a consumer that relies on this
+             test-jar without independently supplying an engine can go quiet, and nothing in the
+             publishing artifact prevents that. Whether such a consumer exists is a separate
+             question — today's two do declare JUnit, and a future one might declare it or run its
+             own failIfNoTests.
+
+             Out of scope, and deliberate: classes that run nothing for other reasons — an abstract
+             *Test base such as AbstractTransportContractTest, which matches surefire's `**/*Test.java`
+             include and discovers zero because it is abstract, or @Tag("spike") under
+             webui-monolith-app's excludedGroups. Both reference the framework; neither is a defect. -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
           <version>${maven-surefire-plugin.version}</version>
+          <configuration>
+            <failIfNoTests>${failIfNoTests}</failIfNoTests>
+          </configuration>
         </plugin>
+        <!-- Failsafe runs only where a module declares it, which is the six plugin/data-source
+             modules that package a shaded jar, and each has at least one *IT class; so the same
+             flag means the same thing here and fails nothing (#215). The plugin-level
+             <configuration> merges into the execution, so it covers integration-test and verify. -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-failsafe-plugin</artifactId>
           <version>${maven-failsafe-plugin.version}</version>
+          <configuration>
+            <failIfNoTests>${failIfNoTests}</failIfNoTests>
+          </configuration>
           <executions>
             <execution>
               <goals>

@@ -37,6 +37,18 @@ Run these before opening or merging an MR; **all must be green.**
 - **JaCoCo coverage** — line ≥ 0.80 globally; branch ≥ 0.00 by default but **≥ 0.90** in
   `webui-protocol`, `webui-conflation`, `webui-view-engine`. The check sees only the tests that ran, so
   running a single test class can trip the gate — run the whole module suite (`mvn verify -pl <module>`).
+- **surefire/failsafe `failIfNoTests`** — a module where **no test ran** fails instead of reporting
+  `Tests run: 0` under BUILD SUCCESS (#215). Keyed to the *executed* count, not the scan, so it covers
+  both "nothing found" (`No tests to run!`) and "found but all filtered" (`No tests were executed!`).
+  It is per *module*, so it does **not** catch an inherited suite silently contributing nothing — a
+  sibling test class keeps it quiet, which is why it discharges none of #216.
+  `-DskipTests` / `-Dmaven.test.skip` short-circuit before it. A module with no tests *yet* either
+  builds with `-DskipTests` or sets its own `<failIfNoTests>false</failIfNoTests>`.
+  Selector runs: `-Dtest=X` alone is governed by `surefire.failIfNoSpecifiedTests` (default true), so a
+  non-matching selector has always failed. But `-Dtest=X -Dsurefire.failIfNoSpecifiedTests=false` — the
+  reactor-wide idiom — now lands on *this* flag in every non-matching module, so pass
+  **`-DfailIfNoTests=false`** with it. That works only because the value comes from a root property of
+  the same name; a hard-coded `<configuration>` would make surefire's own printed remedy inert.
 - **maven-enforcer** — dependency convergence (part of `mvn verify`). A second execution
   (`ban-native-deps`) keeps OSHI/JNA out of every scope but `test` (ADR-0024);
   and `tools/enforcer-selftest/selftest.sh` proves the ban is still live and correctly scoped (the

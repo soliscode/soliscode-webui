@@ -38,6 +38,7 @@
          Maven prefers, which differs per machine and is the classic "works here" build. -->
     <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
     <maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
+    <failIfNoTests>true</failIfNoTests>
     <maven-surefire-plugin.version>3.5.4</maven-surefire-plugin.version>
     <maven-failsafe-plugin.version>3.5.4</maven-failsafe-plugin.version>
   </properties>
@@ -169,17 +170,32 @@
         </executions>
       </plugin>
 
+      <!-- failIfNoTests, because the TCK subclasses below inherit their ENTIRE suite and name no
+           JUnit type of their own: if the engine ever left this build, they would compile, run
+           nothing, and report `Tests run: 0` under BUILD SUCCESS. Surefire's default is false, so
+           without this the quietest possible failure is also the greenest. The kit carries
+           junit-jupiter at compile scope, so that cannot happen to the TCK itself — set it anyway,
+           because it costs nothing and your own tests have no such guarantee. Keyed to the executed
+           count: it also fires when everything is filtered out. Pass -DfailIfNoTests=false to
+           override. (SolisCode #215.) -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>${maven-surefire-plugin.version}</version>
+        <configuration>
+          <failIfNoTests>${failIfNoTests}</failIfNoTests>
+        </configuration>
       </plugin>
       <!-- The packaging IT runs at `verify`, AFTER the shaded jar exists. It is the only thing that
-           checks the manifest/descriptor agreement, so do not skip it. -->
+           checks the manifest/descriptor agreement, so do not skip it. failIfNoTests here means the
+           IT silently vanishing is a failure too. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
         <version>${maven-failsafe-plugin.version}</version>
+        <configuration>
+          <failIfNoTests>${failIfNoTests}</failIfNoTests>
+        </configuration>
         <executions>
           <execution>
             <goals><goal>integration-test</goal><goal>verify</goal></goals>
