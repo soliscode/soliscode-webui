@@ -668,11 +668,19 @@ final class VirtualTableService implements MetadataChangeListener {
     /** Whether a closure member compiles to something else now — a widened predicate, say (#233). */
     private static boolean recompiled(final Map<String, VirtualTableCatalog.Compiled> before,
             final Map<String, VirtualTableCatalog.Compiled> desired, final String member) {
-        // A PHYSICAL member is in neither map and compiles to nothing: its rows are its source's, and a
-        // source that changed shape is a schema change, which the reuse rule below already refuses.
         final VirtualTableCatalog.Compiled was = before.get(member);
         final VirtualTableCatalog.Compiled now = desired.get(member);
-        return was != null && now != null && !was.equals(now);
+        // Present in ONE map is a change of KIND under a stable id — a member that was physical and is
+        // now a compiled virtual table, or the reverse — and it is the case the closure-set comparison
+        // cannot see, because the id set is identical either way. `top = union(a, b)` keeps the closure
+        // `{a, b}` while `a` turns from a source into a view over `b`, and the rows `top` serves are then
+        // whatever that view admits. A first draft answered false for both one-null shapes, which made
+        // this the one door left open. Absent from BOTH maps is an ordinary physical member: it compiles
+        // to nothing, and a source that changed shape is a schema change the reuse rule already refuses.
+        if (was == null || now == null) {
+            return was != now;   // one of them null, the other not: moved
+        }
+        return !was.equals(now);
     }
 
     /** Tear down every running virtual table (reverse dependency order) — detaches its input taps. */

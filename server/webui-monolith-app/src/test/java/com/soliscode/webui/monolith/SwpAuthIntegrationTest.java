@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -219,12 +221,24 @@ class SwpAuthIntegrationTest {
         private final BlockingQueue<SwpFrame> inbox = new LinkedBlockingQueue<>();
         private final CountDownLatch closed = new CountDownLatch(1);
 
+        /**
+         * Every frame, in arrival order, kept ALONGSIDE the queue.
+         *
+         * <p>{@link #await} consumes what it polls and DISCARDS what does not match, so the queue cannot
+         * answer "did a DELTA arrive before the reject?" — by the time it has found the reject, anything
+         * that preceded it is gone. A #233 test asserts exactly that absence, and asserting it against
+         * the queue would have proved only that nothing arrived AFTERWARDS.
+         */
+        private final List<SwpFrame> seen = Collections.synchronizedList(new ArrayList<>());
+
         @Override
         public void onOpen(final Session session, final EndpointConfig config) {
             session.addMessageHandler(ByteBuffer.class, (MessageHandler.Whole<ByteBuffer>) buf -> {
                 final byte[] bytes = new byte[buf.remaining()];
                 buf.get(bytes);
-                inbox.add(codec.decodeProto(bytes));
+                final SwpFrame frame = codec.decodeProto(bytes);
+                seen.add(frame);
+                inbox.add(frame);
             });
         }
 
@@ -577,7 +591,23 @@ class SwpAuthIntegrationTest {
             assertTrue(code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE
                             || code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
                     "terminal, by whichever observer got there first; was " + code);
-            assertNull(await(client, MsgType.MSG_TYPE_DELTA, 500), "and nothing streams after it");
+            // Nothing on that sub id AFTER the reject, asserted over `seen` so the claim is about ORDER
+            // rather than about a timeout: `await` consumes and discards, so a queue-based version of
+            // this says only "nothing arrived in the next 500ms".
+            //
+            // And the claim is deliberately that and no more. A first version asserted NO delta on the
+            // sub id at any point, and it failed — correctly: the subscription was served for a while
+            // before the republish, streaming rows from the OLD input, which this session was entitled
+            // to. The client cannot tell the two inputs apart either, since both serve the same schema
+            // and the same rows. So what is checked here is the client-visible consequence, while the
+            // containment itself — that the re-pointed table does not keep the output its subscribers
+            // are attached to, so no row from the NEW input can reach them — is pinned where it can be
+            // observed, in `VirtualTableServiceTest`.
+            final int rejectAt = client.seen.indexOf(reject);
+            assertTrue(rejectAt >= 0, "the reject is in the record");
+            assertTrue(client.seen.subList(rejectAt + 1, client.seen.size()).stream()
+                            .noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA && f.subId() == subId),
+                    "the drop is terminal: not one DELTA on that sub id after it");
 
             // ...and the re-subscribe is refused, which is where this session learns it is not entitled.
             send(session, new SwpFrame(4, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
@@ -675,8 +705,9 @@ class SwpAuthIntegrationTest {
                             || code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
                     "terminal, by whichever observer got there first; was " + code);
             assertNotNull(await(second, MsgType.MSG_TYPE_RESUMED, 5_000), "resume still completes");
-            assertNull(await(second, MsgType.MSG_TYPE_DELTA, 500),
-                    "and the forbidden sub is not replayed from the resume buffer");
+            assertTrue(second.seen.stream().noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA
+                            && f.subId() == subId),
+                    "and not one DELTA for it across the whole resume — not replayed, not continued");
         } finally {
             republish(document(MarketDataBackend.TABLE_REF, false));
             secondSocket.close();

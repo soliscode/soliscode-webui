@@ -195,6 +195,27 @@ class VirtualTableServiceTest {
                 "pipeline":[{"op":"filter","input":"%2$s","expr":"qty > 0"}] }
             ] }""";
 
+    /** `top` unions two ids; whether `a` is a SOURCE or a view over `b` is the kind-change case. */
+    private static final String UNION_OVER_A_AND_B = """
+            { "tables": [
+            %1$s,
+              { "id":"b","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 0"}] },
+            %2$s,
+              { "id":"top","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"union","inputs":["a","b"]}] }
+            ] }""";
+
+    /** `a` as a SOURCE of `prices`' exact shape — the first activation. */
+    private static final String A_AS_A_SOURCE = """
+              { "id":"a","type":"source","source":"s","key":["symbol"],
+                "columns":[{"id":"symbol","type":"string"},{"id":"qty","type":"int64"}] }""";
+
+    /** ...and as a VIEW over `b`, which is the second activation's only difference. */
+    private static final String A_AS_A_VIEW = """
+              { "id":"a","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"b","expr":"qty > 100"}] }""";
+
     /** The SAME intermediate id, with a predicate that can widen — the round-3 counter-example. */
     private static final String OVER_WIDENING_INTERMEDIATE = """
             { "tables": [
@@ -460,6 +481,34 @@ class VirtualTableServiceTest {
         assertNotSame(first, tables.get("big").table(),
                 "the same input IDS are not the same input pipeline — `mid` admits more rows now");
         assertEquals(Map.of(), fenced.get("big"), "so `big`'s subscribers are fenced");
+    }
+
+    /**
+     * An id that changes KIND under a stable closure replaces the table above it (#233, round 4).
+     *
+     * <p>`top = union(a, b)` reads `{a, b}` whether `a` is a source or a view over `b`, so the closure
+     * SET is identical and the compiled-spec comparison is what has to notice — and it only does if a
+     * member present in one activation's compiled map and absent from the other's counts as moved. A
+     * draft answered false for both one-null shapes, which left this the last door open: the reseed
+     * would then deliver whatever the new `a` admits to `top`'s existing subscribers.
+     */
+    @Test
+    void anInputThatChangesKINDUnderAStableClosureAlsoReplacesTheTableAbove() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        tables.put("a", new TableHandle(new MaterializedTable("a"), List.of()));
+        final Map<String, Map<String, FieldType>> fenced = new LinkedHashMap<>();
+        final VirtualTableService service = new VirtualTableService(tables, fenced::put);
+
+        service.onActivated(def(UNION_OVER_A_AND_B.formatted(PRICES_SOURCE, A_AS_A_SOURCE)));
+        final MaterializedTable first = tables.get("top").table();
+        assertNotNull(first, "`top` is served with `a` as a SOURCE");
+        fenced.clear();
+
+        service.onActivated(def(UNION_OVER_A_AND_B.formatted(PRICES_SOURCE, A_AS_A_VIEW)));
+
+        assertNotSame(first, tables.get("top").table(),
+                "`a` is a view now, so what `top` serves changed although its closure did not");
+        assertEquals(Map.of(), fenced.get("top"), "so `top`'s subscribers are fenced");
     }
 
     /**
