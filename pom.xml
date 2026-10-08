@@ -251,11 +251,15 @@
              classes, and webui-bom is the only zero and is packaging=pom, where surefire never
              binds — so this is a REGRESSION GUARD, not a fix for anything now in the tree.
 
-             SCOPE, recorded because #216 nearly rested on the opposite. The count is per MODULE,
-             so a class-level zero stays silent behind any sibling test. That hazard is STRUCTURAL,
-             not textual: a class whose whole suite comes from a base in ANOTHER artifact runs only
-             if the consumer gets the test ENGINE, and an import proves only that the API is on the
-             path — a different jar. So the criterion is the shape, never which annotations a file
+             SCOPE. The count is per MODULE, so a class-level zero stays silent behind any sibling
+             test. That hazard is STRUCTURAL, not textual: a class whose whole suite comes from a
+             base in ANOTHER artifact names no framework type, so its own compilation does not prove
+             the Jupiter API is on the consumer's classpath — and the API is what matters, because
+             once it is there surefire RESOLVES THE ENGINE ITSELF (measured: declaring only
+             junit-jupiter-api runs the inherited suite, surefire logging "Test dependencies contain
+             org.junit.jupiter:junit-jupiter-api. Resolving org.junit.jupiter:junit-jupiter-engine").
+             An earlier draft of this comment said the gap was api-vs-engine; it is not, and #216
+             records the measurement. So the criterion is the shape, never which annotations a file
              happens to name today. Enumerating it takes a grep plus that filter, because the grep
              alone also matches same-module bases (webui-audit, webui-repository-sql) and
              webui-datasource-tck's own self-tests:
@@ -264,18 +268,22 @@
                  keep those whose base lives in a DIFFERENT module           # 11 classes
 
              Nine of the eleven inherit from webui-datasource-tck, which carries junit-jupiter at
-             COMPILE scope (ADR-0037): the engine cannot be absent, so they are immune by
-             construction. The other two are webui-transport-{inproc,kafka}, inheriting from
-             webui-transport-spi, which publishes its contract suite as a test-jar and keeps
-             junit-jupiter at TEST scope — so it hands the consumer no engine. They run today only
-             because each consumer declares org.junit.jupiter:junit-jupiter itself
-             (webui-transport-inproc/pom.xml, webui-transport-kafka/pom.xml). That is a fact about
-             each consumer, not a property of the publishing artifact, which is exactly why #216
-             stays open and why this flag does not discharge it: a consumer that relies on this
-             test-jar without independently supplying an engine can go quiet, and nothing in the
-             publishing artifact prevents that. Whether such a consumer exists is a separate
-             question — today's two do declare JUnit, and a future one might declare it or run its
-             own failIfNoTests.
+             COMPILE scope (ADR-0037), so adding the kit puts the API on the consumer's classpath
+             and they are immune by construction. The other two are webui-transport-{inproc,kafka},
+             inheriting from webui-transport-spi, which publishes its contract suite as a test-jar
+             and keeps junit-jupiter at TEST scope — and a test-jar carries no test-scoped
+             dependencies, so it hands the consumer nothing. They run because each consumer declares
+             org.junit.jupiter:junit-jupiter itself.
+
+             #216 measured whether that is reachable here and closed as DECLINED: it is not. Removing
+             JUnit from either consumer is a COMPILE error, because sibling test classes there import
+             org.junit directly (3 of 5 files in inproc, 14 of 15 in kafka). The one case where that
+             compile error does not arise — the subclass being a module's ONLY test — is exactly the
+             case this flag catches, since the module's executed count is then zero. The two guards
+             are complementary and together complete, which is also why #216's own closing line
+             ("failIfNoTests may be enough for an internal abstraction with two in-repo consumers")
+             turned out to be right. The structural shape remains, so if an out-of-reactor transport
+             implementor ever appears the audience changes and ADR-0037's pre-designed fix applies.
 
              Out of scope, and deliberate: classes that run nothing for other reasons — an abstract
              *Test base such as AbstractTransportContractTest, which matches surefire's `**/*Test.java`

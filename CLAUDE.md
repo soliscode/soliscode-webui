@@ -40,8 +40,10 @@ Run these before opening or merging an MR; **all must be green.**
 - **surefire/failsafe `failIfNoTests`** — a module where **no test ran** fails instead of reporting
   `Tests run: 0` under BUILD SUCCESS (#215). Keyed to the *executed* count, not the scan, so it covers
   both "nothing found" (`No tests to run!`) and "found but all filtered" (`No tests were executed!`).
-  It is per *module*, so it does **not** catch an inherited suite silently contributing nothing — a
-  sibling test class keeps it quiet, which is why it discharges none of #216.
+  It is per *module*, so on its own it does **not** catch an inherited suite silently contributing
+  nothing — a sibling test class keeps it quiet. But that is the half where removing the test framework
+  is a *compile* error (the siblings import it), so the two cover complementary halves and #216 closed
+  as declined on exactly that argument.
   `-DskipTests` / `-Dmaven.test.skip` short-circuit before it. A module with no tests *yet* either
   builds with `-DskipTests` or sets its own `<failIfNoTests>false</failIfNoTests>`.
   Selector runs: `-Dtest=X` alone is governed by `surefire.failIfNoSpecifiedTests` (default true), so a
