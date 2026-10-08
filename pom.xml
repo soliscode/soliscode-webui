@@ -271,8 +271,11 @@
              because each consumer declares org.junit.jupiter:junit-jupiter itself
              (webui-transport-inproc/pom.xml, webui-transport-kafka/pom.xml). That is a fact about
              each consumer, not a property of the publishing artifact, which is exactly why #216
-             stays open and why this flag does not discharge it: a consumer that stops declaring it,
-             or any future one outside this reactor, goes quiet with nothing to catch it.
+             stays open and why this flag does not discharge it: a consumer that relies on this
+             test-jar without independently supplying an engine can go quiet, and nothing in the
+             publishing artifact prevents that. Whether such a consumer exists is a separate
+             question — today's two do declare JUnit, and a future one might declare it or run its
+             own failIfNoTests.
 
              Out of scope, and deliberate: classes that run nothing for other reasons — an abstract
              *Test base such as AbstractTransportContractTest, which matches surefire's `**/*Test.java`
