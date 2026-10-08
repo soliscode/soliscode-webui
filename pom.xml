@@ -233,15 +233,55 @@
             </annotationProcessorPaths>
           </configuration>
         </plugin>
+        <!-- failIfNoTests (#215): a module that discovers NO tests fails instead of reporting
+             `Tests run: 0` under BUILD SUCCESS. Surefire's default is false, so until now a module
+             whose suite was never executed was indistinguishable from one that passed.
+
+             What it catches: a module with zero discovered tests. Every jar module in this reactor
+             has at least one test class today (webui-bom is the only zero, and is packaging=pom, so
+             surefire never binds there), so the flag is a REGRESSION GUARD — it fires the first time
+             a module's tests all stop being discovered, not on anything currently in the tree.
+
+             What it does NOT catch, stated because #216 nearly rested on the opposite: the count is
+             per MODULE, not per class, so a class-level zero stays silent behind any sibling test.
+             That half of the bug class needs a different instrument, and the scope of it is bounded:
+             a class can discover zero SILENTLY only if it references no type from the test framework
+             at all, otherwise its own imports fail to compile — which happens exactly when its whole
+             suite is inherited from a base class in ANOTHER artifact. Enumerated (zero `org.junit`
+             imports AND `extends` a base outside the module), that is four classes:
+
+               InProcTransportContractTest    <- webui-transport-spi, JUnit at TEST scope: LIVE, #216
+               SystemInfoPluginTckTest        <- webui-datasource-tck, JUnit at COMPILE scope: immune
+               MarketSimulatorPluginTckTest   <- webui-datasource-tck: immune
+               MarketSimulatorActionTckTest   <- webui-datasource-tck: immune
+
+             The other twelve zero-import test classes inherit WITHIN their own module (webui-audit,
+             webui-repository-sql, webui-datasource-tck), where compiling the base already requires
+             the framework; and the two jqwik `*PropertyTest` classes import `net.jqwik.api` directly,
+             so for them absence is a compile error. Immunity comes from the framework at COMPILE
+             scope in the artifact that publishes the base class (#214's pattern, ADR-0037) — which is
+             why three of the four are safe and the fourth is #216.
+
+             -Dtest=... runs are unaffected: the no-match failure for a targeted run is a separate
+             parameter (failIfNoSpecifiedTests, which already defaults to true). -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
           <version>${maven-surefire-plugin.version}</version>
+          <configuration>
+            <failIfNoTests>true</failIfNoTests>
+          </configuration>
         </plugin>
+        <!-- Failsafe runs only where a module declares it, which is the six plugin/data-source
+             modules that package a shaded jar, and each of those has at least one *IT class; so the
+             same flag is safe here and means the same thing (#215). -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-failsafe-plugin</artifactId>
           <version>${maven-failsafe-plugin.version}</version>
+          <configuration>
+            <failIfNoTests>true</failIfNoTests>
+          </configuration>
           <executions>
             <execution>
               <goals>

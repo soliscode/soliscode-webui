@@ -37,6 +37,11 @@ Run these before opening or merging an MR; **all must be green.**
 - **JaCoCo coverage** — line ≥ 0.80 globally; branch ≥ 0.00 by default but **≥ 0.90** in
   `webui-protocol`, `webui-conflation`, `webui-view-engine`. The check sees only the tests that ran, so
   running a single test class can trip the gate — run the whole module suite (`mvn verify -pl <module>`).
+- **surefire `failIfNoTests`** — a module that discovers **zero** tests fails instead of reporting
+  `Tests run: 0` under BUILD SUCCESS (#215). It is per *module*, so it catches "nothing ran at all",
+  not "one inherited suite silently contributed nothing" — a sibling test class keeps it quiet (#216).
+  A targeted `-Dtest=...` run is governed by the separate `surefire.failIfNoSpecifiedTests`, which
+  already defaults to true, so a selector that matches nothing has always failed.
 - **maven-enforcer** — dependency convergence (part of `mvn verify`). A second execution
   (`ban-native-deps`) keeps OSHI/JNA out of every scope but `test` (ADR-0024);
   and `tools/enforcer-selftest/selftest.sh` proves the ban is still live and correctly scoped (the
