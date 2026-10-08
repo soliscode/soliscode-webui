@@ -277,12 +277,16 @@
 
              #216 measured whether that is reachable here and closed as DECLINED: it is not. Removing
              JUnit from either consumer is a COMPILE error, because sibling test classes there import
-             org.junit directly (3 of 5 files in inproc, 14 of 15 in kafka). The one case where that
-             compile error does not arise — the subclass being a module's ONLY test — is exactly the
-             case this flag catches, since the module's executed count is then zero. The two guards
-             are complementary and together complete, which is also why #216's own closing line
-             ("failIfNoTests may be enough for an internal abstraction with two in-repo consumers")
-             turned out to be right. The structural shape remains, so if an out-of-reactor transport
+             org.junit directly (3 of inproc's 5 test-tree files, 14 of kafka's 15). The case where
+             that compile error does not arise — the subclass being a module's ONLY test — is what
+             this flag catches, since the module's executed count is then zero. For TODAY'S two
+             consumers the pair is exhaustive, which is why #216's own closing line ("failIfNoTests
+             may be enough for an internal abstraction with two in-repo consumers") turned out to be
+             right. It is NOT a general partition: a consumer whose other tests used a different
+             engine (jqwik, say) would compile without Jupiter and keep the module's count nonzero,
+             so both guards would stay quiet while the inherited suite vanished. No such consumer
+             exists here — neither transport consumer has a jqwik import — and ADR-0037 records that
+             as the condition to revisit on. The structural shape remains, so if an out-of-reactor transport
              implementor ever appears the audience changes and ADR-0037's pre-designed fix applies.
 
              Out of scope, and deliberate: classes that run nothing for other reasons — an abstract

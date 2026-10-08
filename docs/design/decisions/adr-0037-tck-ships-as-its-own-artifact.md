@@ -88,17 +88,36 @@ Three consequences are part of the decision, not side effects:
   **Resolved (#216): declined, and the deferral is stronger than it was.** The reason recorded above was
   about *audience* — no reachable victim. Measurement upgraded it to a statement about *reachability*:
   in this reactor there is no silent-zero path left for the transport contract suite. Every branch is
-  loud. Declaring only `junit-jupiter-api` still runs the suite, because Surefire resolves a matching
-  engine itself; `junit-platform-commons` alone fails loudly with no `TestEngine`; excluding the engine
+  loud. Declaring only `junit-jupiter-api` still runs the suite, because Surefire 3.5.4 at default
+  settings resolves a matching engine itself; `junit-platform-commons` alone fails loudly, at test
+  compilation or at engine discovery depending on whether stale test classes are present; excluding the
+  engine
   through Surefire gives `Tests run: 0` and then fails on `failIfNoTests` (#215); and removing JUnit from
   either consumer is a *compile* error, because sibling test classes there import `org.junit` directly
-  (3 of 5 files in `webui-transport-inproc`, 14 of 15 in `webui-transport-kafka`). The one case where the
+  (3 of `webui-transport-inproc`'s 5 test-tree files, 14 of `webui-transport-kafka`'s 15 — that 14
+  includes `KafkaTransportContractTest` itself, which names `@Tag`). The case where the
   subclass is a module's *only* test — where that compile error does not arise — is exactly the case
   `failIfNoTests` catches, since the module's executed count is zero. The two guards are complementary
-  and together they are complete.
+  and for **today's two consumers** they are exhaustive.
+
+  They are not a general partition, and the gap is worth naming because it is where this decision would
+  stop holding: the compile-error branch needs a sibling that imports **Jupiter**. A consumer whose
+  other tests ran on a different engine — jqwik, which this repo already uses in `webui-conflation`,
+  `webui-view-engine` and `webui-common` — would compile with Jupiter absent and keep the module's
+  executed count nonzero, so `failIfNoTests` would stay quiet while the inherited Jupiter suite
+  vanished. Neither transport consumer has a jqwik import today.
 
   So a second published coordinate is not bought by anything: this SPI has no out-of-repo audience to
   hand an engine to, which is the entire benefit compile scope confers. The structural shape remains
-  (test-jar + a subclass naming no JUnit type), and if an out-of-reactor transport implementor ever
-  appears, that changes the audience and this decision should be revisited — the fix is pre-designed
-  here.
+  (test-jar + a subclass naming no JUnit type), so this is a decision about the current reactor, not a
+  permanent one. **Revisit when any of these becomes true**, each checkable rather than a matter of
+  judgement:
+
+  1. a consumer of the `webui-transport-spi` test-jar has **no direct `org.junit.jupiter` import in its
+     own test tree** (then removing Jupiter stops being a compile error);
+  2. a consumer's non-Jupiter tests can hold its executed count above zero (then `failIfNoTests` stops
+     firing) — the jqwik shape above;
+  3. a transport is implemented **outside this reactor** (then the audience changes, and none of our
+     build config reaches it).
+
+  The fix for all three is the one designed in this ADR, applied to `webui-transport-spi`.

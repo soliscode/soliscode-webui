@@ -40,10 +40,12 @@
          themselves. #216 measured whether anything could make that silent and closed as DECLINED:
          removing JUnit from either consumer is a COMPILE error, because sibling test classes there
          import org.junit directly; declaring only junit-jupiter-api still runs the suite, because
-         surefire resolves a matching engine itself; and the one shape that evades both — the contract
-         subclass being a module's only test — is caught by failIfNoTests (#215), since the module's
-         executed count is then zero. ADR-0037's treatment stays pre-designed if an out-of-reactor
-         transport implementor ever appears, which would change the audience and the answer. -->
+         surefire (3.5.4, default settings) resolves a matching engine itself; and the shape that
+         evades both — the contract subclass being a module's only test — is caught by failIfNoTests
+         (#215), since the module's executed count is then zero. That pair is exhaustive for today's
+         two consumers, NOT in general: a consumer whose other tests ran on a different engine would
+         compile without Jupiter and keep the count nonzero. ADR-0037 lists the three checkable
+         conditions to revisit on, and its treatment stays pre-designed here. -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
