@@ -9,7 +9,10 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.transport.spi.TableScope;
+import com.soliscode.webui.view.vtable.StageSpec;
+import com.soliscode.webui.view.vtable.VirtualTableSpec;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -666,6 +669,40 @@ class VirtualScopeContractTest {
         assertNotEquals(contractOf(inner.formatted("l"), outer.formatted("l")).of("v"),
                 contractOf(tightened, outer.formatted("l")).of("v"),
                 "a tightened declaration two levels down still fences");
+    }
+
+    /**
+     * A CYCLE terminates, which the memo nearly broke (#234, MR review round 1).
+     *
+     * <p>Before the memo, `reach` threaded ONE path set through its own recursion, so `a → b → a` cut
+     * on the repeat. It no longer recurses into itself — every descent goes through `canonicalReach` —
+     * and a memo entry is only written once a walk returns, so the second ask for `a` found nothing and
+     * descended again. The first draft left the old guard inside `reach`, where it had become dead code
+     * that could not fire, while its javadoc claimed it still cut. The guard is now the explicit DFS
+     * stack in `canonicalReach`, and this is the test that was missing: the parser refuses cycles, so no
+     * DOCUMENT can reach it, but a catalog can be built by hand — and a termination claim with nothing
+     * able to exercise it is how the regression got written in the first place.
+     */
+    @Test
+    void aCyclicCatalogTerminatesInsteadOfExhaustingTheStack() {
+        final Map<String, VirtualTableCatalog.Compiled> cyclic = new java.util.LinkedHashMap<>();
+        cyclic.put("a", compiled("a", "b"));
+        cyclic.put("b", compiled("b", "a"));
+
+        final VirtualScopeContract contract = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> VirtualScopeContract.compose(cyclic, id -> List.of(), Set.of()));
+
+        assertEquals(Set.of(), contract.of("a").reached(), "cut, exactly as the old path set did");
+        assertEquals(Set.of("b", "a"), contract.of("a").inputs(),
+                "and the closure walk — which has always had its own seen set — still answers");
+    }
+
+    /** A hand-built catalog entry reading one input, for shapes the parser refuses to produce. */
+    private static VirtualTableCatalog.Compiled compiled(final String id, final String input) {
+        return new VirtualTableCatalog.Compiled(
+                new VirtualTableSpec(id, input, List.of(new StageSpec.Filter("true"))),
+                Map.of("name", FieldType.STRING), List.of("name"), Set.of(input), Set.of(),
+                List.of(), new VirtualScopes.ScopedVirtualTable(Map.of()), Set.of());
     }
 
     /**

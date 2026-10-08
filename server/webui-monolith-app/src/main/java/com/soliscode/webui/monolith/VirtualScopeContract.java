@@ -368,7 +368,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
         // reached from, so a diamond no longer re-walks everything beneath it once per route.
         final Map<String, Set<Reached>> memo = new LinkedHashMap<>();
         served.forEach((id, compiled) -> byTable.put(id, new Table(compiled.params(),
-                canonicalReach(id, served, paramsOf, physical, memo),
+                canonicalReach(id, served, paramsOf, physical, memo, new LinkedHashSet<>()),
                 compiled.physicalSourceClosure(),
                 inputClosure(id, served, new LinkedHashSet<>()))));
         final Set<String> declaring = new LinkedHashSet<>();
@@ -426,12 +426,20 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * wherever it is reached from, though: the path enters a {@code Reached} only as a prefix (see
      * {@link #prefixed}), so one walk per table serves every route into it.
      *
-     * <p>A FRESH {@code visiting} set per canonical walk, so what is cached can never have been cut by
-     * whatever happened to be on the caller's path — the cache would otherwise depend on which route
-     * reached the table first. The guard itself stays, now purely for TERMINATION: a cycle is refused
-     * twice upstream ({@code MetadataValidator}'s acyclicity rule and {@code VirtualTableSpecParser},
-     * which cannot resolve one), and without the guard a cycle would recurse until the stack went
-     * rather than cut as it does today.
+     * <p><strong>{@code inProgress} is where the cycle cut now lives, and it has to be here.</strong>
+     * {@code reach} used to thread one path set through its own recursion, so a repeat was cut there.
+     * It no longer recurses into itself — both of its branches come back through this method — and a
+     * memo entry is only written once a walk RETURNS, so for {@code a → b → a} the second ask for
+     * {@code a} would find no entry and descend again, forever. A review round caught exactly that: the
+     * first draft of this method kept the old guard inside {@code reach}, where it had become dead code
+     * that could no longer fire, while this javadoc claimed it still cut. So the DFS stack is explicit
+     * here, and a repeat on it returns empty exactly as the old path set did.
+     *
+     * <p>Cycles are refused twice upstream in any case — {@code MetadataValidator}'s acyclicity rule and
+     * {@code VirtualTableSpecParser}, which cannot resolve one — so a cut cannot happen for a document
+     * that reaches `compose`. This guard is for termination, not for correctness: if a cut ever did
+     * happen, the partial walk would be cached, which is no worse than today's per-route partial walks
+     * and is a stack overflow better.
      *
      * <p>{@code get} then {@code put}, never {@code computeIfAbsent}: this function recurses into the
      * same map, which a mapping function may not do.
@@ -439,13 +447,17 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
     private static Set<Reached> canonicalReach(final String table,
             final Map<String, VirtualTableCatalog.Compiled> served,
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical,
-            final Map<String, Set<Reached>> memo) {
+            final Map<String, Set<Reached>> memo, final Set<String> inProgress) {
         final Set<Reached> cached = memo.get(table);
         if (cached != null) {
             return cached;
         }
+        if (!inProgress.add(table)) {
+            return Set.of();   // a cycle the parser already refuses: cut, as the old path set did
+        }
         final Set<Reached> walked =
-                reach(table, table, served, paramsOf, physical, new LinkedHashSet<>(), memo);
+                reach(table, table, served, paramsOf, physical, memo, inProgress);
+        inProgress.remove(table);
         memo.put(table, walked);
         return walked;
     }
@@ -470,10 +482,10 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
     private static Set<Reached> reach(final String table, final String path,
             final Map<String, VirtualTableCatalog.Compiled> served,
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical,
-            final Set<String> visiting, final Map<String, Set<Reached>> memo) {
+            final Map<String, Set<Reached>> memo, final Set<String> inProgress) {
         final VirtualTableCatalog.Compiled compiled = served.get(table);
-        if (compiled == null || !visiting.add(table)) {
-            return Set.of();   // physical, unserved, or a cycle the parser already refuses
+        if (compiled == null) {
+            return Set.of();   // physical or unserved; a cycle is cut by `canonicalReach`'s guard
         }
         final VirtualScopes.ScopedVirtualTable mapping = compiled.scopes();
         final Set<Reached> reached = new LinkedHashSet<>();
@@ -484,7 +496,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
         // entirely, and a change to its pin then fences nobody.
         compiled.immediateInputs().stream()
                 .filter(input -> !mapping.byInput().containsKey(input))
-                .forEach(input -> canonicalReach(input, served, paramsOf, physical, memo)
+                .forEach(input -> canonicalReach(input, served, paramsOf, physical, memo, inProgress)
                         .forEach(deeper -> reached.add(prefixed(deeper, path))));
         mapping.byInput().forEach((input, supplied) -> {
             supplied.forEach((paramId, value) -> {
@@ -525,10 +537,9 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
             // Only the recursive walk is shared: the boundary entry above — the intermediate's own
             // declaration, which is what makes its `values`/`pattern` enforceable from here — is built
             // per use site, as it must be.
-            canonicalReach(input, served, paramsOf, physical, memo)
+            canonicalReach(input, served, paramsOf, physical, memo, inProgress)
                     .forEach(deeper -> reached.add(compose(prefixed(deeper, path), supplied)));
         });
-        visiting.remove(table);
         return reached;
     }
 
