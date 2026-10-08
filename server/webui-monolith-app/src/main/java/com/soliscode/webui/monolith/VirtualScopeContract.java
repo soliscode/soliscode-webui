@@ -364,8 +364,11 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
     static VirtualScopeContract compose(final Map<String, VirtualTableCatalog.Compiled> served,
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical) {
         final Map<String, Table> byTable = new LinkedHashMap<>();
+        // ONE memo for the whole activation (#234): the sub-walk of a table is the same wherever it is
+        // reached from, so a diamond no longer re-walks everything beneath it once per route.
+        final Map<String, Set<Reached>> memo = new LinkedHashMap<>();
         served.forEach((id, compiled) -> byTable.put(id, new Table(compiled.params(),
-                reach(id, id, served, paramsOf, physical, new LinkedHashSet<>()),
+                canonicalReach(id, served, paramsOf, physical, memo, new LinkedHashSet<>()),
                 compiled.physicalSourceClosure(),
                 inputClosure(id, served, new LinkedHashSet<>()))));
         final Set<String> declaring = new LinkedHashSet<>();
@@ -414,14 +417,77 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
         return all;
     }
 
+    /**
+     * The sub-walk of {@code table} under its CANONICAL path (its own id), computed once per activation.
+     *
+     * <p>#234: {@code reach} distinguishes ROUTES, so it carries its {@code visiting} set as a PATH set
+     * and every diamond doubled the walks of everything beneath it — a generated 66-table lattice did
+     * not compose in ten seconds, with an EMPTY contract to show for it. The sub-walk is the same
+     * wherever it is reached from, though: the path enters a {@code Reached} only as a prefix (see
+     * {@link #prefixed}), so one walk per table serves every route into it.
+     *
+     * <p><strong>{@code inProgress} is where the cycle cut now lives, and it has to be here.</strong>
+     * {@code reach} used to thread one path set through its own recursion, so a repeat was cut there.
+     * It no longer recurses into itself — both of its branches come back through this method — and a
+     * memo entry is only written once a walk RETURNS, so for {@code a → b → a} the second ask for
+     * {@code a} would find no entry and descend again, forever. A review round caught exactly that: the
+     * first draft of this method kept the old guard inside {@code reach}, where it had become dead code
+     * that could no longer fire, while this javadoc claimed it still cut. So the DFS stack is explicit
+     * here, and a repeat on it returns empty exactly as the old path set did.
+     *
+     * <p>Cycles are refused twice upstream in any case — {@code MetadataValidator}'s acyclicity rule and
+     * {@code VirtualTableSpecParser}, which cannot resolve one — so a cut cannot happen for a document
+     * that reaches `compose`. This guard is for TERMINATION, not for correctness, and the distinction is
+     * worth stating exactly: for an invalid cyclic catalog carrying real scope maps, a participant first
+     * entered under another member of the cycle is cached WITH that cut, so a later direct read of it
+     * can differ from what a fresh per-root walk would have produced. Not "no worse than before" —
+     * different. It is unreachable for any document, and it is a stack overflow better.
+     *
+     * <p>{@code get} then {@code put}, never {@code computeIfAbsent}: this function recurses into the
+     * same map, which a mapping function may not do.
+     */
+    private static Set<Reached> canonicalReach(final String table,
+            final Map<String, VirtualTableCatalog.Compiled> served,
+            final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical,
+            final Map<String, Set<Reached>> memo, final Set<String> inProgress) {
+        final Set<Reached> cached = memo.get(table);
+        if (cached != null) {
+            return cached;
+        }
+        if (!inProgress.add(table)) {
+            return Set.of();   // a cycle the parser already refuses: cut, as the old path set did
+        }
+        final Set<Reached> walked =
+                reach(table, table, served, paramsOf, physical, memo, inProgress);
+        inProgress.remove(table);
+        memo.put(table, walked);
+        return walked;
+    }
+
+    /**
+     * One element of a canonical sub-walk, as seen from a caller whose own path is {@code path}.
+     *
+     * <p>The canonical walk of {@code T} produces paths of the form {@code T/chain}; a caller at
+     * {@code path} wants {@code path/T/chain}, which is exactly {@code path + "/" + e.path()}. Every
+     * other component is a function of the input table and its mapping, never of the path — which is
+     * what makes one walk reusable for every route. The path's only semantic role is the route
+     * PARTITION, through {@link Reached#scopeKey}, and that survives because each use site contributes a
+     * distinct prefix: elements that shared a route still share one, and elements from different routes
+     * still differ.
+     */
+    private static Reached prefixed(final Reached one, final String path) {
+        return new Reached(one.table(), one.param(), one.literal(), one.fromParam(), one.declared(),
+                path + "/" + one.path(), one.physical());
+    }
+
     /** Everything {@code table} reaches, with each virtual param id carried through the chain. */
     private static Set<Reached> reach(final String table, final String path,
             final Map<String, VirtualTableCatalog.Compiled> served,
             final Function<String, List<ScopeParam>> paramsOf, final Set<String> physical,
-            final Set<String> visiting) {
+            final Map<String, Set<Reached>> memo, final Set<String> inProgress) {
         final VirtualTableCatalog.Compiled compiled = served.get(table);
-        if (compiled == null || !visiting.add(table)) {
-            return Set.of();   // physical, unserved, or a cycle the parser already refuses
+        if (compiled == null) {
+            return Set.of();   // physical or unserved; a cycle is cut by `canonicalReach`'s guard
         }
         final VirtualScopes.ScopedVirtualTable mapping = compiled.scopes();
         final Set<Reached> reached = new LinkedHashSet<>();
@@ -432,8 +498,8 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
         // entirely, and a change to its pin then fences nobody.
         compiled.immediateInputs().stream()
                 .filter(input -> !mapping.byInput().containsKey(input))
-                .forEach(input -> reached.addAll(
-                        reach(input, path + "/" + input, served, paramsOf, physical, visiting)));
+                .forEach(input -> canonicalReach(input, served, paramsOf, physical, memo, inProgress)
+                        .forEach(deeper -> reached.add(prefixed(deeper, path))));
         mapping.byInput().forEach((input, supplied) -> {
             supplied.forEach((paramId, value) -> {
                 final ScopeParam declared = declaredParam(paramsOf.apply(input), paramId);
@@ -469,10 +535,13 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
             // chain of two params demanded nothing at all and its table stayed permanently empty. A
             // single param worked by coincidence, there being no second pass to pass anything
             // through.
-            reach(input, path + "/" + input, served, paramsOf, physical, visiting)
-                    .forEach(deeper -> reached.add(compose(deeper, supplied)));
+            // The memoized sub-walk, re-prefixed for THIS route and then composed exactly as before.
+            // Only the recursive walk is shared: the boundary entry above — the intermediate's own
+            // declaration, which is what makes its `values`/`pattern` enforceable from here — is built
+            // per use site, as it must be.
+            canonicalReach(input, served, paramsOf, physical, memo, inProgress)
+                    .forEach(deeper -> reached.add(compose(prefixed(deeper, path), supplied)));
         });
-        visiting.remove(table);
         return reached;
     }
 

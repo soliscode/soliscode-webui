@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -8,13 +9,17 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.transport.spi.TableScope;
+import com.soliscode.webui.view.vtable.StageSpec;
+import com.soliscode.webui.view.vtable.VirtualTableSpec;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -664,6 +669,134 @@ class VirtualScopeContractTest {
         assertNotEquals(contractOf(inner.formatted("l"), outer.formatted("l")).of("v"),
                 contractOf(tightened, outer.formatted("l")).of("v"),
                 "a tightened declaration two levels down still fences");
+    }
+
+    /**
+     * A CYCLE terminates, which the memo nearly broke (#234, MR review round 1).
+     *
+     * <p>Before the memo, `reach` threaded ONE path set through its own recursion, so `a → b → a` cut
+     * on the repeat. It no longer recurses into itself — every descent goes through `canonicalReach` —
+     * and a memo entry is only written once a walk returns, so the second ask for `a` found nothing and
+     * descended again. The first draft left the old guard inside `reach`, where it had become dead code
+     * that could not fire, while its javadoc claimed it still cut. The guard is now the explicit DFS
+     * stack in `canonicalReach`, and this is the test that was missing: the parser refuses cycles, so no
+     * DOCUMENT can reach it, but a catalog can be built by hand — and a termination claim with nothing
+     * able to exercise it is how the regression got written in the first place.
+     */
+    @Test
+    void aCyclicCatalogTerminatesInsteadOfExhaustingTheStack() {
+        final Map<String, VirtualTableCatalog.Compiled> cyclic = new java.util.LinkedHashMap<>();
+        cyclic.put("a", compiled("a", "b"));
+        cyclic.put("b", compiled("b", "a"));
+
+        final VirtualScopeContract contract = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> VirtualScopeContract.compose(cyclic, id -> List.of(), Set.of()));
+
+        assertEquals(Set.of(), contract.of("a").reached(), "cut, exactly as the old path set did");
+        assertEquals(Set.of("b", "a"), contract.of("a").inputs(),
+                "and the closure walk — which has always had its own seen set — still answers");
+    }
+
+    /** A hand-built catalog entry reading one input, for shapes the parser refuses to produce. */
+    private static VirtualTableCatalog.Compiled compiled(final String id, final String input) {
+        return new VirtualTableCatalog.Compiled(
+                new VirtualTableSpec(id, input, List.of(new StageSpec.Filter("true"))),
+                Map.of("name", FieldType.STRING), List.of("name"), Set.of(input), Set.of(),
+                List.of(), new VirtualScopes.ScopedVirtualTable(Map.of()), Set.of());
+    }
+
+    /**
+     * A CHAIN of diamonds composes in linear time, and this is the test #234 exists for.
+     *
+     * <p>`reach` distinguishes routes, so it carries a PATH set and every diamond doubled the walks of
+     * everything beneath it. This document carries no params at all, so its contract is EMPTY — the walk
+     * was pure waste, and at 22 diamonds (66 tables) it did not finish in ten seconds on the activation
+     * path, on an operator-supplied document. Memoizing the sub-walk per table makes the work
+     * proportional to the graph plus the output, and here the output is nothing.
+     *
+     * <p>Written during #203 and deliberately NOT merged there: the cost it measured belonged to this
+     * function, not to that change, and attributing it was the point (stubbing the `reach` argument in
+     * `compose` made the same document instant). What it does NOT cover is a document whose OUTPUT is
+     * exponential — measured at 49,149 routes for 43 tables and filed as #236, because bounding that is
+     * a refusal rather than an optimisation.
+     *
+     * <p>PREEMPTIVE, because a plain {@code @Timeout} checks the clock only after the body returns:
+     * against the un-memoized walk it would hang the build rather than fail it.
+     */
+    @Test
+    void aDeepChainOfDiamondsComposesInLinearTime() {
+        final int diamonds = 24;
+        final StringBuilder tables = new StringBuilder(NOTES);
+        for (int level = 0; level < diamonds; level++) {
+            final String below = level + 1 == diamonds ? "notes" : "m" + (level + 1);
+            for (final String side : List.of("a", "b")) {
+                tables.append(", { \"id\": \"").append(side).append(level)
+                        .append("\", \"type\": \"virtual\", \"key\": [\"name\"],")
+                        .append(" \"pipeline\": [ { \"op\": \"filter\", \"input\": \"")
+                        .append(below).append("\", \"expr\": \"true\" } ] }");
+            }
+            tables.append(", { \"id\": \"m").append(level)
+                    .append("\", \"type\": \"virtual\", \"key\": [\"name\"],")
+                    .append(" \"pipeline\": [ { \"op\": \"union\", \"inputs\": [\"a")
+                    .append(level).append("\", \"b").append(level).append("\"] } ] }");
+        }
+        final VirtualTableCatalog catalog = parse("{ \"tables\": [ " + tables + " ] }");
+        final Map<String, List<ScopeParam>> params = new java.util.LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> params.put(id, compiled.params()));
+        params.put("notes", List.of());
+
+        final VirtualScopeContract contract = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> VirtualScopeContract.compose(catalog.virtualTables(), params::get,
+                        Set.of("notes")));
+
+        assertEquals(Set.of(), contract.of("m0").reached(),
+                "no params anywhere, so the contract is empty — the walk was the entire cost");
+        assertEquals(3 * diamonds, contract.of("m0").inputs().size(),
+                "and every table in the lattice is still read, counted once");
+    }
+
+    /**
+     * Two routes through the SAME virtual intermediate stay two scopes (#234).
+     *
+     * <p>The diamond below this one shares a PHYSICAL table, which has no sub-walk to share — so it
+     * cannot tell whether a memoized sub-walk is re-prefixed per route. This one shares `low`, a virtual
+     * intermediate whose walk IS memoized: `l` maps its param by `ref` and `r` pins it by `literal`, so
+     * the two routes to `files` differ by nothing except the path they were walked under. An
+     * implementation that reuses `low`'s canonical path verbatim collapses them into one
+     * (`files via low/files`) and silently drops a demand — which is the defect !396 installed the
+     * route partition to prevent, reachable again through the memo.
+     */
+    @Test
+    void twoRoutesThroughOneMemoizedIntermediateStayTwoScopes() {
+        final String low = """
+            { "id": "low", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"lowf","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "files", "expr": "size > 0",
+                              "paramMap": { "files": { "dir": {"ref": "lowf"} } } } ] }""";
+        final String mine = """
+            { "id": "l", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"lf","column":"dir","type":"string","required":true} ],
+              "pipeline": [ { "op": "filter", "input": "low", "expr": "size > 0",
+                              "paramMap": { "low": { "lowf": {"ref": "lf"} } } } ] }""";
+        final String reference = """
+            { "id": "r", "type": "virtual", "key": ["dir","name"],
+              "pipeline": [ { "op": "filter", "input": "low", "expr": "size > 1",
+                              "paramMap": { "low": { "lowf": {"literal": "/etc"} } } } ] }""";
+        final String top = """
+            { "id": "v", "type": "virtual", "key": ["dir","name"],
+              "params": [ {"id":"a","column":"dir","type":"string","required":true} ],
+              "pipeline": [
+                { "op": "filter", "input": "l", "expr": "size > 0",
+                  "paramMap": { "l": { "lf": {"ref": "a"} } } },
+                { "op": "join", "right": "r", "on": {"name":"name"},
+                  "select": {"other":"size"} } ] }""";
+        final VirtualScopeContract contract = contractOf(low, mine, reference, top);
+
+        assertEquals(Set.of(
+                        new TableScope("files", FieldMap.builder().put("dir", "/home").build()),
+                        new TableScope("files", FieldMap.builder().put("dir", "/etc").build())),
+                contract.physicalScopes("v", FieldMap.builder().put("a", "/home").build()),
+                "one memoized walk of `low`, re-prefixed per route: two scopes, not one");
     }
 
     /**
