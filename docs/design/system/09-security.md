@@ -100,6 +100,19 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   subscription is terminal, that no row from the new inputs reaches it, and that its re-subscribe is
   refused by the gate. The audited denial is guaranteed only where entitlement changes and the pipeline
   does not, which is the sweep acting alone.
+- **A claim VALUE moving is structural, not a denial** (#197). A `principal`-provenance scope param is
+  injected with the session's claim of that name, so a token presenting a different `desk` — or no
+  longer presenting one — leaves every subscription it scoped admitted under a scope the session no
+  longer has. Those are dropped with `STALE`, on both token-presentation paths (`TOKEN_REFRESH` and
+  `RESUME`, the latter before the resume replays anything), and deliberately NOT with `UNAUTHORIZED`:
+  the session may still read the table, nothing about its entitlement changed, and `stale` is the only
+  code for which a client re-subscribes instead of rendering terminal error text. A withdrawn claim is
+  STALE for the same reason — the re-subscribe is what refuses it, naming the param and the claim,
+  rather than an audit event claiming a revocation that did not happen.
+  Because one token can move roles AND claims, the two passes can select the same subscription; the
+  denial wins by construction (the authorization sweep's drops are subtracted from the claim pass), so
+  a client never receives two terminal rejects for one subscription and the outcome does not depend on
+  emission order.
 - **Role downgrade is retroactive** (#100): when `TOKEN_REFRESH` — or a reconnect (`RESUME`) — shrinks
   the role set, the server re-runs the `SUBSCRIBE` check against every ACTIVE subscription and drops any
   the new roles no longer entitle, emitting a terminal `SUBSCRIBE_REJECT{UNAUTHORIZED}` on that stream

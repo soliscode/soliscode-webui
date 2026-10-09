@@ -577,6 +577,31 @@ whose rows carry a `desk` each user may or may not see is not a scoping problem 
 address it; scopes are chosen by the asker, and a row-level policy is applied regardless of what was
 asked. That is a separate mechanism and it does not exist today either.
 
+**And the boundary that follows from §3 (#197):** a `principal` param scopes a table on a **KEY**
+column — `TableParams` refuses one whose column is not in the key, because two scopes whose rows are
+not distinguishable by key collide. So `desk` as a principal param means "this table is keyed by desk
+and this session gets its own", not "filter a desk column on a shared table". The second reading is
+the row-level mechanism above, which still does not exist.
+
+**No bundled app declares one, and that is a gap with a cause (#197, and the root of #189).** Four
+rules, each right on its own, together leave nowhere in the shipped configuration to put a
+principal-scoped table:
+
+1. a SOURCE table may only declare params its plugin names in `supportedParams` (§2);
+2. no bundled source has an entitlement-bearing param to name — the simulator reads no scope at all,
+   and the filesystem plugin's only param is explicitly declared not entitlement-bearing (*"`dir`
+   selects which directory, not whose data; what a session may see is the root's job"*);
+3. a param's column must be a key column (above), and no bundled table has a claim-shaped key;
+4. a VIRTUAL table's param must be carried through its pipeline to an input param, so that a scope
+   becomes DEMAND — a derived constant column "demands nothing and only filters a column"
+   (`VirtualScopeChecks`), so a virtual table cannot manufacture the key column either.
+
+Each was verified by trying it: the two-stage `derive` + `aggregate` pipeline that re-keys on a
+derived `desk` publishes past rules 1 and 3 and is refused by rule 4. So an exerciser needs a source
+that declares an entitlement-bearing param — not a document change — and `webui.session.dev-claims`
+exists ready to serve it. Until then the capability is covered by unit and resolver-level tests and
+by nothing above them, which is recorded rather than implied.
+
 This composes with §3 rather than complicating it: a principal-derived value is part of the
 canonicalised scope, so two tenants produce two scopes and therefore two materialisations **naturally**,
 with no role-aware cache key and no cross-tenant sharing to reason about. The entitlement is *in* the
@@ -585,6 +610,25 @@ scope.
 It also gives the honest answer to "what if a role changes mid-session": the session's claims change,
 so the scope changes, so it is a re-point — the same path as navigating. Nothing needs invalidating,
 because the old scope was never this session's to begin with.
+
+> **Amended (#197): that is right for a `client` param and wrong for an INJECTED one.** A re-point is
+> something the CLIENT does, and it can only re-point to a scope it knows. For a `principal` param the
+> server holds the value, so the client has never seen the old scope or the new one and has nothing to
+> re-point *to*: left alone, the subscription keeps streaming the scope it was admitted under — the
+> previous desk's rows — which is fail-open and strictly worse than the state before #197, where such a
+> param could not be declared at all.
+>
+> So a claim whose value MOVES, or is withdrawn, drops the subscriptions it scoped, with
+> `SUBSCRIBE_REJECT{STALE}`. `STALE` and not `UNAUTHORIZED` because the session may still READ the
+> table — doc 09 §88-103's structural shape — and because `stale` is the only code for which a client
+> re-subscribes rather than rendering terminal error text. A WITHDRAWN claim is STALE too: the session
+> is not being denied the table, it can no longer satisfy a scope the declaration requires, and the
+> re-subscribe then refuses with the accurate param-and-claim message. Calling it a denial would write
+> a `subscription.revoked` audit event for a role change that never happened.
+>
+> The drop is a pass of its own, not a result of the authorization sweep, and the sweep's denials are
+> subtracted from it — one token can move roles and claims together, and a client makes the FIRST
+> terminal reject terminal, so emitting both would make the outcome depend on emission order.
 
 **Beyond that, the framework cannot validate a param's meaning, and must not pretend to.** It does not
 know that `dir` is a path, that paths have a root, or that `..` traverses. Only the source knows its
@@ -713,7 +757,10 @@ site, not a list:
 - **A decoder is a construction site.** Anything rebuilding a scope from a wire value re-applies the
   normalisation; canonicalisation is idempotent, which is what makes that safe rather than a second
   dialect. Nothing does this today — no scope crosses a bus yet — but §3's demand topic is designed to.
-- **The `principal` injection is a construction site, and today it bypasses `coerce`.** `ScopeResolver`
+- ~~**The `principal` injection is a construction site, and today it bypasses `coerce`.**~~
+  **Corrected (#186, recorded #197): it does not.** `ScopeResolver` coerces the injected value and
+  applies `permitsValue` to it, exactly as it does a client value. The paragraph below describes the
+  state before #186 and is kept for the reasoning, not as current behaviour. `ScopeResolver`
   writes the session value in raw, with no reference to the declared type, so a non-`string` principal
   param holds a `String` against a typed column — never `equals` at any comparison site, and worse than
   inert: a plugin reading it as `params().getLong(...)` takes an `IllegalArgumentException` out of
@@ -831,9 +878,11 @@ site, not a list:
   instead of having its document refused for a spelling.
 
   The first half of that question is not padding, and leaving it out would have made the seam ratify a
-  bug rather than catch it: the resolver injects the session **subject** for every principal param
-  whatever claim it names, so of §6's three examples only `tenant_id` can work, and `desk` and
-  `region` scope by user id against a column that means something else. That is **#197**, filed
+  bug rather than catch it: the resolver injected the session **subject** for every principal param
+  whatever claim it named, so of §6's three examples only `tenant_id` could work, and `desk` and
+  `region` scoped by user id against a column that means something else. That was **#197**, since
+  FIXED — a principal param is now injected with the claim its id names, and the gate below is what
+  made the broken declaration unpublishable in the meantime. Filed
   separately because it is a live defect with its own fix and not something this block repairs. It
   bears on the seam's shape, though, which is why it is named here: a capability answering only "what
   type" would pass `desk: string` and leave #197 exactly as it is, while one answering "which claim,

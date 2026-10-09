@@ -657,6 +657,21 @@ entitlement-bearing. A `principal` param's session value must **coerce to its de
 subscription whose session cannot supply it is refused rather than served unscoped — so a non-`string`
 principal param is only as useful as the session's ability to answer that claim.
 
+**A `principal` param names a CLAIM, and the claim is the param's own `id`** (#197). A param `desk`
+asks the session for its `desk`; before #197 the subject was injected for every principal param
+whatever it was called, so of ADR-0035 §6's examples only a subject-named one worked. Which claims a
+session can answer, and as what type, is a deployment's statement rather than something the server can
+discover: `webui.session.claims` declares them, the subject is a built-in under the name
+`webui.session.subject-claim` gives it, and publish refuses a principal param naming anything else.
+Two consequences worth stating because they are not symmetrical:
+
+- the declaration and the IdP can DISAGREE. A claim declared here that tokens never carry publishes
+  clean and then refuses every subscribe, which is why that refusal also logs server-side naming the
+  param, the claim and the config key — the client-facing message reaches the wrong audience.
+- a claim must arrive as a **scalar of its declared type**. A JWT claim is arbitrary JSON and an array
+  is the ordinary shape for a group claim; an array, an object, or a scalar of the wrong kind is
+  treated as ABSENT (and warned about) rather than stringified into a scope value no row carries.
+
 It may constrain itself with `values` or a `pattern`. **Publish constrains the declaration; the server
 validates the value** — the two are different jobs, and a rule checked only at publish is not checked
 at all, because the values a `client` param takes are typed by a user long after it. A source is
