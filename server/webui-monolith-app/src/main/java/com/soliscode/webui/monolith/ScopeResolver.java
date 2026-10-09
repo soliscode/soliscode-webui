@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 
 import com.soliscode.webui.common.field.FieldMap;
@@ -93,11 +94,20 @@ final class ScopeResolver {
      *
      * @param wire       the params the client sent
      * @param declared   the table's declared params; empty for an unparameterised table
-     * @param principal  the session's subject — the only source of a {@code principal} param's value
+     * @param claims     what this session can supply per CLAIM — the source of a {@code principal}
+     *                   param's value, addressed by the param's id (#197). Before that it was one
+     *                   string, the subject, injected for every principal param whatever claim its id
+     *                   named, so of ADR-0035 §6's examples only the subject-named one could work.
+     * @param onRefusal  called with (param id, reason) when a principal param cannot be injected — a
+     *                   diagnostic for the OPERATOR, because the client-facing rejection below is the
+     *                   only other trace and an author watching an empty panel cannot see it. One id
+     *                   and not a separate claim name, because they are the same string: the claim a
+     *                   principal param names is its own id
      * @param otherScopes how many distinct scopes this session already holds, excluding this one
      */
     static ScopeResult resolveScope(final Map<String, FieldValue> wire,
-            final List<ScopeParam> declared, final String principal, final int otherScopes) {
+            final List<ScopeParam> declared, final SessionClaimValues claims,
+            final BiConsumer<String, String> onRefusal, final int otherScopes) {
         if (declared.isEmpty()) {
             return wire.isEmpty()
                     ? ScopeResult.of(FieldMap.empty())
@@ -143,17 +153,30 @@ final class ScopeResolver {
         for (final ScopeParam param : declared) {
             if (!supplied.contains(param.id())
                     && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
-                final Object typed = param.coerce(principal);
+                // Addressed BY CLAIM since #197. The claim a principal param names is its own id —
+                // the same string the publish gate checked against the declared claim model — so a
+                // `desk` param asks the session for `desk` and gets the desk, not the subject.
+                final Object typed = param.coerce(claims.valueFor(param.id()));
                 // REJECT, never omit. `VirtualScopeChecks.alwaysPresent` lets an OPTIONAL principal
                 // param supply a `ref` precisely because "injected whether or not it is required"
                 // means it is always there; skipping here would drop the principal dimension out of
                 // the scope, after which no membership predicate is built for that column and one
                 // principal's rows reach another.
                 if (typed == null) {
+                    // Two different operator problems with one client-facing message, so the
+                    // server-side one distinguishes them: a claim the token never carried (the IdP
+                    // and webui.session.claims disagree) versus one it carried unusably (an array,
+                    // or a scalar of the wrong kind — already warned about at extraction).
+                    onRefusal.accept(param.id(),
+                            claims.valueFor(param.id()) == null
+                                    ? "this session supplies no value for that claim"
+                                    : "the claim's value is not a " + param.type());
                     return ScopeResult.refusedBySession("this session cannot supply param '"
                             + param.id() + "' as " + param.type());
                 }
                 if (!param.permitsValue(typed)) {
+                    onRefusal.accept(param.id(),
+                            "the claim's value is not one this table's values/pattern permits");
                     return ScopeResult.refusedBySession("this session's value for param '"
                             + param.id() + "' is not one this table permits");
                 }

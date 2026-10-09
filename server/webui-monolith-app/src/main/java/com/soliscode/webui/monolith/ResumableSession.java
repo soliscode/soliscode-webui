@@ -140,6 +140,18 @@ final class ResumableSession {
     private final String sessionId;
     private final String resumeToken;
     private final String subject;
+
+    /**
+     * What this session can supply per claim — the source of every {@code principal} param's value
+     * (#197).
+     *
+     * <p>NOT final: a token presentation can carry different claims, and a session outlives its
+     * tokens. Written only by the two reauthorize paths and read only on the subscribe path, all
+     * three under {@code lifecycleLock} — {@code runIfCurrent} holds it for a whole handler, which is
+     * what makes "a new subscription is injected under the CURRENT snapshot" an enforced ordering
+     * rather than a likely one.
+     */
+    private SessionClaimValues claims;
     private final ResourceAuthorizer authorizer;
     private final SessionLimits limits;
     // The session's role set (doc 09); re-evaluated on every TOKEN_REFRESH / resume.
@@ -274,6 +286,7 @@ final class ResumableSession {
         this.sessionId = id;
         this.resumeToken = token;
         this.subject = principal.subject();
+        this.claims = principal.claims();
         this.roles = principal.roles();
         this.authorizer = resourceAuthorizer;
         this.limits = sessionLimits;
@@ -1803,7 +1816,11 @@ final class ResumableSession {
     private Optional<FieldMap> resolveScope(final int subId, final Subscribe sub,
             final MarketDataBackend.TableHandle handle) {
         final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
-                sub.getParamsMap(), handle.params(), subject, scopesHeldByOthers(subId));
+                sub.getParamsMap(), handle.params(), claims,
+                (param, reason) -> log.warn("session {}: principal param '{}' on '{}' cannot be "
+                        + "injected — {}. Check webui.session.claims.{} against what the IdP emits.",
+                        sessionId, param, sub.getTableRef(), reason, param),
+                scopesHeldByOthers(subId));
         if (result.rejection() != null) {
             rejectParams(subId, result.rejection().message(), result.sessionFault());
             return Optional.empty();
