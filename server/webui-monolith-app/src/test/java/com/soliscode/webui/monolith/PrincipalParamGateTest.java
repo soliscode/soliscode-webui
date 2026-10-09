@@ -1,7 +1,6 @@
 package com.soliscode.webui.monolith;
 
 import java.util.Map;
-import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
@@ -31,9 +30,17 @@ final class PrincipalParamGateTest {
     private static final SessionClaims SUBJECT_ONLY =
             new SessionClaims.SubjectOnly(SessionClaims.SubjectOnly.DEFAULT_SUBJECT_CLAIM);
 
-    /** A session model that knows two claims and their types — what #197 will make real. */
-    private static final SessionClaims CLAIM_AWARE = claim -> Optional.ofNullable(
-            Map.of("tenant", "int64", "desk", "string").get(claim));
+    /**
+     * A session model that knows two claims and their types.
+     *
+     * <p>Was a lambda stand-in for "what #197 will make real"; #197 made it real, so this is now the
+     * shipped {@link SessionClaims.Configured} with two claims configured. Using the real thing is
+     * the point — a stand-in could not have caught a gate that passes everything the stand-in
+     * happens to answer.
+     */
+    private static final SessionClaims CLAIM_AWARE = new SessionClaims.Configured(
+            new SessionProperties(SessionClaims.SubjectOnly.DEFAULT_SUBJECT_CLAIM,
+                    Map.of("tenant", "int64", "desk", "string"), Map.of()));
 
     private static String doc(final String param) {
         return """

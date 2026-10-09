@@ -23,6 +23,16 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                     configurable rather than guessed: a `principal` param that genuinely names the
  *                     subject (`owner`, `userId`) says so instead of having its document refused over
  *                     a spelling.
+ * @param devClaims    what DEV-mode's synthetic principal supplies, as claim name → value. Values are
+ *                     text here (a properties file has nothing else) and are coerced to the claim's
+ *                     declared type, so an `int64` claim is written {@code 42} and arrives as a long.
+ *                     Deliberately under {@code webui.session} rather than beside
+ *                     {@code webui.oidc.dev-roles}: it has to AGREE with {@link #claims} — a value
+ *                     for a claim nobody declared is unusable, and is refused at startup — and
+ *                     putting the two keys together is what makes that agreement visible. It also
+ *                     binds through the one mechanism that already has a test. Without it a bundled
+ *                     document declaring a `principal` param publishes in dev and then refuses every
+ *                     subscribe, because the dev principal supplies no claims at all (#197).
  * @param claims       every OTHER claim the session can supply, as claim name → declared type. The
  *                     type vocabulary is the param one (`string`, `int64`, `float64`, `decimal`,
  *                     `bool`, `timestamp`), because this answer is compared against a param's
@@ -33,5 +43,6 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties(prefix = "webui.session")
 public record SessionProperties(
         @DefaultValue(SessionClaims.SubjectOnly.DEFAULT_SUBJECT_CLAIM) String subjectClaim,
-        @DefaultValue Map<String, String> claims) {
+        @DefaultValue Map<String, String> claims,
+        @DefaultValue Map<String, String> devClaims) {
 }

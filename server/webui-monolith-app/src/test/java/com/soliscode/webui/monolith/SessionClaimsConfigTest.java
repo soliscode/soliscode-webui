@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class SessionClaimsConfigTest {
 
     private static SessionClaims.Configured claims(final String subject, final Map<String, String> map) {
-        return new SessionClaims.Configured(new SessionProperties(subject, map));
+        return new SessionClaims.Configured(new SessionProperties(subject, map, Map.of()));
     }
 
     @Test

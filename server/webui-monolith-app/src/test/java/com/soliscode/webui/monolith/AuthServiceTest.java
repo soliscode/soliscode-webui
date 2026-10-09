@@ -1,8 +1,10 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.core.env.Environment;
 import org.springframework.mock.env.MockEnvironment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -11,10 +13,21 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /** Locks the fail-closed mode-selection contract of {@link AuthService} (doc 09 security gate). */
 class AuthServiceTest {
 
+    /**
+     * An auth service with no claim model configured — the shipped default, where the only claim is
+     * the subject and DEV supplies none. Every case here is about MODE selection, so the claim model
+     * is held constant; {@link AuthServiceDevClaimsTest} is where it varies.
+     */
+    private static AuthService service(final Environment env) {
+        final SessionProperties session = new SessionProperties(
+                SessionClaims.SubjectOnly.DEFAULT_SUBJECT_CLAIM, Map.of(), Map.of());
+        return new AuthService(env, new SessionClaims.Configured(session), session);
+    }
+
     /** The shipped default — no issuer, no dev-mode, no profile — denies every token. */
     @Test
     void defaultConfigurationIsFailClosed() {
-        final AuthService auth = new AuthService(new MockEnvironment());
+        final AuthService auth = service(new MockEnvironment());
         assertThrows(TokenValidationException.class, () -> auth.authenticate("anything"));
     }
 
@@ -23,7 +36,7 @@ class AuthServiceTest {
     void devModeWithoutDevProfileRefusesToStart() {
         final MockEnvironment env = new MockEnvironment();
         env.setProperty("webui.oidc.dev-mode", "true");
-        assertThrows(IllegalStateException.class, () -> new AuthService(env));
+        assertThrows(IllegalStateException.class, () -> service(env));
     }
 
     /** dev-mode under the 'prod' profile refuses to start, so accept-all never reaches production. */
@@ -32,7 +45,7 @@ class AuthServiceTest {
         final MockEnvironment env = new MockEnvironment();
         env.setProperty("webui.oidc.dev-mode", "true");
         env.setActiveProfiles("dev", "prod");
-        assertThrows(IllegalStateException.class, () -> new AuthService(env));
+        assertThrows(IllegalStateException.class, () -> service(env));
     }
 
     /** dev-mode plus the 'dev' profile accepts all tokens as the synthetic dev principal. */
@@ -41,7 +54,7 @@ class AuthServiceTest {
         final MockEnvironment env = new MockEnvironment();
         env.setProperty("webui.oidc.dev-mode", "true");
         env.setActiveProfiles("dev");
-        final AuthPrincipal principal = new AuthService(env).authenticate("ignored");
+        final AuthPrincipal principal = service(env).authenticate("ignored");
         assertEquals("dev", principal.subject());
     }
 
@@ -60,7 +73,7 @@ class AuthServiceTest {
         env.setActiveProfiles("dev");
         env.setProperty("webui.oidc.dev-roles", " system.read , extra ,,");
         assertEquals(Set.of("system.read", "extra"),
-                new AuthService(env).authenticate("anything").roles(),
+                service(env).authenticate("anything").roles(),
                 "trimmed, blanks dropped — the same parse the rbac bridge uses");
     }
 
@@ -70,6 +83,6 @@ class AuthServiceTest {
         final MockEnvironment env = new MockEnvironment();
         env.setProperty("webui.oidc.dev-mode", "true");
         env.setActiveProfiles("dev");
-        assertEquals(Set.of(), new AuthService(env).authenticate("anything").roles());
+        assertEquals(Set.of(), service(env).authenticate("anything").roles());
     }
 }

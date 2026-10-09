@@ -21,10 +21,19 @@ class OidcTokenValidatorTest {
     private MockOidc idp;
     private OidcTokenValidator validator;
 
+
+    /**
+     * The shipped claim model: only the subject. These cases are about token VALIDATION, so the claim
+     * model is held at its default; {@link OidcTokenClaimsTest} is where it varies.
+     */
+    private static SessionClaims subjectOnly() {
+        return new SessionClaims.SubjectOnly(SessionClaims.SubjectOnly.DEFAULT_SUBJECT_CLAIM);
+    }
+
     @BeforeEach
     void setUp() throws Exception {
         idp = new MockOidc(ISSUER);
-        validator = new OidcTokenValidator(ISSUER, AUDIENCE, idp.jwksUri());
+        validator = new OidcTokenValidator(ISSUER, AUDIENCE, idp.jwksUri(), subjectOnly());
     }
 
     @AfterEach
@@ -55,7 +64,7 @@ class OidcTokenValidatorTest {
     @Test
     void rejectsAWrongIssuer() throws Exception {
         try (MockOidc other = new MockOidc("https://evil.test/realms/webui")) {
-            final OidcTokenValidator strict = new OidcTokenValidator(ISSUER, AUDIENCE, other.jwksUri());
+            final OidcTokenValidator strict = new OidcTokenValidator(ISSUER, AUDIENCE, other.jwksUri(), subjectOnly());
             final String token = other.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon());
             assertThrows(TokenValidationException.class, () -> strict.validate(token));
         }
@@ -99,6 +108,6 @@ class OidcTokenValidatorTest {
     void rejectsACleartextJwksUriOutsideLoopback() {
         assertThrows(IllegalArgumentException.class,
                 () -> new OidcTokenValidator(ISSUER, AUDIENCE, java.net.URI.create(
-                        "http://idp.test/realms/webui/certs").toURL()));
+                        "http://idp.test/realms/webui/certs").toURL(), subjectOnly()));
     }
 }

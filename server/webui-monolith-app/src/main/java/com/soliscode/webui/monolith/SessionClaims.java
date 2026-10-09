@@ -33,6 +33,28 @@ public interface SessionClaims {
     Optional<String> typeFor(String claim);
 
     /**
+     * Every claim a session could supply, claim name → declared type.
+     *
+     * <p>The same answer as {@link #typeFor} enumerated rather than queried, which is what the
+     * per-token extraction needs: it must walk the declared claims and pull each from the token,
+     * rather than wait to be asked about one. Keeping both on this interface is what stops the
+     * extractor from growing its own idea of which claims exist.
+     */
+    Map<String, String> declared();
+
+    /**
+     * Which declared claim is the session's SUBJECT.
+     *
+     * <p>Needed because the subject is the one claim whose value does not come from a claim of that
+     * name: a JWT carries it as {@code sub}, and the configured name is what a `principal` param
+     * refers to it BY, not where to read it from. A token for a deployment that calls its subject
+     * claim `owner` has no `owner` claim in it at all. Conflating the two silently unsupplies the
+     * subject, which would break every subject-named principal param that works today — the one
+     * shape #197 was not about.
+     */
+    String subjectClaim();
+
+    /**
      * The only implementation today: the session supplies exactly ONE claim — its subject — as a
      * string, and nothing else at all.
      *
@@ -84,6 +106,16 @@ public interface SessionClaims {
         public Optional<String> typeFor(final String claim) {
             return subjectClaim.equals(claim) ? Optional.of("string") : Optional.empty();
         }
+
+        @Override
+        public Map<String, String> declared() {
+            return Map.of(subjectClaim, "string");
+        }
+
+        @Override
+        public String subjectClaim() {
+            return subjectClaim;
+        }
     }
 
     /**
@@ -121,7 +153,10 @@ public interface SessionClaims {
 
         private final Map<String, String> byClaim;
 
+        private final String subject;
+
         Configured(final SessionProperties properties) {
+            this.subject = properties.subjectClaim();
             final Map<String, String> types = new LinkedHashMap<>();
             types.put(properties.subjectClaim(), "string");
             for (final Map.Entry<String, String> entry : properties.claims().entrySet()) {
@@ -147,9 +182,14 @@ public interface SessionClaims {
             return Optional.ofNullable(byClaim.get(claim));
         }
 
-        /** Every claim this deployment says a session can supply, claim name → declared type. */
-        Map<String, String> declared() {
+        @Override
+        public Map<String, String> declared() {
             return byClaim;
+        }
+
+        @Override
+        public String subjectClaim() {
+            return subject;
         }
     }
 }

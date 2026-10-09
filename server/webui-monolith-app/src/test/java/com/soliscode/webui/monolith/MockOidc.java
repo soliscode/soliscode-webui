@@ -56,12 +56,25 @@ final class MockOidc implements AutoCloseable {
 
     String mint(final String subject, final String username, final List<String> roles,
             final String audience, final Instant expiry) throws Exception {
+        return mint(subject, username, roles, audience, expiry, Map.of());
+    }
+
+    /**
+     * As {@link #mint}, plus arbitrary extra claims — for #197, where the point is that a claim's
+     * JSON SHAPE decides whether it can scope a subscription. Values go in as given, so a test can
+     * mint the shapes an IdP really produces: a string, a number, a boolean, a list for a group
+     * claim, a nested object.
+     */
+    String mint(final String subject, final String username, final List<String> roles,
+            final String audience, final Instant expiry, final Map<String, Object> extra)
+            throws Exception {
+        final JWTClaimsSet.Builder builder = claims(subject, audience, expiry)
+                .claim("preferred_username", username)
+                .claim("realm_access", Map.of("roles", roles));
+        extra.forEach(builder::claim);
         final SignedJWT jwt = new SignedJWT(
                 new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(signingKey.getKeyID()).build(),
-                claims(subject, audience, expiry)
-                        .claim("preferred_username", username)
-                        .claim("realm_access", Map.of("roles", roles))
-                        .build());
+                builder.build());
         jwt.sign(new RSASSASigner(signingKey));
         return jwt.serialize();
     }

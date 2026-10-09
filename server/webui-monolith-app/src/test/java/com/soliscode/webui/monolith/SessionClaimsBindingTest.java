@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     // A MAP, which is the half @Value cannot bind at all — so if SessionProperties ever stops being
     // bound, or the record's component is renamed out of step with the key, this is what notices.
     "webui.session.claims.desk=string",
-    "webui.session.claims.book-id=int64",
+    "webui.session.claims.book-id=int64"
 })
 final class SessionClaimsBindingTest {
 
