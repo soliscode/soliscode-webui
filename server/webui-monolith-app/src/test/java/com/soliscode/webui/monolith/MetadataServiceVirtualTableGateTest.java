@@ -68,6 +68,44 @@ class MetadataServiceVirtualTableGateTest {
                 "a rejected semantic publish must not change the active version");
     }
 
+    /**
+     * The gate still REFUSES after #188 made the parser record refusals instead of throwing.
+     *
+     * <p>The half that must not regress: isolating the parser without reading {@code refusals()}
+     * here would turn a refused catalog into a clean publish — which is exactly the fail-open #193
+     * describes, created rather than fixed. Mutation: delete the refusals check in
+     * {@code validateVirtualTables} and this fails.
+     */
+    @Test
+    void refusesEveryBrokenVirtualTableInOnePassAndStillBlocksThePublish() {
+        final MetadataService service =
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY);
+        service.publishAndNotify(definition("1.0.0", VALID_PIPELINE));
+
+        // TWO broken virtual tables: a non-boolean filter, and a key its pipeline cannot produce.
+        // Before per-table isolation only the first was ever reported, so an author fixed them one
+        // publish at a time — learning about the next only after fixing the last.
+        final String twoBroken = definition("3.0.0",
+                "{ \"op\": \"filter\", \"input\": \"table.quotes\", \"expr\": \"bid\" }")
+                .replace("\"panels\":", "\"_panels\":")
+                .replace("{ \"id\": \"table.summary\"",
+                        "{ \"id\": \"table.second\", \"type\": \"virtual\", \"key\": [\"nope\"],"
+                        + " \"pipeline\": [ { \"op\": \"filter\", \"input\": \"table.quotes\","
+                        + " \"expr\": \"bid != 0.0\" } ] },\n    { \"id\": \"table.summary\"")
+                .replace("\"_panels\":", "\"panels\":");
+
+        final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
+                () -> service.publishAndNotify(twoBroken));
+
+        assertTrue(refused.getMessage().contains("table.summary"),
+                "the first broken table must be named: " + refused.getMessage());
+        assertTrue(refused.getMessage().contains("table.second"),
+                "...AND the second, which is what per-table isolation buys an author: "
+                        + refused.getMessage());
+        assertEquals("1.0.0", service.active("gate-app").orElseThrow().version(),
+                "and the publish is still blocked — the prior version stays in force");
+    }
+
     @Test
     void publishBundledFailsFastOnABrokenBundledVirtualTable() {
         // A bundled definition with a type-broken virtual table fails @PostConstruct (app startup), like a

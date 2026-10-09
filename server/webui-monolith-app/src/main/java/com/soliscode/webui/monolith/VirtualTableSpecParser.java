@@ -72,6 +72,15 @@ public final class VirtualTableSpecParser {
     }
 
     /** Compile every {@code type: virtual} table under {@code root.tables[]} into a resolved catalog. */
+    /** A refusal names its table, whether or not the check that produced it remembered to. */
+    private static String prefixed(final String id, final RuntimeException e) {
+        final String message = e.getMessage();
+        if (message == null) {
+            return id + ": " + e;
+        }
+        return message.startsWith(id + ":") ? message : id + ": " + message;
+    }
+
     public static VirtualTableCatalog parse(final JsonNode root) {
         final Map<String, Map<String, FieldType>> sourceSchemas = new LinkedHashMap<>();
         final Map<String, List<String>> sourceKeys = new LinkedHashMap<>();
@@ -95,6 +104,7 @@ public final class VirtualTableSpecParser {
         }
 
         final Map<String, VirtualTableCatalog.Compiled> resolved = new LinkedHashMap<>();
+        final Map<String, String> refused = new LinkedHashMap<>();
         final Set<String> pending = new LinkedHashSet<>(virtualNodes.keySet());
         boolean progressed = true;
         while (!pending.isEmpty() && progressed) {
@@ -102,22 +112,56 @@ public final class VirtualTableSpecParser {
             for (final Iterator<String> it = pending.iterator(); it.hasNext();) {
                 final String id = it.next();
                 final Set<String> inputs = inputTables(virtualNodes.get(id));
+                if (inputs.stream().anyMatch(refused::containsKey)) {
+                    // A dependent of a refused table can never become resolvable, so it is refused
+                    // now rather than left to the leftover pass — which would report it as a cycle.
+                    refused.put(id, id + ": depends on refused input(s) "
+                            + inputs.stream().filter(refused::containsKey).sorted().toList());
+                    it.remove();
+                    progressed = true;
+                    continue;
+                }
                 final boolean ready = inputs.stream()
                         .allMatch(t -> sourceSchemas.containsKey(t) || resolved.containsKey(t));
                 if (!ready) {
                     continue; // an input is not resolved yet — try again on the next pass
                 }
-                resolved.put(id, compile(id, virtualNodes.get(id), sourceSchemas, sourceKeys,
-                        sourceParams, resolved));
+                // ISOLATED per table (#188). One bad table used to abort the whole catalog, so the
+                // publish gate could only ever name the first one the loop happened to reach — an
+                // author fixing a document learned about one break at a time. A refused table is
+                // simply absent from `resolved`, which is the state the serve side already skips.
+                try {
+                    resolved.put(id, compile(id, virtualNodes.get(id), sourceSchemas, sourceKeys,
+                            sourceParams, resolved));
+                } catch (final RuntimeException e) {
+                    // PREFIXED with the table id unless the thrower already did it. Most of the
+                    // checks in this file throw `id + ": ..."`, but not all — the CEL/type errors
+                    // come back as bare sentences ("filter expression must be boolean, but ..."), and
+                    // a bare sentence was fine while one failure aborted the catalog. Now that every
+                    // refusal is reported together, a message that does not say WHICH table it is
+                    // about makes the list unusable. Found by writing the test for the list.
+                    refused.put(id, prefixed(id, e));
+                }
                 it.remove();
                 progressed = true;
             }
         }
-        if (!pending.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "virtual tables cannot be resolved (a cycle or an unknown input): " + pending);
+        // Whatever is still pending cannot be resolved, and the two reasons want different blame.
+        for (final String id : pending) {
+            final Set<String> inputs = inputTables(virtualNodes.get(id));
+            final List<String> unknown = inputs.stream()
+                    .filter(t -> !sourceSchemas.containsKey(t) && !virtualNodes.containsKey(t))
+                    .sorted().toList();
+            refused.put(id, unknown.isEmpty()
+                    // Every input exists but nothing in this set could go first: a cycle. Every
+                    // member is refused with the same message, because a cycle has no single owner —
+                    // blaming one of them would send an author to edit an arbitrary table.
+                    ? id + ": cannot be resolved (a cycle through " + pending + ")"
+                    // An unknown input belongs to the table that NAMES it, which is the table whose
+                    // document the author has to edit.
+                    : id + ": unknown input table(s) " + unknown);
         }
-        return new VirtualTableCatalog(sourceSchemas, sourceFeeds(root), resolved);
+        return new VirtualTableCatalog(sourceSchemas, sourceFeeds(root), resolved, refused);
     }
 
     private static VirtualTableCatalog.Compiled compile(final String id, final JsonNode node,

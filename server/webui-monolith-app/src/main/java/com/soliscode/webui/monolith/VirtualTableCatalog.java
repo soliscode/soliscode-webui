@@ -20,13 +20,30 @@ import com.soliscode.webui.view.vtable.VirtualTableSpec;
  * @param sourceSchemas physical (source) table id → its {@code column → type} schema (in declaration order)
  * @param sourceFeeds   physical table id → what it declares about HOW its rows arrive (ADR-0035 §4)
  * @param virtualTables virtual table id → its compiled form, in dependency order (inputs before dependents)
+ * @param refusals      virtual table id → why it did NOT compile (#188). Per table rather than one
+ *                      throw, so the publish gate can tell an author about every broken table in a
+ *                      document instead of the first one the resolution loop happened to reach. A
+ *                      refused table is absent from {@link #virtualTables}, so the serve side skips
+ *                      it through the checks it already has, and a table that DEPENDS on a refused
+ *                      one is refused too — it can never become resolvable.
  */
 public record VirtualTableCatalog(
         Map<String, Map<String, FieldType>> sourceSchemas,
         Map<String, DeclaredFeed> sourceFeeds,
-        Map<String, VirtualTableCatalog.Compiled> virtualTables) {
+        Map<String, VirtualTableCatalog.Compiled> virtualTables,
+        Map<String, String> refusals) {
+
+    /** A catalog with nothing refused — the shape every caller had before #188. */
+    public VirtualTableCatalog(final Map<String, Map<String, FieldType>> schemas,
+            final Map<String, DeclaredFeed> feeds,
+            final Map<String, VirtualTableCatalog.Compiled> compiled) {
+        this(schemas, feeds, compiled, Map.of());
+    }
 
     public VirtualTableCatalog {
+        // Ordered for the same reason as the others: an author reading a publish refusal should see
+        // the tables in document order, not hash order.
+        refusals = Collections.unmodifiableMap(new LinkedHashMap<>(refusals));
         // Collected in the SAME walk as the schemas and params (slice 5c-ii). The data-state path
         // needs to know which physical tables materialise — a push table has nothing to say about
         // truncation, so it is ignorable in a read set rather than unknown — and the alternative was
