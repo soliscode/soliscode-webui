@@ -141,6 +141,20 @@ export interface SubscriptionChannel {
   readonly subId: number;
   onSubscribed(cb: (info: SubscribedInfo) => void): () => void;
   onDelta(cb: (delta: DecodedDelta) => void): () => void;
+  /**
+   * A terminal or non-terminal rejection for this subscription.
+   *
+   * **A consumer that renders a terminal state MUST branch on `rejection.stale` first.** `stale`
+   * means the server tore the stream down and the caller should re-subscribe — a republished output
+   * schema (#45), or a `principal` param whose claim moved (#197) — and it is the only code for
+   * which that is true. Treating it as a refusal leaves a dead stream behind permanent error text
+   * until the user reloads by hand, which is what `record-view` did until #197 found it. Every view
+   * kind that subscribes handles this: `table-view`, `chart-view`, `record-view` (twice).
+   *
+   * A one-shot read that does not own a live stream is the exception — `chart-history` treats any
+   * rejection as "seed nothing and accrue live", because its chart has its own live channel which
+   * gets its own `stale`.
+   */
   onReject(cb: (rejection: SubscribeRejection) => void): () => void;
   /**
    * What this subscription is SHOWING — source health and whether its rows are a truncated prefix

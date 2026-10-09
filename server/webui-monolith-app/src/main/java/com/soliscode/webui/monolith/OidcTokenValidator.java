@@ -5,6 +5,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
@@ -26,9 +29,16 @@ import com.nimbusds.jwt.proc.DefaultJWTProcessor;
  */
 public final class OidcTokenValidator {
 
+    private static final Logger log = LoggerFactory.getLogger(OidcTokenValidator.class);
+
     private final ConfigurableJWTProcessor<SecurityContext> processor;
 
-    public OidcTokenValidator(final String issuer, final String audience, final URL jwkSetUri) {
+    /** Which claims to pull from a token, and the type each must arrive as (#197). */
+    private final SessionClaims sessionClaims;
+
+    public OidcTokenValidator(final String issuer, final String audience, final URL jwkSetUri,
+            final SessionClaims claimModel) {
+        this.sessionClaims = claimModel;
         requireSecureJwks(jwkSetUri);
         final JWKSource<SecurityContext> jwkSource = JWKSourceBuilder.create(jwkSetUri).build();
         // RS256-only key selector: the processor gives no verifier path to HS* tokens (key
@@ -64,7 +74,29 @@ public final class OidcTokenValidator {
         } catch (final Exception e) {
             throw new TokenValidationException("token rejected: " + e.getMessage(), e);
         }
-        return new AuthPrincipal(claims.getSubject(), username(claims), roles(claims));
+        return new AuthPrincipal(claims.getSubject(), username(claims), roles(claims),
+                scopeClaims(claims));
+    }
+
+    /**
+     * The declared claims this token can supply, as scalars of their declared type (#197).
+     *
+     * <p>{@code getClaim} hands back whatever the JSON held — a string, a boxed number, a boolean, a
+     * {@code List} for an array, a {@code Map} for an object. Only a scalar of the matching declared
+     * kind survives {@link SessionClaimValues#from}; everything else is ABSENT rather than coerced,
+     * and a present-but-unusable claim is WARNED about here because it is a configuration problem
+     * whose only other symptom is a subscription that refuses with the reason visible solely to the
+     * browser. {@code realm_access} proves the carrier matters: roles already depend on a JSON array
+     * arriving as a {@code List}.
+     */
+    private SessionClaimValues scopeClaims(final JWTClaimsSet claims) {
+        final String subjectName = sessionClaims.subjectClaim();
+        return SessionClaimValues.from(sessionClaims.declared(),
+                name -> subjectName.equals(name) ? claims.getSubject() : claims.getClaim(name),
+                (claim, raw) -> log.warn("claim '{}' is declared as {} but this token carries a {} "
+                        + "— ignoring it, so any principal param naming it will be refused",
+                        claim, sessionClaims.typeFor(claim).orElse("?"),
+                        raw.getClass().getSimpleName()));
     }
 
     private static String username(final JWTClaimsSet claims) {

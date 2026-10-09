@@ -46,9 +46,31 @@ final class ScopeResolutionTest {
     }
 
     /** The ordinary case: a declared param arrives, typed, and becomes the scope. */
+
+    /**
+     * The injection cases below are about COERCION, constraints and refusal — not about which claim a
+     * value comes from — so this supplies {@code principalValue} for every declared `principal`
+     * param, which is what the resolver did for all of them before #197. Claim ADDRESSING has its own
+     * tests in {@link ScopeResolverClaimTest}, where two principal params must receive two different
+     * values; a helper that shares one value could not express that, which is exactly why the defect
+     * survived this file.
+     */
+    private static ScopeResolver.ScopeResult resolve(final Map<String, FieldValue> wire,
+            final List<ScopeParam> declared, final String principalValue, final int otherScopes) {
+        final Map<String, Object> byClaim = new LinkedHashMap<>();
+        byClaim.put(SessionClaims.SubjectOnly.DEFAULT_SUBJECT_CLAIM, principalValue);
+        for (final ScopeParam param : declared) {
+            if (ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
+                byClaim.put(param.id(), principalValue);
+            }
+        }
+        return ScopeResolver.resolveScope(wire, declared, new SessionClaimValues(byClaim),
+                (param, reason) -> { }, otherScopes);
+    }
+
     @Test
     void aDeclaredParamBecomesTheScope() {
-        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+        final ScopeResolver.ScopeResult result = resolve(
                 wireInt("pid", 4821), List.of(param("pid", "int64", true)), PRINCIPAL, 0);
 
         assertNull(result.rejection(), "expected a scope");
@@ -64,7 +86,7 @@ final class ScopeResolutionTest {
      */
     @Test
     void aValueIsCoercedToItsDeclaredTypeNotItsWireCarrier() {
-        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+        final ScopeResolver.ScopeResult result = resolve(
                 wire("pid", "4821"), List.of(param("pid", "int64", true)), PRINCIPAL, 0);
 
         assertNull(result.rejection());
@@ -74,7 +96,7 @@ final class ScopeResolutionTest {
     /** ...and a value that is not of its declared type is refused, not silently stringified. */
     @Test
     void aValueOfTheWrongTypeIsRefused() {
-        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+        final ScopeResolver.ScopeResult result = resolve(
                 wire("pid", "not-a-number"), List.of(param("pid", "int64", true)), PRINCIPAL, 0);
 
         assertNotNull(result.rejection());
@@ -85,7 +107,7 @@ final class ScopeResolutionTest {
     /** A param the table never declared is refused — a client cannot invent a scope dimension. */
     @Test
     void anUndeclaredParamIsRefused() {
-        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+        final ScopeResolver.ScopeResult result = resolve(
                 wire("tenant", "acme"), List.of(param("pid", "int64", false)), PRINCIPAL, 0);
 
         assertNotNull(result.rejection());
@@ -96,9 +118,9 @@ final class ScopeResolutionTest {
     /** A table declaring no params refuses any params at all, rather than ignoring them. */
     @Test
     void anUnparameterisedTableRefusesParams() {
-        assertNull(ScopeResolver.resolveScope(Map.of(), List.of(), PRINCIPAL, 0).rejection(),
+        assertNull(resolve(Map.of(), List.of(), PRINCIPAL, 0).rejection(),
                 "no params on an unscoped table is the ordinary case");
-        assertNotNull(ScopeResolver.resolveScope(wire("pid", "1"), List.of(), PRINCIPAL, 0)
+        assertNotNull(resolve(wire("pid", "1"), List.of(), PRINCIPAL, 0)
                 .rejection(), "ignoring them would let a client believe it had scoped something");
     }
 
@@ -114,7 +136,7 @@ final class ScopeResolutionTest {
         final ScopeParam tenant = new ScopeParam("tenant", "tenant", "string", true,
                 ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null, null);
 
-        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+        final ScopeResolver.ScopeResult result = resolve(
                 wire("tenant", "someone-else"), List.of(tenant), PRINCIPAL, 0);
 
         assertNotNull(result.rejection(), "a caller must not choose its own entitlement");
@@ -129,7 +151,7 @@ final class ScopeResolutionTest {
                 ScopeParam.PROVENANCE_PRINCIPAL, List.of(), null, null);
 
         final ScopeResolver.ScopeResult result =
-                ScopeResolver.resolveScope(Map.of(), List.of(tenant), PRINCIPAL, 0);
+                resolve(Map.of(), List.of(tenant), PRINCIPAL, 0);
 
         assertNull(result.rejection());
         assertEquals(PRINCIPAL, result.scope().getString("tenant"),
@@ -142,10 +164,10 @@ final class ScopeResolutionTest {
         final ScopeParam region = new ScopeParam("region", "region", "string", true, "client",
                 List.of("emea", "apac"), null, null);
 
-        assertNull(ScopeResolver.resolveScope(wire("region", "emea"), List.of(region), PRINCIPAL, 0)
+        assertNull(resolve(wire("region", "emea"), List.of(region), PRINCIPAL, 0)
                 .rejection());
         final ScopeResolver.ScopeResult refused =
-                ScopeResolver.resolveScope(wire("region", "elsewhere"), List.of(region), PRINCIPAL, 0);
+                resolve(wire("region", "elsewhere"), List.of(region), PRINCIPAL, 0);
         assertNotNull(refused.rejection());
         assertTrue(refused.rejection().message().contains("does not permit"),
                 refused.rejection().message());
@@ -157,10 +179,9 @@ final class ScopeResolutionTest {
         final ScopeParam dir = new ScopeParam("dir", "dir", "string", true, "client", List.of(),
                 Pattern.compile("^/home/[a-z]+$"), null);
 
-        assertNull(ScopeResolver.resolveScope(wire("dir", "/home/alice"), List.of(dir), PRINCIPAL, 0)
+        assertNull(resolve(wire("dir", "/home/alice"), List.of(dir), PRINCIPAL, 0)
                 .rejection());
-        assertNotNull(ScopeResolver
-                .resolveScope(wire("dir", "/etc/shadow"), List.of(dir), PRINCIPAL, 0).rejection(),
+        assertNotNull(resolve(wire("dir", "/etc/shadow"), List.of(dir), PRINCIPAL, 0).rejection(),
                 "a path outside the declared shape is refused before any source sees it");
     }
 
@@ -174,7 +195,7 @@ final class ScopeResolutionTest {
      */
     @Test
     void aRequiredParamThatArrivedMissingIsRefused() {
-        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+        final ScopeResolver.ScopeResult result = resolve(
                 Map.of(), List.of(param("pid", "int64", true)), PRINCIPAL, 0);
 
         assertNotNull(result.rejection());
@@ -184,7 +205,7 @@ final class ScopeResolutionTest {
     /** An OPTIONAL param may be absent — absence means the default, not a rejection (§1). */
     @Test
     void anOptionalParamMayBeAbsent() {
-        assertNull(ScopeResolver.resolveScope(Map.of(), List.of(param("dir", "string", false)),
+        assertNull(resolve(Map.of(), List.of(param("dir", "string", false)),
                 PRINCIPAL, 0).rejection());
     }
 
@@ -198,10 +219,10 @@ final class ScopeResolutionTest {
     void theScopeCapRefusesTheSixtyFifthDistinctScope() {
         final List<ScopeParam> declared = List.of(param("pid", "int64", true));
 
-        assertNull(ScopeResolver.resolveScope(wireInt("pid", 1), declared, PRINCIPAL, 63).rejection(),
+        assertNull(resolve(wireInt("pid", 1), declared, PRINCIPAL, 63).rejection(),
                 "64 distinct scopes is within the bound");
         final ScopeResolver.ScopeResult refused =
-                ScopeResolver.resolveScope(wireInt("pid", 1), declared, PRINCIPAL, 64);
+                resolve(wireInt("pid", 1), declared, PRINCIPAL, 64);
         assertNotNull(refused.rejection(), "the 65th is not");
         assertTrue(refused.rejection().message().contains("too many open scopes"),
                 refused.rejection().message());
@@ -219,16 +240,16 @@ final class ScopeResolutionTest {
     void theCapCountsScopesHeldByOthersNotTheTotalMinusOne() {
         final List<ScopeParam> declared = List.of(param("pid", "int64", true));
         // 64 other subscriptions hold distinct scopes: this one's new scope would be the 65th.
-        assertNotNull(ScopeResolver.resolveScope(wireInt("pid", 999), declared, PRINCIPAL, 64)
+        assertNotNull(resolve(wireInt("pid", 999), declared, PRINCIPAL, 64)
                 .rejection(), "the cap counts the set this scope is about to join");
-        assertNull(ScopeResolver.resolveScope(wireInt("pid", 999), declared, PRINCIPAL, 63)
+        assertNull(resolve(wireInt("pid", 999), declared, PRINCIPAL, 63)
                 .rejection());
     }
 
     /** An UNSCOPED subscription never counts against the cap — there is no scope to bound. */
     @Test
     void theCapDoesNotApplyToAnUnscopedSubscription() {
-        assertNull(ScopeResolver.resolveScope(Map.of(), List.of(param("dir", "string", false)),
+        assertNull(resolve(Map.of(), List.of(param("dir", "string", false)),
                 PRINCIPAL, 10_000).rejection());
     }
 
@@ -244,17 +265,17 @@ final class ScopeResolutionTest {
         final List<ScopeParam> declared = List.of(param("pid", "int64", true));
         final Map<String, FieldValue> wire = new LinkedHashMap<>();
         wire.put("pid", FieldValue.newBuilder().setFloat64Value(1.9).build());
-        assertNotNull(ScopeResolver.resolveScope(wire, declared, PRINCIPAL, 0).rejection(),
+        assertNotNull(resolve(wire, declared, PRINCIPAL, 0).rejection(),
                 "1.9 is not a pid; truncating it to 1 would scope onto a different process");
 
         wire.put("pid", FieldValue.newBuilder().setFloat64Value(1e100).build());
-        assertNotNull(ScopeResolver.resolveScope(wire, declared, PRINCIPAL, 0).rejection(),
+        assertNotNull(resolve(wire, declared, PRINCIPAL, 0).rejection(),
                 "a value beyond long range is not a narrower scope");
 
         // ...while an integral float64 IS the value it names, and is accepted.
         wire.put("pid", FieldValue.newBuilder().setFloat64Value(4821).build());
         assertEquals(4821L,
-                ScopeResolver.resolveScope(wire, declared, PRINCIPAL, 0).scope().getLong("pid"));
+                resolve(wire, declared, PRINCIPAL, 0).scope().getLong("pid"));
     }
 
     /**
@@ -268,11 +289,11 @@ final class ScopeResolutionTest {
     @Test
     void aBoolParamRefusesAnythingThatIsNotTrueOrFalse() {
         final List<ScopeParam> declared = List.of(param("admin", "bool", true));
-        assertNotNull(ScopeResolver.resolveScope(wire("admin", "lol-nope"), declared, PRINCIPAL, 0)
+        assertNotNull(resolve(wire("admin", "lol-nope"), declared, PRINCIPAL, 0)
                 .rejection(), "an unparseable boolean is not `false`");
-        assertNull(ScopeResolver.resolveScope(wire("admin", "true"), declared, PRINCIPAL, 0)
+        assertNull(resolve(wire("admin", "true"), declared, PRINCIPAL, 0)
                 .rejection());
-        assertNull(ScopeResolver.resolveScope(wire("admin", "false"), declared, PRINCIPAL, 0)
+        assertNull(resolve(wire("admin", "false"), declared, PRINCIPAL, 0)
                 .rejection());
     }
 
@@ -289,7 +310,7 @@ final class ScopeResolutionTest {
         final ScopeParam literal = new ScopeParam("env", "env", "string", true, "literal",
                 List.of(), null, null);
         final ScopeResolver.ScopeResult result =
-                ScopeResolver.resolveScope(Map.of(), List.of(literal), PRINCIPAL, 0);
+                resolve(Map.of(), List.of(literal), PRINCIPAL, 0);
 
         assertNotNull(result.rejection());
         assertTrue(result.rejection().message().contains("is required"), result.rejection().message());
@@ -310,11 +331,11 @@ final class ScopeResolutionTest {
     void aDecimalScopeValueIsCanonical() {
         final ScopeParam rate = param("rate", "decimal", true);
 
-        assertEquals(ScopeResolver.resolveScope(wire("rate", "1.5"), List.of(rate), PRINCIPAL, 0).scope(),
-                ScopeResolver.resolveScope(wire("rate", "1.50"), List.of(rate), PRINCIPAL, 0).scope(),
+        assertEquals(resolve(wire("rate", "1.5"), List.of(rate), PRINCIPAL, 0).scope(),
+                resolve(wire("rate", "1.50"), List.of(rate), PRINCIPAL, 0).scope(),
                 "two spellings of one scope must be one key");
-        assertEquals(ScopeResolver.resolveScope(wire("rate", "100"), List.of(rate), PRINCIPAL, 0).scope(),
-                ScopeResolver.resolveScope(wire("rate", "100.00"), List.of(rate), PRINCIPAL, 0).scope());
+        assertEquals(resolve(wire("rate", "100"), List.of(rate), PRINCIPAL, 0).scope(),
+                resolve(wire("rate", "100.00"), List.of(rate), PRINCIPAL, 0).scope());
     }
 
     /**
@@ -329,9 +350,9 @@ final class ScopeResolutionTest {
     void anUnrenderableDecimalIsRefusedRatherThanCanonicalised() {
         final List<ScopeParam> rate = List.of(param("rate", "decimal", true));
 
-        assertNotNull(ScopeResolver.resolveScope(wire("rate", "1E+2000000000"), rate, PRINCIPAL, 0)
+        assertNotNull(resolve(wire("rate", "1E+2000000000"), rate, PRINCIPAL, 0)
                 .rejection(), "an amplifying value must not reach toPlainString()");
-        assertNull(ScopeResolver.resolveScope(wire("rate", "1." + "0".repeat(130)), rate, PRINCIPAL, 0)
+        assertNull(resolve(wire("rate", "1." + "0".repeat(130)), rate, PRINCIPAL, 0)
                 .rejection(), "...but a spelling canonicalisation erases is fine: this is just 1");
     }
 
@@ -347,9 +368,9 @@ final class ScopeResolutionTest {
         final ScopeParam rate = new ScopeParam("rate", "rate", "decimal", true, "client",
                 List.of("1.50"), null, null);
 
-        assertNull(ScopeResolver.resolveScope(wire("rate", "1.5"), List.of(rate), PRINCIPAL, 0).rejection(),
+        assertNull(resolve(wire("rate", "1.5"), List.of(rate), PRINCIPAL, 0).rejection(),
                 "an entry written 1.50 must admit the same scope written 1.5");
-        assertNotNull(ScopeResolver.resolveScope(wire("rate", "1.6"), List.of(rate), PRINCIPAL, 0).rejection(),
+        assertNotNull(resolve(wire("rate", "1.6"), List.of(rate), PRINCIPAL, 0).rejection(),
                 "...and must still refuse a different value");
     }
 
@@ -364,7 +385,7 @@ final class ScopeResolutionTest {
      */
     @Test
     void aSessionValueThatWillNotCoerceIsRejectedNotOmitted() {
-        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+        final ScopeResolver.ScopeResult result = resolve(
                 Map.of(), List.of(principalParam("tenant", "int64")), PRINCIPAL, 0);
 
         assertNotNull(result.rejection(), "a subject that is not an int64 cannot scope an int64 param");
@@ -375,7 +396,7 @@ final class ScopeResolutionTest {
     /** A principal param whose session value coerces is injected as the DECLARED type. */
     @Test
     void aCoercibleSessionValueIsInjectedTyped() {
-        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+        final ScopeResolver.ScopeResult result = resolve(
                 Map.of(), List.of(principalParam("tenant", "int64")), "4821", 0);
 
         assertNull(result.rejection());
@@ -394,7 +415,7 @@ final class ScopeResolutionTest {
                 ScopeParam.PROVENANCE_PRINCIPAL, List.of("emea", "apac"), null, null);
 
         final ScopeResolver.ScopeResult result =
-                ScopeResolver.resolveScope(Map.of(), List.of(desk), "not-a-desk", 0);
+                resolve(Map.of(), List.of(desk), "not-a-desk", 0);
 
         assertNotNull(result.rejection(), "a declaration that constrains must constrain the session too");
         assertTrue(result.sessionFault());
@@ -405,7 +426,7 @@ final class ScopeResolutionTest {
     }
 
     private static boolean admitted(final ScopeParam param, final String sent) {
-        return ScopeResolver.resolveScope(wire(param.id(), sent), List.of(param), PRINCIPAL, 0)
+        return resolve(wire(param.id(), sent), List.of(param), PRINCIPAL, 0)
                 .rejection() == null;
     }
 
@@ -449,10 +470,10 @@ final class ScopeResolutionTest {
     void aNonFiniteFloat64IsRefusedOnTheWire() {
         final List<ScopeParam> ratio = List.of(param("ratio", "float64", true));
 
-        assertNotNull(ScopeResolver.resolveScope(wire("ratio", "Infinity"), ratio, PRINCIPAL, 0).rejection());
-        assertNotNull(ScopeResolver.resolveScope(wire("ratio", "NaN"), ratio, PRINCIPAL, 0).rejection());
-        assertNotNull(ScopeResolver.resolveScope(wire("ratio", "1e400"), ratio, PRINCIPAL, 0).rejection());
-        assertNull(ScopeResolver.resolveScope(wire("ratio", "1.5"), ratio, PRINCIPAL, 0).rejection(),
+        assertNotNull(resolve(wire("ratio", "Infinity"), ratio, PRINCIPAL, 0).rejection());
+        assertNotNull(resolve(wire("ratio", "NaN"), ratio, PRINCIPAL, 0).rejection());
+        assertNotNull(resolve(wire("ratio", "1e400"), ratio, PRINCIPAL, 0).rejection());
+        assertNull(resolve(wire("ratio", "1.5"), ratio, PRINCIPAL, 0).rejection(),
                 "a finite one is still fine");
     }
 
@@ -491,11 +512,11 @@ final class ScopeResolutionTest {
 
         for (final String spelling : new String[] {"4821", " 4821 ", "+4821", "4821.0", "4.821e3"}) {
             assertEquals(4821L,
-                    ScopeResolver.resolveScope(wire("pid", spelling), pid, PRINCIPAL, 0).scope().getLong("pid"),
+                    resolve(wire("pid", spelling), pid, PRINCIPAL, 0).scope().getLong("pid"),
                     spelling + " denotes 4821");
         }
         for (final String refused : new String[] {"4821.5", "0x1F", "48_21", "", " ", "1e400"}) {
-            assertNotNull(ScopeResolver.resolveScope(wire("pid", refused), pid, PRINCIPAL, 0).rejection(),
+            assertNotNull(resolve(wire("pid", refused), pid, PRINCIPAL, 0).rejection(),
                     refused + " denotes no long");
         }
     }
@@ -538,7 +559,7 @@ final class ScopeResolutionTest {
             for (final Map<String, FieldValue> carrier
                     : List.of(wire("v", million), wireDecimal("v", million))) {
                 final long start = System.nanoTime();
-                assertNotNull(ScopeResolver.resolveScope(carrier, declared, PRINCIPAL, 0).rejection(),
+                assertNotNull(resolve(carrier, declared, PRINCIPAL, 0).rejection(),
                         type + " must refuse it");
                 final long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
 
@@ -563,7 +584,7 @@ final class ScopeResolutionTest {
         final String plain = new java.math.BigDecimal(1e-300).toPlainString();
 
         assertTrue(plain.length() > 1000, "premise: a plain tiny double is long (" + plain.length() + ")");
-        assertNull(ScopeResolver.resolveScope(wire("ratio", plain), ratio, PRINCIPAL, 0).rejection(),
+        assertNull(resolve(wire("ratio", plain), ratio, PRINCIPAL, 0).rejection(),
                 "a legitimate value must not be refused for the length of its spelling");
     }
 
@@ -572,7 +593,7 @@ final class ScopeResolutionTest {
     void aLongSpellingThatCanonicalisesSmallIsStillAccepted() {
         final List<ScopeParam> rate = List.of(param("rate", "decimal", true));
 
-        assertNull(ScopeResolver.resolveScope(wire("rate", "1." + "0".repeat(900)), rate, PRINCIPAL, 0)
+        assertNull(resolve(wire("rate", "1." + "0".repeat(900)), rate, PRINCIPAL, 0)
                 .rejection(), "900 trailing zeros is the value 1, not an oversized value");
     }
 
@@ -593,7 +614,7 @@ final class ScopeResolutionTest {
         final ScopeParam dir = new ScopeParam("dir", "dir", "string", true,
                 ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/home");
 
-        final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
+        final ScopeResolver.ScopeResult result = resolve(
                 wire("dir", "/etc"), List.of(dir), PRINCIPAL, 0);
 
         assertNotNull(result.rejection(), "a caller must not choose a value the document fixed");
@@ -610,7 +631,7 @@ final class ScopeResolutionTest {
                 ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/home");
 
         final ScopeResolver.ScopeResult result =
-                ScopeResolver.resolveScope(Map.of(), List.of(dir), PRINCIPAL, 0);
+                resolve(Map.of(), List.of(dir), PRINCIPAL, 0);
 
         assertNull(result.rejection());
         assertEquals("/home", result.scope().getString("dir"),
@@ -629,7 +650,7 @@ final class ScopeResolutionTest {
                 ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/home");
 
         final ScopeResolver.ScopeResult result =
-                ScopeResolver.resolveScope(Map.of(), List.of(dir), PRINCIPAL, 0);
+                resolve(Map.of(), List.of(dir), PRINCIPAL, 0);
 
         assertNull(result.rejection());
         assertEquals("/home", result.scope().getString("dir"), "optional is not absent");
@@ -646,7 +667,7 @@ final class ScopeResolutionTest {
                 ScopeParam.PROVENANCE_LITERAL, List.of(), null, null);
 
         final ScopeResolver.ScopeResult result =
-                ScopeResolver.resolveScope(Map.of(), List.of(dir), PRINCIPAL, 0);
+                resolve(Map.of(), List.of(dir), PRINCIPAL, 0);
 
         assertNotNull(result.rejection());
         assertTrue(result.rejection().message().contains("is required"),
@@ -672,7 +693,7 @@ final class ScopeResolutionTest {
 
         assertEquals(4821L, param.literalValue(), "coerced once, to the DECLARED type");
         final ScopeResolver.ScopeResult result =
-                ScopeResolver.resolveScope(Map.of(), List.of(param), PRINCIPAL, 0);
+                resolve(Map.of(), List.of(param), PRINCIPAL, 0);
         assertNull(result.rejection());
         assertEquals(4821L, result.scope().getLong("pid"),
                 "a String here would never equal any row and would throw the moment a plugin read it");

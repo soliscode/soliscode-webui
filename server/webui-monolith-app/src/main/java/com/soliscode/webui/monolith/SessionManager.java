@@ -133,7 +133,11 @@ public final class SessionManager {
         // downgraded reconnect leaks no delta during the rebind and the forbidden sub is neither replayed
         // from the resume buffer nor listed CONTINUOUS in the RESUMED the caller then drives. rebind is
         // serialized with retention teardown; false means it was torn down concurrently (start fresh).
-        if (!session.rebindAndReauthorize(socket, principal.roles(), negotiatedMinor)) {
+        // Claims travel with the roles, and for the same reason: a token presented at RESUME may
+        // carry a different desk than the one the detached subscriptions were scoped by, and
+        // `resume()` replays them right after this (#197).
+        if (!session.rebindAndReauthorize(socket, principal.roles(), principal.claims(),
+                negotiatedMinor)) {
             return null;
         }
         log.info("SWP session resumed: session={}", session.sessionId());

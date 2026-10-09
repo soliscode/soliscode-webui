@@ -1,6 +1,8 @@
 package com.soliscode.webui.metadata;
 
 import java.math.BigDecimal;
+import java.util.Map;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.DecimalValues;
@@ -37,6 +39,7 @@ public final class ParamValues {
      * canonicalised.
      */
     public static final int MAX_DECIMAL_DIGITS = 128;
+
 
     /**
      * The longest TEXT an integral param value may arrive as, checked before it is parsed.
@@ -86,7 +89,67 @@ public final class ParamValues {
      */
     public static final int MAX_FLOAT_TEXT = 1200;
 
+    /** Scalar types a param may carry — the same set a source column may declare, minus `bytes`. */
+    private static final Set<String> TYPES =
+            Set.of("string", "int64", "float64", "decimal", "bool", "timestamp");
+
     private ParamValues() {
+    }
+
+    /**
+     * Is {@code type} one a param may declare?
+     *
+     * <p>The vocabulary lives beside the rules that interpret it, for the reason in this class's
+     * javadoc: a second copy is the two-gate drift #138 was filed for. {@code TableParams} asks this
+     * for a document's `type`, and #197's claim configuration asks it for a claim's declared type —
+     * the two are compared against each other at publish, so they cannot be allowed to spell the set
+     * differently.
+     */
+    public static boolean isKnownType(final String type) {
+        return TYPES.contains(type);
+    }
+
+    /** The known types, for an error message that tells the author what the options were. */
+    public static Set<String> knownTypes() {
+        return TYPES;
+    }
+
+    /**
+     * The CANONICAL value a claim supplies for {@code type}, or null when it supplies none.
+     *
+     * <p>A claim comes from a TOKEN rather than a document, so it arrives as a plain object and this
+     * has two jobs the JSON-node path does not. It returns the coerced value rather than a boolean
+     * because the CALLER needs the canonical form: a claim is compared against the previous token's
+     * to decide whether a scope moved, and comparing carriers instead of values makes {@code 42} and
+     * {@code 42.0} — both accepted for a `float64` — a spurious change that drops every subscription
+     * the claim scoped, on every refresh.
+     *
+     * <ul>
+     *   <li><strong>A non-scalar supplies nothing.</strong> A claim is routinely an ARRAY — a Keycloak
+     *       group or audience claim is the common case, and the token validator already relies on a
+     *       JSON array arriving as a {@code List}. {@link #coerce}'s {@code default} branch would
+     *       stringify one to {@code "[EQ1, EQ2]"}: non-null, so it passes every downstream null
+     *       check, and a scope value no row can carry.</li>
+     *   <li><strong>`string` and `decimal` take the TEXT carrier and only it.</strong> For `string`
+     *       because {@code String.valueOf} would otherwise turn the number {@code 42} into a
+     *       perfectly non-null {@code "42"}, and the declared type is the whole reason for declaring
+     *       it. For `decimal` for the reason {@link #kindMatches} gives a literal: a JSON number has
+     *       already lost its scale.</li>
+     *   <li><strong>Every other type defers to {@link #coerce}.</strong> Deliberately NOT stricter: an
+     *       IdP that emits {@code "4821"} for an `int64` claim is ordinary — it is the same shape the
+     *       wire path takes for every param — and refusing it would make such a claim publish clean
+     *       and then refuse every subscribe forever. {@code coerce} refuses rather than rounds, so
+     *       {@code 1.9} for an `int64` is still rejected.</li>
+     * </ul>
+     */
+    public static Object scalarClaimValue(final String type, final Object raw) {
+        if (raw == null || raw instanceof Iterable || raw instanceof Map || raw.getClass().isArray()) {
+            return null;
+        }
+        if (("string".equals(type) || "decimal".equals(type)) && !(raw instanceof String)) {
+            return null;
+        }
+        return coerce(type, raw);
     }
 
     /**

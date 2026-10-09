@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 
 import com.soliscode.webui.common.field.FieldMap;
@@ -35,10 +36,28 @@ final class ScopeResolver {
     private ScopeResolver() {
     }
 
-    record ScopeResult(FieldMap scope, ActionParamsRules.Rejection rejection, boolean sessionFault) {
+    /**
+     * @param injectedClaims which claims this scope was INJECTED from (#197), empty on a refusal.
+     *                       Carried rather than re-derived by the caller: today it is exactly the
+     *                       declared `principal` params, because a client-supplied one is refused
+     *                       before injection — but that is an inference about two rules agreeing, and
+     *                       a caller that re-derived it would silently stop tracking a claim the day
+     *                       either rule changed. The session records these per subscription so a
+     *                       later claim change knows which subscriptions were scoped by what.
+     */
+    record ScopeResult(FieldMap scope, ActionParamsRules.Rejection rejection, boolean sessionFault,
+            Set<String> injectedClaims) {
+
+        ScopeResult {
+            injectedClaims = Set.copyOf(injectedClaims);
+        }
 
         static ScopeResult of(final FieldMap resolved) {
-            return new ScopeResult(resolved, null, false);
+            return new ScopeResult(resolved, null, false, Set.of());
+        }
+
+        static ScopeResult of(final FieldMap resolved, final Set<String> injected) {
+            return new ScopeResult(resolved, null, false, injected);
         }
 
         /**
@@ -51,11 +70,13 @@ final class ScopeResolver {
          * principal param's cases. What differs is the sentence the user reads.
          */
         static ScopeResult refusedBySession(final String message) {
-            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message), true);
+            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message),
+                    true, Set.of());
         }
 
         static ScopeResult refused(final String message) {
-            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message), false);
+            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message),
+                    false, Set.of());
         }
     }
 
@@ -93,11 +114,20 @@ final class ScopeResolver {
      *
      * @param wire       the params the client sent
      * @param declared   the table's declared params; empty for an unparameterised table
-     * @param principal  the session's subject — the only source of a {@code principal} param's value
+     * @param claims     what this session can supply per CLAIM — the source of a {@code principal}
+     *                   param's value, addressed by the param's id (#197). Before that it was one
+     *                   string, the subject, injected for every principal param whatever claim its id
+     *                   named, so of ADR-0035 §6's examples only the subject-named one could work.
+     * @param onRefusal  called with (param id, reason) when a principal param cannot be injected — a
+     *                   diagnostic for the OPERATOR, because the client-facing rejection below is the
+     *                   only other trace and an author watching an empty panel cannot see it. One id
+     *                   and not a separate claim name, because they are the same string: the claim a
+     *                   principal param names is its own id
      * @param otherScopes how many distinct scopes this session already holds, excluding this one
      */
     static ScopeResult resolveScope(final Map<String, FieldValue> wire,
-            final List<ScopeParam> declared, final String principal, final int otherScopes) {
+            final List<ScopeParam> declared, final SessionClaimValues claims,
+            final BiConsumer<String, String> onRefusal, final int otherScopes) {
         if (declared.isEmpty()) {
             return wire.isEmpty()
                     ? ScopeResult.of(FieldMap.empty())
@@ -140,25 +170,40 @@ final class ScopeResolver {
         // equal to any row, and an IllegalArgumentException the moment a plugin read it as a long),
         // and a source's own `values`/`pattern` on a principal param was enforced one hop up at the
         // virtual boundary and never at the source itself.
+        final Set<String> injected = new LinkedHashSet<>();
         for (final ScopeParam param : declared) {
             if (!supplied.contains(param.id())
                     && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
-                final Object typed = param.coerce(principal);
+                // Addressed BY CLAIM since #197. The claim a principal param names is its own id —
+                // the same string the publish gate checked against the declared claim model — so a
+                // `desk` param asks the session for `desk` and gets the desk, not the subject.
+                final Object typed = param.coerce(claims.valueFor(param.id()));
                 // REJECT, never omit. `VirtualScopeChecks.alwaysPresent` lets an OPTIONAL principal
                 // param supply a `ref` precisely because "injected whether or not it is required"
                 // means it is always there; skipping here would drop the principal dimension out of
                 // the scope, after which no membership predicate is built for that column and one
                 // principal's rows reach another.
                 if (typed == null) {
+                    // Two different operator problems with one client-facing message, so the
+                    // server-side one distinguishes them: a claim the token never carried (the IdP
+                    // and webui.session.claims disagree) versus one it carried unusably (an array,
+                    // or a scalar of the wrong kind — already warned about at extraction).
+                    onRefusal.accept(param.id(),
+                            claims.valueFor(param.id()) == null
+                                    ? "this session supplies no value for that claim"
+                                    : "the claim's value is not a " + param.type());
                     return ScopeResult.refusedBySession("this session cannot supply param '"
                             + param.id() + "' as " + param.type());
                 }
                 if (!param.permitsValue(typed)) {
+                    onRefusal.accept(param.id(),
+                            "the claim's value is not one this table's values/pattern permits");
                     return ScopeResult.refusedBySession("this session's value for param '"
                             + param.id() + "' is not one this table permits");
                 }
                 scope.put(param.id(), typed);
                 supplied.add(param.id());
+                injected.add(param.id());
             }
         }
         // Injection, the other half (§6, #187): a `literal`'s value is fixed by the table declaration,
@@ -186,7 +231,7 @@ final class ScopeResolver {
         if (resolved.size() > 0 && otherScopes >= MAX_SCOPES_PER_SESSION) {
             return ScopeResult.refused("too many open scopes (max " + MAX_SCOPES_PER_SESSION + ")");
         }
-        return ScopeResult.of(resolved);
+        return ScopeResult.of(resolved, injected);
     }
 
     /**

@@ -3,6 +3,8 @@ package com.soliscode.webui.monolith;
 import java.net.URI;
 import java.net.URL;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 import jakarta.annotation.PostConstruct;
@@ -13,6 +15,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
+
+import com.soliscode.webui.metadata.ParamValues;
 
 /**
  * Authenticates SWP sessions from the OIDC access token in {@code HELLO}/{@code TOKEN_REFRESH}
@@ -29,6 +33,9 @@ import org.springframework.stereotype.Component;
 public final class AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+
+    /** The subject DEV mode's synthetic principal carries, and the value its subject claim supplies. */
+    private static final String DEV_SUBJECT = "dev";
     private static volatile AuthService instance;
 
     private enum Mode { VALIDATE, DEV, DENY }
@@ -51,16 +58,30 @@ public final class AuthService {
      */
     private final Set<String> devRoles;
 
-    public AuthService(final Environment env) {
+    /**
+     * What DEV mode's synthetic principal supplies for each declared claim (#197).
+     *
+     * <p>Coerced at CONSTRUCTION, not per authentication: the values come from a properties file, so
+     * they are the same for every session and a bad one is a configuration error that should be a
+     * startup failure rather than a subscription that refuses forever. Coercion is what turns the
+     * text a properties file can hold into the declared type — {@code ParamValues.coerce} is exactly
+     * the "takes the coercion and not the kind check" path its own javadoc describes for a value that
+     * arrives as a string.
+     */
+    private final SessionClaimValues devClaimValues;
+
+    public AuthService(final Environment env, final SessionClaims sessionClaims,
+            final SessionProperties session) {
         this.devRoles = Set.copyOf(Arrays.stream(env.getProperty("webui.oidc.dev-roles", "").split(","))
                 .map(String::trim).filter(role -> !role.isEmpty()).toList());
+        this.devClaimValues = devClaims(sessionClaims, session);
         final String issuer = env.getProperty("webui.oidc.issuer", "");
         final boolean devMode = env.getProperty("webui.oidc.dev-mode", Boolean.class, false);
         final boolean prod = env.acceptsProfiles(Profiles.of("prod"));
         final boolean dev = env.acceptsProfiles(Profiles.of("dev"));
         if (!issuer.isBlank()) {
             this.validator = new OidcTokenValidator(issuer,
-                    env.getProperty("webui.oidc.audience", ""), jwksUri(env));
+                    env.getProperty("webui.oidc.audience", ""), jwksUri(env), sessionClaims);
             this.mode = Mode.VALIDATE;
             log.info("OIDC auth enabled: issuer={}", issuer);
         } else if (devMode && prod) {
@@ -79,6 +100,43 @@ public final class AuthService {
             log.warn("OIDC not configured (webui.oidc.issuer unset, dev-mode off) — "
                     + "denying all sessions (fail-closed).");
         }
+    }
+
+    /**
+     * Turn {@code webui.session.dev-claims} into the values DEV mode injects, refusing a
+     * configuration that cannot work.
+     *
+     * <p>Two startup refusals, for the same reason the claim model has its own: these are two keys in
+     * one properties file contradicting each other, and the alternative to failing is a dev
+     * deployment where every subscription to a scoped table is refused and the reason is only visible
+     * to the browser.
+     */
+    private static SessionClaimValues devClaims(final SessionClaims claims,
+            final SessionProperties session) {
+        final Map<String, Object> values = new LinkedHashMap<>();
+        // The subject first, and not from dev-claims: the subject's VALUE is the principal's subject
+        // whatever name it travels under, exactly as the token path reads it from `sub` rather than
+        // from a claim of that name. Omitting it would unsupply the subject in dev and refuse every
+        // subject-named principal param — the one shape that already worked before #197.
+        values.put(claims.subjectClaim(), DEV_SUBJECT);
+        for (final Map.Entry<String, String> entry : session.devClaims().entrySet()) {
+            final String claim = entry.getKey();
+            if (claim.equals(claims.subjectClaim())) {
+                throw new IllegalStateException("webui.session.dev-claims." + claim
+                        + " names the subject claim, whose value is the principal's subject and is"
+                        + " supplied already — remove it, or rename webui.session.subject-claim");
+            }
+            final String type = claims.typeFor(claim).orElseThrow(() -> new IllegalStateException(
+                    "webui.session.dev-claims." + claim + " has no matching webui.session.claims."
+                            + claim + " — a value for a claim nothing declares can never be injected"));
+            final Object coerced = ParamValues.coerce(type, entry.getValue());
+            if (coerced == null) {
+                throw new IllegalStateException("webui.session.dev-claims." + claim + "='"
+                        + entry.getValue() + "' is not a valid " + type);
+            }
+            values.put(claim, coerced);
+        }
+        return new SessionClaimValues(values);
     }
 
     private static URL jwksUri(final Environment env) {
@@ -108,7 +166,7 @@ public final class AuthService {
     /** Authenticates a token, returning the identity, or throws if it is not trustworthy. */
     public AuthPrincipal authenticate(final String token) throws TokenValidationException {
         return switch (mode) {
-            case DEV -> new AuthPrincipal("dev", "dev", devRoles);
+            case DEV -> new AuthPrincipal(DEV_SUBJECT, DEV_SUBJECT, devRoles, devClaimValues);
             case DENY -> throw new TokenValidationException("authentication not configured", null);
             case VALIDATE -> validateToken(token);
         };

@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,7 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * there at all.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@TestPropertySource(properties = "webui.session.subject-claim=owner")
+@TestPropertySource(properties = {
+    "webui.session.subject-claim=owner",
+    // A MAP, which is the half @Value cannot bind at all — so if SessionProperties ever stops being
+    // bound, or the record's component is renamed out of step with the key, this is what notices.
+    "webui.session.claims.desk=string",
+    "webui.session.claims.book-id=int64"
+})
 final class SessionClaimsBindingTest {
 
     @Autowired
@@ -31,5 +38,29 @@ final class SessionClaimsBindingTest {
                 "the configured claim must be the one the session supplies");
         assertFalse(claims.typeFor("subject").isPresent(),
                 "...and the default must no longer be, or the property did not bind");
+    }
+
+    @Test
+    void configuredClaimsBindWithTheirDeclaredTypes() {
+        assertEquals("string", claims.typeFor("desk").orElse(null),
+                "a configured claim must be answered, or webui.session.claims bound to nothing");
+        assertEquals("int64", claims.typeFor("book-id").orElse(null),
+                "...with its OWN declared type, not a default of string — answering `string` for "
+                        + "everything is the vacuous gate SubjectOnly's javadoc is about");
+    }
+
+    @Test
+    void configuringAClaimDoesNotUnseatTheSubject() {
+        // #197's regression risk: `desk` arriving must not stop an existing `owner` principal param
+        // publishing. The subject is a built-in answer, not an entry an operator has to remember.
+        assertTrue(claims.typeFor("owner").isPresent(),
+                "the subject claim must survive alongside configured claims");
+    }
+
+    @Test
+    void anUnconfiguredClaimIsStillRefused() {
+        assertFalse(claims.typeFor("region").isPresent(),
+                "a claim nobody configured must be EMPTY, so the publish gate refuses the document "
+                        + "rather than guessing a type for it");
     }
 }
