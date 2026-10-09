@@ -57,9 +57,13 @@ final class TableParams {
         }
     }
 
-    /** Scalar types a param may carry — the same set a source column may declare, minus `bytes`. */
-    private static final Set<String> PARAM_TYPES =
-            Set.of("string", "int64", "float64", "decimal", "bool", "timestamp");
+    /**
+     * Scalar types a param may carry.
+     *
+     * <p>Owned by {@link ParamValues} since #197, which gave the same vocabulary a second reader (a
+     * deployment's claim configuration, compared against these at publish). One set, asked twice.
+     */
+    private static final Set<String> PARAM_TYPES = ParamValues.knownTypes();
 
     /** Where a param's value may come from (ADR-0035 §6). */
     private static final Set<String> PROVENANCE = Set.of("client", "literal", "principal");

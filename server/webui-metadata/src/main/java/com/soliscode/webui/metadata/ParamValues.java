@@ -1,6 +1,9 @@
 package com.soliscode.webui.metadata;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.Map;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.DecimalValues;
@@ -37,6 +40,7 @@ public final class ParamValues {
      * canonicalised.
      */
     public static final int MAX_DECIMAL_DIGITS = 128;
+
 
     /**
      * The longest TEXT an integral param value may arrive as, checked before it is parsed.
@@ -86,7 +90,68 @@ public final class ParamValues {
      */
     public static final int MAX_FLOAT_TEXT = 1200;
 
+    /** Scalar types a param may carry — the same set a source column may declare, minus `bytes`. */
+    private static final Set<String> TYPES =
+            Set.of("string", "int64", "float64", "decimal", "bool", "timestamp");
+
     private ParamValues() {
+    }
+
+    /**
+     * Is {@code type} one a param may declare?
+     *
+     * <p>The vocabulary lives beside the rules that interpret it, for the reason in this class's
+     * javadoc: a second copy is the two-gate drift #138 was filed for. {@code TableParams} asks this
+     * for a document's `type`, and #197's claim configuration asks it for a claim's declared type —
+     * the two are compared against each other at publish, so they cannot be allowed to spell the set
+     * differently.
+     */
+    public static boolean isKnownType(final String type) {
+        return TYPES.contains(type);
+    }
+
+    /** The known types, for an error message that tells the author what the options were. */
+    public static Set<String> knownTypes() {
+        return TYPES;
+    }
+
+    /**
+     * Does {@code raw} — a value from OUTSIDE the document, carried as a plain object rather than
+     * JSON — express {@code type}?
+     *
+     * <p>The same rule as {@link #kindMatches} in the other carrier, and it exists because #197's
+     * `principal` injection takes its value from a token rather than a document. A JWT claim is
+     * arbitrary JSON and the validator hands back plain objects for it, so this has two jobs the
+     * JSON-node version gets for free:
+     *
+     * <ul>
+     *   <li><strong>Refuse non-scalars.</strong> A claim is routinely an ARRAY — a Keycloak group or
+     *       audience claim is the common case, and the token validator already relies on a JSON array
+     *       arriving as a {@code List}. {@link #coerce}'s {@code default} branch would stringify one
+     *       to {@code "[EQ1, EQ2]"}: non-null, so it passes every downstream null check, and a scope
+     *       value no row can carry. That is an empty panel with nothing logged — the exact shape of
+     *       the defect #197 is about, reintroduced one layer up.</li>
+     *   <li><strong>Refuse scalars of the WRONG kind.</strong> A number is a scalar, so filtering only
+     *       non-scalars would still let a claim of {@code 42} satisfy a `string` declaration via
+     *       {@code String.valueOf}. The declared type is the whole point of declaring it: if it does
+     *       not constrain the value, the configuration is decoration.</li>
+     * </ul>
+     *
+     * <p>`decimal` takes the string form and only the string form, exactly as {@link #kindMatches}
+     * requires of a literal and for the same reason: a number has already lost its scale.
+     */
+    public static boolean isScalarOfKind(final String type, final Object raw) {
+        if (raw == null || raw instanceof Iterable || raw instanceof Map || raw.getClass().isArray()) {
+            return false;
+        }
+        return switch (type) {
+            case "int64", "timestamp" -> raw instanceof Long || raw instanceof Integer
+                    || raw instanceof Short || raw instanceof Byte || raw instanceof BigInteger;
+            case "float64" -> raw instanceof final Number n && Double.isFinite(n.doubleValue());
+            case "decimal" -> raw instanceof String;
+            case "bool" -> raw instanceof Boolean;
+            default -> raw instanceof String;
+        };
     }
 
     /**
