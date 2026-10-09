@@ -142,14 +142,12 @@ final class ResumableSession {
     private final String subject;
 
     /**
-     * What this session can supply per claim — the source of every {@code principal} param's value
-     * (#197).
+     * What this session can supply per claim — every {@code principal} param's value (#197).
      *
-     * <p>NOT final: a token presentation can carry different claims, and a session outlives its
-     * tokens. Written only by the two reauthorize paths and read only on the subscribe path, all
-     * three under {@code lifecycleLock} — {@code runIfCurrent} holds it for a whole handler, which is
-     * what makes "a new subscription is injected under the CURRENT snapshot" an enforced ordering
-     * rather than a likely one.
+     * <p>NOT final: a token carries different claims than the last. Written only by the two
+     * reauthorize paths, read only on the subscribe path, all three under {@code lifecycleLock}
+     * ({@code runIfCurrent} holds it for a whole handler) — which is what makes "a new subscription
+     * is injected under the CURRENT snapshot" enforced rather than likely.
      */
     private SessionClaimValues claims;
     private final ResourceAuthorizer authorizer;
@@ -238,6 +236,12 @@ final class ResumableSession {
      * changed. Comparing the {@link VirtualScopeContract.Table} itself asks the real question, with
      * the same equality the fence uses, so the two cannot drift.
      */
+    /**
+     * Which claims each subscription was scoped by, and what a claim change invalidates (#197). Its
+     * own class: it holds the three rules that make the record trustworthy and needs no socket.
+     */
+    private final InjectedClaims injectedClaims = new InjectedClaims();
+
     private final Map<Integer, VirtualScopeContract.Table> subScopeContracts =
             new ConcurrentHashMap<>();
     private final AtomicLong tenureSeq = new AtomicLong();
@@ -334,13 +338,22 @@ final class ResumableSession {
      * here, so drop and reject run together. Returns whether the role set changed (the caller nudges a
      * metadata re-fetch on a change, #68). One operation so a caller can't swap roles yet forget the sweep.
      */
-    boolean updateRolesAndReauthorize(final Set<String> newRoles) {
+    boolean updateRolesAndReauthorize(final Set<String> newRoles,
+            final SessionClaimValues newClaims) {
         final boolean changed = !newRoles.equals(this.roles);
         this.roles = newRoles;
+        // The claim diff is taken BEFORE the swap, and the swap happens before the sweeps so both see
+        // the new session. A refresh can move roles and claims in one token.
+        final Set<String> movedClaims = newClaims.changedFrom(this.claims);
+        this.claims = newClaims;
         // UNCONDITIONAL since #233 (it was `if (changed)`): the answer can move without the roles moving,
         // because a republish changes what a subscription READS. `changed` is now only the #68 nudge.
         final SubscriptionSweep.Dropped dropped = dropForbiddenSubscriptions();
         rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder());
+        // Emission side differs from rebindAndReauthorize: this takes no lock itself and its caller
+        // wraps it in `runIfCurrent`, so both emissions are INSIDE lifecycleLock. Pre-existing (the
+        // unauthorized one always ran here), stated rather than called symmetric.
+        rejects.stale(dropClaimChangedSubscriptions(movedClaims, dropped.forbidden()));
         return changed;
     }
 
@@ -355,7 +368,7 @@ final class ResumableSession {
      * them. Returns false if the session was torn down concurrently (the caller starts a fresh session).
      */
     boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles,
-            final int negotiatedMinor) {
+            final SessionClaimValues newClaims, final int negotiatedMinor) {
         final SubscriptionSweep.Dropped dropped;
         final List<DroppedSub> stale;
         synchronized (lifecycleLock) {
@@ -365,6 +378,10 @@ final class ResumableSession {
             this.socket = null; // detach the old socket first → writeBytes buffers while we fence
             this.bound = false;
             this.roles = newRoles;
+            // A claim can change while DETACHED and `resume()` replays every sub id still in
+            // `views`, so the diff must happen here, before that replay.
+            final Set<String> movedClaims = newClaims.changedFrom(this.claims);
+            this.claims = newClaims;
             // UNCONDITIONAL since #233. `changed ? ... : List.of()` WAS the hole: a session that detaches,
             // misses an activation and resumes with the SAME token was never re-authorized, and `resume()`
             // then replays every sub id still in `views` — including one whose table now reads a source
@@ -378,7 +395,13 @@ final class ResumableSession {
             this.bound = true;
             bindGen.incrementAndGet();
             // Deliver any STALE rejects for subscriptions the schema-change dropped while we were detached.
-            stale = List.copyOf(pendingStaleRejects);
+            // Claim-change drops join the queued schema-change ones: both are STALE, both delivered
+            // now the socket is bound again.
+            final List<DroppedSub> byClaim =
+                    dropClaimChangedSubscriptions(movedClaims, dropped.forbidden());
+            final List<DroppedSub> queued = new ArrayList<>(pendingStaleRejects);
+            queued.addAll(byClaim);
+            stale = List.copyOf(queued);
             pendingStaleRejects.clear();
         }
         rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder());
@@ -398,6 +421,25 @@ final class ResumableSession {
     }
 
     /**
+     * Drop every subscription whose scope was injected from a claim that has just CHANGED (#197).
+     *
+     * <p>Why it is a separate pass from {@link SubscriptionSweep}, why a WITHDRAWN claim is STALE
+     * too, and why the sweep's denials are subtracted rather than ordered against: see
+     * {@link InjectedClaims}. Caller holds {@code lifecycleLock}; {@code dropSub} takes
+     * {@code subsLock}, the usual order.
+     */
+    private List<DroppedSub> dropClaimChangedSubscriptions(final Set<String> movedClaims,
+            final List<DroppedSub> alreadyDenied) {
+        final List<DroppedSub> dropped = injectedClaims.dropChanged(movedClaims, alreadyDenied,
+                List.copyOf(views.keySet()), subTableRefs::get, this::dropSub);
+        if (!dropped.isEmpty()) {
+            log.info("SWP claim change dropped {} subscription(s): session={} claims={}",
+                    dropped.size(), sessionId, movedClaims);
+        }
+        return dropped;
+    }
+
+    /**
      * A virtual table republished with a DIFFERENT output schema (#45): drop every subscription on
      * {@code tableRef} whose captured schema differs from {@code newSchema}, and emit a terminal STALE reject
      * so the client re-subscribes to pick up the new columns. A subscription that already carries the new
@@ -413,18 +455,9 @@ final class ResumableSession {
             if (closed) {
                 return;
             }
-            for (final int subId : List.copyOf(views.keySet())) {
-                // Drop when the sub's CAPTURED schema differs from the new one by value OR column ORDER —
-                // the same order-sensitive criterion VirtualTableService uses to decide a fresh output table
-                // (a pure reorder is a schema change). An order-insensitive Map.equals here would miss a
-                // reorder, stranding subs on the detached old table. A sub that re-subscribed to the fresh
-                // table already carries the new schema (sameSchema ⇒ true) and is left alone — race-safe.
-                if (tableRef.equals(subTableRefs.get(subId))
-                        && !sameSchema(subFieldTypes.getOrDefault(subId, Map.of()), newSchema)) {
-                    dropSub(subId);
-                    dropped.add(new DroppedSub(subId, tableRef));
-                }
-            }
+            dropped.addAll(StaleDrops.schemaChanged(tableRef, newSchema,
+                    List.copyOf(views.keySet()), subTableRefs::get,
+                    subId -> subFieldTypes.getOrDefault(subId, Map.of()), this::dropSub));
             deliverNow = bound;
             if (!deliverNow) {
                 pendingStaleRejects.addAll(dropped); // flushed on the next rebind (see rebindAndReauthorize)
@@ -468,10 +501,6 @@ final class ResumableSession {
      * Schema equality by value AND column order — mirrors {@code VirtualTableService.sameSchema}, so the
      * subscription-drop decision is consistent with the fresh-output-table decision (a reorder is a change).
      */
-    private static boolean sameSchema(final Map<String, FieldType> a, final Map<String, FieldType> b) {
-        return a.equals(b) && List.copyOf(a.keySet()).equals(List.copyOf(b.keySet()));
-    }
-
     String sessionId() {
         return sessionId;
     }
@@ -1113,11 +1142,12 @@ final class ResumableSession {
         }
         // The SCOPE (ADR-0035), resolved before the filter because a rejected scope should not pay for
         // a filter compile — and because the scope decides what the filter is ANDed onto.
-        final Optional<FieldMap> resolved = resolveScope(subId, sub, handle);
+        final Optional<ScopeResolver.ScopeResult> resolved = resolveScope(subId, sub, handle);
         if (resolved.isEmpty()) {
             return;   // already rejected, with the reason
         }
-        final FieldMap scope = resolved.get();
+        final FieldMap scope = resolved.get().scope();
+        final Set<String> injected = resolved.get().injectedClaims();
         // The scope is about to be carried to this table's INPUTS, and their own `values`/`pattern`
         // are not this table's. Translated demand never passes back through the source-side
         // resolver, so a virtual param with no constraint feeding a constrained one would WIDEN it:
@@ -1221,6 +1251,7 @@ final class ResumableSession {
                 contractRaced = true;
             } else if (scope.size() > 0) {
                 scopes.put(subId, new TableScope(tableRef, scope));
+                this.injectedClaims.record(subId, injected);
                 // The contract READ WITH THE GENERATION, not a fresh one. `settledAt` above proves
                 // nothing intervened since that read, so this is the contract the validation above
                 // actually used. Re-reading here would stamp a subscription validated against A as
@@ -1239,9 +1270,11 @@ final class ResumableSession {
                 // changed: gated at SUBSCRIBE, ungated on DOWNGRADE. `inputs` and not `closure`,
                 // because `inputs` is what the sweep re-checks — one condition, one subject.
                 scopes.remove(subId);
+                this.injectedClaims.record(subId, injected);
                 subScopeContracts.put(subId, read.contract());
             } else {
                 scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
+                this.injectedClaims.record(subId, injected);
                 // ...and so must the generation, or the false positive survives a REUSED sub id: a
                 // re-SUBSCRIBE moves this id from a guarded table to a plain one without going
                 // through `dropSubLocked`, so a stale entry left here would drop the new, untracked
@@ -1776,6 +1809,7 @@ final class ResumableSession {
         lastSubState.remove(subId);
         subTenure.remove(subId);
         subScopeContracts.remove(subId);
+        injectedClaims.forget(subId);
         if (scopes.remove(subId) != null) {
             onScopesChanged.run();
         }
@@ -1811,9 +1845,11 @@ final class ResumableSession {
      * it, no member carried the value a literal was supposed to be fixed at, so the declaration could
      * not be honoured and the param behaved like a {@code client} one; it does not now.
      *
-     * @return the resolved scope, or empty when the subscription was rejected (the caller stops)
+     * @return the resolved scope AND the claims it was injected from, or empty when rejected (the
+     *         caller stops). The claims travel with it so the commit does not have to recompute
+     *         which params are injected — a second place that would have to agree (#197).
      */
-    private Optional<FieldMap> resolveScope(final int subId, final Subscribe sub,
+    private Optional<ScopeResolver.ScopeResult> resolveScope(final int subId, final Subscribe sub,
             final MarketDataBackend.TableHandle handle) {
         final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 sub.getParamsMap(), handle.params(), claims,
@@ -1825,7 +1861,7 @@ final class ResumableSession {
             rejectParams(subId, result.rejection().message(), result.sessionFault());
             return Optional.empty();
         }
-        return Optional.of(result.scope());
+        return Optional.of(result);
     }
 
     /**
@@ -1942,6 +1978,7 @@ final class ResumableSession {
         subTableRefs.clear();
         subTenure.clear();
         subScopeContracts.clear();
+        injectedClaims.clear();
         lastSubState.clear();
         // The OTHER teardown path. `closeResources` clears `views` without going through `dropSub`, so
         // releasing scopes only there would leak every scope of every session that ends — and a source

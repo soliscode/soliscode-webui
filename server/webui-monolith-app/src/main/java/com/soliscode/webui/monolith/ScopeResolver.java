@@ -36,10 +36,28 @@ final class ScopeResolver {
     private ScopeResolver() {
     }
 
-    record ScopeResult(FieldMap scope, ActionParamsRules.Rejection rejection, boolean sessionFault) {
+    /**
+     * @param injectedClaims which claims this scope was INJECTED from (#197), empty on a refusal.
+     *                       Carried rather than re-derived by the caller: today it is exactly the
+     *                       declared `principal` params, because a client-supplied one is refused
+     *                       before injection — but that is an inference about two rules agreeing, and
+     *                       a caller that re-derived it would silently stop tracking a claim the day
+     *                       either rule changed. The session records these per subscription so a
+     *                       later claim change knows which subscriptions were scoped by what.
+     */
+    record ScopeResult(FieldMap scope, ActionParamsRules.Rejection rejection, boolean sessionFault,
+            Set<String> injectedClaims) {
+
+        ScopeResult {
+            injectedClaims = Set.copyOf(injectedClaims);
+        }
 
         static ScopeResult of(final FieldMap resolved) {
-            return new ScopeResult(resolved, null, false);
+            return new ScopeResult(resolved, null, false, Set.of());
+        }
+
+        static ScopeResult of(final FieldMap resolved, final Set<String> injected) {
+            return new ScopeResult(resolved, null, false, injected);
         }
 
         /**
@@ -52,11 +70,13 @@ final class ScopeResolver {
          * principal param's cases. What differs is the sentence the user reads.
          */
         static ScopeResult refusedBySession(final String message) {
-            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message), true);
+            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message),
+                    true, Set.of());
         }
 
         static ScopeResult refused(final String message) {
-            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message), false);
+            return new ScopeResult(null, new ActionParamsRules.Rejection("INVALID_PARAMS", message),
+                    false, Set.of());
         }
     }
 
@@ -150,6 +170,7 @@ final class ScopeResolver {
         // equal to any row, and an IllegalArgumentException the moment a plugin read it as a long),
         // and a source's own `values`/`pattern` on a principal param was enforced one hop up at the
         // virtual boundary and never at the source itself.
+        final Set<String> injected = new LinkedHashSet<>();
         for (final ScopeParam param : declared) {
             if (!supplied.contains(param.id())
                     && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
@@ -182,6 +203,7 @@ final class ScopeResolver {
                 }
                 scope.put(param.id(), typed);
                 supplied.add(param.id());
+                injected.add(param.id());
             }
         }
         // Injection, the other half (§6, #187): a `literal`'s value is fixed by the table declaration,
@@ -209,7 +231,7 @@ final class ScopeResolver {
         if (resolved.size() > 0 && otherScopes >= MAX_SCOPES_PER_SESSION) {
             return ScopeResult.refused("too many open scopes (max " + MAX_SCOPES_PER_SESSION + ")");
         }
-        return ScopeResult.of(resolved);
+        return ScopeResult.of(resolved, injected);
     }
 
     /**

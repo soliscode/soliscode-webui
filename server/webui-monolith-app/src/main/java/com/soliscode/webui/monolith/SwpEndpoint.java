@@ -379,7 +379,13 @@ public final class SwpEndpoint {
             close(src, CLOSE_UNAUTHORIZED, "refresh identity mismatch");
             return;
         }
-        this.principal = refreshed; // roles re-evaluated on each refresh
+        // Roles AND claims re-evaluated on each refresh. NOTE this write is unconditional while the
+        // session update below is guarded by runIfCurrent: when a stale socket has lost the session to
+        // a reconnect, this field moves and the session's does not. That is safe only because the
+        // SESSION's snapshot is the single reader for scope injection — nothing injects from
+        // `this.principal.claims()` — so the two cannot disagree about what a subscription was
+        // scoped by (#197).
+        this.principal = refreshed;
         // Update the live session's RBAC roles only while this socket still owns it (atomic wrt a
         // reconnect rebind) — a stale socket must not overwrite a resumed session's role cache. On a role-set
         // CHANGE: (1) drop any active subscription the new roles no longer entitle (#100 — a downgrade must
@@ -387,7 +393,7 @@ public final class SwpEndpoint {
         // (2) nudge this session to re-fetch its entitlement-filtered metadata (#68 — a same-version
         // METADATA_UPDATE; the client re-fetches with its cached filtered etag, so the nudge etag is advisory).
         session.runIfCurrent(src, () -> {
-            if (session.updateRolesAndReauthorize(refreshed.roles())) {
+            if (session.updateRolesAndReauthorize(refreshed.roles(), refreshed.claims())) {
                 nudgeMetadataRefresh();
             }
         });
