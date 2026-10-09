@@ -422,6 +422,18 @@ export function mountRecordView(
         if (mine !== generation) {
           return;
         }
+        if (rejection.stale) {
+          // The stream is gone, not refused: the table's output schema changed, or a `principal`
+          // param's claim moved under us (#197). Reload through the shell so the view remounts and
+          // re-subscribes, which is what table-view and chart-view already do — without this a
+          // record view showed "re-subscribe to <table>" as a permanent refusal and never did.
+          // Record views are exactly the kind #180 gave view params to, so they are a first-class
+          // consumer of a scoped table.
+          queueMicrotask(() => {
+            host?.requestReload();
+          });
+          return;
+        }
         refusal = rejection.message || 'The server refused this subscription.';
         state = 'refused';
         render();
@@ -621,6 +633,16 @@ export function mountRecordView(
     // choices has to say so — an empty list that never resolves is the shape of a working control
     // with nothing in it.
     const offReject = channelOfFeed.onReject((rejection) => {
+      if (rejection.stale) {
+        // Same reasoning as the record's own subscription above, one level down: a dropdown left
+        // showing "The server refused this list" forever is worse than a reload. Heavier than
+        // strictly needed for an options feed, and deliberately the same path as every other view
+        // kind — the alternative is a third way of recovering a dead stream.
+        queueMicrotask(() => {
+          host?.requestReload();
+        });
+        return;
+      }
       feeds.set(name, {
         rows: [],
         busy: false,
