@@ -169,13 +169,22 @@ final class VirtualTableService implements MetadataChangeListener {
             // is running; take the classification from the document if we got that far.
             activation = new Activation(activation.contract(), feedsOrKeep(definition));
             contributeDemand(definition, null);
-            // The definition already passed the publish gate; leave running virtual tables as-is rather than
-            // tearing them down over an unexpected parse failure. ERROR, not warn: the parser refuses the
-            // whole CATALOG on one bad table, so an unrelated virtual table stops being served too, and the
-            // likeliest trigger publishes completely clean — a source that gained `params` while a pipeline
-            // reading it has no `paramMap`. Per-table isolation is tracked separately (#188).
-            log.error("could not compile virtual tables for {} {} — NO virtual table is served: {}",
-                    definition.appId(), definition.version(), e.getMessage());
+            // DEFENCE IN DEPTH, not a live path (#193). The definition already passed the publish
+            // gate, and that gate runs this same parser on this same string immediately before
+            // `repository.publish` — `MetadataService.validateVirtualTables` — while the repository
+            // stores the JSON verbatim. So a catalog that refuses cannot reach an activation, and
+            // since #188 a per-table failure is a RECORDED refusal rather than a throw. What is left
+            // to land here is a document that will not read as JSON, or a parser that failed
+            // non-deterministically — neither of which should silently take the running tables down.
+            //
+            // The previous message said "NO virtual table is served", three lines under a comment
+            // explaining that running tables are deliberately KEPT. It was false on exactly the
+            // occasion it mattered — a republish, where the previous tables carry on — and it told an
+            // operator diagnosing a stale panel the opposite of what happened.
+            log.error("could not compile virtual tables for {} {} — keeping the {} already served; "
+                            + "this should be unreachable after the publish gate: {}",
+                    definition.appId(), definition.version(),
+                    activation.contract().byTable().size(), e.getMessage());
             dataStateReassert.run();
             return;
         }
