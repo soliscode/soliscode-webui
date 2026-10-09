@@ -62,13 +62,39 @@ final class SessionClaimValuesTest {
                 "a newly supplied claim must be reported");
     }
 
+    /**
+     * A token that RE-SPELLS a claim is not a change.
+     *
+     * <p>Asserted through {@link SessionClaimValues#from}, which is the only producer, because that is
+     * where the canonicalisation happens. An earlier version of this file asserted the opposite — that
+     * a changed carrier counts as a change — on hand-built values that bypass {@code from}. It passed,
+     * and it was wrong about the system: an issuer that emits {@code "4821"} on one refresh and
+     * {@code 4821} on the next would have dropped every subscription that claim scoped, every time.
+     */
     @Test
-    void typeIsPartOfTheComparison() {
-        // 7 and "7" are different scopes: one matches an int64 column, the other a string one. The
-        // kind check means only one of them can be present for a given declaration, but the
-        // comparison must not be the one that calls them equal.
-        assertEquals(Set.of("book"), values("book", "7").changedFrom(values("book", 7L)),
-                "a claim whose carrier changed must count as changed");
+    void aRespeltClaimIsNotAChange() {
+        final Map<String, String> declared = Map.of("book", "int64", "ratio", "decimal");
+
+        final SessionClaimValues before = SessionClaimValues.from(declared,
+                Map.<String, Object>of("book", "4821", "ratio", "1.50")::get, (c, v) -> { });
+        final SessionClaimValues after = SessionClaimValues.from(declared,
+                Map.<String, Object>of("book", 4821L, "ratio", "1.5")::get, (c, v) -> { });
+
+        assertEquals(Set.of(), after.changedFrom(before),
+                "a numeric string then a number, and 1.50 then 1.5, are the same two scopes");
+    }
+
+    @Test
+    void aGenuineValueChangeIsStillAChange() {
+        final Map<String, String> declared = Map.of("book", "int64");
+
+        final SessionClaimValues before = SessionClaimValues.from(declared,
+                Map.<String, Object>of("book", "4821")::get, (c, v) -> { });
+        final SessionClaimValues after = SessionClaimValues.from(declared,
+                Map.<String, Object>of("book", "4822")::get, (c, v) -> { });
+
+        assertEquals(Set.of("book"), after.changedFrom(before),
+                "canonicalising must not make a different value look unchanged");
     }
 
     @Test

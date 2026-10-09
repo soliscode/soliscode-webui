@@ -1,128 +1,113 @@
 package com.soliscode.webui.metadata;
 
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * {@code isScalarOfKind}: the kind rule for a value that came from a TOKEN rather than a document
- * (#197).
+ * {@code scalarClaimValue}: what a TOKEN's claim supplies for a declared type (#197).
  *
- * <p>Written as a matrix with an expected outcome per cell, because the two interesting cells are the
- * ones a "reject non-scalars" filter alone would still get wrong: a number and a boolean are both
- * scalars, and {@code coerce}'s {@code default} branch would stringify either into a perfectly
- * non-null `string` scope value. A claim's declared type is the whole reason for declaring it — if it
- * does not constrain the value, the configuration is decoration.
+ * <p>A matrix with an expected outcome per cell, because the cells pull in two directions and getting
+ * either wrong is a defect with a different shape:
  *
- * <p>Every false here is a REFUSAL at the inject site, which {@code ScopeResolver} already turns into
- * a named rejection. A true that should be false is the #197 shape one layer up: a scope value no row
- * carries, an empty panel, and nothing logged.
+ * <ul>
+ *   <li><strong>Too permissive</strong> and a claim becomes a scope value no row carries — an array
+ *       stringified to {@code "[EQ1, EQ2]"}, or the number {@code 42} satisfying a `string`
+ *       declaration. Non-null, so every downstream check passes; an empty panel with nothing
+ *       logged.</li>
+ *   <li><strong>Too strict</strong> and an ordinary IdP cannot be used at all. Many issuers emit every
+ *       custom attribute as a string, so refusing {@code "4821"} for an `int64` claim would let a
+ *       document publish clean and then refuse every subscribe forever.</li>
+ * </ul>
+ *
+ * <p>The return is the CANONICAL value rather than a boolean, because the claim-change diff compares
+ * these: if {@code 42} and {@code 42.0} came back as different things, a re-spelling would drop every
+ * subscription the claim scoped.
  */
 final class ParamValuesClaimKindTest {
 
-    /** The carriers a JWT claim actually arrives as, per the token validator's own usage. */
-    private static final Object A_STRING = "EQ1";
-    private static final Object AN_INT = 42L;
-    private static final Object A_DOUBLE = 1.5d;
-    private static final Object A_BOOL = Boolean.TRUE;
-    private static final Object AN_ARRAY = List.of("EQ1", "EQ2");
-    private static final Object AN_OBJECT = Map.of("desk", "EQ1");
-
     @Test
-    void anArrayIsRefusedForEveryDeclaredType() {
-        // The motivating case. A Keycloak group/audience claim is an array, and the validator already
-        // relies on a JSON array arriving as a List. Stringified it becomes "[EQ1, EQ2]" — non-null,
-        // so every downstream null check passes, and no row carries it.
+    void anArraySuppliesNothingForEveryDeclaredType() {
+        final Object array = List.of("EQ1", "EQ2");
         for (final String type : ParamValues.knownTypes()) {
-            assertFalse(ParamValues.isScalarOfKind(type, AN_ARRAY),
-                    "an array claim must be refused as " + type);
+            assertNull(ParamValues.scalarClaimValue(type, array),
+                    "an array claim must supply nothing as " + type);
         }
-        assertEquals("[EQ1, EQ2]", String.valueOf(AN_ARRAY),
-                "pinning WHY this matters: the stringification that would otherwise have happened");
+        assertEquals("[EQ1, EQ2]", String.valueOf(array),
+                "pinning WHY: this is the non-null scope value that would otherwise have been built");
     }
 
     @Test
-    void anObjectIsRefusedForEveryDeclaredType() {
+    void anObjectAndNullSupplyNothing() {
         for (final String type : ParamValues.knownTypes()) {
-            assertFalse(ParamValues.isScalarOfKind(type, AN_OBJECT),
-                    "an object claim must be refused as " + type);
+            assertNull(ParamValues.scalarClaimValue(type, Map.of("desk", "EQ1")));
+            assertNull(ParamValues.scalarClaimValue(type, null));
         }
     }
 
     @Test
-    void nullIsRefusedForEveryDeclaredType() {
-        for (final String type : ParamValues.knownTypes()) {
-            assertFalse(ParamValues.isScalarOfKind(type, null),
-                    "an absent claim must be refused as " + type);
-        }
+    void aStringSuppliesAString() {
+        assertEquals("EQ1", ParamValues.scalarClaimValue("string", "EQ1"));
     }
 
     @Test
-    void aStringSatisfiesStringAndDecimalOnly() {
-        assertTrue(ParamValues.isScalarOfKind("string", A_STRING));
-        // `decimal` takes the string form and ONLY the string form, exactly as kindMatches requires of
-        // a literal: a number has already lost its scale.
-        assertTrue(ParamValues.isScalarOfKind("decimal", "1.50"));
-        assertFalse(ParamValues.isScalarOfKind("int64", A_STRING));
-        assertFalse(ParamValues.isScalarOfKind("float64", A_STRING));
-        assertFalse(ParamValues.isScalarOfKind("bool", A_STRING));
-        assertFalse(ParamValues.isScalarOfKind("timestamp", A_STRING));
-    }
-
-    @Test
-    void aNumberDoesNotSatisfyString() {
-        // THE cell a non-scalar filter alone would miss: `desk: 42` against a `string` declaration.
-        // coerce would make it "42" and the subscription would be scoped by a desk nobody is on.
-        assertFalse(ParamValues.isScalarOfKind("string", AN_INT),
+    void aNumberDoesNotSatisfyAStringDeclaration() {
+        // THE too-permissive cell. coerce would make this "42" and scope by a desk nobody is on.
+        assertNull(ParamValues.scalarClaimValue("string", 42L),
                 "a numeric claim must not satisfy a string declaration");
-        assertFalse(ParamValues.isScalarOfKind("string", A_DOUBLE));
-        assertFalse(ParamValues.isScalarOfKind("decimal", AN_INT),
-                "and not decimal either — the scale is already gone");
+        assertNull(ParamValues.scalarClaimValue("string", 1.5d));
+        assertNull(ParamValues.scalarClaimValue("string", Boolean.TRUE),
+                "nor a boolean — String.valueOf(true) is a fine non-null string");
     }
 
     @Test
-    void aBooleanDoesNotSatisfyString() {
-        // The other such cell: String.valueOf(true) is "true", a fine non-null string.
-        assertFalse(ParamValues.isScalarOfKind("string", A_BOOL),
-                "a boolean claim must not satisfy a string declaration");
-        assertTrue(ParamValues.isScalarOfKind("bool", A_BOOL));
+    void aTextualCarrierIsAcceptedForANumericDeclaration() {
+        // THE too-strict cell, and the one an earlier version of this rule got wrong: an IdP emitting
+        // every attribute as a string is ordinary, and it is the same shape the wire path takes.
+        assertEquals(4821L, ParamValues.scalarClaimValue("int64", "4821"));
+        assertEquals(4821L, ParamValues.scalarClaimValue("timestamp", "4821"));
+        assertEquals(1.5d, ParamValues.scalarClaimValue("float64", "1.5"));
+        assertEquals(Boolean.TRUE, ParamValues.scalarClaimValue("bool", "true"));
     }
 
     @Test
-    void integralsSatisfyInt64AndTimestampAcrossTheCarriersNimbusUses() {
-        for (final String type : List.of("int64", "timestamp")) {
-            assertTrue(ParamValues.isScalarOfKind(type, 42L), type + " from a Long");
-            assertTrue(ParamValues.isScalarOfKind(type, 42), type + " from an Integer");
-            assertTrue(ParamValues.isScalarOfKind(type, BigInteger.valueOf(42)), type + " from BigInteger");
-            assertFalse(ParamValues.isScalarOfKind(type, A_DOUBLE),
-                    type + " must refuse a fractional number: 1.9 is a different value, not a narrower one");
-        }
+    void coerceStillRefusesRatherThanRounds() {
+        assertNull(ParamValues.scalarClaimValue("int64", 1.9d),
+                "1.9 for an int64 is a different value, not a narrower one");
+        assertNull(ParamValues.scalarClaimValue("int64", "not-a-number"));
+        assertNull(ParamValues.scalarClaimValue("bool", "lol-nope"),
+                "Boolean.valueOf would map every non-'true' string to false — a real scope of false");
+        assertNull(ParamValues.scalarClaimValue("float64", Double.POSITIVE_INFINITY),
+                "a non-finite scope is one no row can carry (#188)");
     }
 
     @Test
-    void float64RefusesANonFiniteNumber() {
-        assertTrue(ParamValues.isScalarOfKind("float64", A_DOUBLE));
-        assertTrue(ParamValues.isScalarOfKind("float64", 42L), "an integral number is a fine float64");
-        // Same rule kindMatches applies to a literal (#188): a non-finite scope is one no row can
-        // carry and no source can serve.
-        assertFalse(ParamValues.isScalarOfKind("float64", Double.POSITIVE_INFINITY));
-        assertFalse(ParamValues.isScalarOfKind("float64", Double.NaN));
+    void decimalTakesTheTextCarrierAndOnlyIt() {
+        // Same rule kindMatches applies to a literal, for the same reason: a JSON number has already
+        // lost the scale, so accepting one would make the claim path looser than the document path.
+        assertEquals(new BigDecimal("1.5"), ParamValues.scalarClaimValue("decimal", "1.50"));
+        assertNull(ParamValues.scalarClaimValue("decimal", 1.5d),
+                "a JSON number must not satisfy a decimal declaration");
+        assertNull(ParamValues.scalarClaimValue("decimal", 150L));
     }
 
     @Test
-    void theRuleAgreesWithKindMatchesWhereBothApply() {
-        // Two carriers of one rule, so they must not drift: a BigDecimal is the coerced form of a
-        // decimal param, and the string is the only accepted INPUT form on both paths.
-        assertTrue(ParamValues.isScalarOfKind("decimal", "1.50"));
-        assertFalse(ParamValues.isScalarOfKind("decimal", new BigDecimal("1.50")),
-                "decimal arrives as text on both paths; accepting a BigDecimal here would make the "
-                        + "claim path looser than the document path");
+    void theValueIsCANONICALSoARespellingIsNotAChange() {
+        // The property the claim-change diff rests on: two spellings of one logical value must come
+        // back EQUAL, or an issuer that varies them drops every scoped subscription on every refresh.
+        assertEquals(ParamValues.scalarClaimValue("decimal", "1.50"),
+                ParamValues.scalarClaimValue("decimal", "1.5"),
+                "stripTrailingZeros makes these one scope");
+        assertEquals(ParamValues.scalarClaimValue("int64", "4821"),
+                ParamValues.scalarClaimValue("int64", 4821L),
+                "a numeric string and a number are one int64 scope");
+        assertEquals(ParamValues.scalarClaimValue("float64", 42L),
+                ParamValues.scalarClaimValue("float64", 42.0d),
+                "an integral and a fractional spelling are one float64 scope");
     }
 }

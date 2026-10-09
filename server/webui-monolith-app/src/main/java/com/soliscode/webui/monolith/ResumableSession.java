@@ -379,7 +379,13 @@ final class ResumableSession {
             this.bound = false;
             this.roles = newRoles;
             // A claim can change while DETACHED and `resume()` replays every sub id still in
-            // `views`, so the diff must happen here, before that replay.
+            // `views`, so the diff happens here — before THIS resume's replay, which is a separate
+            // later call (SwpEndpoint). It is not atomic with it: `resume()` is not fenced to the
+            // socket that rebound, so two concurrent resumes for one token can interleave as A
+            // rebinds, B rebinds, A replays against B's binding. Pre-existing and not introduced
+            // here — the role sweep above has the same shape, and it is #237 — so the guarantee is
+            // "no resume replays a scope whose claim this rebind saw move", not "the replay is
+            // atomic with the rebind".
             final Set<String> movedClaims = newClaims.changedFrom(this.claims);
             this.claims = newClaims;
             // UNCONDITIONAL since #233. `changed ? ... : List.of()` WAS the hole: a session that detaches,

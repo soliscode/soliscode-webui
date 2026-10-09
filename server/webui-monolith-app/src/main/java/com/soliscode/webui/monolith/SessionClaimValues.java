@@ -60,8 +60,14 @@ record SessionClaimValues(Map<String, Object> byClaim) {
             if (raw == null) {
                 continue; // simply not in this token; not a diagnostic, tokens differ by session
             }
-            if (ParamValues.isScalarOfKind(declared.getValue(), raw)) {
-                usable.put(claim, raw);
+            final Object canonical = ParamValues.scalarClaimValue(declared.getValue(), raw);
+            if (canonical != null) {
+                // CANONICAL, not the token's carrier. Two reasons, and the second is the one that
+                // bites: the injection site coerces anyway so this costs nothing there, and the
+                // claim-change diff compares these — a token re-presenting the same logical value in
+                // a different spelling (42 vs 42.0 for a float64, 1.50 vs 1.5 for a decimal) must not
+                // read as a change, or every refresh drops every subscription the claim scoped.
+                usable.put(claim, canonical);
             } else {
                 refused.accept(claim, raw);
             }
@@ -81,16 +87,13 @@ record SessionClaimValues(Map<String, Object> byClaim) {
      * refused can now be injected, and a claim WITHDRAWN means a live subscription is scoped by a
      * value this session can no longer supply. Both are a change.
      *
-     * <p>Compared on the EXTRACTED values, before {@code coerce}. That matters: coercion
-     * canonicalises — a decimal goes through {@code stripTrailingZeros}, so {@code 1.50} and
-     * {@code 1.5} are one scope — and comparing before it would call a cosmetic re-spelling a change
-     * and drop every subscription holding that claim. Comparing extracted values cannot see that
-     * difference at all, because {@link #from} only admits a scalar of the declared kind and a
-     * decimal's declared kind is text: the two spellings are two different strings and WOULD compare
-     * unequal. So the comparison is deliberately the stricter one, and the cost is a spurious
-     * re-subscribe on a re-spelled decimal claim rather than a missed one on a changed desk. A
-     * comparison wrong in the permissive direction drops nothing and is invisible in a green suite;
-     * this one errs loud.
+     * <p>Compared on the CANONICAL values {@link #from} stored, not on the token's carriers. That is
+     * the whole reason {@code from} coerces: {@code coerce} canonicalises — a decimal through
+     * {@code stripTrailingZeros}, a numeric string to a long — so an issuer that re-spells a claim
+     * across refreshes ({@code 1.50} then {@code 1.5}, {@code "4821"} then {@code 4821}) produces one
+     * value here and no change. Diffing carriers instead would drop every subscription the claim
+     * scoped on every refresh: loud, frequent, and wrong. A comparison wrong in the other direction
+     * drops nothing and is invisible in a green suite, which is why the cases below assert both.
      */
     Set<String> changedFrom(final SessionClaimValues previous) {
         final Set<String> moved = new LinkedHashSet<>();

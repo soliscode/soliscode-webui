@@ -104,7 +104,10 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   injected with the session's claim of that name, so a token presenting a different `desk` — or no
   longer presenting one — leaves every subscription it scoped admitted under a scope the session no
   longer has. Those are dropped with `STALE`, on both token-presentation paths (`TOKEN_REFRESH` and
-  `RESUME`, the latter before the resume replays anything), and deliberately NOT with `UNAUTHORIZED`:
+  `RESUME`, the latter before that resume's own replay — which is a separate later call and NOT atomic
+  with the rebind, since the replay is not fenced to the socket that just rebound; two concurrent
+  resumes for one token can still interleave — pre-existing, shared with the role sweep, #237),
+  and deliberately NOT with `UNAUTHORIZED`:
   the session may still read the table, nothing about its entitlement changed, and `stale` is the only
   code for which a client re-subscribes instead of rendering terminal error text. A withdrawn claim is
   STALE for the same reason — the re-subscribe is what refuses it, naming the param and the claim,

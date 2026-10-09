@@ -1,7 +1,6 @@
 package com.soliscode.webui.metadata;
 
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.Map;
 import java.util.Set;
 
@@ -116,42 +115,41 @@ public final class ParamValues {
     }
 
     /**
-     * Does {@code raw} — a value from OUTSIDE the document, carried as a plain object rather than
-     * JSON — express {@code type}?
+     * The CANONICAL value a claim supplies for {@code type}, or null when it supplies none.
      *
-     * <p>The same rule as {@link #kindMatches} in the other carrier, and it exists because #197's
-     * `principal` injection takes its value from a token rather than a document. A JWT claim is
-     * arbitrary JSON and the validator hands back plain objects for it, so this has two jobs the
-     * JSON-node version gets for free:
+     * <p>A claim comes from a TOKEN rather than a document, so it arrives as a plain object and this
+     * has two jobs the JSON-node path does not. It returns the coerced value rather than a boolean
+     * because the CALLER needs the canonical form: a claim is compared against the previous token's
+     * to decide whether a scope moved, and comparing carriers instead of values makes {@code 42} and
+     * {@code 42.0} — both accepted for a `float64` — a spurious change that drops every subscription
+     * the claim scoped, on every refresh.
      *
      * <ul>
-     *   <li><strong>Refuse non-scalars.</strong> A claim is routinely an ARRAY — a Keycloak group or
-     *       audience claim is the common case, and the token validator already relies on a JSON array
-     *       arriving as a {@code List}. {@link #coerce}'s {@code default} branch would stringify one
-     *       to {@code "[EQ1, EQ2]"}: non-null, so it passes every downstream null check, and a scope
-     *       value no row can carry. That is an empty panel with nothing logged — the exact shape of
-     *       the defect #197 is about, reintroduced one layer up.</li>
-     *   <li><strong>Refuse scalars of the WRONG kind.</strong> A number is a scalar, so filtering only
-     *       non-scalars would still let a claim of {@code 42} satisfy a `string` declaration via
-     *       {@code String.valueOf}. The declared type is the whole point of declaring it: if it does
-     *       not constrain the value, the configuration is decoration.</li>
+     *   <li><strong>A non-scalar supplies nothing.</strong> A claim is routinely an ARRAY — a Keycloak
+     *       group or audience claim is the common case, and the token validator already relies on a
+     *       JSON array arriving as a {@code List}. {@link #coerce}'s {@code default} branch would
+     *       stringify one to {@code "[EQ1, EQ2]"}: non-null, so it passes every downstream null
+     *       check, and a scope value no row can carry.</li>
+     *   <li><strong>`string` and `decimal` take the TEXT carrier and only it.</strong> For `string`
+     *       because {@code String.valueOf} would otherwise turn the number {@code 42} into a
+     *       perfectly non-null {@code "42"}, and the declared type is the whole reason for declaring
+     *       it. For `decimal` for the reason {@link #kindMatches} gives a literal: a JSON number has
+     *       already lost its scale.</li>
+     *   <li><strong>Every other type defers to {@link #coerce}.</strong> Deliberately NOT stricter: an
+     *       IdP that emits {@code "4821"} for an `int64` claim is ordinary — it is the same shape the
+     *       wire path takes for every param — and refusing it would make such a claim publish clean
+     *       and then refuse every subscribe forever. {@code coerce} refuses rather than rounds, so
+     *       {@code 1.9} for an `int64` is still rejected.</li>
      * </ul>
-     *
-     * <p>`decimal` takes the string form and only the string form, exactly as {@link #kindMatches}
-     * requires of a literal and for the same reason: a number has already lost its scale.
      */
-    public static boolean isScalarOfKind(final String type, final Object raw) {
+    public static Object scalarClaimValue(final String type, final Object raw) {
         if (raw == null || raw instanceof Iterable || raw instanceof Map || raw.getClass().isArray()) {
-            return false;
+            return null;
         }
-        return switch (type) {
-            case "int64", "timestamp" -> raw instanceof Long || raw instanceof Integer
-                    || raw instanceof Short || raw instanceof Byte || raw instanceof BigInteger;
-            case "float64" -> raw instanceof final Number n && Double.isFinite(n.doubleValue());
-            case "decimal" -> raw instanceof String;
-            case "bool" -> raw instanceof Boolean;
-            default -> raw instanceof String;
-        };
+        if (("string".equals(type) || "decimal".equals(type)) && !(raw instanceof String)) {
+            return null;
+        }
+        return coerce(type, raw);
     }
 
     /**
