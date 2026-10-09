@@ -28,7 +28,7 @@ class SwpDeltaMappingTest {
                 .bool("b", true)
                 .put("raw", new byte[] {1, 2})
                 .build();
-        final Delta delta = ResumableSession.buildDelta(List.of(
+        final Delta delta = DeltaFrames.buildDelta(List.of(
                 new ViewDelta.TotalRows(5),
                 new ViewDelta.Enter(0, RecordKey.of("k0"), full),
                 new ViewDelta.Patch(1, RecordKey.of("k1"), FieldMap.builder().int64("i", 9L).build()),
