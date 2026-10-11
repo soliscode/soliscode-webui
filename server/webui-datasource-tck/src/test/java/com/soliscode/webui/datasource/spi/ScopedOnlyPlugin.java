@@ -1,5 +1,6 @@
 package com.soliscode.webui.datasource.spi;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -37,6 +38,25 @@ public final class ScopedOnlyPlugin implements DataSourcePlugin {
     /** The scope the TCK subclass supplies; asserted against what arrives. */
     public static final String PARAM_VENUE = "venue";
 
+    /**
+     * A second, DECIMAL-typed scope param, so the kit's comparison rule is falsifiable (#210).
+     *
+     * <p>Every other scoped subject in the tree scopes by a string, where {@code ScopeValues.matches}
+     * and {@code Objects.equals} agree — so mutating the kit to the wrong one stayed green, and the
+     * choice was justified only by assertion. The rows below carry this param at a DIFFERENT SCALE
+     * from the scope the fixture asks with ({@code 0.5} against {@code 0.50}), which is the one shape
+     * that separates them: {@code BigDecimal.equals} compares scale, {@code compareTo} does not.
+     *
+     * <p>Not a contrivance. It is what a real source does — a decimal arrives with whatever scale the
+     * backend stored, and ADR-0035/#186 made the scope's side canonical precisely because the two
+     * never agree on it. A plugin author whose source returns a differently-scaled decimal would
+     * otherwise have every row dropped by {@code SourceIngestBridge.outOfScope} in production.
+     */
+    public static final String PARAM_TICK = "tick";
+
+    /** What rows carry: the same value as the fixture's scope, at a different scale. */
+    private static final BigDecimal TICK_AS_STORED = new BigDecimal("0.5");
+
     private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
     private final Set<ScheduledHandle> active = ConcurrentHashMap.newKeySet();
     private PluginContext ctx;
@@ -51,11 +71,18 @@ public final class ScopedOnlyPlugin implements DataSourcePlugin {
      * be invisible everywhere.
      */
     private static String requireScope(final FieldMap params, final String call) {
-        if (!params.has(PARAM_VENUE)) {
-            throw new IllegalArgumentException("the TCK did not carry the scope into " + call
-                    + ": expected a '" + PARAM_VENUE + "' param from scopeParams(), got " + params);
-        }
+        requirePresent(params, PARAM_VENUE, call);
+        // Required too, or the kit could silently stop carrying it and the decimal coverage above
+        // would evaporate without a single red case.
+        requirePresent(params, PARAM_TICK, call);
         return params.getString(PARAM_VENUE);
+    }
+
+    private static void requirePresent(final FieldMap params, final String param, final String call) {
+        if (!params.has(param)) {
+            throw new IllegalArgumentException("the TCK did not carry the scope into " + call
+                    + ": expected a '" + param + "' param from scopeParams(), got " + params);
+        }
     }
 
     @Override
@@ -65,7 +92,7 @@ public final class ScopedOnlyPlugin implements DataSourcePlugin {
         // class is the repo's reference for "the shape ADR-0035 §2 asks for", and a reference should not
         // model a declaration inconsistent with what it implements.
         return new PluginDescriptor("test.scoped-only", Version.of(0, 1, 0), Version.of(0, 5, 0),
-                Set.of(Capability.SUBSCRIBE), Set.of(), null, Set.of(PARAM_VENUE), Set.of());
+                Set.of(Capability.SUBSCRIBE), Set.of(), null, Set.of(PARAM_VENUE, PARAM_TICK), Set.of());
     }
 
     @Override
@@ -102,8 +129,11 @@ public final class ScopedOnlyPlugin implements DataSourcePlugin {
         final AtomicReference<Integer> cursor = new AtomicReference<>(0);
         final ScheduledHandle handle = ctx.scheduler().scheduleAtFixedRate(() -> {
             final int i = cursor.getAndUpdate(c -> (c + 1) % 4);
-            listener.onRecord(RecordKey.of(venue + ":" + i),
-                    FieldMap.builder().string(PARAM_VENUE, venue).string("id", String.valueOf(i)).build());
+            listener.onRecord(RecordKey.of(venue + ":" + i), FieldMap.builder()
+                    .string(PARAM_VENUE, venue)
+                    .decimal(PARAM_TICK, TICK_AS_STORED)
+                    .string("id", String.valueOf(i))
+                    .build());
         }, Duration.ZERO, Duration.ofMillis(5));
         active.add(handle);
         return () -> {
@@ -117,8 +147,11 @@ public final class ScopedOnlyPlugin implements DataSourcePlugin {
         final String venue = requireScope(request.params(), "snapshot");
         final List<Map.Entry<RecordKey, FieldMap>> rows = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
-            rows.add(Map.entry(RecordKey.of(venue + ":" + i),
-                    FieldMap.builder().string(PARAM_VENUE, venue).string("id", String.valueOf(i)).build()));
+            rows.add(Map.entry(RecordKey.of(venue + ":" + i), FieldMap.builder()
+                    .string(PARAM_VENUE, venue)
+                    .decimal(PARAM_TICK, TICK_AS_STORED)
+                    .string("id", String.valueOf(i))
+                    .build()));
         }
         final Iterator<Map.Entry<RecordKey, FieldMap>> iterator = rows.iterator();
         return new SnapshotResult() {

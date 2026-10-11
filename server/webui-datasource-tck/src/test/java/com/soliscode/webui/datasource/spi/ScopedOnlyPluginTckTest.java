@@ -1,5 +1,6 @@
 package com.soliscode.webui.datasource.spi;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -22,8 +23,15 @@ import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
  */
 class ScopedOnlyPluginTckTest extends AbstractDataSourcePluginTck {
 
-    private static final FieldMap SCOPE =
-            FieldMap.builder().string(ScopedOnlyPlugin.PARAM_VENUE, "XLON").build();
+    /**
+     * The scope asked with. {@code tick} is spelled at scale 2 while the plugin's rows carry scale 1
+     * (#210): the kit must compare by {@code ScopeValues.matches}, and mutating it to
+     * {@code Objects.equals} reddens both scoped-row cases on exactly this param.
+     */
+    private static final FieldMap SCOPE = FieldMap.builder()
+            .string(ScopedOnlyPlugin.PARAM_VENUE, "XLON")
+            .decimal(ScopedOnlyPlugin.PARAM_TICK, new BigDecimal("0.50"))
+            .build();
 
     @Override
     protected DataSourcePlugin createPlugin() {
@@ -37,7 +45,9 @@ class ScopedOnlyPluginTckTest extends AbstractDataSourcePluginTck {
 
     @Override
     protected TableSpec table() {
-        return TableSpec.of("venues", List.of("venue", "id"));
+        // Both params are KEY columns, as ADR-0035 section 3 requires of a scoped table, so
+        // `snapshotRowsAreWellFormed` also checks the rows carry them.
+        return TableSpec.of("venues", List.of("venue", "tick", "id"));
     }
 
     @Override

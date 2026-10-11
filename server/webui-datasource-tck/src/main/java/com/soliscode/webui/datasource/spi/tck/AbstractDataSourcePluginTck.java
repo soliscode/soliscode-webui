@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.ScopeValues;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.CommandRequest;
@@ -84,10 +85,9 @@ public abstract class AbstractDataSourcePluginTck {
      * the nine subclasses that leave {@code refuseScope} on its default, which answers empty
      * unconditionally, that check is vacuous.)
      *
-     * <p><strong>What this does NOT assert:</strong> that the rows coming back actually belong to the
-     * scope. ADR-0035 §"the trust half" says the TCK makes that true; it does not yet — a plugin can
-     * override the scoped {@code subscribe}, ignore {@code request.params()} and pass every case here.
-     * Not covered; filed as <strong>#210</strong>.
+     * <p>Since #210 it also feeds two cases that assert the rows coming back BELONG to it —
+     * {@code subscribedRowsBelongToTheScopeAskedFor} and {@code snapshotRowsBelongToTheScopeAskedFor}
+     * — so a non-empty value here is the switch that turns on scope conformance for this plugin.
      */
     protected FieldMap scopeParams() {
         return FieldMap.empty();
@@ -444,6 +444,141 @@ public abstract class AbstractDataSourcePluginTck {
         plugin.scopeReleased(table(), never);   // twice: the host may retry, and does not track this
         plugin.stop();
         plugin.scopeReleased(table(), never);   // after stop: the race the host cannot close
+    }
+
+    // --- the scope is HONOURED, not merely received (#210) ------------------------------------------
+
+    /**
+     * Every row a scoped subscription delivers belongs to the scope it was opened for.
+     *
+     * <p>ADR-0035 §"the trust half" names this suite as what makes a declared param true. Until #210
+     * nothing here looked at a row's scope: the kit passed {@link #scopeParams()} at eight call sites
+     * and then asserted only shape and liveness, so a plugin could override the scoped
+     * {@code subscribe}, ignore {@code request.params()} and pass every case.
+     *
+     * <p><strong>What this is not.</strong> It is not the only thing standing behind the contract, and
+     * the SPI's javadoc used to say it was. {@code SourceIngestBridge.outOfScope} DROPS a row whose
+     * param column disagrees with the stream's scope, before it reaches the table's shared cache —
+     * every row of every path, because the four {@code SubscriptionListener} methods funnel through one
+     * private {@code emit} and the pull driver feeds the same bridge. So a lying plugin leaks nothing.
+     * What it does instead is produce a SHORT PANEL and one WARNING per bridge, in production, far from
+     * the author. This case is that signal moved to the author's own build, with the contract named.
+     *
+     * <p>The comparison is {@link ScopeValues#matches}, the host's own function from
+     * {@code webui-common} rather than a second implementation of the same rule — a rule enforced in
+     * two places drifts, and this one already has to agree about decimal scale and byte arrays.
+     */
+    @Test
+    void subscribedRowsBelongToTheScopeAskedFor() throws InterruptedException {
+        assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE), "no SUBSCRIBE capability");
+        assumeTrue(scopeParams().size() > 0, "the table is read with no scope, so there is none to check");
+        plugin.init(context);
+        plugin.start();
+        final RecordingListener listener = new RecordingListener();
+        final Subscription subscription = plugin.subscribe(
+                table(), SubscriptionRequest.of(scopeParams()), listener);
+        try {
+            assertTrue(listener.awaitTotal(5, 5_000),
+                    "expected at least 5 deliveries within 5s, got " + listener.totalDeliveries());
+            final FieldMap expected = scopeByColumn();
+            // A FLOOR, because the loops below are vacuous on an empty list and `awaitTotal` counts
+            // deletes and patches too — a delete-only stream would satisfy it and assert nothing. A
+            // scoped table whose source streams no row is a broken fixture, not a passing plugin.
+            assertFalse(listener.upserts().isEmpty(),
+                    "a scoped subscription delivered " + listener.totalDeliveries() + " frame(s) but no"
+                            + " ROW, so there was nothing to check: deletes carry no fields. Either the"
+                            + " source does not upsert, or scopeParams() names a scope with no data");
+            for (final Map.Entry<RecordKey, FieldMap> upsert : listener.upserts()) {
+                assertInScope(expected, upsert.getKey(), upsert.getValue(), "an upserted row", true);
+            }
+            // A patch carries only what moved, so a scope column may be absent by design — check the
+            // ones it does carry. The host draws the same line: a patch is exempt from the ATTRIBUTION
+            // check but not from the scope check, because a patch that rewrites a param column would
+            // MOVE the row to a scope this stream has no business writing to.
+            for (final Map.Entry<RecordKey, FieldMap> patch : listener.patched()) {
+                assertInScope(expected, patch.getKey(), patch.getValue(), "a patch", false);
+            }
+        } finally {
+            subscription.close();
+        }
+    }
+
+    /** The same obligation on the pull path, which {@code SourceRuntime} drives for a SNAPSHOT table. */
+    @Test
+    void snapshotRowsBelongToTheScopeAskedFor() {
+        assumeTrue(providesSnapshot(), "no snapshot");
+        assumeTrue(scopeParams().size() > 0, "the table is read with no scope, so there is none to check");
+        plugin.init(context);
+        plugin.start();
+        final FieldMap expected = scopeByColumn();
+        int seen = 0;
+        try (SnapshotResult snapshot = plugin.snapshot(table(), SnapshotRequest.of(scopeParams(), 10_000))) {
+            final Iterator<Map.Entry<RecordKey, FieldMap>> rows = snapshot.rows();
+            while (rows.hasNext()) {
+                final Map.Entry<RecordKey, FieldMap> row = rows.next();
+                assertInScope(expected, row.getKey(), row.getValue(), "a snapshot row", true);
+                seen++;
+            }
+        }
+        // The floor is affordable HERE but would not be on `snapshotRowsAreWellFormed`, which runs for
+        // every snapshot source: `KafkaConsumerPlugin.snapshot` reads a cache its subscribe loop fills,
+        // so with no prior subscribe it legitimately returns zero rows (see
+        // FilesystemPluginTckTest.theScopedDirectoryIsPopulatedSoTheSnapshotCaseIsNotVacuous). This case
+        // is gated on a non-empty `scopeParams()`, which excludes that plugin, so the floor costs nothing
+        // and closes the same vacuity the filesystem suite had to guard against per-subclass.
+        assertTrue(seen > 0, "a scoped snapshot returned no rows, so this case asserted nothing;"
+                + " scopeParams() must name a scope the source has data for");
+    }
+
+    /**
+     * Re-key {@link #scopeParams()} from param IDS to row COLUMNS — the kit's copy of the host's
+     * {@code SourceRuntime.byColumn}, including its pass-through.
+     *
+     * <p>A scope travels by param id; a ROW carries the value in a column, which metadata lets differ
+     * from the id. A param {@link #table()} does not declare is passed through unchanged rather than
+     * dropped, for the same reason the host does it: it cannot match a row either way, and dropping it
+     * would turn a fixture's mistake into a case that silently checks nothing. Where a table declares
+     * no params at all — as every current subject's {@code TableSpec.of(...)} fixture does — this is the
+     * identity, which is correct exactly when a param's id IS its column.
+     */
+    private FieldMap scopeByColumn() {
+        final FieldMap scope = scopeParams();
+        if (scope.size() == 0 || table().params().isEmpty()) {
+            return scope;
+        }
+        final FieldMap.Builder out = FieldMap.builder();
+        for (final String id : scope.columns()) {
+            String column = id;
+            for (final TableSpec.Param param : table().params()) {
+                if (param.id().equals(id)) {
+                    column = param.column();
+                    break;
+                }
+            }
+            out.put(column, scope.get(id));
+        }
+        return out.build();
+    }
+
+    /**
+     * Assert a row belongs to {@code expected}, which is keyed by COLUMN.
+     *
+     * @param requireEvery true for a full row, where every scope column must be present and matching;
+     *                     false for a patch, where only the columns it carries are checked
+     */
+    private static void assertInScope(final FieldMap expected, final RecordKey key, final FieldMap row,
+            final String what, final boolean requireEvery) {
+        for (final String column : expected.columns()) {
+            if (!requireEvery && !row.has(column)) {
+                continue;
+            }
+            final Object got = row.get(column);
+            assertTrue(ScopeValues.matches(got, expected.get(column)),
+                    what + " carries " + column + "=" + got + " on a stream asked for "
+                            + expected.get(column) + " — a source must answer with the scope it was"
+                            + " given, and the host DROPS a row that does not (SourceIngestBridge"
+                            + ".outOfScope), so this one would never reach a subscriber. Key: " + key);
+        }
     }
 
     private boolean overridesScopeReleased() {
