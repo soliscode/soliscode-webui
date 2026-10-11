@@ -248,6 +248,54 @@ class VirtualTableServiceTest {
                 "pipeline":[{"op":"filter","input":"ghost","expr":"true"}] }
             ] }""";
 
+    /**
+     * A catalog with ANY refused table keeps the served set EXACTLY as it was — it does not activate
+     * the compiled subset (#188's review finding).
+     *
+     * <p>Before per-table isolation a failing table THREW, so this landed in `onActivated`'s catch
+     * and the running tables were kept untouched. Recording refusals made `parse` return normally,
+     * and reconciling what compiled would apply half a document the publish gate says cannot exist.
+     * The two entrants now share one path, so they cannot drift again.
+     *
+     * <p><strong>The assertion is on a table that does NOT yet exist</strong>, because that is the
+     * only thing the two behaviours disagree about. A first attempt asserted that the running `big`
+     * survived and the refused table was absent — both true under partial activation too, since
+     * `big` compiles and the refused one does not. It passed with the fix reverted. A NEW correct
+     * table is the discriminator: keep-previous never serves it, partial activation does.
+     *
+     * <p>Not reachable through a real publish — {@code validateVirtualTables} refuses such a document
+     * on both paths — so this drives {@code onActivated} directly, the only way in.
+     */
+    @Test
+    void aRefusedTableInTheCatalogChangesTheServedSetNotAtAll() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        final VirtualTableService service = new VirtualTableService(tables, (ref, schema) -> { });
+        service.onActivated(def(BIG_OVER_PRICES));
+        assertTrue(tables.containsKey("big"), "baseline: `big` is served");
+
+        // `big` unchanged, a NEW correct `alsoBig`, and one refused table (a key its pipeline cannot
+        // produce).
+        service.onActivated(def("""
+                { "tables": [
+                %s,
+                  { "id":"big","type":"virtual","key":["symbol"],
+                    "pipeline":[{"op":"filter","input":"prices","expr":"qty > 100"}] },
+                  { "id":"alsoBig","type":"virtual","key":["symbol"],
+                    "pipeline":[{"op":"filter","input":"prices","expr":"qty > 50"}] },
+                  { "id":"refused","type":"virtual","key":["nope"],
+                    "pipeline":[{"op":"filter","input":"prices","expr":"qty > 0"}] }
+                ] }""".formatted(PRICES_SOURCE)));
+
+        assertTrue(tables.containsKey("big"),
+                "a refused sibling must not unserve a table that is running");
+        assertFalse(tables.containsKey("alsoBig"),
+                "and NOTHING from the refused catalog is activated — not even the part that "
+                        + "compiled. This is the assertion that tells keep-previous apart from "
+                        + "partial activation.");
+        assertFalse(tables.containsKey("refused"), "the refused table itself is certainly not served");
+    }
+
     @Test
     void servesAFilterVirtualTableSeededFromTheSourceTap() {
         final MaterializedTable prices = seededPrices();

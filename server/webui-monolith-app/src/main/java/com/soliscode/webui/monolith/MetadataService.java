@@ -259,11 +259,25 @@ public final class MetadataService {
         } catch (final JsonProcessingException e) {
             return; // not parseable as JSON — repository.publish's structural validator surfaces it
         }
+        final VirtualTableCatalog catalog;
         try {
-            VirtualTableSpecParser.parse(root);
+            catalog = VirtualTableSpecParser.parse(root);
         } catch (final IllegalArgumentException e) {
+            // Kept: the parser still throws for a document-level problem it cannot attribute to one
+            // table. A per-table failure arrives as a refusal below, not as an exception.
             throw new MetadataValidationException(
                     List.of(new MetadataError("/tables", "virtual table: " + e.getMessage())));
+        }
+        if (!catalog.refusals().isEmpty()) {
+            // EVERY refused table, not the first. This gate is what makes a refusing catalog
+            // unpublishable, so it has to move in the same change as the parser's per-table
+            // isolation (#188): isolating `parse` without reading `refusals()` here would turn a
+            // refusal into a clean publish, which is the fail-open #193 describes — created rather
+            // than fixed. One MetadataError per table, which is the list model this exception
+            // already has and what lets an author fix a document in one pass.
+            throw new MetadataValidationException(catalog.refusals().values().stream()
+                    .map(reason -> new MetadataError("/tables", "virtual table: " + reason))
+                    .toList());
         }
     }
 

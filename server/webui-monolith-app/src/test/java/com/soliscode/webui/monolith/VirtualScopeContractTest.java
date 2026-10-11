@@ -326,7 +326,17 @@ class VirtualScopeContractTest {
 
     private static VirtualTableCatalog parse(final String json) {
         try {
-            return VirtualTableSpecParser.parse(MAPPER.readTree(json));
+            final VirtualTableCatalog catalog =
+                    VirtualTableSpecParser.parse(MAPPER.readTree(json));
+            // #188 made `parse` record a refusal PER TABLE instead of throwing on the first one.
+            // These cases assert "this document is refused, with this message", which is still
+            // exactly what they assert — so the helper translates the new representation into the
+            // old assertion rather than reshaping every call site. A test that wants to see the
+            // per-table map asks the catalog directly.
+            if (!catalog.refusals().isEmpty()) {
+                throw new IllegalArgumentException(String.join("; ", catalog.refusals().values()));
+            }
+            return catalog;
         } catch (final com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException(e);
         }
