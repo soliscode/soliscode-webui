@@ -72,6 +72,43 @@ public final class VirtualTableSpecParser {
     }
 
     /** Compile every {@code type: virtual} table under {@code root.tables[]} into a resolved catalog. */
+    /**
+     * Is {@code id} ON a cycle, as opposed to merely downstream of one?
+     *
+     * <p>Walks only the still-pending tables, because a resolved or source input cannot be part of
+     * what blocked this one. Asking "can I reach myself" is what separates a cycle's members from
+     * their dependents, and the distinction matters because the message sends someone to edit a
+     * document: a table downstream of `a -> b -> a` has nothing wrong with it.
+     */
+    private static boolean onCycle(final String id, final Map<String, JsonNode> nodes,
+            final Set<String> pending) {
+        return reaches(id, id, nodes, pending, new LinkedHashSet<>());
+    }
+
+    /** The pending tables reachable from {@code id} that are themselves on a cycle. */
+    private static List<String> cycleThrough(final String id, final Map<String, JsonNode> nodes,
+            final Set<String> pending) {
+        return pending.stream()
+                .filter(other -> onCycle(other, nodes, pending)
+                        && reaches(id, other, nodes, pending, new LinkedHashSet<>()))
+                .sorted().toList();
+    }
+
+    private static boolean reaches(final String from, final String target,
+            final Map<String, JsonNode> nodes, final Set<String> pending,
+            final Set<String> seen) {
+        for (final String input : inputTables(nodes.get(from))) {
+            if (!pending.contains(input)) {
+                continue;   // resolved or a source: it is not what blocked anything
+            }
+            if (input.equals(target) || (seen.add(input)
+                    && reaches(input, target, nodes, pending, seen))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** A refusal names its table, whether or not the check that produced it remembered to. */
     private static String prefixed(final String id, final RuntimeException e) {
         final String message = e.getMessage();
@@ -146,20 +183,28 @@ public final class VirtualTableSpecParser {
                 progressed = true;
             }
         }
-        // Whatever is still pending cannot be resolved, and the two reasons want different blame.
+        // Whatever is still pending cannot be resolved, and the reasons want DIFFERENT blame. Three
+        // of them, because "everything left is a cycle" sends an author to edit a table that is fine:
+        // a graph `a -> b -> a` with `top -> a` leaves all three pending and only two are cyclic.
         for (final String id : pending) {
             final Set<String> inputs = inputTables(virtualNodes.get(id));
             final List<String> unknown = inputs.stream()
                     .filter(t -> !sourceSchemas.containsKey(t) && !virtualNodes.containsKey(t))
                     .sorted().toList();
-            refused.put(id, unknown.isEmpty()
-                    // Every input exists but nothing in this set could go first: a cycle. Every
-                    // member is refused with the same message, because a cycle has no single owner —
-                    // blaming one of them would send an author to edit an arbitrary table.
-                    ? id + ": cannot be resolved (a cycle through " + pending + ")"
-                    // An unknown input belongs to the table that NAMES it, which is the table whose
-                    // document the author has to edit.
-                    : id + ": unknown input table(s) " + unknown);
+            if (!unknown.isEmpty()) {
+                // An unknown input belongs to the table that NAMES it, which is the document the
+                // author has to edit.
+                refused.put(id, id + ": unknown input table(s) " + unknown);
+            } else if (onCycle(id, virtualNodes, pending)) {
+                // A cycle has no single owner, so every member gets the same message — blaming one
+                // would send the author to an arbitrary table.
+                refused.put(id, id + ": cannot be resolved (a cycle through "
+                        + cycleThrough(id, virtualNodes, pending) + ")");
+            } else {
+                // Downstream of something unresolvable, which is not the same as being part of it.
+                refused.put(id, id + ": depends on unresolvable input(s) "
+                        + inputs.stream().filter(pending::contains).sorted().toList());
+            }
         }
         return new VirtualTableCatalog(sourceSchemas, sourceFeeds(root), resolved, refused);
     }

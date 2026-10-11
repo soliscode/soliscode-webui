@@ -151,6 +151,26 @@ final class VirtualTableService implements MetadataChangeListener {
         this.parameterised = Set.copyOf(withParams);
     }
 
+    /**
+     * Keep the virtual tables that are already running, and say so.
+     *
+     * <p>Reached two ways that must behave identically: a document that will not read as JSON, and a
+     * catalog with any refused table. Both are unpublishable — {@code validateVirtualTables} runs
+     * this same parser on this same string immediately before {@code repository.publish}, and the
+     * repository stores the JSON verbatim — so this is defence in depth rather than a live path. What
+     * it defends against is a non-deterministic failure silently tearing down tables that are
+     * serving, which is why it keeps them rather than reconciling whatever did compile.
+     */
+    private void keepPreviousTables(final AppDefinition definition, final String reason) {
+        activation = new Activation(activation.contract(), feedsOrKeep(definition));
+        contributeDemand(definition, null);
+        log.error("could not compile virtual tables for {} {} — keeping the {} already served; "
+                        + "this should be unreachable after the publish gate: {}",
+                definition.appId(), definition.version(),
+                activation.contract().byTable().size(), reason);
+        dataStateReassert.run();
+    }
+
     @Override
     public synchronized void onActivated(final AppDefinition definition) {
         final VirtualTableCatalog catalog;
@@ -165,27 +185,19 @@ final class VirtualTableService implements MetadataChangeListener {
             feeds = VirtualTableSpecParser.sourceFeeds(root);
             catalog = VirtualTableSpecParser.parse(root);
         } catch (final JsonProcessingException | RuntimeException e) {
-            // The document did not even read as JSON, or the catalog refused. Keep the contract that
-            // is running; take the classification from the document if we got that far.
-            activation = new Activation(activation.contract(), feedsOrKeep(definition));
-            contributeDemand(definition, null);
-            // DEFENCE IN DEPTH, not a live path (#193). The definition already passed the publish
-            // gate, and that gate runs this same parser on this same string immediately before
-            // `repository.publish` — `MetadataService.validateVirtualTables` — while the repository
-            // stores the JSON verbatim. So a catalog that refuses cannot reach an activation, and
-            // since #188 a per-table failure is a RECORDED refusal rather than a throw. What is left
-            // to land here is a document that will not read as JSON, or a parser that failed
-            // non-deterministically — neither of which should silently take the running tables down.
-            //
-            // The previous message said "NO virtual table is served", three lines under a comment
-            // explaining that running tables are deliberately KEPT. It was false on exactly the
-            // occasion it mattered — a republish, where the previous tables carry on — and it told an
-            // operator diagnosing a stale panel the opposite of what happened.
-            log.error("could not compile virtual tables for {} {} — keeping the {} already served; "
-                            + "this should be unreachable after the publish gate: {}",
-                    definition.appId(), definition.version(),
-                    activation.contract().byTable().size(), e.getMessage());
-            dataStateReassert.run();
+            keepPreviousTables(definition, e.getMessage());
+            return;
+        }
+        if (!catalog.refusals().isEmpty()) {
+            // SAME path as a catalog that would not parse at all, and that identity is the point.
+            // Before #188 a per-table compile failure THREW, so it landed in the catch above and the
+            // running tables were kept. Recording refusals instead made `parse` return normally, and
+            // reconciling the compiled SUBSET would partial-activate — unserving a table that is
+            // running, for a document the publish gate says cannot exist. That silently retired the
+            // defence-in-depth this branch exists to provide, which the review caught: the branch's
+            // own comment names a non-deterministic parser failure as the case to survive, and a
+            // per-table failure is exactly how that would now present.
+            keepPreviousTables(definition, String.join("; ", catalog.refusals().values()));
             return;
         }
         // ONE activation snapshot (ADR-0035 §5, slice 5b): serving and demand come from the SAME

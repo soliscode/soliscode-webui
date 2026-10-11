@@ -137,6 +137,42 @@ final class VirtualTableParseIsolationTest {
     }
 
     @Test
+    void aTableDownstreamOfACycleIsNotBlamedForTheCycle() {
+        // `a` and `b` are cyclic; `top` reads `a` and is perfectly correct. Reporting all three as
+        // "a cycle through [a, b, top]" sends an author to edit a table with nothing wrong with it,
+        // and diagnostics are this change's entire value.
+        final VirtualTableCatalog catalog = parse(SOURCES + """
+            ,
+              { "id": "a", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "b", "expr": "k != \\"\\"" } ] },
+              { "id": "b", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "a", "expr": "k != \\"\\"" } ] },
+              { "id": "top", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "a", "expr": "k != \\"\\"" } ] }""");
+
+        assertEquals(3, catalog.refusals().size(), catalog.refusals().toString());
+        assertTrue(catalog.refusals().get("a").contains("cycle"), catalog.refusals().get("a"));
+        assertTrue(catalog.refusals().get("b").contains("cycle"), catalog.refusals().get("b"));
+        assertFalse(catalog.refusals().get("top").contains("cycle"),
+                "`top` is not part of the cycle and must not be blamed for one: "
+                        + catalog.refusals().get("top"));
+        assertTrue(catalog.refusals().get("top").contains("depends on unresolvable input"),
+                catalog.refusals().get("top"));
+    }
+
+    @Test
+    void aSelfReferentialTableIsACycleOfOne() {
+        final VirtualTableCatalog catalog = parse(SOURCES + """
+            ,
+              { "id": "ouroboros", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "ouroboros", "expr": "k != \\"\\"" } ] }""");
+
+        assertEquals(1, catalog.refusals().size(), catalog.refusals().toString());
+        assertTrue(catalog.refusals().get("ouroboros").contains("cycle"),
+                catalog.refusals().get("ouroboros"));
+    }
+
+    @Test
     void aCorrectDocumentRefusesNothing() {
         final VirtualTableCatalog catalog = parse(SOURCES + """
             ,
