@@ -161,7 +161,7 @@ tables declare params, at reconcile, with the plugin named. That is the differen
 that preserves behaviour and one that silently drops a requirement.
 
 **But that refusal is a compatibility guard, not a trust mechanism**, and the difference matters. It
-catches a plugin nobody rebuilt. It cannot catch a plugin that overrides the widened method and then
+catches a plugin nobody rebuilt. It does not catch a plugin that overrides the widened method and then
 delegates to the old one, ignoring `params` while appearing to honour them — which is exactly what a
 half-finished migration looks like. So the real contract is declared, not inferred:
 
@@ -169,10 +169,28 @@ half-finished migration looks like. So the real contract is declared, not inferr
   capabilities, and the host checks the declaration against the metadata;
 - a **TCK** — a small harness a plugin author runs — asserts the behaviour: given a required param, the
   rows come back scoped. Declaring is cheap to get wrong; the TCK is what makes it true.
-  **Not covered yet, stated here because this paragraph is where the claim is read.** #209 gave the kit
-  a `scopeParams()` hook and made it call the scoped overload the host actually calls, but nothing
-  asserts the rows belong to the scope — a plugin can override the scoped `subscribe`, ignore
-  `request.params()`, and pass every case. Filed as **#210**, which deletes this note when it lands.
+  Since **#210** it does: `subscribedRowsBelongToTheScopeAskedFor` and
+  `snapshotRowsBelongToTheScopeAskedFor` compare every delivered row against the scope asked for, using
+  the host's own `ScopeValues.matches` rather than a second copy of the rule. Both are gated on a
+  non-empty `scopeParams()`, so a non-empty value is what turns scope conformance on for a plugin.
+
+**What a declaration never had to carry, because ingest does.** An earlier draft of this section said
+such a lie was one "the host cannot catch". That was true when it was written and false by the end of
+this same milestone: `SourceIngestBridge.outOfScope` compares every row against the scope its stream
+was opened for and DROPS the ones that disagree, before the row reaches the table's shared cache. It
+covers every path a plugin's rows take, structurally rather than by inspection — the four
+`SubscriptionListener` methods funnel through one private `emit`, the pull driver (§4) feeds the same
+bridge, and there is exactly one construction of a bridge in production (`SourceRuntime.Table.newBridge`).
+The guard cannot be made vacuous by an empty scope either: that needs an unscoped demand on a
+parameterised table, which `SourceRuntime.applyDemanded` refuses. Pinned by
+`ScopedDemandTest.aRowFromAScopeTheStreamDidNotAskForIsRefused` and
+`…bareDemandForAParameterisedTableIsNotFabricatedIntoAnEmptyScope`.
+
+So the descriptor and the TCK are not what stands between a lying plugin and a leak; ingest is. What
+they buy is **where the author finds out**. A dropped row is contained but silent to its author: the
+symptom is a short panel and one WARNING per bridge, in production. The TCK turns that into a red test
+in the plugin's own build, naming the contract — which is why it is worth having even though nothing
+depends on it for safety.
 
 The reflection check stays as the first line, because a plugin built against the old SPI cannot declare
 anything and should fail early with a clear message rather than at the first subscription:
