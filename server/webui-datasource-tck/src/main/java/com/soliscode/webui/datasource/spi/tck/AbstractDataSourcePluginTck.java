@@ -79,7 +79,7 @@ public abstract class AbstractDataSourcePluginTck {
      * {@link #indistinguishableRefusals()}, which supplies refused ones. Empty by default, which is
      * right for a source whose table declares no params.
      *
-     * <p>It feeds all <strong>eight</strong> scoped call sites: six {@code subscribe} and two
+     * <p>It feeds all <strong>ten</strong> scoped call sites: seven {@code subscribe} and three
      * {@code snapshot}. If the plugin overrides {@code refuseScope}, the suite also asserts it does not
      * refuse this scope — so a fixture cannot pin behaviour the plugin's own refusal path rejects. (For
      * the nine subclasses that leave {@code refuseScope} on its default, which answers empty
@@ -453,8 +453,8 @@ public abstract class AbstractDataSourcePluginTck {
      *
      * <p>ADR-0035 §"the trust half" names this suite as what makes a declared param true. Until #210
      * nothing here looked at a row's scope: the kit passed {@link #scopeParams()} at eight call sites
-     * and then asserted only shape and liveness, so a plugin could override the scoped
-     * {@code subscribe}, ignore {@code request.params()} and pass every case.
+     * (ten now, with these two) and then asserted only shape and liveness, so a plugin could override
+     * the scoped {@code subscribe}, ignore {@code request.params()} and pass every case.
      *
      * <p><strong>What this is not.</strong> It is not the only thing standing behind the contract, and
      * the SPI's javadoc used to say it was. {@code SourceIngestBridge.outOfScope} DROPS a row whose
@@ -489,14 +489,12 @@ public abstract class AbstractDataSourcePluginTck {
                             + " ROW, so there was nothing to check: deletes carry no fields. Either the"
                             + " source does not upsert, or scopeParams() names a scope with no data");
             for (final Map.Entry<RecordKey, FieldMap> upsert : listener.upserts()) {
-                assertInScope(expected, upsert.getKey(), upsert.getValue(), "an upserted row", true);
+                assertInScope(expected, upsert.getKey(), upsert.getValue(), "an upserted row");
             }
-            // A patch carries only what moved, so a scope column may be absent by design — check the
-            // ones it does carry. The host draws the same line: a patch is exempt from the ATTRIBUTION
-            // check but not from the scope check, because a patch that rewrites a param column would
-            // MOVE the row to a scope this stream has no business writing to.
+            // A PATCH is held to the same rule, which is stronger than it looks and not what the host's
+            // own comment says. See `assertInScope`.
             for (final Map.Entry<RecordKey, FieldMap> patch : listener.patched()) {
-                assertInScope(expected, patch.getKey(), patch.getValue(), "a patch", false);
+                assertInScope(expected, patch.getKey(), patch.getValue(), "a patch");
             }
         } finally {
             subscription.close();
@@ -516,7 +514,7 @@ public abstract class AbstractDataSourcePluginTck {
             final Iterator<Map.Entry<RecordKey, FieldMap>> rows = snapshot.rows();
             while (rows.hasNext()) {
                 final Map.Entry<RecordKey, FieldMap> row = rows.next();
-                assertInScope(expected, row.getKey(), row.getValue(), "a snapshot row", true);
+                assertInScope(expected, row.getKey(), row.getValue(), "a snapshot row");
                 seen++;
             }
         }
@@ -561,17 +559,30 @@ public abstract class AbstractDataSourcePluginTck {
     }
 
     /**
-     * Assert a row belongs to {@code expected}, which is keyed by COLUMN.
+     * Assert a delta belongs to {@code expected}, which is keyed by COLUMN.
      *
-     * @param requireEvery true for a full row, where every scope column must be present and matching;
-     *                     false for a patch, where only the columns it carries are checked
+     * <p>Every scope column must be present AND matching, for a patch as much as for a full row —
+     * because that is what the host does, and this kit exists to predict the host. An absent column
+     * fails: {@code ScopeValues.matches(null, …)} is false, by design, so that a mis-keyed scope (ids
+     * where columns were meant) empties a panel instead of silently admitting everything.
+     *
+     * <p><strong>For a patch this is stronger than the host's own comment claims, and the kit follows
+     * the CODE.</strong> Three places say a patch onto an already-attributed row may carry only what
+     * changed — {@code SourceIngestBridge}'s patch branch, {@code outOfScope}'s javadoc, and
+     * {@code anInsertShapedPatchWithoutItsParamColumnIsDropped}, which asserts in so many words that
+     * "a later patch carrying only `name` is legitimate". The code disagrees: the patch branch is
+     * exempted from the ATTRIBUTION check only, and {@code outOfScope} then runs over every scope
+     * column and treats absence as out-of-scope. So under the non-empty scope that production always
+     * has, such a patch is DROPPED. That test passes only because it constructs its bridge without an
+     * {@code openedFor}, which leaves the scope empty and the check vacuous — a test passing for the
+     * wrong reason, in the host's own suite. Filed as <strong>#239</strong>.
+     *
+     * <p>Whichever way that resolves, this kit tracks what production DOES, not what it meant to: a
+     * green case here has to mean the plugin's deltas are actually served.
      */
     private static void assertInScope(final FieldMap expected, final RecordKey key, final FieldMap row,
-            final String what, final boolean requireEvery) {
+            final String what) {
         for (final String column : expected.columns()) {
-            if (!requireEvery && !row.has(column)) {
-                continue;
-            }
             final Object got = row.get(column);
             assertTrue(ScopeValues.matches(got, expected.get(column)),
                     what + " carries " + column + "=" + got + " on a stream asked for "

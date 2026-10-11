@@ -43,7 +43,7 @@ If you change `HostSpi.VERSION` or `PluginDescriptor`, build this directory once
 nothing — so the duty cycle here publishes a synthetic record. Replace the body, not the shape.
 
 **Read the skip count.** Most TCK cases are gated on the `SUBSCRIBE` capability, so the pull-only
-plugin runs 3 of 15 and skips 12. A kit that skips the case you care about looks exactly like one that
+plugin runs 3 of 17 and skips 14. A kit that skips the case you care about looks exactly like one that
 passes it. (`AdminServicePluginTckTest` deliberately leaves `providesSnapshot()` off — read its comment
 before turning it on.)
 

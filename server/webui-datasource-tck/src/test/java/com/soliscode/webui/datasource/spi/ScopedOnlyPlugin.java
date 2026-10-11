@@ -27,11 +27,12 @@ import com.soliscode.webui.common.record.RecordKey;
  * the plugin rather than being silently dropped. No extra case, so the suite's size does not move.
  *
  * <p>Exactly what this covers, since the enumeration is what a later audit will work from: the kit has
- * <strong>eight</strong> scoped call sites, six {@code subscribe} and two {@code snapshot}. This double is
- * the only thing in the tree that can see any of the <em>six subscribe</em> sites fail. The two
- * {@code snapshot} sites are also covered by {@code FilesystemPluginTckTest}, whose source refuses a
- * scope with no {@code dir}. Three suites carry a non-empty {@code scopeParams()}: this one, the
- * filesystem one, and the plugin template's FIX source.
+ * <strong>ten</strong> scoped call sites since #210, seven {@code subscribe} and three
+ * {@code snapshot}. This double is the only thing in the tree that can see any of the <em>seven
+ * subscribe</em> sites fail. The {@code snapshot} sites are also covered by
+ * {@code FilesystemPluginTckTest}, whose source refuses a scope with no {@code dir}. Three suites carry
+ * a non-empty {@code scopeParams()}: this one, the filesystem one, and the plugin template's FIX
+ * source — and the last of those is built by no gate in this repo (#238).
  */
 public final class ScopedOnlyPlugin implements DataSourcePlugin {
 
@@ -65,10 +66,10 @@ public final class ScopedOnlyPlugin implements DataSourcePlugin {
      * Fails loudly if the scope did not arrive — which is what makes the inherited cases the falsifier,
      * with no extra case and no change to the suite's size.
      *
-     * <p>If the kit ever stops passing {@code scopeParams()} at any of its four scoped call sites, the
-     * inherited case that uses that site goes red here. That matters most for the SECOND snapshot site:
-     * every other suite in the tree leaves {@code scopeParams()} empty, so un-scoping it would otherwise
-     * be invisible everywhere.
+     * <p>If the kit ever stops passing {@code scopeParams()} at any of its scoped call sites, the
+     * inherited case that uses that site goes red here. That matters most for the snapshot sites: every
+     * other suite in the tree leaves {@code scopeParams()} empty, so un-scoping one would otherwise be
+     * invisible everywhere.
      */
     private static String requireScope(final FieldMap params, final String call) {
         requirePresent(params, PARAM_VENUE, call);
@@ -133,6 +134,15 @@ public final class ScopedOnlyPlugin implements DataSourcePlugin {
                     .string(PARAM_VENUE, venue)
                     .decimal(PARAM_TICK, TICK_AS_STORED)
                     .string("id", String.valueOf(i))
+                    .build());
+            // And a PATCH, carrying its param columns alongside what moved. Not padding: without one
+            // the kit's patch rule has no subject and is UNCOVERED, and the rule is the surprising half
+            // — the host drops a patch that omits a scope column, whatever its comment says (#239).
+            // Stripping the two params from this builder is the mutation that proves the rule.
+            listener.onPatch(RecordKey.of(venue + ":" + i), FieldMap.builder()
+                    .string(PARAM_VENUE, venue)
+                    .decimal(PARAM_TICK, TICK_AS_STORED)
+                    .string("seq", String.valueOf(i))
                     .build());
         }, Duration.ZERO, Duration.ofMillis(5));
         active.add(handle);
