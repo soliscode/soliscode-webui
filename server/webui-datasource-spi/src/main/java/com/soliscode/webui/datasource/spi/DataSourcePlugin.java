@@ -49,8 +49,14 @@ public interface DataSourcePlugin extends Plugin {
      * honest</strong> — for a table that declares no params. A plugin whose tables do declare them
      * must override this, and must declare those param names in
      * {@link PluginDescriptor#supportedParams()}; the host refuses to start a source whose metadata
-     * uses a param its plugin does not declare, at reconcile, naming both. Overriding without
-     * honouring would be a lie the host cannot catch, which is what the TCK is for.
+     * uses a param its plugin does not declare, at reconcile, naming both.
+     *
+     * <p><strong>Overriding without honouring is caught, but only at ingest.</strong> The host compares
+     * every row against the scope its stream was opened for and drops the ones that disagree
+     * ({@code SourceIngestBridge.outOfScope}), so a source that ignores {@code request.params()} leaks
+     * nothing — it is simply not served. What it does NOT get is a signal its author will see: the
+     * symptom is a short panel and one log warning. The TCK's
+     * {@code subscribedRowsBelongToTheScopeAskedFor} is that signal, in the plugin's own build.
      *
      * @param table    the table to stream
      * @param request  the scope, plus a filter and row bound the plugin may honour or ignore

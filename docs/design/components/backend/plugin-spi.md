@@ -248,9 +248,15 @@ yourself wins — nearest definition):
    The kit calls the **scoped** overload, because that is the one the host calls
    (`SourceRuntime`) — a plugin that overrides only the scoped form, as a parameterised source is
    meant to, was unrunnable until #209. The scope comes from a `scopeParams()` hook, defaulting to
-   empty. **It does not yet assert that the rows come back scoped**: a plugin can override the scoped
-   overload, ignore `request.params()` and pass. Filed as **#210**; §ADR-0035's "the TCK is what makes
-   it true" is not discharged until it lands.
+   empty. Since **#210** it also asserts that the rows **come back scoped**:
+   `subscribedRowsBelongToTheScopeAskedFor` and `snapshotRowsBelongToTheScopeAskedFor` check every
+   delivered row against the scope asked for with the host's own `ScopeValues.matches`, re-keyed from
+   param ids to row columns the way `SourceRuntime.byColumn` does. Both skip on an empty
+   `scopeParams()`, and both **require at least one row** — a delete-only stream or an empty scope would
+   otherwise satisfy the loop while asserting nothing. This is diagnostics, not containment: a source
+   that ignores its params is already refused row-by-row at ingest
+   (`SourceIngestBridge.outOfScope`), so what the kit adds is that the author learns it from a red test
+   rather than from a short panel.
    **Snapshot** (if `providesSnapshot()`): rows are full rows, carry every key column, and are unique
    per key — asked with `scopeParams()`, and **not** gated on SUBSCRIBE, so a pull-only source is
    covered. The liveness companion (a snapshot after deliveries is non-empty) *is* gated on SUBSCRIBE,

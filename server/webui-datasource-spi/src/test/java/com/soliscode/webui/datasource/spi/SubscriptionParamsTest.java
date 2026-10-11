@@ -126,8 +126,10 @@ class SubscriptionParamsTest {
      * that advertises a param it cannot honour is the one lie the descriptor check cannot catch.
      *
      * <p>ADR-0035 §2 is explicit that this is a COMPATIBILITY guard and not a trust mechanism — it
-     * catches a plugin nobody rebuilt, and cannot catch one that overrides and then ignores. The
-     * descriptor and the TCK are the trust half. This asserts only what it claims to.
+     * catches a plugin nobody rebuilt, and not one that overrides and then ignores. That second case is
+     * caught at INGEST, where {@code SourceIngestBridge.outOfScope} drops a row that disagrees with its
+     * stream's scope; the descriptor and the TCK make the author find out at their desk instead of from
+     * a short panel (#210). This asserts only what it claims to.
      */
     @Test
     void anUnWidenedPluginIsDetectable() throws Exception {

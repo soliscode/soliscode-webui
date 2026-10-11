@@ -180,7 +180,7 @@ not resume** after `stop()`. (Not that it is fenced at `stop()`: the SPI lets an
 the kit drains to quiescence first and then requires the stream to stay stopped.)
 
 **Read the skip count, not just the colour.** Most cases are gated on the `SUBSCRIBE` capability, so a
-pull-only source runs 3 of 15 and skips 12 — green, and it has tested almost nothing. The template
+pull-only source runs 3 of 17 and skips 14 — green, and it has tested almost nothing. The template
 subclasses the TCK for *both* its plugins for this reason.
 
 Scope it with **`scopeParams()`**. The kit calls the **scoped** `subscribe` — the overload the host
@@ -188,13 +188,27 @@ actually calls — and asks `snapshot()` with the same scope, so a parameterised
 it will be run. If you override `refuseScope`, it also checks you do not refuse that scope.
 
 **A pull source must also override `providesSnapshot()` to `true`** — it defaults to off, so announcing
-the fix above changes nothing on its own. That takes a `SNAPSHOT`-only source from 3 of 15 to 4. (Both were broken until **#209**: the kit called the unscoped overload, so a source
-overriding only the scoped one — what a parameterised source is supposed to do — errored out of every
-SUBSCRIBE case; and the snapshot cases were gated on SUBSCRIBE, so a pull-only source got none.)
+the fix above changes nothing on its own. That turns on `snapshotRowsAreWellFormed`, and
+`snapshotRowsBelongToTheScopeAskedFor` as well if you also supply a `scopeParams()`. (Both were broken
+until **#209**: the kit called the unscoped overload, so a source overriding only the scoped one — what
+a parameterised source is supposed to do — errored out of every SUBSCRIBE case; and the snapshot cases
+were gated on SUBSCRIBE, so a pull-only source got none.)
 
-One thing it still does **not** do: assert the rows actually come back scoped. You can override the
-scoped `subscribe`, ignore `request.params()`, serve the whole table and pass. Test that yourself until
-**#210** lands.
+**Since #210 the kit asserts that the rows come back scoped.** `subscribedRowsBelongToTheScopeAskedFor`
+and `snapshotRowsBelongToTheScopeAskedFor` check every row you deliver against the scope they asked
+with, so overriding the scoped `subscribe` and then ignoring `request.params()` is now a red test
+rather than a green one. Both are gated on a non-empty `scopeParams()` — supplying one is what turns
+scope conformance on for your plugin — and both require **at least one row**, so an empty scope fails
+loudly instead of passing while checking nothing.
+
+Two things to know when it reddens on you:
+
+- **every row must carry every param column**, with a value that matches the scope. The host drops rows
+  that do not (`SourceIngestBridge`), so a plugin failing this case is one whose rows would not be
+  served — an empty panel, not a leak.
+- **a patch must carry them too**, even onto a row the host already holds, and even though a patch
+  otherwise carries only what changed. That is what the host currently enforces; whether it should is
+  **#239**. Until that resolves, include your param columns in every patch.
 
 ## 4. Describe your UI
 
