@@ -207,6 +207,9 @@ class SourceIngestBridgeTest {
 
     private static final class CapturingPublisher implements RecordPublisher {
         volatile long lastEpoch = -1L;
+        /** What was actually PUBLISHED — the only way to see that a delta was admitted, not just that
+         *  it left the cache unchanged (#241). */
+        final List<RecordDelta> deltas = new java.util.concurrent.CopyOnWriteArrayList<>();
 
         @Override
         public void publish(final RecordDelta delta, final long srcTimestampMicros) {
@@ -216,6 +219,7 @@ class SourceIngestBridgeTest {
         @Override
         public void publish(final RecordDelta delta, final long srcTimestampMicros, final long leaseEpoch) {
             lastEpoch = leaseEpoch;
+            deltas.add(delta);
         }
 
         @Override
@@ -288,6 +292,106 @@ class SourceIngestBridgeTest {
                 "a patch carrying only what moved must be APPLIED once its row is attributed — it is "
                         + "what the SPI means by a patch, and dropping it empties a panel");
         assertEquals("/home", scopedCache.rows("files").get(0).fields().getString("dir"));
+    }
+
+    /**
+     * A DELETE of another scope's row is refused (#241).
+     *
+     * <p>The same shared-cache hazard as #239's patch case, through the other destructive delta: a
+     * key held here may belong to a stream this one never opened, and `rows.remove` does not care
+     * whose it is.
+     */
+    @Test
+    void aDeleteOfAnotherScopesRowIsRefused() {
+        final LastValueCache shared = new LastValueCache();
+        final SourceIngestBridge etc = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/etc").build());
+        final SourceIngestBridge home = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").build());
+
+        etc.onRecord(RecordKey.of("k1"), FieldMap.builder()
+                .put("dir", "/etc").put("name", "theirs").build());
+        home.onDelete(RecordKey.of("k1"));
+
+        assertEquals(1, shared.size(),
+                "a stream opened for /home may not delete a row held for /etc");
+        assertEquals("theirs", shared.rows("files").get(0).fields().getString("name"));
+    }
+
+    /**
+     * A delete for a key this cache does NOT hold still goes through — and must (#241).
+     *
+     * <p>The case an earlier version of this rule refused, on the argument that nothing live could
+     * hold such a row. That argument is false: eviction drops a released scope's rows from THIS cache
+     * and publishes nothing, while the UI server's {@code MaterializedTable} is a different object
+     * with no scope eviction, and a new subscription seeds its view from that store before its scope
+     * reaches demand. So an unheld key can be live on a client's screen, and swallowing its delete
+     * strands exactly the stale row the guard was imagined to protect.
+     *
+     * <p>Asserting a no-op on the cache is not the point and would hold either way; what this pins is
+     * that the delta is ADMITTED, which is visible only in what was published.
+     */
+    @Test
+    void aDeleteForAnUnheldKeyIsStillPublished() {
+        final CapturingPublisher published = new CapturingPublisher();
+        final SourceIngestBridge scoped = new SourceIngestBridge("files", new LastValueCache(),
+                published, new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").build());
+
+        scoped.onDelete(RecordKey.of("gone"));
+
+        assertEquals(List.of(new RecordDelta.Delete(RecordKey.of("gone"))), published.deltas,
+                "an unheld delete must still be published: a client seeded from the UI server's "
+                        + "store can be holding that row, and nothing else will ever remove it (#242)");
+    }
+
+    /**
+     * A {@code Clear} from a SCOPED stream is refused, and the other scope's rows survive (#241).
+     *
+     * <p>A Clear carries no key and no scope at any layer — `RecordDelta.Clear`, `onClear()`,
+     * `KIND_CLEAR` — and its effect is table-wide: this cache, then the UI server's whole
+     * materialization, then every subscriber of the table. One scope resetting all of them is not
+     * expressible, so it is refused.
+     */
+    @Test
+    void aClearFromAScopedStreamIsRefused() {
+        final LastValueCache shared = new LastValueCache();
+        final SourceIngestBridge etc = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/etc").build());
+        final SourceIngestBridge home = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").build());
+
+        etc.onRecord(RecordKey.of("k1"), FieldMap.builder()
+                .put("dir", "/etc").put("name", "theirs").build());
+        home.onClear();
+
+        assertEquals(1, shared.size(),
+                "a scoped stream's Clear must not wipe another scope's rows");
+    }
+
+    /**
+     * An UNSCOPED table's {@code Clear} still works — the regression this must not cause.
+     *
+     * <p>`onClear()` is in live use on unscoped tables (`SystemInfoPlugin`'s history tables reset
+     * themselves at subscribe), and ADR-0035 is explicit that a change to the published SPI must leave
+     * every existing plugin behaving as before. The `paramColumns.isEmpty()` early return is what
+     * makes that true; this case is what proves the early return is doing it.
+     */
+    @Test
+    void anUnscopedClearStillClears() {
+        final LastValueCache cache = new LastValueCache();
+        final SourceIngestBridge unscoped =
+                new SourceIngestBridge("notes", cache, new CapturingPublisher());
+
+        unscoped.onRecord(RecordKey.of("k1"), FieldMap.builder().put("name", "a").build());
+        assertEquals(1, cache.size());
+        unscoped.onClear();
+
+        assertEquals(0, cache.size(), "an unscoped table's Clear is still wholesale, as it always was");
     }
 
     /**

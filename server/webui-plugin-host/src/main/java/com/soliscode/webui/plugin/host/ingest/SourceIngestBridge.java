@@ -57,6 +57,9 @@ public final class SourceIngestBridge implements SubscriptionListener {
     private volatile boolean warnedOutOfScope;
     /** Likewise for a patch onto a row held for a scope this stream never opened (#239). */
     private volatile boolean warnedForeignPatch;
+    /** Likewise for a delete of another scope's row, and for a Clear on a scoped stream (#241). */
+    private volatile boolean warnedForeignDelete;
+    private volatile boolean warnedScopedClear;
 
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher) {
@@ -176,19 +179,77 @@ public final class SourceIngestBridge implements SubscriptionListener {
             case RecordDelta.Upsert upsert -> missingParam(upsert.key(), upsert.fields())
                     || outOfScope(upsert.key(), upsert.fields(), true);
             case RecordDelta.Patch patch -> patchRefused(patch);
-            // UNCOVERED, not passing: a DELETE removes whatever row holds the key, and a CLEAR is
-            // `rows.clear()` over the whole shared table — so a scoped stream can destroy another
-            // scope's rows through either, which is the same species as the patch hazard below.
-            // Latent rather than live: the only `onClear` in the tree is
-            // SystemInfoPlugin.HistorySubscription, whose tables declare no params, and the pull
-            // path's deletes come from `cache.scopedRows(...)` and so are confined by construction.
-            // Deliberately NOT closed here, because this file's #239 change RELAXES a rule while
-            // scope-checking these two would TIGHTEN one — refusing deltas production accepts today
-            // and breaking any source that legitimately clears its own scope. Needs its own design
-            // (what does CLEAR even mean for one scope of a shared cache?). Filed as #241.
-            case RecordDelta.Delete ignored -> false;
-            case RecordDelta.Clear ignored -> false;
+            case RecordDelta.Delete delete -> deleteRefused(delete);
+            // A CLEAR CANNOT BE SCOPED, so a scoped stream may not send one (#241). It carries no key
+            // and no scope — not in `RecordDelta.Clear`, not in the SPI's `onClear()`, not in the
+            // wire's `KIND_CLEAR` — and its effect is table-wide at every layer: this cache, then the
+            // UI server's whole `MaterializedTable` via `SourceTableFeed.onClear`, then every client
+            // subscribed to the table whatever scope it asked for. One scope's source resetting all of
+            // them is not a thing the SPI can express, so it is refused rather than reinterpreted.
+            //
+            // Reinterpreting it as "clear MY scope" would need a scope on the wire, i.e. a protocol
+            // change plus UI-server and client work — a different slice. Refusing says what is true
+            // today, and an unscoped table is untouched by the early return above, which is where
+            // `onClear` is actually used (SystemInfoPlugin's history tables).
+            case RecordDelta.Clear ignored -> refuseScopedClear();
         };
+    }
+
+    /**
+     * Whether a DELETE is refused: only when the row it would remove is demonstrably SOMEONE ELSE'S
+     * (#241).
+     *
+     * <p>Three cases, and only the middle one is refused:
+     *
+     * <ul>
+     *   <li><strong>held, and a member of this stream's scope</strong> — the normal case;</li>
+     *   <li><strong>held by another scope</strong> — refused. The cache is shared table-wide, so a key
+     *       held here may belong to a stream this one never opened, and deleting it would destroy
+     *       another subscriber's data;</li>
+     *   <li><strong>not held at all</strong> — ALLOWED, unchanged from before #241.</li>
+     * </ul>
+     *
+     * <p><strong>Why the third case passes, which is not the obvious choice.</strong> Refusing it
+     * would STRAND a row a client can still see. Eviction removes a released scope's rows from this
+     * cache and publishes nothing (`LastValueCache.evictScope`: "a local eviction, not a deletion"),
+     * but the UI server's {@code MaterializedTable} is a different object with no scope eviction at
+     * all — and a new subscription seeds its view from that store BEFORE its scope reaches demand
+     * ({@code ResumableSession} creates the view, then runs {@code onScopesChanged} outside the lock).
+     * So a key absent here can be live on a client's screen, and the delete that would remove it is
+     * the one this guard would have swallowed. An earlier version of this rule refused it on the
+     * argument that "demand follows subscriptions, so nothing live holds it" — which is false for
+     * exactly that reason.
+     *
+     * <p>It also keeps the host honest about its own deltas: the pull driver computes its diff from
+     * {@code cache.scopedRows(...)} and then emits each delete separately, with no lock spanning the
+     * two, so a key it decided was gone may have moved by the time this runs. Under the rule above
+     * such a delete is refused only if the row is now someone else's — which is the right answer
+     * anyway — rather than because the cache no longer holds it.
+     */
+    private boolean deleteRefused(final RecordDelta.Delete delete) {
+        if (!cache.contains(delete.key()) || cache.heldInScope(delete.key(), scope)) {
+            return false;
+        }
+        if (!warnedForeignDelete) {
+            warnedForeignDelete = true;
+            LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
+                    + " deleted a row held for a scope this stream did not open (it asked for " + scope
+                    + ") — a source may only delete what it serves; dropped. Key: " + delete.key());
+        }
+        return true;
+    }
+
+    /** Refuse a table-wide {@code Clear} from a scoped stream, warning once. */
+    private boolean refuseScopedClear() {
+        if (!warnedScopedClear) {
+            warnedScopedClear = true;
+            LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
+                    + " sent onClear() on a SCOPED stream (opened for " + scope + ") — a Clear is"
+                    + " table-wide at every layer and would reset every other scope's subscribers,"
+                    + " so it cannot be honoured for one scope; dropped. Delete the rows this scope"
+                    + " no longer has instead (ADR-0035 §3, #241)");
+        }
+        return true;
     }
 
     /**

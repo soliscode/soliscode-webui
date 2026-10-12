@@ -206,6 +206,11 @@ Two things to know when it reddens on you:
 - **every row must carry every param column**, with a value that matches the scope. The host drops rows
   that do not (`SourceIngestBridge`), so a plugin failing this case is one whose rows would not be
   served — an empty panel, not a leak.
+- **`onClear()` is for unscoped tables only** (#241). It carries no scope at any layer, so it would
+  reset every other scope's subscribers; from a scoped subscription it is dropped with a warning.
+  Retract rows with `onDelete` instead. And **delete only what your scope holds** — a delete for a key
+  another scope holds is dropped (one for a key the server does not hold is still delivered, since a
+  client may still have it).
 - **a patch is judged by whether its key is already held** (#239). Onto a row the host holds for your
   scope, a patch may carry only what changed — the row it lands on answers the rest. But a patch for a
   key nothing holds **inserts** (the host merges it into a new row), so it must carry every param
