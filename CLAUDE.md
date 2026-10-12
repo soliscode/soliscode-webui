@@ -65,7 +65,11 @@ Run these before opening or merging an MR; **all must be green.**
   `mvn verify` stays green (#238; it happened three MRs running). **Run it after changing either
   module's MAIN sources.** It installs those two from the working tree first — the template asks for
   `0.1.0-SNAPSHOT` from `~/.m2`, so a plain `mvn -f tools/plugin-template/pom.xml verify` can pass
-  against a months-old install, the same trap `enforcer-selftest` was written around. It then asserts
+  against a months-old install, the same trap `enforcer-selftest` was written around. **All four** of
+  them, listed in the script — `-am` alone is not enough, because it builds a module's *upstream* deps
+  and `webui-plugin-host` is a downstream sibling the template depends on directly; the first version
+  of this script omitted it and reported a green gate while that jar's discovery was broken in the
+  working tree. If you add a direct dependency to the template, add it there. It then asserts
   the build *exercised* the kit rather than skipping it, by **exact** executed-test counts and by name
   on `subscribedRowsBelongToTheScopeAskedFor`: the template is one of only three suites in the
   monorepo with a non-empty `scopeParams()`, and when that case was made to skip, `mvn verify` stayed

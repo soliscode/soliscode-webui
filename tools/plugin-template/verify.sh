@@ -16,8 +16,10 @@
 #      `mvn -f tools/plugin-template/pom.xml verify` can therefore pass against code that no longer
 #      exists. The same trap `tools/enforcer-selftest/selftest.sh` was written around, where a
 #      `<relativePath>` outside the repo silently resolved a months-old parent. Closed by INSTALLING
-#      the SPI and TCK from the working tree first, so what the template resolves is what this script
-#      just built — freshness by construction rather than by assertion.
+#      every in-repo artifact the template resolves directly (see TEMPLATE_DEPS), so what it resolves
+#      is what this script just built — freshness by construction rather than by assertion. Getting
+#      that SET right is the whole of the property: the first version installed the SPI and TCK and
+#      trusted `-am` for the rest, which silently omitted webui-plugin-host.
 #
 #   2. A BUILD THAT EXERCISES NOTHING. Most TCK cases are capability-gated, so a green template build
 #      whose suites all SKIPPED would look identical to one that conformed (#215's shape, and
@@ -39,14 +41,27 @@ note() { printf '%s\n' "$*"; }
 fail() { printf '  FAIL  %s\n' "$*"; FAILURES=$((FAILURES + 1)); }
 pass() { printf '  ok    %s\n' "$*"; }
 
-note "== 1. installing the SPI and TCK from the working tree (closes stale resolution)"
+# EVERY in-repo artifact the template resolves DIRECTLY, derived from its POM rather than guessed:
+#   webui-datasource-spi (provided), webui-common (provided), webui-datasource-tck + webui-plugin-host
+#   (test). `-am` is not enough on its own — it builds a module's UPSTREAM dependencies, and
+#   webui-plugin-host is a downstream SIBLING of the SPI, so an earlier version of this script installed
+#   only the SPI and TCK and left `PluginPackagingIT` resolving a possibly-stale host jar. That is the
+#   jar whose `PluginDiscovery`/`PluginRegistry` the IT exercises, i.e. exactly the packaging contract
+#   this gate claims to verify — and #241 changed `webui-plugin-host`, so the hole was live on the first
+#   branch the gate was pointed at. Listed explicitly so adding a direct dependency to the template
+#   without adding it here is the kind of omission a reader can see.
+TEMPLATE_DEPS="server/webui-datasource-spi,server/webui-common,server/webui-datasource-tck,server/webui-plugin-host"
+
+mkdir -p "$ROOT/target"   # the log redirections below are what fail first if it is absent
+
+note "== 1. installing the template's in-repo dependencies from the working tree"
 if ! mvn -o -q -f "$ROOT/pom.xml" install -DskipTests -Djacoco.skip=true \
-        -pl server/webui-datasource-spi,server/webui-datasource-tck -am > "$ROOT/target/template-install.log" 2>&1; then
-    note "  the SPI/TCK install FAILED — the template cannot be tested against this tree:"
+        -pl "$TEMPLATE_DEPS" -am > "$ROOT/target/template-install.log" 2>&1; then
+    note "  the install FAILED — the template cannot be tested against this tree:"
     tail -25 "$ROOT/target/template-install.log" | sed 's/^/    /'
     exit 1
 fi
-pass "webui-datasource-spi + webui-datasource-tck installed from $ROOT"
+pass "installed from $ROOT: $TEMPLATE_DEPS"
 
 note "== 2. building the template"
 LOG="$ROOT/target/template-verify.log"
