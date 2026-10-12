@@ -33,7 +33,7 @@ because someone asked.
 | `Subscribe.filter`, `SubscribeUpdate.filter` | the client can already express a scope and **re-point a live subscription with no teardown** — wired end to end by ADR-0033's view params (#180) |
 | `snapshot(TableSpec, SnapshotRequest{filter, maxRows})` | push-down filtering **already exists**, on the one-shot path |
 | `TABLE_STATUS: LIVE \| STALE \| ERROR` | a staleness signal **specified** in doc 08 as driving panel UX. This row said "already driving" until slice 4b went looking for the sender and found there wasn't one; the client half is still missing in the same way (nothing consumes it) and is 4c's. Kept in this table because the FRAME, its codec entry and its decoder are real and are not being reinvented — but it was a signal nobody sent to nobody, and reading this row as "working" is how it stayed that way |
-| `SubscriptionListener.onClear()` | a source can already invalidate wholesale |
+| `SubscriptionListener.onClear()` | a source can already invalidate wholesale — and this row said only that until #241 asked what "wholesale" means once this ADR's own scopes exist. It is table-wide at every layer (the host's shared cache, the UI server's whole `MaterializedTable`, every subscriber of the table), and carries no scope anywhere, so one scope's source cannot use it without resetting all the others. Now refused on a scoped stream; still wholesale, and still used, on an unscoped one. The second row in this table to be read as fine and not be |
 | `Capability.SUBSCRIBE \| QUERY \| COMMAND` | declared per plugin, routed by the host, validated at publish |
 
 So the client half is largely built. What is missing is below it.

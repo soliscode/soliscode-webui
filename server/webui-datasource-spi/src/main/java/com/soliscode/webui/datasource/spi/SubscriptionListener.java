@@ -16,9 +16,25 @@ public interface SubscriptionListener {
     /** Only the changed fields at {@code key}; the view engine maintains the whole row. */
     void onPatch(RecordKey key, FieldMap changed);
 
-    /** Removes {@code key}. */
+    /**
+     * Removes {@code key}.
+     *
+     * <p>On a SCOPED table, only a row this subscription's scope holds (ADR-0035 §3, #241): every
+     * scope of a table shares one server-side store, so a delete for a key another scope holds is
+     * dropped rather than obeyed. A delete for a key the server does not hold is still delivered —
+     * a client may be holding it.
+     */
     void onDelete(RecordKey key);
 
-    /** Resets the table; the host triggers the re-snapshot flow. */
+    /**
+     * Resets the table; the host triggers the re-snapshot flow.
+     *
+     * <p><strong>Unscoped tables only</strong> (#241). A Clear carries no key and no scope — not
+     * here, not in the record stream, not on the wire — and its effect is table-wide at every layer,
+     * ending at every client subscribed to the table whatever scope it asked for. There is therefore
+     * no way to express "reset my scope", and a Clear from a subscription that was opened WITH a scope
+     * is dropped with a warning rather than applied to everyone. A scoped source that needs to retract
+     * rows deletes them.
+     */
     void onClear();
 }
