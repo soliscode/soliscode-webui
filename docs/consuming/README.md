@@ -206,9 +206,11 @@ Two things to know when it reddens on you:
 - **every row must carry every param column**, with a value that matches the scope. The host drops rows
   that do not (`SourceIngestBridge`), so a plugin failing this case is one whose rows would not be
   served — an empty panel, not a leak.
-- **a patch must carry them too**, even onto a row the host already holds, and even though a patch
-  otherwise carries only what changed. That is what the host currently enforces; whether it should is
-  **#239**. Until that resolves, include your param columns in every patch.
+- **a patch is judged by whether its key is already held** (#239). Onto a row the host holds for your
+  scope, a patch may carry only what changed — the row it lands on answers the rest. But a patch for a
+  key nothing holds **inserts** (the host merges it into a new row), so it must carry every param
+  column exactly as an upsert does. The kit replays your deliveries in order and applies the same two
+  rules, so emit the upsert before the patch and the ordinary case needs nothing special.
 
 ## 4. Describe your UI
 

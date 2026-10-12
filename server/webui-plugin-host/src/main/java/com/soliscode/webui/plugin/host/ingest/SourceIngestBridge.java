@@ -55,6 +55,8 @@ public final class SourceIngestBridge implements SubscriptionListener {
     private volatile boolean warnedUnattributable;
     /** Likewise for a row belonging to a scope this stream never asked for. */
     private volatile boolean warnedOutOfScope;
+    /** Likewise for a patch onto a row held for a scope this stream never opened (#239). */
+    private volatile boolean warnedForeignPatch;
 
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher) {
@@ -172,17 +174,68 @@ public final class SourceIngestBridge implements SubscriptionListener {
         }
         return switch (delta) {
             case RecordDelta.Upsert upsert -> missingParam(upsert.key(), upsert.fields())
-                    || outOfScope(upsert.key(), upsert.fields());
-            // A patch onto an existing row is exempt from the ATTRIBUTION check (the row was
-            // attributed when it arrived, and a patch legitimately carries only what changed) but NOT
-            // from the scope check: a patch that carries a param column with a different value MOVES
-            // the row to another scope, and this stream has no business moving it there.
-            case RecordDelta.Patch patch -> (!cache.contains(patch.key())
-                    && missingParam(patch.key(), patch.changed()))
-                    || outOfScope(patch.key(), patch.changed());
+                    || outOfScope(upsert.key(), upsert.fields(), true);
+            case RecordDelta.Patch patch -> patchRefused(patch);
+            // UNCOVERED, not passing: a DELETE removes whatever row holds the key, and a CLEAR is
+            // `rows.clear()` over the whole shared table — so a scoped stream can destroy another
+            // scope's rows through either, which is the same species as the patch hazard below.
+            // Latent rather than live: the only `onClear` in the tree is
+            // SystemInfoPlugin.HistorySubscription, whose tables declare no params, and the pull
+            // path's deletes come from `cache.scopedRows(...)` and so are confined by construction.
+            // Deliberately NOT closed here, because this file's #239 change RELAXES a rule while
+            // scope-checking these two would TIGHTEN one — refusing deltas production accepts today
+            // and breaking any source that legitimately clears its own scope. Needs its own design
+            // (what does CLEAR even mean for one scope of a shared cache?). Filed as #241.
             case RecordDelta.Delete ignored -> false;
             case RecordDelta.Clear ignored -> false;
         };
+    }
+
+    /**
+     * Whether a PATCH is refused, in the three cases a patch can be in (#239).
+     *
+     * <p>A patch carries only what MOVED — that is what the SPI means by one — so it generally cannot
+     * be attributed from its own fields. Where its scope comes from therefore depends on whether the
+     * row is already held:
+     *
+     * <ul>
+     *   <li><strong>not held</strong> — the patch INSERTS. {@link LastValueCache#apply} merges with
+     *       {@code Map.merge}, which creates the row when the key is absent, so this is an upsert
+     *       wearing a patch's clothes and must carry its scope like one.</li>
+     *   <li><strong>held, and the row is a member of this stream's scope</strong> — legitimate. Only
+     *       the param columns the patch actually CARRIES are checked, because one it omits is
+     *       answered by the row it is landing on.</li>
+     *   <li><strong>held, but the row is not in this scope</strong> — refused. The cache is shared
+     *       table-wide, so a key held here may belong to a stream this one never opened, and a patch
+     *       that could not be attributed from its own fields must not inherit someone else's.</li>
+     * </ul>
+     *
+     * <p>Before #239 all three collapsed into one strict check, because {@code outOfScope} treats an
+     * absent column as out-of-scope — so an ordinary partial patch was DROPPED under any non-empty
+     * scope, which is every scope production has. Three comments in this file and
+     * {@code anInsertShapedPatchWithoutItsParamColumnIsDropped} all said the opposite was intended;
+     * that test passed only because it left {@code openedFor} empty, making the check vacuous.
+     *
+     * <p>Reads the cache under the {@code writeLock} its caller already holds — the same read
+     * {@code contains} was already doing, for the same reason.
+     */
+    private boolean patchRefused(final RecordDelta.Patch patch) {
+        if (!cache.contains(patch.key())) {
+            return missingParam(patch.key(), patch.changed())
+                    || outOfScope(patch.key(), patch.changed(), true);
+        }
+        if (!paramColumns.isEmpty() && !cache.heldInScope(patch.key(), scope)) {
+            if (!warnedForeignPatch) {
+                warnedForeignPatch = true;
+                LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
+                        + " patched a row held for a scope this stream did not open (it asked for "
+                        + scope + ") — a patch carries only what changed, so it cannot be attributed"
+                        + " on its own and must not inherit another scope's row; dropped. Key: "
+                        + patch.key());
+            }
+            return true;
+        }
+        return outOfScope(patch.key(), patch.changed(), false);
     }
 
     /**
@@ -196,8 +249,13 @@ public final class SourceIngestBridge implements SubscriptionListener {
      * subscription and is no help at all to that one, so they are refused here, at the only point
      * that knows which scope was asked for.
      */
-    private boolean outOfScope(final RecordKey key, final FieldMap fields) {
+    private boolean outOfScope(final RecordKey key, final FieldMap fields, final boolean requireEvery) {
         for (final String column : scope.columns()) {
+            if (!requireEvery && !fields.has(column)) {
+                // A PATCH that omits a param column says nothing about scope, and the row it lands on
+                // has already been checked (#239). Only a column it CARRIES can move the row.
+                continue;
+            }
             final Object got = fields.get(column);
             // ABSENT counts as out of scope, not as "no opinion". A row that does not carry the
             // column this stream is scoped by cannot be shown to belong to it, and admitting it is

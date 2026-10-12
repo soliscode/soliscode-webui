@@ -135,6 +135,29 @@ public final class LastValueCache {
         return rows.containsKey(key);
     }
 
+    /**
+     * Whether the row held for {@code key} is a MEMBER of {@code params} (#239).
+     *
+     * <p>What a scoped stream asks before patching a row it did not insert. Every scope of a table
+     * shares this cache, so a key held here may have been put there by a different stream — and a
+     * patch carrying only what changed cannot be attributed from its own fields, which is the whole
+     * reason it needs asking.
+     *
+     * <p><strong>Membership, not exclusive ownership.</strong> Two scopes can both hold one row:
+     * a scope is a {@link FieldMap} and {@code {dir}} is a subset of {@code {dir, depth}}, which is
+     * why {@link #evictScope} asks what is still retained rather than arguing about shapes. So this
+     * answers "does this row belong to the asking scope", and two overlapping streams may both
+     * legitimately patch it. A rule written around disjointness would refuse the narrower one.
+     *
+     * <p>Answers {@code false} for a key that is not held at all, so a caller cannot mistake
+     * "absent" for "mine" — the fail-closed direction, and the insert-shaped case is
+     * {@link #contains}'s to distinguish.
+     */
+    public boolean heldInScope(final RecordKey key, final FieldMap params) {
+        final FieldMap held = rows.get(key);
+        return held != null && inScope(held, params);
+    }
+
     public int size() {
         return rows.size();
     }

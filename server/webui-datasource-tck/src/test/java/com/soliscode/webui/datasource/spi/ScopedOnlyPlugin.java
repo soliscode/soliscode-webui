@@ -135,14 +135,24 @@ public final class ScopedOnlyPlugin implements DataSourcePlugin {
                     .decimal(PARAM_TICK, TICK_AS_STORED)
                     .string("id", String.valueOf(i))
                     .build());
-            // And a PATCH, carrying its param columns alongside what moved. Not padding: without one
-            // the kit's patch rule has no subject and is UNCOVERED, and the rule is the surprising half
-            // — the host drops a patch that omits a scope column, whatever its comment says (#239).
-            // Stripping the two params from this builder is the mutation that proves the rule.
+            // TWO patch shapes, because after #239 a scoped source may legitimately emit either and
+            // this double is the repo's reference for what one may do.
+            //
+            // (1) CARRYING its param columns. The subject for the carried-column rule: a param column
+            // a patch does carry must still match the scope, since one carrying a different value
+            // would MOVE the row. Changing `venue` here to a different value is that mutation.
             listener.onPatch(RecordKey.of(venue + ":" + i), FieldMap.builder()
                     .string(PARAM_VENUE, venue)
                     .decimal(PARAM_TICK, TICK_AS_STORED)
                     .string("seq", String.valueOf(i))
+                    .build());
+            // (2) OMITTING them, onto the key upserted above. Before #239 the host dropped this under
+            // any real scope and the kit was strict to match; now the row it lands on answers the
+            // scope. This is the falsifier for a kit left strict — and note it is only legitimate
+            // BECAUSE the upsert came first: the same delta for a key nothing holds INSERTS, and both
+            // host and kit hold it to an upsert's rule.
+            listener.onPatch(RecordKey.of(venue + ":" + i), FieldMap.builder()
+                    .string("seq", String.valueOf(i + 100))
                     .build());
         }, Duration.ZERO, Duration.ofMillis(5));
         active.add(handle);

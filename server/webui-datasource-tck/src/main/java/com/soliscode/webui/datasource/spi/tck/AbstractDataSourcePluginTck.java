@@ -488,13 +488,31 @@ public abstract class AbstractDataSourcePluginTck {
                     "a scoped subscription delivered " + listener.totalDeliveries() + " frame(s) but no"
                             + " ROW, so there was nothing to check: deletes carry no fields. Either the"
                             + " source does not upsert, or scopeParams() names a scope with no data");
-            for (final Map.Entry<RecordKey, FieldMap> upsert : listener.upserts()) {
-                assertInScope(expected, upsert.getKey(), upsert.getValue(), "an upserted row");
-            }
-            // A PATCH is held to the same rule, which is stronger than it looks and not what the host's
-            // own comment says. See `assertInScope`.
-            for (final Map.Entry<RecordKey, FieldMap> patch : listener.patched()) {
-                assertInScope(expected, patch.getKey(), patch.getValue(), "a patch");
+            // REPLAYED IN ORDER, per key (#239), because whether a patch must carry its scope depends
+            // on whether its key was already held — and that is a question about sequence, not about
+            // how many of each kind arrived.
+            final Set<RecordKey> held = new HashSet<>();
+            for (final RecordingListener.Delivery one : listener.deliveries()) {
+                switch (one.kind()) {
+                    case RECORD -> {
+                        assertInScope(expected, one.key(), one.fields(), "an upserted row", true);
+                        held.add(one.key());
+                    }
+                    case PATCH -> {
+                        // An insert-shaped patch CREATES the row, so it is an upsert in all but name
+                        // and must carry its scope like one; a patch onto a held row may carry only
+                        // what moved. Exactly the host's rule (`SourceIngestBridge.patchRefused`).
+                        final boolean inserting = !held.contains(one.key());
+                        assertInScope(expected, one.key(), one.fields(),
+                                inserting ? "a patch for a key nothing has upserted (it INSERTS, so "
+                                        + "the host holds it to an upsert's rule)" : "a patch",
+                                inserting);
+                        held.add(one.key());
+                    }
+                    case DELETE -> held.remove(one.key());
+                    case CLEAR -> held.clear();
+                    default -> throw new AssertionError("unhandled delivery kind " + one.kind());
+                }
             }
         } finally {
             subscription.close();
@@ -514,7 +532,7 @@ public abstract class AbstractDataSourcePluginTck {
             final Iterator<Map.Entry<RecordKey, FieldMap>> rows = snapshot.rows();
             while (rows.hasNext()) {
                 final Map.Entry<RecordKey, FieldMap> row = rows.next();
-                assertInScope(expected, row.getKey(), row.getValue(), "a snapshot row");
+                assertInScope(expected, row.getKey(), row.getValue(), "a snapshot row", true);
                 seen++;
             }
         }
@@ -561,28 +579,30 @@ public abstract class AbstractDataSourcePluginTck {
     /**
      * Assert a delta belongs to {@code expected}, which is keyed by COLUMN.
      *
-     * <p>Every scope column must be present AND matching, for a patch as much as for a full row —
-     * because that is what the host does, and this kit exists to predict the host. An absent column
-     * fails: {@code ScopeValues.matches(null, …)} is false, by design, so that a mis-keyed scope (ids
-     * where columns were meant) empties a panel instead of silently admitting everything.
+     * <p>Mirrors {@code SourceIngestBridge}'s rule, because a green case here has to mean the plugin's
+     * deltas are actually served:
      *
-     * <p><strong>For a patch this is stronger than the host's own comment claims, and the kit follows
-     * the CODE.</strong> Three places say a patch onto an already-attributed row may carry only what
-     * changed — {@code SourceIngestBridge}'s patch branch, {@code outOfScope}'s javadoc, and
-     * {@code anInsertShapedPatchWithoutItsParamColumnIsDropped}, which asserts in so many words that
-     * "a later patch carrying only `name` is legitimate". The code disagrees: the patch branch is
-     * exempted from the ATTRIBUTION check only, and {@code outOfScope} then runs over every scope
-     * column and treats absence as out-of-scope. So under the non-empty scope that production always
-     * has, such a patch is DROPPED. That test passes only because it constructs its bridge without an
-     * {@code openedFor}, which leaves the scope empty and the check vacuous — a test passing for the
-     * wrong reason, in the host's own suite. Filed as <strong>#239</strong>.
+     * <ul>
+     *   <li>a full ROW, and a patch for a key nothing holds, must carry EVERY scope column — the
+     *       latter inserts, so the host holds it to an upsert's rule;</li>
+     *   <li>a patch onto a held key is checked only on the columns it CARRIES, because a patch
+     *       legitimately carries only what moved and the row it lands on answers the rest.</li>
+     * </ul>
      *
-     * <p>Whichever way that resolves, this kit tracks what production DOES, not what it meant to: a
-     * green case here has to mean the plugin's deltas are actually served.
+     * <p>An absent column fails the strict form: {@code ScopeValues.matches(null, …)} is false by
+     * design, so a mis-keyed scope (ids where columns were meant) empties a panel instead of silently
+     * admitting everything.
+     *
+     * <p>#210 shipped this STRICT for a patch too, and said so, because the host then dropped a
+     * param-less patch under any real scope — the kit followed the code rather than the three comments
+     * claiming otherwise. #239 made the host match its stated intent, so the kit follows it here.
      */
     private static void assertInScope(final FieldMap expected, final RecordKey key, final FieldMap row,
-            final String what) {
+            final String what, final boolean requireEvery) {
         for (final String column : expected.columns()) {
+            if (!requireEvery && !row.has(column)) {
+                continue;
+            }
             final Object got = row.get(column);
             assertTrue(ScopeValues.matches(got, expected.get(column)),
                     what + " carries " + column + "=" + got + " on a stream asked for "
