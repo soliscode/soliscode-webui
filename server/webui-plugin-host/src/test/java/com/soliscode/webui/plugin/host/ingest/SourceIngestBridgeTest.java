@@ -255,18 +255,26 @@ class SourceIngestBridgeTest {
     }
 
     /**
-     * A PATCH can insert, so an insert-shaped one must carry the param columns like an upsert.
+     * A PATCH can insert, so an insert-shaped one must carry the param columns like an upsert — and a
+     * later partial patch onto the attributed row is legitimate.
      *
      * <p>{@link LastValueCache} applies a patch with {@code Map.merge}, which creates the row when the
      * key is absent — so exempting every patch (as an earlier version did, on the reasoning that "a
-     * patch reaches an existing row") left the identical leak open through a different delta. A patch
-     * onto a row already held stays exempt: that row was attributed when it arrived.
+     * patch reaches an existing row") left the identical leak open through a different delta.
+     *
+     * <p><strong>Now under a REAL scope</strong> (#239). This case used the constructor that leaves
+     * {@code openedFor} empty, which made {@code outOfScope} vacuous: it exercised the attribution
+     * path while its javadoc described the scoped one, and its second half — the partial patch — had
+     * never run under a scope at all. Under one it was DROPPED, the opposite of what this case says
+     * and of what three comments in {@code SourceIngestBridge} claimed. Both halves pass here now,
+     * which is the point: insert-shaped is still refused, partial is now admitted.
      */
     @Test
-    void anInsertShapedPatchWithoutItsParamColumnIsDropped() {
+    void anInsertShapedPatchWithoutItsParamColumnIsDroppedButAPartialOneIsNot() {
         final LastValueCache scopedCache = new LastValueCache();
         final SourceIngestBridge scoped = new SourceIngestBridge("files", scopedCache,
-                new CapturingPublisher(), new Object(), 0L, List.of("dir"));
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").build());
 
         // No row held for this key, so the patch would INSERT one — and it carries no `dir`.
         scoped.onPatch(RecordKey.of("k1"), FieldMap.builder().put("name", "orphan").build());
@@ -276,8 +284,127 @@ class SourceIngestBridgeTest {
         scoped.onRecord(RecordKey.of("k1"), FieldMap.builder().put("dir", "/home").build());
         scoped.onPatch(RecordKey.of("k1"), FieldMap.builder().put("name", "real").build());
         assertEquals(1, scopedCache.size());
-        assertEquals("real", scopedCache.rows("files").get(0).fields().getString("name"));
+        assertEquals("real", scopedCache.rows("files").get(0).fields().getString("name"),
+                "a patch carrying only what moved must be APPLIED once its row is attributed — it is "
+                        + "what the SPI means by a patch, and dropping it empties a panel");
         assertEquals("/home", scopedCache.rows("files").get(0).fields().getString("dir"));
+    }
+
+    /**
+     * The held-row check compares by {@code ScopeValues}, not {@code equals} (#186, #239).
+     *
+     * <p>Decimal scope values arrive at whatever scale the source stored, and the scope's side is
+     * canonical — so a stream opened for {@code 0.50} must recognise its own row carrying {@code 0.5}.
+     * Comparing with {@code equals} would make every partial patch look like another scope's row and
+     * drop it, which is the pre-#239 symptom reappearing through a different door.
+     *
+     * <p>It is discharged by REUSE rather than by a second implementation: {@code heldInScope}
+     * delegates to the cache's existing {@code inScope}, the same comparison {@code rows},
+     * {@code scopedRows} and {@code evictScope} use. This case pins that the patch path actually goes
+     * through it.
+     */
+    @Test
+    void theHeldRowIsRecognisedAcrossDecimalScale() {
+        final LastValueCache shared = new LastValueCache();
+        final SourceIngestBridge scoped = new SourceIngestBridge("ticks", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("tick"),
+                FieldMap.builder().decimal("tick", new java.math.BigDecimal("0.50")).build());
+
+        scoped.onRecord(RecordKey.of("k1"), FieldMap.builder()
+                .decimal("tick", new java.math.BigDecimal("0.5")).put("name", "a").build());
+        scoped.onPatch(RecordKey.of("k1"), FieldMap.builder().put("name", "b").build());
+
+        assertEquals("b", shared.rows("ticks").get(0).fields().getString("name"),
+                "0.5 and 0.50 are one scope, so the stream's own row must be recognised as its own");
+    }
+
+    /**
+     * A patch onto a row held for a scope this stream never opened is refused (#239).
+     *
+     * <p>The hazard the fix had to avoid opening. Every scope of a table shares one cache, so
+     * {@code contains(key)} is true for a key ANY stream holds — and "a patch may omit its param
+     * columns" taken on its own would let {@code /home}'s stream write into {@code /etc}'s row. The
+     * omitted column is answered by the row being landed on, which means the row has to be checked.
+     *
+     * <p>Note what makes this falsifiable: the patch is applied by the WRONG stream and carries no
+     * param column at all, so nothing in the delta itself could ever reveal the scope. Only consulting
+     * the held row can.
+     */
+    @Test
+    void aPatchOntoAnotherScopesRowIsRefused() {
+        final LastValueCache shared = new LastValueCache();
+        final SourceIngestBridge etc = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/etc").build());
+        final SourceIngestBridge home = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").build());
+
+        etc.onRecord(RecordKey.of("k1"), FieldMap.builder()
+                .put("dir", "/etc").put("name", "theirs").build());
+        assertEquals(1, shared.size());
+
+        home.onPatch(RecordKey.of("k1"), FieldMap.builder().put("name", "mine").build());
+
+        assertEquals("theirs", shared.rows("files").get(0).fields().getString("name"),
+                "a stream opened for /home may not patch a row held for /etc, even with a delta that "
+                        + "names no param column — the row it lands on is what says whose it is");
+    }
+
+    /**
+     * A patch cannot inherit an UNATTRIBUTABLE row — one in the cache with no param column at all.
+     *
+     * <p>That state is reachable, not hypothetical: {@code evictScope} deliberately keeps such a row
+     * rather than deleting data nobody can attribute
+     * ({@code LastValueCacheTest.aRowMissingTheParamColumnSurvivesEviction}). Since the row belongs to
+     * no scope, no stream may claim it by patching it — and `heldInScope` answers false because
+     * {@code ScopeValues.matches(null, …)} is false, which is the fail-closed direction arriving for
+     * free rather than by a special case.
+     *
+     * <p>Behaviour here is unchanged by #239: before it, the patch was refused because it omitted the
+     * column; now it is refused because the row it lands on cannot be shown to be this stream's. Same
+     * outcome, and worth a case because the REASON moved.
+     */
+    @Test
+    void aPatchOntoAnUnattributableRowIsRefused() {
+        final LastValueCache shared = new LastValueCache();
+        // Seeded directly, as the eviction case does: no bridge would admit this row.
+        shared.apply(new RecordDelta.Upsert(RecordKey.of("k1"),
+                FieldMap.builder().put("name", "orphan").build()));
+        final SourceIngestBridge scoped = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").build());
+
+        scoped.onPatch(RecordKey.of("k1"), FieldMap.builder().put("name", "claimed").build());
+
+        assertEquals("orphan", shared.rows("files").get(0).fields().getString("name"),
+                "a row that belongs to no scope is not this stream's to adopt by patching it");
+    }
+
+    /**
+     * Two OVERLAPPING scopes may both patch one row, because membership is not exclusive ownership.
+     *
+     * <p>A scope is a {@link FieldMap} and {@code {dir}} is a subset of {@code {dir, depth}}, which is
+     * why {@code evictScope} asks what is still retained rather than arguing about shapes. So the
+     * check above has to be MEMBERSHIP: a rule written around disjointness would refuse the narrower
+     * stream's perfectly good patch.
+     */
+    @Test
+    void aNarrowerAndABroaderScopeMayBothPatchTheSameRow() {
+        final LastValueCache shared = new LastValueCache();
+        final SourceIngestBridge broad = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").build());
+        final SourceIngestBridge narrow = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").put("depth", 2L).build());
+
+        broad.onRecord(RecordKey.of("k1"), FieldMap.builder()
+                .put("dir", "/home").put("depth", 2L).put("name", "a").build());
+        narrow.onPatch(RecordKey.of("k1"), FieldMap.builder().put("name", "b").build());
+
+        assertEquals("b", shared.rows("files").get(0).fields().getString("name"),
+                "the narrower scope's row IS a member of its scope, so its partial patch stands");
     }
 
     /**

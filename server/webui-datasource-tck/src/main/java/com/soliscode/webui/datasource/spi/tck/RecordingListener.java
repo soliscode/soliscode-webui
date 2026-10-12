@@ -17,14 +17,33 @@ import com.soliscode.webui.datasource.spi.SubscriptionListener;
  * field lists answer "and what was in them" — needed by the scoped-row cases, which must assert over a
  * RECORDED list rather than through {@link #awaitTotal}, because that one consumes: an assertion made
  * through it would cover only "and nothing afterwards".
+ *
+ * <p>{@link #deliveries()} adds the ORDER (#239), which the per-kind lists cannot express. Whether a
+ * patch is legitimate depends on whether its key was already held, and that is a question about
+ * sequence: two lists can say an upsert and a patch both happened to key {@code k} without saying
+ * which came first. A kit that guessed would either demand a scope a patch need not carry, or pass a
+ * plugin whose insert-shaped patch production drops.
  */
 public final class RecordingListener implements SubscriptionListener {
+
+    /** Which callback a {@link Delivery} was. */
+    public enum Kind { RECORD, PATCH, DELETE, CLEAR }
+
+    /**
+     * One callback, in arrival order.
+     *
+     * @param fields the row for {@code RECORD}, the changed subset for {@code PATCH}, and empty for
+     *               {@code DELETE}/{@code CLEAR}, neither of which carries any
+     */
+    public record Delivery(Kind kind, RecordKey key, FieldMap fields) { }
+
 
     private final List<RecordKey> records = new CopyOnWriteArrayList<>();
     private final List<RecordKey> patches = new CopyOnWriteArrayList<>();
     private final List<RecordKey> deletes = new CopyOnWriteArrayList<>();
     private final List<Map.Entry<RecordKey, FieldMap>> upserts = new CopyOnWriteArrayList<>();
     private final List<Map.Entry<RecordKey, FieldMap>> patched = new CopyOnWriteArrayList<>();
+    private final List<Delivery> ordered = new CopyOnWriteArrayList<>();
     private final Object monitor = new Object();
 
     private volatile boolean throwOnNext;
@@ -43,6 +62,7 @@ public final class RecordingListener implements SubscriptionListener {
     public void onRecord(final RecordKey key, final FieldMap fields) {
         records.add(key);
         upserts.add(new AbstractMap.SimpleImmutableEntry<>(key, fields));
+        ordered.add(new Delivery(Kind.RECORD, key, fields));
         delivered();
     }
 
@@ -50,17 +70,20 @@ public final class RecordingListener implements SubscriptionListener {
     public void onPatch(final RecordKey key, final FieldMap changed) {
         patches.add(key);
         patched.add(new AbstractMap.SimpleImmutableEntry<>(key, changed));
+        ordered.add(new Delivery(Kind.PATCH, key, changed));
         delivered();
     }
 
     @Override
     public void onDelete(final RecordKey key) {
         deletes.add(key);
+        ordered.add(new Delivery(Kind.DELETE, key, FieldMap.empty()));
         delivered();
     }
 
     @Override
     public void onClear() {
+        ordered.add(new Delivery(Kind.CLEAR, RecordKey.of(""), FieldMap.empty()));
         synchronized (monitor) {
             clears++;
         }
@@ -126,5 +149,15 @@ public final class RecordingListener implements SubscriptionListener {
      */
     public List<Map.Entry<RecordKey, FieldMap>> patched() {
         return List.copyOf(patched);
+    }
+
+    /**
+     * Every callback in ARRIVAL ORDER — what a per-key replay needs (#239).
+     *
+     * <p>Recorded before {@code delivered()}, which may throw on the induced-failure path, so the
+     * order here is the order the listener saw rather than the order it survived.
+     */
+    public List<Delivery> deliveries() {
+        return List.copyOf(ordered);
     }
 }
