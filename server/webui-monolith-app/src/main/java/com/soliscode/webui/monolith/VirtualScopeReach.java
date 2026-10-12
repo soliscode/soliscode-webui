@@ -6,8 +6,10 @@ import java.util.Set;
 /**
  * How many scope entries a virtual table reaches — COUNTED, never materialised (#236).
  *
- * <p>{@code VirtualScopeContract.reach} records one {@link VirtualScopeContract.Reached} per route, so
- * a chain of diamonds multiplies: each level's entries are copied once per route above it. Measured on
+ * <p>{@code VirtualScopeContract.reach} records one {@link VirtualScopeContract.Reached} per reached
+ * PARAM — not per route, which is a grouping {@code Table.routes()} applies later over
+ * {@link VirtualScopeContract.Reached#scopeKey()}. A chain of diamonds multiplies them all the same:
+ * each level's entries are re-prefixed and copied once per route above it. Measured on
  * the only diamond shape ADR-0035 §5a permits — one branch carried by {@code ref}, the other pinned by
  * {@code literal}, because two {@code ref} routes into one column are refused — the top table's count
  * is exactly {@code 3·(2^levels − 1)}:
