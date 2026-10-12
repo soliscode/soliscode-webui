@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Builds `tools/plugin-template` against the WORKING TREE's SPI and TCK, and asserts the build
+# actually exercised them (#238).
+#
+# Why this exists: nothing else builds the template. It is in no reactor (`grep plugin-template
+# pom.xml` finds nothing), it has no `<parent>` by design — "for a project outside this repo, which
+# inherits nothing" — and no CI job names it. So a change to the PUBLISHED `webui-datasource-spi` or
+# `webui-datasource-tck` can break the one consumer shaped like an external author's project while
+# `mvn verify` at the root stays green. Three MRs in a row (#210, #239, #241) changed those jars and
+# needed a hand-run build that no gate would have performed.
+#
+# TWO WAYS THIS COULD REPORT A FALSE GREEN, both closed below:
+#
+#   1. STALE RESOLUTION. The template asks for `${webui.version}` = 0.1.0-SNAPSHOT, which Maven takes
+#      from ~/.m2 — i.e. whatever was last installed, possibly months old. A plain
+#      `mvn -f tools/plugin-template/pom.xml verify` can therefore pass against code that no longer
+#      exists. The same trap `tools/enforcer-selftest/selftest.sh` was written around, where a
+#      `<relativePath>` outside the repo silently resolved a months-old parent. Closed by INSTALLING
+#      the SPI and TCK from the working tree first, so what the template resolves is what this script
+#      just built — freshness by construction rather than by assertion.
+#
+#   2. A BUILD THAT EXERCISES NOTHING. Most TCK cases are capability-gated, so a green template build
+#      whose suites all SKIPPED would look identical to one that conformed (#215's shape, and
+#      `verify-a-gate-not-just-its-config`'s). Closed by asserting an executed-test floor per suite,
+#      and by name on the one case that makes the template unique: `FixMarketDataPluginTckTest` is one
+#      of only three suites in the monorepo with a non-empty `scopeParams()`, so it is the only place
+#      outside `server/` where the scoped-row conformance cases run at all.
+#
+# Run: tools/plugin-template/verify.sh
+# After: any change to webui-datasource-spi's or webui-datasource-tck's MAIN sources.
+# Precondition: a warmed ~/.m2 (it runs Maven with -o). Run it after at least one `mvn verify`.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TEMPLATE="$ROOT/tools/plugin-template"
+FAILURES=0
+
+note() { printf '%s\n' "$*"; }
+fail() { printf '  FAIL  %s\n' "$*"; FAILURES=$((FAILURES + 1)); }
+pass() { printf '  ok    %s\n' "$*"; }
+
+note "== 1. installing the SPI and TCK from the working tree (closes stale resolution)"
+if ! mvn -o -q -f "$ROOT/pom.xml" install -DskipTests -Djacoco.skip=true \
+        -pl server/webui-datasource-spi,server/webui-datasource-tck -am > "$ROOT/target/template-install.log" 2>&1; then
+    note "  the SPI/TCK install FAILED — the template cannot be tested against this tree:"
+    tail -25 "$ROOT/target/template-install.log" | sed 's/^/    /'
+    exit 1
+fi
+pass "webui-datasource-spi + webui-datasource-tck installed from $ROOT"
+
+note "== 2. building the template"
+LOG="$ROOT/target/template-verify.log"
+BUILD_OK=1
+mvn -o -f "$TEMPLATE/pom.xml" clean verify > "$LOG" 2>&1 || BUILD_OK=0
+if [ "$BUILD_OK" -eq 1 ]; then
+    pass "mvn verify (see $LOG)"
+else
+    fail "mvn verify — the template no longer builds against this tree"
+    grep -E "^\[ERROR\]" "$LOG" | head -15 | sed 's/^/    /'
+fi
+
+# A floor per suite AND by name, because a capability-gated kit skips most of itself by design: a
+# suite reporting "17 total, 17 skipped" is green and proves nothing.
+note "== 3. asserting the build exercised the kit, rather than skipping it"
+assert_ran() {
+    local suite="$1" min="$2"
+    local report
+    report="$(ls "$TEMPLATE"/target/*-reports/*"$suite".xml 2>/dev/null | head -1)"
+    if [ -z "$report" ]; then
+        fail "$suite — no surefire/failsafe report; the suite did not run at all"
+        return
+    fi
+    local ran
+    ran="$(python3 - "$report" <<'PY'
+import sys, xml.etree.ElementTree as ET
+r = ET.parse(sys.argv[1]).getroot()
+print(int(r.get('tests', '0')) - int(r.get('skipped', '0')))
+PY
+)"
+    if [ "${ran:-0}" -ne "$min" ]; then
+        fail "$suite ran $ran case(s), expected exactly $min — if that is a deliberate kit change,"
+        fail "  update the number here after checking WHICH case stopped running"
+    else
+        pass "$suite ran $ran case(s)"
+    fi
+}
+
+# EXACT counts, not comfortable floors, and M2 is why: with the floor at 8 the scoped case stopped
+# running, the count fell 9 -> 8, and the gate stayed green on this check alone. A loose floor hides
+# exactly the regression the gate exists for. If a legitimate kit change moves a number, moving it
+# here should be a deliberate edit — that is the moment to look at what stopped running.
+assert_ran "FixMarketDataPluginTckTest" 9
+assert_ran "AdminServicePluginTckTest" 3
+assert_ran "PluginPackagingIT" 3
+
+# BY NAME, not just by count: this is the case the template exists to cover from outside `server/`.
+SCOPED_REPORT="$(ls "$TEMPLATE"/target/surefire-reports/*FixMarketDataPluginTckTest.xml 2>/dev/null | head -1)"
+if [ -z "$SCOPED_REPORT" ]; then
+    fail "subscribedRowsBelongToTheScopeAskedFor — no report to read"
+elif python3 - "$SCOPED_REPORT" <<'PY'
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+for case in root.iter('testcase'):
+    if case.get('name') == 'subscribedRowsBelongToTheScopeAskedFor':
+        sys.exit(0 if case.find('skipped') is None else 1)
+sys.exit(2)
+PY
+then
+    pass "subscribedRowsBelongToTheScopeAskedFor RAN (the scoped-conformance case, outside server/)"
+else
+    fail "subscribedRowsBelongToTheScopeAskedFor did not run — the template is one of only three"
+    fail "  suites with a non-empty scopeParams(), so skipping it leaves scoped conformance"
+    fail "  unexercised for every out-of-repo author"
+fi
+
+note ""
+if [ "$FAILURES" -eq 0 ]; then
+    note "plugin-template gate: OK"
+    exit 0
+fi
+note "plugin-template gate: $FAILURES failure(s)"
+exit 1
