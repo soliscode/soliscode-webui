@@ -224,7 +224,10 @@ public final class SourceIngestBridge implements SubscriptionListener {
             return missingParam(patch.key(), patch.changed())
                     || outOfScope(patch.key(), patch.changed(), true);
         }
-        if (!paramColumns.isEmpty() && !cache.heldInScope(patch.key(), scope)) {
+        // No `paramColumns.isEmpty()` guard: `unattributable` returns early for an unscoped table, so
+        // this method is only ever reached for a scoped one. A condition that cannot be false reads as
+        // load-bearing and is not, which is its own small cost.
+        if (!cache.heldInScope(patch.key(), scope)) {
             if (!warnedForeignPatch) {
                 warnedForeignPatch = true;
                 LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId

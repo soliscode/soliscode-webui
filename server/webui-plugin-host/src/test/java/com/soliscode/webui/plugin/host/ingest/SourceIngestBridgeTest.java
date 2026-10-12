@@ -352,6 +352,36 @@ class SourceIngestBridgeTest {
     }
 
     /**
+     * A patch cannot inherit an UNATTRIBUTABLE row — one in the cache with no param column at all.
+     *
+     * <p>That state is reachable, not hypothetical: {@code evictScope} deliberately keeps such a row
+     * rather than deleting data nobody can attribute
+     * ({@code LastValueCacheTest.aRowMissingTheParamColumnSurvivesEviction}). Since the row belongs to
+     * no scope, no stream may claim it by patching it — and `heldInScope` answers false because
+     * {@code ScopeValues.matches(null, …)} is false, which is the fail-closed direction arriving for
+     * free rather than by a special case.
+     *
+     * <p>Behaviour here is unchanged by #239: before it, the patch was refused because it omitted the
+     * column; now it is refused because the row it lands on cannot be shown to be this stream's. Same
+     * outcome, and worth a case because the REASON moved.
+     */
+    @Test
+    void aPatchOntoAnUnattributableRowIsRefused() {
+        final LastValueCache shared = new LastValueCache();
+        // Seeded directly, as the eviction case does: no bridge would admit this row.
+        shared.apply(new RecordDelta.Upsert(RecordKey.of("k1"),
+                FieldMap.builder().put("name", "orphan").build()));
+        final SourceIngestBridge scoped = new SourceIngestBridge("files", shared,
+                new CapturingPublisher(), new Object(), 0L, List.of("dir"),
+                FieldMap.builder().put("dir", "/home").build());
+
+        scoped.onPatch(RecordKey.of("k1"), FieldMap.builder().put("name", "claimed").build());
+
+        assertEquals("orphan", shared.rows("files").get(0).fields().getString("name"),
+                "a row that belongs to no scope is not this stream's to adopt by patching it");
+    }
+
+    /**
      * Two OVERLAPPING scopes may both patch one row, because membership is not exclusive ownership.
      *
      * <p>A scope is a {@link FieldMap} and {@code {dir}} is a subset of {@code {dir, depth}}, which is
