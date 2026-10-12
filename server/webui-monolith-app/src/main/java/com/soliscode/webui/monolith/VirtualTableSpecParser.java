@@ -142,6 +142,9 @@ public final class VirtualTableSpecParser {
 
         final Map<String, VirtualTableCatalog.Compiled> resolved = new LinkedHashMap<>();
         final Map<String, String> refused = new LinkedHashMap<>();
+        // ONE memo for the whole document: a table's entry count is the same wherever it is read
+        // from, so a diamond counts each member once (#236).
+        final Map<String, Long> reachCounts = new LinkedHashMap<>();
         final Set<String> pending = new LinkedHashSet<>(virtualNodes.keySet());
         boolean progressed = true;
         while (!pending.isEmpty() && progressed) {
@@ -168,8 +171,29 @@ public final class VirtualTableSpecParser {
                 // author fixing a document learned about one break at a time. A refused table is
                 // simply absent from `resolved`, which is the state the serve side already skips.
                 try {
-                    resolved.put(id, compile(id, virtualNodes.get(id), sourceSchemas, sourceKeys,
-                            sourceParams, resolved));
+                    final VirtualTableCatalog.Compiled compiled = compile(id, virtualNodes.get(id),
+                            sourceSchemas, sourceKeys, sourceParams, resolved);
+                    resolved.put(id, compiled);
+                    // COUNTED, not materialised (#236). A chain of diamonds multiplies the entries
+                    // `VirtualScopeContract.reach` records — doubling per level, 49,149 at 43 tables
+                    // — and the walk's #234 memo cannot shrink an output that is itself exponential.
+                    // Checked here because every input is already in `resolved` (the `ready` test
+                    // above), so the recurrence reads its inputs' counts and never walks twice.
+                    //
+                    // AFTER the put, so the count can read this table's own mapping, and removed
+                    // again on refusal: a table over the cap must not be in `resolved`, or the serve
+                    // side would materialise exactly what was just refused.
+                    final long entries = VirtualScopeReach.reachedEntries(id, resolved, reachCounts);
+                    if (entries >= VirtualScopeReach.MAX_REACHED_ENTRIES) {
+                        resolved.remove(id);
+                        reachCounts.remove(id);
+                        refused.put(id, id + ": reaches at least " + entries + " scope entries, over"
+                                + " the limit of " + VirtualScopeReach.MAX_REACHED_ENTRIES
+                                + " — the pipeline's routes MULTIPLY, so this is about how the inputs"
+                                + " fan in rather than how many tables there are. Entries are an"
+                                + " upper bound on distinct scopes; each one is demanded separately"
+                                + " on every subscribe");
+                    }
                 } catch (final RuntimeException e) {
                     // PREFIXED with the table id unless the thrower already did it. Most of the
                     // checks in this file throw `id + ": ..."`, but not all — the CEL/type errors
