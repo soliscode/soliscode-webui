@@ -596,6 +596,14 @@ public abstract class AbstractDataSourcePluginTck {
      * <p>#210 shipped this STRICT for a patch too, and said so, because the host then dropped a
      * param-less patch under any real scope — the kit followed the code rather than the three comments
      * claiming otherwise. #239 made the host match its stated intent, so the kit follows it here.
+     *
+     * <p><strong>Where the kit is deliberately STRICTER than the host.</strong> Its notion of "held"
+     * starts empty at subscribe, while the host's cache survives across subscriptions of the same
+     * table — so a plugin that patches a key it upserted in an EARLIER subscription is served by
+     * production and reddened here. That asymmetry is the safe direction (the kit asks for a scope the
+     * delta could have carried, rather than passing one production drops), and relying on a cache that
+     * a fresh activation does not have is fragile anyway: upsert before you patch, and the two models
+     * agree. Said here because the failure message otherwise looks like a kit bug.
      */
     private static void assertInScope(final FieldMap expected, final RecordKey key, final FieldMap row,
             final String what, final boolean requireEvery) {
