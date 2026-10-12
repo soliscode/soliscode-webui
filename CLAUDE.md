@@ -59,6 +59,23 @@ Run these before opening or merging an MR; **all must be green.**
   server-side counterpart of `pnpm lint:selftest` — run it after touching the rule, and after at
   least one `mvn verify`, since it resolves offline). The OSI-approved-license policy
   (`tools/license-check`) is a separate profile: `mvn -P license-check verify`.
+- **`tools/plugin-template/verify.sh`** — the template is in **no reactor**, has no `<parent>` by
+  design and is named by no CI job, so a change to the **published** `webui-datasource-spi` or
+  `webui-datasource-tck` can break the one consumer shaped like an out-of-repo project while
+  `mvn verify` stays green (#238; it happened three MRs running). **Run it after changing either
+  module's MAIN sources.** It installs those two from the working tree first — the template asks for
+  `0.1.0-SNAPSHOT` from `~/.m2`, so a plain `mvn -f tools/plugin-template/pom.xml verify` can pass
+  against a months-old install, the same trap `enforcer-selftest` was written around. **All four** of
+  them, listed in the script — `-am` alone is not enough, because it builds a module's *upstream* deps
+  and `webui-plugin-host` is a downstream sibling the template depends on directly; the first version
+  of this script omitted it and reported a green gate while that jar's discovery was broken in the
+  working tree. If you add a direct dependency to the template, add it there. It then asserts
+  the build *exercised* the kit rather than skipping it, by **exact** executed-test counts and by name
+  on `subscribedRowsBelongToTheScopeAskedFor`: the template is one of only three suites in the
+  monorepo with a non-empty `scopeParams()`, and when that case was made to skip, `mvn verify` stayed
+  green and a per-suite floor of "at least 8" did too — only the exact count and the by-name check
+  caught it. If a legitimate kit change moves a number, update it there *after* checking which case
+  stopped running.
 
 **Client** — from the repo root (Turbo orchestrates the workspace):
 - `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm build` · `pnpm format:check`
