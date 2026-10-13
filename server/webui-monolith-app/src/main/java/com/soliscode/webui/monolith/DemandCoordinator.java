@@ -214,7 +214,20 @@ final class DemandCoordinator implements AutoCloseable {
      * right ones and the two forms cannot be confused for each other.
      */
     Set<TableScope> currentStoreDemand() {
-        final Contribution current = contribution;
+        // `bySession` is read twice here — once inside `currentDemand()` for the translated arm, once
+        // below for the untranslated one — and it is a ConcurrentHashMap mutated off this monitor, so
+        // the two reads can disagree. Both disagreements are benign AND self-healing, which is the
+        // claim rather than "the window is small":
+        //
+        //   a session LEAVES between the reads -> its translation is still published while its own
+        //   scope is absent here, so that table evicts rows for a scope genuinely released. Correct
+        //   already, and the departure's own publish narrows the rest.
+        //   a session ARRIVES between the reads -> its own scope is here before its translation is
+        //   published, so the fence widens ahead of the rows. Widening evicts nothing by construction.
+        //
+        // Both converge because every `bySession` mutation marks dirty and schedules a publish, so a
+        // disagreeing pair is always followed by another pass. There is deliberately no single-read
+        // version: holding this monitor across the session maps is what the LINGER coalescing avoids.
         final Set<TableScope> demand = new LinkedHashSet<>(currentDemand());
         for (final Set<TableScope> held : bySession.values()) {
             demand.addAll(held);
