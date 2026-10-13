@@ -261,17 +261,6 @@ class VirtualTableDemandTest {
         assertEquals(1, publisher.calls, "demand is still declared exactly once");
     }
 
-    /** A scheduler that NEVER runs the publish, so only the code under test can arm a fence. */
-    private static DemandCoordinator unpublishedCoordinator(final DemandPublisher publisher) {
-        return new DemandCoordinator(publisher, new java.util.concurrent.ScheduledThreadPoolExecutor(1) {
-            @Override
-            public java.util.concurrent.ScheduledFuture<?> schedule(final Runnable command,
-                    final long delay, final java.util.concurrent.TimeUnit unit) {
-                return super.schedule(() -> { }, 0, unit);   // swallowed: the publish never happens
-            }
-        });
-    }
-
     private static RecordDelta file(final String dir, final String name) {
         return new RecordDelta.Upsert(RecordKey.of(dir + "/" + name), FieldMap.builder()
                 .string("dir", dir).string("name", name).int64("size", 10L).build());

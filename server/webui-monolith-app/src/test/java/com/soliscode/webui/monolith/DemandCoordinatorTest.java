@@ -5,6 +5,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -299,48 +300,74 @@ final class DemandCoordinatorTest {
 
 
 
+
     /**
-     * EVERY mutator of what is demanded holds the publish monitor.
+     * A session scope change NEVER waits on the publish monitor.
      *
-     * <p>This is the guard, so it is what gets asserted — and it is asserted structurally because the
-     * property is mutual exclusion, which a single-threaded test cannot exhibit. The handover must equal
-     * the demand at the moment the store applies it, and both alternatives are unsafe in opposite
-     * directions: narrowing to the set a publish computed evicts a scope re-subscribed meanwhile (rows
-     * dropped, nothing replays them), while leaving the stores widened keeps a scope released meanwhile
-     * and lets a new subscription be seeded from it — which is #242 itself. This MR shipped a revision
-     * counter for two rounds trying to split that difference; a counter can only notice the
-     * disagreement afterwards, by which time one of the two harms has happened.
+     * <p>The property, not the modifier. An earlier revision made {@code sessionScopes} synchronized
+     * and asserted {@code Modifier.isSynchronized} on it, which pinned the mechanism while leaving the
+     * real question untested — and the real question had the opposite answer: that method is reached
+     * from {@code ResumableSession.dropSubLocked} under {@code subsLock}, and under {@code sendLock}
+     * too on the resume path, so blocking here closes a cycle the review found as a live deadlock:
      *
-     * <p>Two earlier tests DID exercise it behaviourally, by having the fake publisher mutate demand
-     * from inside {@code demandScopes}. They are deleted rather than fixed, because that is
-     * RE-ENTRANCY on the publishing thread, which a monitor cannot guard and which cannot occur:
+     * <pre>
+     *   sendLock -> coordinator   a session thread dropping a sub while holding its own locks
+     *   coordinator -> SubState   `publish()` evicts rows -> notifies a view -> conflation lock
+     *   SubState -> sendLock      a flushing thread holds the conflation lock and sends
+     * </pre>
      *
-     * <ul>
-     *   <li>{@code publisher.demandScopes} fires {@code InProcTransport.fireDemandChanged}
-     *       synchronously, whose only listener is {@code DemandRouter::poll} — and neither
-     *       {@code webui-plugin-host} nor {@code webui-transport-inproc} can reach
-     *       {@code sessionScopes}/{@code metadataDemand}, because neither depends on
-     *       {@code webui-monolith-app}. That is a module-direction impossibility, not an absence of
-     *       calls today.</li>
-     *   <li>{@code onDemandChanged} reaches the stores, whose notifications are
-     *       {@code ViewInstance.onRowChange} over lock-free view-local state and tap drains that
-     *       enqueue. Neither changes a session's scopes nor activates metadata.</li>
-     * </ul>
-     *
-     * <p>Mutation: remove {@code synchronized} from either mutator and this fails.
+     * <p>So this holds the monitor from the test thread — standing in for a publish in flight — and
+     * requires the call to complete anyway. Mutation: make {@code sessionScopes} synchronized again and
+     * this times out instead of passing.
      */
     @Test
-    void everyMutatorOfWhatIsDemandedHoldsThePublishMonitor() throws NoSuchMethodException {
-        final List<Method> mutators = List.of(
-                DemandCoordinator.class.getDeclaredMethod("sessionScopes", String.class, Set.class),
-                DemandCoordinator.class.getDeclaredMethod("metadataDemand", Set.class, Set.class,
-                        Set.class, java.util.function.Function.class),
-                DemandCoordinator.class.getDeclaredMethod("publish"));
+    void aSessionScopeChangeNeverWaitsOnThePublishMonitor() throws InterruptedException {
+        final RecordingPublisher publisher = new RecordingPublisher();
+        final ScheduledExecutorService never = new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public ScheduledFuture<?> schedule(final Runnable command, final long delay,
+                    final TimeUnit unit) {
+                return super.schedule(() -> { }, 1, TimeUnit.HOURS);
+            }
+        };
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, never)) {
+            final CountDownLatch recorded = new CountDownLatch(1);
+            final Thread caller = new Thread(() -> {
+                coordinator.sessionScopes("s1", Set.of(scope(1L)));
+                recorded.countDown();
+            }, "session-thread");
 
-        for (final Method mutator : mutators) {
-            assertTrue(Modifier.isSynchronized(mutator.getModifiers()),
-                    mutator.getName() + " must hold the publish monitor, or what is demanded can "
-                            + "change between computing the demand set and handing it to the stores");
+            synchronized (coordinator) {       // a publish is in flight, holding the monitor
+                caller.start();
+
+                assertTrue(recorded.await(5, TimeUnit.SECONDS),
+                        "a session scope change must not block on the publish monitor: it is reached "
+                                + "under subsLock (and sendLock on resume), so blocking here closes "
+                                + "sendLock -> coordinator -> SubState -> sendLock");
+            }
+            caller.join();
         }
+    }
+
+    /**
+     * ...and the contribution swap DOES hold it, which is the other half.
+     *
+     * <p>`metadataDemand` is the one demand change that is applied rather than handed over, because it
+     * must publish inline for the startup ordering. It is reached from a metadata activation holding
+     * only {@code VirtualTableService}'s monitor, and nothing in the publish path takes that monitor,
+     * so the order is service -> coordinator with no reverse edge. Round 4's move of `derived` onto the
+     * handle is what removed the last coordinator -> service call.
+     */
+    @Test
+    void theContributionSwapIsSerialisedAgainstPublishing() throws NoSuchMethodException {
+        final Method swap = DemandCoordinator.class.getDeclaredMethod("metadataDemand", Set.class,
+                Set.class, Set.class, java.util.function.Function.class);
+        final Method publish = DemandCoordinator.class.getDeclaredMethod("publish");
+
+        assertTrue(Modifier.isSynchronized(swap.getModifiers()),
+                "the contribution swap must not interleave with a publish, or the stores are handed a "
+                        + "set computed from the previous activation");
+        assertTrue(Modifier.isSynchronized(publish.getModifiers()),
+                "and the publish itself must be the serialised one");
     }
 }

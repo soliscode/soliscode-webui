@@ -472,11 +472,12 @@ public final class MarketDataBackend {
      * Tell each served table's store which of its scopes are demanded, so it can fence and evict (#242).
      *
      * <p>Called by {@link DemandCoordinator}: widened before it tells the host, then exact afterwards —
-     * though NOT always twice. The exact call is skipped when the publish failed, and when demand moved
-     * while the publish was in flight, in which case the stores are deliberately left widened and the
-     * pending publish narrows them. So this end is idempotent and does not care which phase it is in,
-     * nor whether it sees a pair at all: it hands each table the scopes currently demanded FOR IT, and
-     * the store decides.
+     * though not always twice. The exact call is skipped when the publish FAILED, which leaves the
+     * stores widened on purpose: the host was not told either, so the fence still matches what it
+     * believes it is streaming. (A second skip, for demand moving mid-publish, existed for two review
+     * rounds and is gone — the demand mutators are serialised against publishing instead.) So this end
+     * is idempotent and does not care which phase it is in, nor whether it sees a pair at all: it hands
+     * each table the scopes currently demanded FOR IT, and the store decides.
      *
      * <p>Re-keyed from param ids to row COLUMNS here, with {@code ScopeMembership.byColumn}, because a
      * demand scope names params and a row carries columns. Doing it with the shared helper rather than

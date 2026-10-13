@@ -4,8 +4,10 @@ import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -95,9 +97,19 @@ final class DemandCoordinator implements AutoCloseable {
             Set<TableScope> fixedScopes, Function<TableScope, Set<TableScope>> translate) {
     }
 
+    /** One session's scopes, waiting to be applied by the publishing thread. Empty set = forget it. */
+    private record SessionUpdate(String sessionId, Set<TableScope> held) { }
+
     private volatile Contribution contribution =
             new Contribution(Set.of(), Set.of(), Set.of(), scope -> Set.of(scope));
     /** Which of those tables declare params, and so must NOT be demanded unscoped. */
+
+    /**
+     * Session scope changes HANDED OVER to the publishing thread, which is the single writer of
+     * {@link #bySession}. See {@link #sessionScopes}: this exists so that path never takes this
+     * object's monitor.
+     */
+    private final Queue<SessionUpdate> pendingSessions = new ConcurrentLinkedQueue<>();
 
     private final AtomicBoolean dirty = new AtomicBoolean();
     private volatile ScheduledFuture<?> pending;
@@ -181,32 +193,45 @@ final class DemandCoordinator implements AutoCloseable {
      * session that ever existed. A session's teardown clears its scopes and fires this, so no separate
      * end-of-session wiring is needed and there is no path that forgets it.
      */
-    synchronized void sessionScopes(final String sessionId, final Set<TableScope> held) {
-        // SYNCHRONIZED on the same monitor as `publish()`, which is what makes the handover exact.
-        // Both alternatives are unsafe, in OPPOSITE directions, and this MR shipped each in turn:
+    void sessionScopes(final String sessionId, final Set<TableScope> held) {
+        // DELIBERATELY NOT SYNCHRONIZED, and this is load-bearing rather than an optimisation.
         //
-        //   narrow to the set the publish COMPUTED -> a scope re-subscribed meanwhile is evicted and
-        //     fenced while the host may still be streaming it, and nothing replays the dropped rows.
-        //   leave the stores WIDENED -> a scope RELEASED meanwhile stays in the store, and a client
-        //     subscribing to it is seeded from those rows before the next publish narrows. That is
-        //     #242 itself, which is what makes "widened is the safe direction" false here.
+        // This is reached from SUBSCRIBE and also from `ResumableSession.dropSubLocked`, which runs
+        // under `subsLock` — and on the resume path under `sendLock` as well. Taking this object's
+        // monitor here therefore closes a cycle, which round 7 of this MR's review found as a live
+        // deadlock after round 6 made this method `synchronized`:
         //
-        // So the handover must equal the demand AT THE MOMENT THE STORE APPLIES IT, and no counter
-        // reaches that: a counter can only detect the disagreement afterwards, by which time one of
-        // those two harms has already happened. Serialising removes the window instead of racing it.
+        //   sendLock -> coordinator      a session thread dropping a sub while holding its locks
+        //   coordinator -> SubState      `publish()` evicts rows, which notifies a view, which takes
+        //                                the conflation lock for that subscription
+        //   SubState -> sendLock         a flushing thread holds the conflation lock and sends
         //
-        // Safe from inversion, by enumeration of both directions rather than by inspection of one:
-        // this path reaches the coordinator with NO session lock held (`ResumableSession` runs
-        // `onScopesChanged` outside its lock, as `SourceIngestBridge` documents), and the publish path
-        // runs coordinator -> table monitor -> `ViewInstance.onRowChange`, which touches lock-free
-        // view-local state, plus tap drains that enqueue. Neither direction closes a cycle. Round 4's
-        // move of `derived` onto the handle removed the last coordinator -> `VirtualTableService` call
-        // from the publish path, which is what made this available at all.
-        final boolean changed = held.isEmpty()
-                ? bySession.remove(sessionId) != null
-                : !Set.copyOf(held).equals(bySession.put(sessionId, Set.copyOf(held)));
-        if (changed) {
-            schedule();
+        // An earlier revision claimed `ResumableSession` always runs `onScopesChanged` outside its
+        // locks. That was a citation of the comment on the SUBSCRIBE path generalised to every path,
+        // and it is false for drop, unsubscribe, resume and the re-authorization sweep.
+        //
+        // So the change is HANDED OVER instead of applied: the publishing thread is the single writer
+        // of `bySession` and drains this queue before it computes anything. The invariant that makes
+        // that safe is stronger than the one two earlier revisions chased — a store's fence always
+        // equals the demand LAST PUBLISHED TO THE HOST, because both come from the same drained
+        // snapshot. A change arriving mid-publish waits for the next one, during which the store and
+        // the host agree: no row is admitted that the host is not streaming, and no row is held for a
+        // scope the host has been told to stop.
+        //
+        // An empty set still means "forget this session", which is applied at the drain.
+        pendingSessions.add(new SessionUpdate(sessionId, Set.copyOf(held)));
+        schedule();
+    }
+
+    /** Apply the handed-over session changes. Callers hold this object's monitor. */
+    private void drainPendingSessions() {
+        for (SessionUpdate update = pendingSessions.poll(); update != null;
+                update = pendingSessions.poll()) {
+            if (update.held().isEmpty()) {
+                bySession.remove(update.sessionId());
+            } else {
+                bySession.put(update.sessionId(), update.held());
+            }
         }
     }
 
@@ -217,7 +242,10 @@ final class DemandCoordinator implements AutoCloseable {
      * eventually received tests the scheduler as much as the union.
      */
 
-    Set<TableScope> currentDemand() {
+    synchronized Set<TableScope> currentDemand() {
+        // Drains first, so this really is "what would be published right now" — a handed-over session
+        // change is otherwise invisible here until the next publish.
+        drainPendingSessions();
         // ONE read of the contribution, so every part of this set comes from the same activation.
         final Contribution current = contribution;
         final List<Set<TableScope>> sessions = List.copyOf(bySession.values());
@@ -270,6 +298,7 @@ final class DemandCoordinator implements AutoCloseable {
         if (closed) {
             return;
         }
+        drainPendingSessions();
         final Set<TableScope> demand = currentDemand();
         // TWO-PHASE HANDOVER to the UI-side store (#242), and the order is the design rather than a
         // detail. The store fences incoming rows by what is demanded and evicts what is not, so:
