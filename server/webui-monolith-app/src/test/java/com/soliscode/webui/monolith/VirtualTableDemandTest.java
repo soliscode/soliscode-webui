@@ -277,33 +277,34 @@ class VirtualTableDemandTest {
     }
 
     /**
-     * A served scoped virtual table is FENCED BEFORE IT IS SEEDED (#242, found by this MR's review).
+     * A scoped virtual table's output store is NOT fenced by its own demand (#242, after three rounds).
      *
-     * <p>The output table is reused across a republish when the schema allows, and reuse does not
-     * consider whether the params changed — so the fence in force during a reseed was the PREVIOUS
-     * activation's. A table republished out of a scope therefore reseeded through a stale fence that
-     * dropped every upsert, {@code commit()} installed an empty shadow, and the table came back empty.
-     * Clearing the fence on the next demand publish is too late: the rows are already gone. Arming it
-     * before the seed is the project's latch rule, and this MR had the release right and the arm late.
+     * <p>It was, for three review rounds, and every round found the same hole from a different angle.
+     * The general form: such a fence can only be armed from scopes held against the table's OWN id, so
+     * until a session subscribes to it nothing is demanded and the fence refuses everything — and
+     * nothing repopulates it afterwards, because {@code MaterializedTable.tap()} replays rows only at
+     * attach and {@code scopeDemand} only evicts. Subscribing to {@code big{/a}} and later to
+     * {@code big{/b}} is then permanently empty for {@code /b} whenever a direct subscriber already
+     * holds {@code files{dir=/b}} open, since the published physical demand does not change and the
+     * host has no reason to resend anything.
      *
-     * <p>Deterministic because this coordinator's publish NEVER runs: {@code tellStoresWhatIsDemanded}
-     * cannot fire, so the only thing that can arm this table's fence is the arming call inside
-     * {@code VirtualTableService}. The property asserted is the one that matters either way — no row
-     * for an undemanded scope is ever in the table, not even transiently.
+     * <p>So the rows a virtual table derives from a LIVE input are kept, even though no session holds
+     * a scope for the virtual table itself. That is the state a first subscription to it is seeded
+     * from. What removes them is their input going away, which arrives as a {@code Delete} through the
+     * tap — the path virtual tables already depend on for every other reason a row leaves a source.
      */
     @Test
-    void aScopedVirtualTableIsFencedBeforeItIsSeeded() {
+    void aScopedVirtualTableIsNotFencedByItsOwnDemand() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
-        final DemandCoordinator coordinator = unpublishedCoordinator(publisher);
+        final DemandCoordinator coordinator = inlineCoordinator(publisher);
         final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();
         final MaterializedTable files = new MaterializedTable("files");
         tables.put("files", new TableHandle(files, List.of(),
                 List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null, null))));
-        // The input already holds rows for TWO scopes; only one of them is demanded.
+        // The input is resident for two scopes. NOTHING holds a scope for `big` — the case a fence
+        // cannot distinguish from "released", and the one it got wrong.
         files.apply(file("/home", "f1"));
         files.apply(file("/etc", "f2"));
-        coordinator.sessionScopes("s1", Set.of(new TableScope("big",
-                FieldMap.builder().put("folder", "/home").build())));
 
         new VirtualTableService(tables, (ref, schema) -> { }, coordinator, Set.of(), Set.of("files"))
                 .onActivated(def("{ \"tables\": [ " + SCOPED_SOURCE + """
@@ -313,18 +314,52 @@ class VirtualTableDemandTest {
                                     "paramMap":{"files":{"dir":{"ref":"folder"}}}}]} ] }"""));
 
         final MaterializedTable big = tables.get("big").table();
-        assertEquals(1, big.size(),
-                "exactly the demanded scope's row: an undemanded scope's row must never be in the "
-                        + "table, even transiently, and a fence armed AFTER the seed cannot keep it out");
-
-        // ...and the fence that did it is live and keyed by the right COLUMN. Both follow-ups matter:
-        // the first says it still refuses, the second says it is not refusing everything, which is
-        // what a fence keyed by param ID instead of row column would do.
-        big.apply(file("/etc", "f3"));
-        assertEquals(1, big.size(), "a later row for the undemanded scope is refused too");
-        big.apply(file("/home", "f4"));
         assertEquals(2, big.size(),
-                "while the DEMANDED scope still flows — a mis-keyed fence would drop this one too");
+                "both resident input scopes are derived and KEPT: a first subscription to `big` is "
+                        + "seeded from this, and no demand change would ever refill it");
+
+        // And a later row for either scope still lands — the table is unfenced, not merely pre-seeded.
+        files.apply(file("/etc", "f3"));
+        assertEquals(3, big.size(), "a derived table admits what its live input produces");
+    }
+
+    /**
+     * The fence is handed to SOURCE stores and withheld from virtual output stores.
+     *
+     * <p>Asserted on {@code tellStores} directly, because the sibling case above cannot see this: it
+     * drives a {@code VirtualTableService} whose coordinator has the no-op handover consumer, so
+     * nothing ever calls the backend's side. Discovered by mutation — removing the skip left that case
+     * green, which is the shape this repo keeps paying for.
+     *
+     * <p>Both halves matter. Withholding it from {@code big} is the fix; still applying it to
+     * {@code files} is what #242 actually is, and a narrowing that quietly stopped fencing everything
+     * would also pass a one-sided assertion.
+     */
+    @Test
+    void onlySourceStoresAreFenced() {
+        final MaterializedTable files = new MaterializedTable("files");
+        final MaterializedTable big = new MaterializedTable("big");
+        final ScopeParam dir = new ScopeParam("dir", "dir", "string", true, "client", List.of(),
+                null, null);
+        final ScopeParam folder = new ScopeParam("folder", "dir", "string", true, "client", List.of(),
+                null, null);
+        final Map<String, TableHandle> served = new java.util.LinkedHashMap<>();
+        served.put("files", new TableHandle(files, List.of(), List.of(dir)));
+        served.put("big", new TableHandle(big, List.of(), List.of(folder)));
+
+        MarketDataBackend.tellStores(served, Set.of("big"),
+                Set.of(new TableScope("files", FieldMap.builder().put("dir", "/home").build())));
+
+        files.apply(file("/home", "f1"));
+        files.apply(file("/etc", "f2"));
+        assertEquals(1, files.size(),
+                "the SOURCE store is fenced to the demanded scope — this is #242");
+
+        big.apply(file("/home", "f1"));
+        big.apply(file("/etc", "f2"));
+        assertEquals(2, big.size(),
+                "and the virtual output store is NOT fenced: nothing holds a scope for `big`, and a "
+                        + "fence armed from that would refuse everything with no path to refill it");
     }
 
     private static AppDefinition def(final String json) {

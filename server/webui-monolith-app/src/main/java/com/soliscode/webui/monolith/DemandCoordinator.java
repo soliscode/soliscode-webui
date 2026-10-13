@@ -189,59 +189,8 @@ final class DemandCoordinator implements AutoCloseable {
      * <p>Exposed for tests because the publish is asynchronous, and asserting on what a fake publisher
      * eventually received tests the scheduler as much as the union.
      */
-    /**
-     * What the UI-SIDE stores need, which is NOT what is published (#242).
-     *
-     * <p>{@link #currentDemand()} TRANSLATES a virtual table's scope into the physical scopes it
-     * implies, because "a virtual table's id means nothing to an adapter". The UI-side stores are the
-     * other way round: a scoped virtual table's own {@code MaterializedTable} is keyed by ITS id and
-     * holds rows carrying ITS param columns, so the translated set names nothing it recognises.
-     *
-     * <p>Handing it the published set was a Blocker on this MR's review, and a worse bug than the one
-     * being fixed: for {@code big(folder -> files.dir)} nothing in the published set has
-     * {@code tableId == "big"}, so the store would be told NOTHING is demanded — evicting every row in
-     * the virtual output table and fencing every future write to it. It passed the full reactor only
-     * because no bundled app declares a scoped virtual table, which is #189.
-     *
-     * <p>So this is the UNION of both forms. Each is needed and neither suffices:
-     *
-     * <ul>
-     *   <li>UNTRANSLATED, so a scoped virtual table's store sees its own scopes;</li>
-     *   <li>TRANSLATED, so a source table's store sees the demand a virtual subscription generates for
-     *       it — a client subscribing only to {@code big} still causes {@code files} rows to flow.</li>
-     * </ul>
-     *
-     * <p>Every entry is keyed by its own table id, so the per-table filter on the other end picks the
-     * right ones and the two forms cannot be confused for each other.
-     */
-    Set<TableScope> currentStoreDemand() {
-        return forms().forStores();
-    }
 
     Set<TableScope> currentDemand() {
-        return forms().published();
-    }
-
-    /** The two demand forms, from ONE snapshot. See {@link #forms()}. */
-    private record DemandForms(Set<TableScope> published, Set<TableScope> forStores) { }
-
-    /**
-     * Build BOTH demand forms from one read of the contribution and ONE traversal of the sessions.
-     *
-     * <p>They used to be two live reads — {@code currentStoreDemand()} called {@code currentDemand()}
-     * and then walked {@code bySession} again — and that disagreement was NOT benign, which is a
-     * Blocker this MR's review found in the fix for this MR's own defect. {@code bySession} is mutated
-     * off this monitor, so a session that RE-SUBSCRIBED between the two reads produced a published set
-     * computed without it and a store set computed with it: the host is told the narrowed demand and
-     * stops streaming, while the stores are left WIDENED and never evict. The re-subscribe is then
-     * seeded from the rows the release should have removed — #242's exact defect, reintroduced through
-     * its own fix, and self-healing does not help because a later publish cannot un-deliver a seed.
-     *
-     * <p>One snapshot makes the disagreement unreachable rather than unlikely. The inner sets are
-     * already immutable (stored with {@code Set.copyOf}), so copying the values list is a real
-     * snapshot and not a view.
-     */
-    private DemandForms forms() {
         // ONE read of the contribution, so every part of this set comes from the same activation.
         final Contribution current = contribution;
         final List<Set<TableScope>> sessions = List.copyOf(bySession.values());
@@ -260,16 +209,7 @@ final class DemandCoordinator implements AutoCloseable {
             // implies. Doing it here also means a virtual id can never leak into a demand set.
             held.forEach(scope -> demand.addAll(current.translate().apply(scope)));
         }
-        // The STORE form adds each session's scopes UNTRANSLATED, on top of the published set. Both
-        // arms are needed and neither suffices alone: untranslated so a scoped virtual table's own
-        // store sees the scopes held against ITS id, translated so a source table's store sees the
-        // demand a virtual subscription generates for it. Every entry is keyed by its own table id, so
-        // the per-table filter on the other end cannot confuse the two forms.
-        final Set<TableScope> forStores = new LinkedHashSet<>(demand);
-        for (final Set<TableScope> held : sessions) {
-            forStores.addAll(held);
-        }
-        return new DemandForms(demand, forStores);
+        return demand;
     }
 
     private void schedule() {
@@ -303,10 +243,7 @@ final class DemandCoordinator implements AutoCloseable {
         if (closed) {
             return;
         }
-        // ONE snapshot for both forms: see `forms()`. Computing them separately let a re-subscribe
-        // land between the two reads, narrowing the host while leaving the stores widened.
-        final DemandForms forms = forms();
-        final Set<TableScope> demand = forms.published();
+        final Set<TableScope> demand = currentDemand();
         // TWO-PHASE HANDOVER to the UI-side store (#242), and the order is the design rather than a
         // detail. The store fences incoming rows by what is demanded and evicts what is not, so:
         //
@@ -322,16 +259,17 @@ final class DemandCoordinator implements AutoCloseable {
         // Union-then-replace, rather than one call: it is the project's latch rule — arm a guard before
         // the state it protects, release it last (#229/#231/#232) — and the widening phase evicts
         // nothing by construction, because a set that only grows makes nothing newly undemanded.
-        // The STORE form, not `demand`: see `currentStoreDemand()`. Handing over the published set
-        // would tell a scoped virtual table's store that nothing is demanded.
-        final Set<TableScope> forStores = forms.forStores();
+        // ONE set for both the host and the stores: the PUBLISHED (translated) demand, which is
+        // exactly what a source table's store needs — and only source stores are fenced (see
+        // `MarketDataBackend.tellStoresWhatIsDemanded`). So there is no second form to keep in step,
+        // and no pair of reads that can disagree about which sessions exist.
         final Set<TableScope> widened = new LinkedHashSet<>(handedOver);
-        widened.addAll(forStores);
+        widened.addAll(demand);
         onDemandChanged.accept(widened);
         try {
             publisher.demandScopes(demand);
-            handedOver = Set.copyOf(forStores);
-            onDemandChanged.accept(forStores);
+            handedOver = Set.copyOf(demand);
+            onDemandChanged.accept(demand);
             log.debug("declared demand for {} scope(s)", demand.size());
         } catch (final RuntimeException e) {
             // Contained: a failed publish must not kill the only thread that can ever publish again.

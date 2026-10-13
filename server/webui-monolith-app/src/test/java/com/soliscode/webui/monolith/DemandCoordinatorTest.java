@@ -260,101 +260,38 @@ final class DemandCoordinatorTest {
 
 
     /**
-     * A scoped VIRTUAL table's own scope reaches the stores, untranslated (#242).
+     * The stores are handed the PUBLISHED set, and a VIRTUAL table's id never reaches them.
      *
-     * <p>The Blocker on #242's MR, and the case that would have caught it. {@code currentDemand()}
-     * translates a virtual scope into the physical scopes it implies, because "a virtual table's id
-     * means nothing to an adapter" — so the PUBLISHED set names nothing a scoped virtual table's own
-     * store recognises. Handing that set to the stores told such a table that NOTHING was demanded,
-     * which evicted every row in its output table and fenced every future write: a worse bug than the
-     * one being fixed, and invisible to the whole reactor because no bundled app declares a scoped
-     * virtual table (#189).
+     * <p>Only source stores are fenced — {@code MarketDataBackend.tellStoresWhatIsDemanded} skips
+     * virtual outputs, and its javadoc says why — and a source store needs the TRANSLATED form,
+     * because a client subscribing only to {@code big} is the sole reason {@code files} rows flow and
+     * that reason exists only in translation.
      *
-     * <p>So the store form is the UNION. Both halves are asserted here, because either alone is a
-     * defect: without the untranslated scope the virtual table is wiped, and without the translated one
-     * the source table it reads is fenced against the rows that subscription causes to flow.
-     */
-    /**
-     * ONE snapshot feeds both demand forms, observed by COUNTING translations.
-     *
-     * <p>They were two independent passes over {@code bySession}, which is mutated off the publish
-     * monitor — so a session re-subscribing between them yielded a published set computed without it
-     * and a store set computed with it. The host is then told the narrowed demand and stops streaming
-     * while the stores stay WIDENED and never evict, and the re-subscribe is seeded from the rows the
-     * release should have removed: #242's own defect, reintroduced by the fix for it. A later publish
-     * cannot un-deliver a seed, so "it converges" is not a defence.
-     *
-     * <p>The race itself is not something a test can assert reliably, but its CAUSE is, and
-     * deterministically: two passes translate every held scope TWICE, one snapshot translates it once.
+     * <p>So there is deliberately ONE form, not two. An earlier revision of this MR handed the stores
+     * a union that also carried each held scope untranslated, so that a scoped virtual table's own
+     * store could be fenced; three review rounds later that turned out to be unfixable without a
+     * backfill path, and the untranslated arm went with it. This case pins the absence: a virtual id
+     * reaching a store fence is the bug that revision was trying to fix, and the bug it caused.
      */
     @Test
-    void onePublishTranslatesEachHeldScopeExactlyOnce() {
-        final RecordingPublisher publisher = new RecordingPublisher();
-        final List<TableScope> translated = new ArrayList<>();
-        final TableScope virtual = new TableScope("big", FieldMap.builder().int64("folder", 7L).build());
-        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, handed -> { }, inline())) {
-            coordinator.metadataDemand(Set.of(), Set.of(), Set.of(), scope -> {
-                translated.add(scope);
-                return "big".equals(scope.tableId()) ? Set.of(scope(1L)) : Set.of(scope);
-            });
-            translated.clear();
-
-            coordinator.sessionScopes("s1", Set.of(virtual));
-
-            assertEquals(List.of(virtual), translated,
-                    "one publish must translate a held scope ONCE; translating it twice means the "
-                            + "published and store forms came from two separate reads of the sessions");
-        }
-    }
-
-    /**
-     * And the invariant that disagreement would break: the store form is a SUPERSET of what is
-     * published, carrying each held scope's own id alongside its translation.
-     *
-     * <p>Asserted as a pairing rather than as two memberships, because the defect is precisely a store
-     * set containing an untranslated scope whose translation is missing from the published set.
-     */
-    @Test
-    void theStoreFormIsAlwaysASupersetOfWhatWasPublished() {
+    void theStoresAreHandedThePublishedSetAndNoVirtualIdReachesThem() {
         final RecordingPublisher publisher = new RecordingPublisher();
         final List<Set<TableScope>> handovers = new ArrayList<>();
         final TableScope virtual = new TableScope("big", FieldMap.builder().int64("folder", 7L).build());
         try (DemandCoordinator coordinator = new DemandCoordinator(publisher, handovers::add, inline())) {
             coordinator.metadataDemand(Set.of(PLAIN), Set.of(), Set.of(),
                     scope -> "big".equals(scope.tableId()) ? Set.of(scope(1L)) : Set.of(scope));
+
             coordinator.sessionScopes("s1", Set.of(virtual));
 
             final Set<TableScope> published = publisher.published.get(publisher.published.size() - 1);
             final Set<TableScope> forStores = handovers.get(handovers.size() - 1);
-            assertTrue(forStores.containsAll(published),
-                    "every published scope must also be demanded of the store that holds it, or the "
-                            + "host streams rows into a fence that rejects them: " + forStores);
-            assertTrue(forStores.contains(virtual) && forStores.contains(scope(1L)),
-                    "and the held scope travels with its translation, never one without the other: "
-                            + forStores);
-        }
-    }
-
-    @Test
-    void theStoreFormCarriesTheVirtualScopeAsWellAsItsTranslation() {
-        final RecordingPublisher publisher = new RecordingPublisher();
-        final List<Set<TableScope>> handovers = new ArrayList<>();
-        final TableScope virtual = new TableScope("big", FieldMap.builder().int64("folder", 7L).build());
-        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, handovers::add, inline())) {
-            // `big` translates to the physical scope the adapter understands.
-            coordinator.metadataDemand(Set.of(), Set.of(), Set.of(),
-                    scope -> "big".equals(scope.tableId()) ? Set.of(scope(1L)) : Set.of(scope));
-            coordinator.sessionScopes("s1", Set.of(virtual));
-
-            assertEquals(Set.of(scope(1L)), publisher.published.get(publisher.published.size() - 1),
-                    "the PUBLISHED set is translated: a virtual id must never reach an adapter");
-            final Set<TableScope> forStores = handovers.get(handovers.size() - 1);
-            assertTrue(forStores.contains(virtual),
-                    "the store form must carry `big`'s OWN scope, or its output table is wiped: "
-                            + forStores);
+            assertEquals(published, forStores,
+                    "one form: what the host is told is what the stores are told");
+            assertTrue(forStores.stream().noneMatch(s -> "big".equals(s.tableId())),
+                    "a virtual table's id must never reach a store fence: " + forStores);
             assertTrue(forStores.contains(scope(1L)),
-                    "and the translation too, or the source table it reads is fenced against the rows "
-                            + "this subscription causes to flow: " + forStores);
+                    "while the source scope the subscription implies IS fenced in: " + forStores);
         }
     }
 

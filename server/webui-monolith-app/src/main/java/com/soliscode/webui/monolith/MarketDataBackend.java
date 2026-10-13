@@ -486,26 +486,60 @@ public final class MarketDataBackend {
      * case, and a table nobody mentions is a table whose rows should all be gone.
      */
     private void tellStoresWhatIsDemanded(final Set<TableScope> demanded) {
-        tables.forEach((tableRef, handle) ->
-                armStoreFence(handle.table(), tableRef, handle.params(), demanded));
+        tellStores(tables, scopeContract().byTable().keySet(), demanded);
     }
 
     /**
-     * Arm ONE store's scope fence: tell {@code table} which of its own scopes are demanded (#242).
+     * Which stores get a fence, and with what — the decision, split out from where its inputs come
+     * from so it can be tested without booting a backend.
      *
-     * <p>Static and package-private because it has two callers and a second private copy of this
-     * mapping is the drift point that matters most — a mis-keyed fence DROPS rows, which is what
-     * {@code aScopeKeyedByTheWrongNameRefusesRowsRatherThanAdmittingThemAll} was written about.
-     * {@link #tellStoresWhatIsDemanded} calls it for every served table on each publish;
-     * {@code VirtualTableService} calls it for one output table BEFORE seeding it, because a reused
-     * table's fence is otherwise still the previous activation's.
+     * <p><strong>Virtual output tables are not fenced here</strong>, and that exclusion is the whole of
+     * this method's subtlety. #242 is a defect of a SOURCE table: two stores hold one source's rows and
+     * only the host's {@code LastValueCache} evicted by scope, so the UI store kept serving a released
+     * scope and a re-subscribe was seeded from it. A derived table has no such second store — its rows
+     * arrive and leave with its inputs.
      *
-     * <p>A table with no params is STILL TOLD, with empty columns, rather than skipped. A virtual
-     * output table is reused across a republish when the schema allows and reuse does not consider
-     * whether the params changed, so skipping would leave a previously-scoped table applying its stale
-     * fence long after the current handle declares no params. Telling it clears both.
+     * <p>Fencing them was tried, three review rounds running, and each round found the same hole from a
+     * different angle. The general form: such a fence can only be armed from scopes held against the
+     * table's OWN id, so until a session subscribes to it nothing is demanded and the fence refuses
+     * everything — and nothing repopulates it, because {@code MaterializedTable.tap()} replays rows only
+     * at attach and {@code scopeDemand} only evicts, never backfills. Subscribing to {@code big{/a}} and
+     * later to {@code big{/b}} is then permanently empty for {@code /b} whenever a direct subscriber
+     * already holds {@code files{dir=/b}} open, because the published physical demand does not change
+     * and the host has no reason to resend anything.
+     *
+     * <p>What is claimed instead, and no more than this: virtual operators retract a stale contribution
+     * when their live input state retracts — a source table's eviction enqueues a
+     * {@code RecordDelta.Delete} to every tap, which is the path virtual tables already depend on for
+     * every other reason a row leaves a source. A virtual output store is NOT guaranteed to hold only
+     * currently-demanded scopes: a left-outer join whose RIGHT side is the scoped one keeps its left row
+     * ({@code JoinOperator.onRightDelete} re-emits it unenriched), and a union can fall back to another
+     * live contributor. Those rows are not stale, since the contributor driving them is live, but they
+     * are not demand-minimal either — which is the follow-up issue, not this one.
      */
-    static void armStoreFence(final MaterializedTable table, final String tableId,
+    static void tellStores(final Map<String, TableHandle> served, final Set<String> virtualOutputs,
+            final Set<TableScope> demanded) {
+        served.forEach((tableRef, handle) -> {
+            if (virtualOutputs.contains(tableRef)) {
+                return;
+            }
+            armStoreFence(handle.table(), tableRef, handle.params(), demanded);
+        });
+    }
+
+    /**
+     * Arm ONE source store's scope fence: tell {@code table} which of its own scopes are demanded.
+     *
+     * <p>Re-keyed from param ids to row COLUMNS with {@code ScopeMembership.byColumn}, because a demand
+     * scope names params and a row carries columns. Using the shared helper rather than a private copy
+     * is deliberate: the host has this mapping as {@code SourceRuntime.byColumn}, #236's entry counter
+     * had to mirror its pass-through rule, and a mis-keyed fence DROPS rows — which is what
+     * {@code aScopeKeyedByTheWrongNameRefusesRowsRatherThanAdmittingThemAll} was written about.
+     *
+     * <p>A table with no params is STILL TOLD, with empty columns, rather than skipped — it keeps this
+     * idempotent, so the caller does not have to reason about which tables have been told what.
+     */
+    private static void armStoreFence(final MaterializedTable table, final String tableId,
             final List<ScopeParam> params, final Set<TableScope> demanded) {
         if (params.isEmpty()) {
             table.scopeDemand(List.of(), Set.of());
