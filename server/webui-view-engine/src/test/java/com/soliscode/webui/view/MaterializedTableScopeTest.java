@@ -223,4 +223,28 @@ final class MaterializedTableScopeTest {
                     "or a derived table keeps deriving from a row the store no longer has");
         }
     }
+
+    /**
+     * A table told it is now UNSCOPED stops fencing and stops evicting (#242, MR review).
+     *
+     * <p>Not hypothetical: `VirtualTableService` REUSES a virtual output table across a republish when
+     * the schema allows, and reuse does not consider whether the params changed. So a table that had
+     * params and loses them keeps the same `MaterializedTable` — and if its owner merely SKIPPED the
+     * now-unscoped handle instead of telling it, the stale scoped fence would reject every row
+     * forever. The owner therefore calls this with empty columns rather than returning early.
+     */
+    @Test
+    void aTableResetToUnscopedStopsFencing() {
+        final MaterializedTable table = scoped("/home");
+        table.apply(row("a", "/etc"));
+        assertEquals(0, table.size(), "fenced while scoped");
+
+        table.scopeDemand(List.of(), Set.of());   // the republish dropped this table's params
+
+        table.apply(row("b", "/etc"));
+        assertEquals(1, table.size(),
+                "a reused table that lost its params must stop fencing, or it rejects every row for "
+                        + "the rest of the activation");
+    }
+
 }

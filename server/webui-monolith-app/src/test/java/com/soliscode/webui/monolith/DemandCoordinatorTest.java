@@ -258,4 +258,43 @@ final class DemandCoordinatorTest {
         }
     }
 
+
+    /**
+     * A scoped VIRTUAL table's own scope reaches the stores, untranslated (#242).
+     *
+     * <p>The Blocker on #242's MR, and the case that would have caught it. {@code currentDemand()}
+     * translates a virtual scope into the physical scopes it implies, because "a virtual table's id
+     * means nothing to an adapter" — so the PUBLISHED set names nothing a scoped virtual table's own
+     * store recognises. Handing that set to the stores told such a table that NOTHING was demanded,
+     * which evicted every row in its output table and fenced every future write: a worse bug than the
+     * one being fixed, and invisible to the whole reactor because no bundled app declares a scoped
+     * virtual table (#189).
+     *
+     * <p>So the store form is the UNION. Both halves are asserted here, because either alone is a
+     * defect: without the untranslated scope the virtual table is wiped, and without the translated one
+     * the source table it reads is fenced against the rows that subscription causes to flow.
+     */
+    @Test
+    void theStoreFormCarriesTheVirtualScopeAsWellAsItsTranslation() {
+        final RecordingPublisher publisher = new RecordingPublisher();
+        final List<Set<TableScope>> handovers = new ArrayList<>();
+        final TableScope virtual = new TableScope("big", FieldMap.builder().int64("folder", 7L).build());
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, handovers::add, inline())) {
+            // `big` translates to the physical scope the adapter understands.
+            coordinator.metadataDemand(Set.of(), Set.of(), Set.of(),
+                    scope -> "big".equals(scope.tableId()) ? Set.of(scope(1L)) : Set.of(scope));
+            coordinator.sessionScopes("s1", Set.of(virtual));
+
+            assertEquals(Set.of(scope(1L)), publisher.published.get(publisher.published.size() - 1),
+                    "the PUBLISHED set is translated: a virtual id must never reach an adapter");
+            final Set<TableScope> forStores = handovers.get(handovers.size() - 1);
+            assertTrue(forStores.contains(virtual),
+                    "the store form must carry `big`'s OWN scope, or its output table is wiped: "
+                            + forStores);
+            assertTrue(forStores.contains(scope(1L)),
+                    "and the translation too, or the source table it reads is fenced against the rows "
+                            + "this subscription causes to flow: " + forStores);
+        }
+    }
+
 }

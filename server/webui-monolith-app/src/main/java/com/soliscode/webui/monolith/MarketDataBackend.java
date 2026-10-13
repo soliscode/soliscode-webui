@@ -489,7 +489,13 @@ public final class MarketDataBackend {
         tables.forEach((tableRef, handle) -> {
             final List<ScopeParam> params = handle.params();
             if (params.isEmpty()) {
-                return;   // unscoped: nothing to fence against, and the store early-outs anyway
+                // STILL TOLD, with empty columns, rather than skipped. A virtual output table is
+                // REUSED across a republish when the schema allows (`VirtualTableService`), and reuse
+                // does not consider whether the params changed — so returning here would leave a
+                // previously-scoped table applying its stale fence forever, long after the current
+                // handle declares no params. Telling it clears both. (Found by this MR's review.)
+                handle.table().scopeDemand(List.of(), Set.of());
+                return;
             }
             final Map<String, String> columnById = new LinkedHashMap<>();
             final List<String> paramColumns = new ArrayList<>();

@@ -188,6 +188,40 @@ final class DemandCoordinator implements AutoCloseable {
      * <p>Exposed for tests because the publish is asynchronous, and asserting on what a fake publisher
      * eventually received tests the scheduler as much as the union.
      */
+    /**
+     * What the UI-SIDE stores need, which is NOT what is published (#242).
+     *
+     * <p>{@link #currentDemand()} TRANSLATES a virtual table's scope into the physical scopes it
+     * implies, because "a virtual table's id means nothing to an adapter". The UI-side stores are the
+     * other way round: a scoped virtual table's own {@code MaterializedTable} is keyed by ITS id and
+     * holds rows carrying ITS param columns, so the translated set names nothing it recognises.
+     *
+     * <p>Handing it the published set was a Blocker on this MR's review, and a worse bug than the one
+     * being fixed: for {@code big(folder -> files.dir)} nothing in the published set has
+     * {@code tableId == "big"}, so the store would be told NOTHING is demanded — evicting every row in
+     * the virtual output table and fencing every future write to it. It passed the full reactor only
+     * because no bundled app declares a scoped virtual table, which is #189.
+     *
+     * <p>So this is the UNION of both forms. Each is needed and neither suffices:
+     *
+     * <ul>
+     *   <li>UNTRANSLATED, so a scoped virtual table's store sees its own scopes;</li>
+     *   <li>TRANSLATED, so a source table's store sees the demand a virtual subscription generates for
+     *       it — a client subscribing only to {@code big} still causes {@code files} rows to flow.</li>
+     * </ul>
+     *
+     * <p>Every entry is keyed by its own table id, so the per-table filter on the other end picks the
+     * right ones and the two forms cannot be confused for each other.
+     */
+    Set<TableScope> currentStoreDemand() {
+        final Contribution current = contribution;
+        final Set<TableScope> demand = new LinkedHashSet<>(currentDemand());
+        for (final Set<TableScope> held : bySession.values()) {
+            demand.addAll(held);
+        }
+        return demand;
+    }
+
     Set<TableScope> currentDemand() {
         // ONE read of the contribution, so every part of this set comes from the same activation.
         final Contribution current = contribution;
@@ -256,13 +290,16 @@ final class DemandCoordinator implements AutoCloseable {
         // Union-then-replace, rather than one call: it is the project's latch rule — arm a guard before
         // the state it protects, release it last (#229/#231/#232) — and the widening phase evicts
         // nothing by construction, because a set that only grows makes nothing newly undemanded.
+        // The STORE form, not `demand`: see `currentStoreDemand()`. Handing over the published set
+        // would tell a scoped virtual table's store that nothing is demanded.
+        final Set<TableScope> forStores = currentStoreDemand();
         final Set<TableScope> widened = new LinkedHashSet<>(handedOver);
-        widened.addAll(demand);
+        widened.addAll(forStores);
         onDemandChanged.accept(widened);
         try {
             publisher.demandScopes(demand);
-            handedOver = Set.copyOf(demand);
-            onDemandChanged.accept(demand);
+            handedOver = Set.copyOf(forStores);
+            onDemandChanged.accept(forStores);
             log.debug("declared demand for {} scope(s)", demand.size());
         } catch (final RuntimeException e) {
             // Contained: a failed publish must not kill the only thread that can ever publish again.
