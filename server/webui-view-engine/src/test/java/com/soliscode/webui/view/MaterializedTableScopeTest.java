@@ -1,0 +1,226 @@
+package com.soliscode.webui.view;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordKey;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The scope fence and the scoped eviction, at the store that owns them (#242).
+ *
+ * <p>{@code ReleasedScopeStaleRowTest} in the monolith is the COMPOSITION — the host evicting silently
+ * while this store keeps the rows — and is the reproduction the fix had to turn green. These are the
+ * primitive's own cases, which belong beside the primitive: this module's branch gate is 0.90 and
+ * JaCoCo sees only the tests that ran in it, so a unit tested one module away is a unit untested here.
+ */
+final class MaterializedTableScopeTest {
+
+    private static final String DIR = "dir";
+    private static final List<String> PARAMS = List.of(DIR);
+
+    private static FieldMap scope(final String dir) {
+        return FieldMap.builder().string(DIR, dir).build();
+    }
+
+    private static RecordDelta.Upsert row(final String key, final String dir) {
+        return new RecordDelta.Upsert(RecordKey.of(key),
+                FieldMap.builder().string(DIR, dir).string("n", key).build());
+    }
+
+    private static MaterializedTable scoped(final String... demanded) {
+        final MaterializedTable table = new MaterializedTable("files");
+        final Set<FieldMap> scopes = new java.util.LinkedHashSet<>();
+        for (final String dir : demanded) {
+            scopes.add(scope(dir));
+        }
+        table.scopeDemand(PARAMS, scopes);
+        return table;
+    }
+
+    @Test
+    void anUpsertForADemandedScopeIsAdmitted() {
+        final MaterializedTable table = scoped("/home");
+        table.apply(row("a", "/home"));
+        assertEquals(1, table.size());
+    }
+
+    @Test
+    void anUpsertForAnUndemandedScopeIsRefused() {
+        final MaterializedTable table = scoped("/home");
+        table.apply(row("b", "/etc"));
+        assertEquals(0, table.size(), "nothing demands /etc, so its rows must not enter the store");
+    }
+
+    /**
+     * A PATCH onto a held row is judged by the MERGED row, which is #239 one layer up.
+     *
+     * <p>A patch carries only what MOVED, so it usually cannot be attributed from its own fields. The
+     * guard is inside this class precisely so it can read the held row under the monitor — a fence
+     * outside the store could not.
+     */
+    @Test
+    void aPatchOntoAHeldRowIsJudgedByTheMergedRow() {
+        final MaterializedTable table = scoped("/home");
+        table.apply(row("a", "/home"));
+
+        table.apply(new RecordDelta.Patch(RecordKey.of("a"),
+                FieldMap.builder().string("n", "updated").build()));
+
+        assertEquals(1, table.size());
+        assertEquals("updated", table.snapshotRows().get(RecordKey.of("a")).getString("n"),
+                "a patch omitting its scope column is admitted when the row it lands on is demanded");
+    }
+
+    /** An insert-shaped patch carries no held row to inherit from, so it must carry its own scope. */
+    @Test
+    void anInsertShapedPatchForAnUndemandedScopeIsRefused() {
+        final MaterializedTable table = scoped("/home");
+
+        table.apply(new RecordDelta.Patch(RecordKey.of("ghost"),
+                FieldMap.builder().string(DIR, "/etc").string("n", "x").build()));
+
+        assertEquals(0, table.size(), "it would INSERT, so it is judged like an upsert");
+    }
+
+    /** A patch that would MOVE a held row into an undemanded scope is refused. */
+    @Test
+    void aPatchMovingARowToAnUndemandedScopeIsRefused() {
+        final MaterializedTable table = scoped("/home");
+        table.apply(row("a", "/home"));
+
+        table.apply(new RecordDelta.Patch(RecordKey.of("a"), scope("/etc")));
+
+        assertEquals("/home", table.snapshotRows().get(RecordKey.of("a")).getString(DIR),
+                "the merged row would belong to /etc, which nothing demands");
+    }
+
+    @Test
+    void deletesAndClearsAreNeverFenced() {
+        final MaterializedTable table = scoped("/home");
+        table.apply(row("a", "/home"));
+
+        table.apply(new RecordDelta.Delete(RecordKey.of("a")));
+        assertEquals(0, table.size(), "a delete removes rather than adds, so there is nothing to admit");
+
+        table.apply(row("b", "/home"));
+        table.apply(new RecordDelta.Clear());
+        assertEquals(0, table.size());
+    }
+
+    @Test
+    void releasingAScopeEvictsItsRowsAndNotifiesAView() {
+        final MaterializedTable table = scoped("/home", "/etc");
+        table.apply(row("a", "/home"));
+        table.apply(row("b", "/etc"));
+        final ViewInstance view = table.createView(RowFilter.all(), List.of(SortKey.asc("n")),
+                Viewport.of(0, 100), delta -> { });
+
+        table.scopeDemand(PARAMS, Set.of(scope("/home")));
+
+        assertEquals(1, table.size());
+        assertEquals(1, view.membershipSize(),
+                "a live view must shrink with the store, or it keeps showing a row that is gone");
+        view.close();
+    }
+
+    @Test
+    void anOverlappingRetainedScopeKeepsItsRows() {
+        final MaterializedTable table = new MaterializedTable("files");
+        final FieldMap broad = scope("/home");
+        final FieldMap narrow = FieldMap.builder().string(DIR, "/home").int64("depth", 2L).build();
+        table.scopeDemand(PARAMS, Set.of(broad, narrow));
+        table.apply(new RecordDelta.Upsert(RecordKey.of("a"), FieldMap.builder()
+                .string(DIR, "/home").int64("depth", 2L).string("n", "a").build()));
+
+        table.scopeDemand(PARAMS, Set.of(narrow));
+
+        assertEquals(1, table.size(), "releasing the BROADER scope must spare the narrower one's rows");
+    }
+
+    @Test
+    void anUnattributableRowIsAdmittedAndNeverEvicted() {
+        final MaterializedTable table = scoped("/home");
+        table.apply(new RecordDelta.Upsert(RecordKey.of("orphan"),
+                FieldMap.builder().string("n", "x").build()));
+        assertEquals(1, table.size(), "the fence cannot judge a row with no param column");
+
+        table.scopeDemand(PARAMS, Set.of());
+
+        assertEquals(1, table.size(),
+                "and the eviction spares it: deleting data nobody can attribute is the worse failure");
+    }
+
+    @Test
+    void anUnscopedTableIsNeitherFencedNorEvicted() {
+        final MaterializedTable table = new MaterializedTable("notes");
+        table.scopeDemand(List.of(), Set.of());
+        table.apply(new RecordDelta.Upsert(RecordKey.of("a"),
+                FieldMap.builder().string("n", "a").build()));
+
+        table.scopeDemand(List.of(), Set.of());
+
+        assertEquals(1, table.size(), "no param columns means one scope, 'all of it'");
+    }
+
+    @Test
+    void aDecimalScopeMatchesAcrossScale() {
+        final MaterializedTable table = new MaterializedTable("ticks");
+        table.scopeDemand(List.of("tick"),
+                Set.of(FieldMap.builder().decimal("tick", new BigDecimal("0.50")).build()));
+
+        table.apply(new RecordDelta.Upsert(RecordKey.of("a"), FieldMap.builder()
+                .decimal("tick", new BigDecimal("0.5")).string("n", "a").build()));
+
+        assertEquals(1, table.size(), "0.5 and 0.50 are one scope (#186)");
+    }
+
+    /**
+     * An eviction during a RESEED clears the shadow too, or commit would resurrect the rows.
+     *
+     * <p>The hazard the design gate required an answer for. During a reseed `apply` mutates only the
+     * shadow and notifies nobody; `commit` then installs it wholesale. Evicting only the live rows
+     * would let the shadow put every evicted row straight back, with no later delta to correct it —
+     * the defect being fixed, arriving through a different door.
+     */
+    @Test
+    void anEvictionDuringAReseedIsNotUndoneByTheCommit() {
+        final MaterializedTable table = scoped("/home", "/etc");
+        table.apply(row("a", "/home"));
+
+        try (MaterializedTable.ReseedSession reseed = table.beginReseed()) {
+            table.apply(row("a", "/home"));
+            table.apply(row("b", "/etc"));          // buffered into the shadow
+
+            table.scopeDemand(PARAMS, Set.of(scope("/home")));   // /etc released mid-reseed
+
+            reseed.commit();
+        }
+
+        assertEquals(1, table.size(), "the commit must not resurrect the evicted scope's row");
+        assertTrue(table.snapshotRows().containsKey(RecordKey.of("a")),
+                "while the still-demanded scope's row survives the reseed");
+    }
+
+    /** A tap sees an eviction as a removal — a virtual table consumes this store that way. */
+    @Test
+    void aTapSeesTheEvictionAsADelete() throws Exception {
+        final MaterializedTable table = scoped("/home", "/etc");
+        table.apply(row("b", "/etc"));
+        final List<RecordDelta> seen = new ArrayList<>();
+        try (AutoCloseable tap = table.tap(seen::add)) {
+            table.scopeDemand(PARAMS, Set.of(scope("/home")));
+
+            assertEquals(new RecordDelta.Delete(RecordKey.of("b")), seen.get(seen.size() - 1),
+                    "or a derived table keeps deriving from a row the store no longer has");
+        }
+    }
+}
