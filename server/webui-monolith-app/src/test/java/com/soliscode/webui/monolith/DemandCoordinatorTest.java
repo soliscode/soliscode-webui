@@ -189,4 +189,73 @@ final class DemandCoordinatorTest {
             assertTrue(coordinator.currentDemand().contains(scope(42)));
         }
     }
+
+    /**
+     * The UI-side stores are told TWICE per publish, widened first and exact only after the publish
+     * succeeds (#242).
+     *
+     * <p>This is the ordering round 1's design got wrong, and the reason it is a test rather than a
+     * comment. The store fences incoming rows by what is demanded, so:
+     *
+     * <ul>
+     *   <li>telling it AFTER the host would let a newly demanded scope stream into a store that still
+     *       rejects it — rows a client is waiting for, dropped, with nothing to re-send them;</li>
+     *   <li>telling it the EXACT set before the publish would narrow the fence even when the publish
+     *       failed, tightening it past what the host still believes it should stream.</li>
+     * </ul>
+     *
+     * <p>So: union before, exact after, inside the success path. The project's latch rule — arm the
+     * guard before the state it protects, release it last.
+     */
+    @Test
+    void theUiStoresAreToldWidenedBeforeThePublishAndExactAfterIt() {
+        final RecordingPublisher publisher = new RecordingPublisher();
+        final List<Set<TableScope>> handovers = new ArrayList<>();
+        try (DemandCoordinator coordinator =
+                new DemandCoordinator(publisher, handovers::add, inline())) {
+            coordinator.sessionScopes("s1", Set.of(scope(1L)));
+            handovers.clear();
+
+            // s1 swaps one scope for another: a single publish in which the set both widens and narrows.
+            coordinator.sessionScopes("s1", Set.of(scope(2L)));
+
+            assertEquals(2, handovers.size(), "one handover before the publish and one after it");
+            assertEquals(Set.of(scope(1L), scope(2L)), handovers.get(0),
+                    "the FIRST is the union: the fence must admit /etc before the host is told to "
+                            + "stream it, or the rows arrive at a store that rejects them");
+            assertEquals(Set.of(scope(2L)), handovers.get(1),
+                    "the SECOND is exact, and only after the publish returned: the old scope stops "
+                            + "being admitted and its rows are evicted");
+        }
+    }
+
+    /** A FAILED publish must not narrow the fence — it would tighten past what the host still streams. */
+    @Test
+    void aFailedPublishLeavesTheFenceWidened() {
+        final List<Set<TableScope>> handovers = new ArrayList<>();
+        final DemandPublisher throwing = new DemandPublisher() {
+            @Override
+            public void demand(final Set<String> tableIds) {
+            }
+
+            @Override
+            public void demandScopes(final Set<TableScope> scopes) {
+                throw new IllegalStateException("bus down");
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        try (DemandCoordinator coordinator =
+                new DemandCoordinator(throwing, handovers::add, inline())) {
+            coordinator.sessionScopes("s1", Set.of(scope(1L)));
+
+            assertEquals(1, handovers.size(),
+                    "only the widening handover happened: the exact one is inside the success path, so "
+                            + "a contained publish failure cannot leave the fence tighter than the "
+                            + "host's view of what it should be streaming");
+        }
+    }
+
 }

@@ -10,6 +10,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.slf4j.Logger;
@@ -63,6 +64,10 @@ final class DemandCoordinator implements AutoCloseable {
     private static final Duration LINGER = Duration.ofMillis(150);
 
     private final DemandPublisher publisher;
+    /** Told what this server demands, so the UI-side stores can fence and evict (#242). */
+    private final Consumer<Set<TableScope>> onDemandChanged;
+    /** The last set successfully handed over, so a widening phase can union against it. */
+    private Set<TableScope> handedOver = Set.of();
     private final ScheduledExecutorService scheduler;
     /** Per-session scope contributions, by session id — removed when a session ends. */
     private final Map<String, Set<TableScope>> bySession = new ConcurrentHashMap<>();
@@ -98,7 +103,17 @@ final class DemandCoordinator implements AutoCloseable {
     private volatile boolean closed;
 
     DemandCoordinator(final DemandPublisher demandPublisher) {
-        this(demandPublisher, Executors.newSingleThreadScheduledExecutor(runnable -> {
+        this(demandPublisher, scopes -> { });
+    }
+
+    /**
+     * @param uiStoreDemand told what this server demands, so the UI-side stores can fence and evict
+     *                      (#242). Called TWICE per publish — see {@link #publish()}. A no-op default
+     *                      keeps every existing caller and test unchanged.
+     */
+    DemandCoordinator(final DemandPublisher demandPublisher,
+            final Consumer<Set<TableScope>> uiStoreDemand) {
+        this(demandPublisher, uiStoreDemand, Executors.newSingleThreadScheduledExecutor(runnable -> {
             final Thread thread = new Thread(runnable, "demand-coordinator");
             thread.setDaemon(true);
             return thread;
@@ -107,7 +122,13 @@ final class DemandCoordinator implements AutoCloseable {
 
     /** Test seam: an injectable scheduler, so a test can publish deterministically. */
     DemandCoordinator(final DemandPublisher demandPublisher, final ScheduledExecutorService executor) {
+        this(demandPublisher, scopes -> { }, executor);
+    }
+
+    DemandCoordinator(final DemandPublisher demandPublisher,
+            final Consumer<Set<TableScope>> uiStoreDemand, final ScheduledExecutorService executor) {
         this.publisher = demandPublisher;
+        this.onDemandChanged = uiStoreDemand;
         this.scheduler = executor;
     }
 
@@ -220,8 +241,28 @@ final class DemandCoordinator implements AutoCloseable {
             return;
         }
         final Set<TableScope> demand = currentDemand();
+        // TWO-PHASE HANDOVER to the UI-side store (#242), and the order is the design rather than a
+        // detail. The store fences incoming rows by what is demanded and evicts what is not, so:
+        //
+        //   WIDEN FIRST. If the host were told before the fence admitted a newly demanded scope, it
+        //   could begin streaming into a store that rejects it — rows a client is waiting for, dropped,
+        //   with nothing to re-send them. Widening before the publish makes that impossible.
+        //
+        //   NARROW ONLY ON SUCCESS, and after. `publisher.demandScopes` is contained below precisely
+        //   because it can fail; narrowing regardless would leave the fence tighter than what the host
+        //   still believes it should stream. Inside the try, after the call returns, is the only place
+        //   that is true.
+        //
+        // Union-then-replace, rather than one call: it is the project's latch rule — arm a guard before
+        // the state it protects, release it last (#229/#231/#232) — and the widening phase evicts
+        // nothing by construction, because a set that only grows makes nothing newly undemanded.
+        final Set<TableScope> widened = new LinkedHashSet<>(handedOver);
+        widened.addAll(demand);
+        onDemandChanged.accept(widened);
         try {
             publisher.demandScopes(demand);
+            handedOver = Set.copyOf(demand);
+            onDemandChanged.accept(demand);
             log.debug("declared demand for {} scope(s)", demand.size());
         } catch (final RuntimeException e) {
             // Contained: a failed publish must not kill the only thread that can ever publish again.

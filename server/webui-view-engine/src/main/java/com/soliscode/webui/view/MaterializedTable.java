@@ -11,6 +11,7 @@ import java.util.Queue;
 import java.util.Set;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.ScopeMembership;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 
@@ -41,9 +42,117 @@ public final class MaterializedTable {
     // inline on the drainer's thread, so a slow listener backpressures that table's ingest — but holds no
     // monitor while it runs (a re-entrant same-table apply from a listener therefore only enqueues).
     private final Set<Tap> taps = new LinkedHashSet<>();
+    /**
+     * This table's declared param columns, and the scopes (keyed by COLUMN) anything currently demands
+     * — the admission fence and the eviction's retained set (#242). Both guarded by this monitor.
+     *
+     * <p>EMPTY param columns means "not a scoped table", and then neither the fence nor the eviction
+     * does anything: every unscoped table, and every table whose owner has not called
+     * {@link #scopeDemand}, behaves exactly as before. That is the same early-out
+     * {@code SourceIngestBridge} uses, for the same reason — an unscoped table has one scope, "all of
+     * it", and there is nothing to admit or evict against.
+     */
+    private List<String> paramColumns = List.of();
+    private Set<FieldMap> demandedByColumn = Set.of();
 
     public MaterializedTable(final String id) {
         this.tableId = id;
+    }
+
+    /**
+     * Replace what this table's owner says is demanded, and drop the rows nothing wants any more
+     * (#242).
+     *
+     * <p><strong>Why this is ONE call and not two.</strong> The fence and the eviction share a set, and
+     * doing them separately leaves a window: evict first and a late delta from a stream the host has
+     * not yet closed re-fills the rows; fence first and the eviction reads a set the fence has already
+     * moved past. Both happen in one critical section instead, so there is no order to get wrong —
+     * which was round 1's Blocker on #242, where a ~150ms demand linger made that window wide enough
+     * to lose to reliably.
+     *
+     * <p><strong>Why it is here and not at the feed.</strong> An earlier design fenced in
+     * {@code SourceTableFeed}, which covers the bus but not a virtual table's output: those are written
+     * through {@code output::apply} and through {@link #beginReseed}, and rows already resident from
+     * before a release stay resident however well the inputs are fenced, because an aggregate carries
+     * state. The mutation boundary is the only place every writer passes.
+     *
+     * <p>Evicted rows are delivered as REMOVALS, exactly as a {@code Delete} is — to views and to taps
+     * alike. A store that quietly shrank would leave a live view showing rows it no longer holds, and a
+     * virtual table deriving from rows that are gone: the same defect one layer up.
+     *
+     * @param tableParamColumns this table's param columns; empty disables both the fence and eviction
+     * @param demanded          every currently-demanded scope, keyed by row COLUMN (see
+     *                          {@link ScopeMembership#byColumn})
+     */
+    public void scopeDemand(final List<String> tableParamColumns, final Set<FieldMap> demanded) {
+        final List<Tap> toDrain = new ArrayList<>();
+        synchronized (this) {
+            this.paramColumns = List.copyOf(tableParamColumns);
+            this.demandedByColumn = Set.copyOf(demanded);
+            if (paramColumns.isEmpty()) {
+                return;
+            }
+            final List<RecordKey> gone = new ArrayList<>();
+            for (final Map.Entry<RecordKey, FieldMap> row : rows.entrySet()) {
+                if (ScopeMembership.evictable(row.getValue(), paramColumns, demandedByColumn)) {
+                    gone.add(row.getKey());
+                }
+            }
+            // The SHADOW too, if a reseed is buffering. Removing only from `rows` would let
+            // `commitReseed` install the shadow wholesale and RESURRECT every evicted row, with no
+            // later delta to correct it — the defect being fixed, arriving through the reseed path.
+            if (reseeding != null) {
+                reseeding.entrySet().removeIf(row ->
+                        ScopeMembership.evictable(row.getValue(), paramColumns, demandedByColumn));
+            }
+            for (final RecordKey key : gone) {
+                final FieldMap previous = rows.remove(key);
+                notifyChange(key, previous, null);
+                final RecordDelta delta = new RecordDelta.Delete(key);
+                for (final Tap tap : taps) {
+                    if (tap.enqueueAndClaim(delta)) {
+                        toDrain.add(tap);
+                    }
+                }
+            }
+            if (!gone.isEmpty()) {
+                LOG.log(System.Logger.Level.DEBUG, () -> "table " + tableId + " evicted " + gone.size()
+                        + " row(s) no demanded scope holds");
+            }
+        }
+        for (final Tap tap : toDrain) {
+            tap.drain();
+        }
+    }
+
+    /**
+     * Whether an incoming delta is for a scope nothing demands, and is therefore dropped (#242).
+     *
+     * <p>Mirrors {@code SourceIngestBridge}'s admission rule one layer up, including the part that was
+     * #239's whole subject: a {@code Patch} carries only what MOVED, so it usually cannot be attributed
+     * from its own fields. Held key → judge the MERGED row, which is what this store would hold. Not
+     * held → the patch inserts, so it must carry its scope like an upsert. Deletes and clears remove
+     * rather than add, so there is nothing to admit.
+     *
+     * <p>Caller holds the monitor: the held-row read and the decision must not straddle a concurrent
+     * apply.
+     */
+    private boolean undemanded(final RecordDelta delta) {
+        if (paramColumns.isEmpty()) {
+            return false;
+        }
+        final Map<RecordKey, FieldMap> live = reseeding != null ? reseeding : rows;
+        return switch (delta) {
+            case RecordDelta.Upsert upsert -> ScopeMembership.evictable(
+                    upsert.fields(), paramColumns, demandedByColumn);
+            case RecordDelta.Patch patch -> {
+                final FieldMap held = live.get(patch.key());
+                final FieldMap effective = held == null ? patch.changed() : held.merge(patch.changed());
+                yield ScopeMembership.evictable(effective, paramColumns, demandedByColumn);
+            }
+            case RecordDelta.Delete ignored -> false;
+            case RecordDelta.Clear ignored -> false;
+        };
     }
 
     public String tableId() {
@@ -58,6 +167,12 @@ public final class MaterializedTable {
     public void apply(final RecordDelta delta) {
         final List<Tap> toDrain = new ArrayList<>();
         synchronized (this) {
+            // The fence (#242), BEFORE either path: an undemanded row must not enter the live rows or
+            // the reseed shadow. Dropping it in the shadow matters as much — the shadow is installed
+            // wholesale at commit, so admitting there is admitting, one step later.
+            if (undemanded(delta)) {
+                return;
+            }
             if (reseeding != null) {
                 // A reseed is buffering: mutate the shadow only, deliver nothing. The live rows + subscribers
                 // are untouched until commitReseed installs the whole new state atomically.

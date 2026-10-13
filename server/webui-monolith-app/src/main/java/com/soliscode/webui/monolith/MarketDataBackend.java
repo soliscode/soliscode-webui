@@ -4,6 +4,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +29,7 @@ import org.springframework.stereotype.Component;
 import com.soliscode.webui.command.CommandAudit;
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.ScopeMembership;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.filesystem.FilesystemPlugin;
@@ -217,7 +220,7 @@ public final class MarketDataBackend {
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
         // ONE writer of demand (ADR-0035): metadata and the live subscriptions are both contributors,
         // because `demand` is a full-set replace per UI server and two writers would clobber.
-        demandCoordinator = new DemandCoordinator(demandPublisher);
+        demandCoordinator = new DemandCoordinator(demandPublisher, this::tellStoresWhatIsDemanded);
         final Set<String> parameterised = served.tables().keySet().stream()
                 .filter(id -> !served.paramsOf(id).isEmpty()).collect(Collectors.toSet());
         // ONE activation snapshot (ADR-0035 slice 5b): serving and demand from the SAME parse, in one
@@ -463,6 +466,45 @@ public final class MarketDataBackend {
      */
     boolean settledAt(final long generation) {
         return generation % 2 == 0 && scopeGeneration() == generation;
+    }
+
+    /**
+     * Tell each served table's store which of its scopes are demanded, so it can fence and evict (#242).
+     *
+     * <p>Called twice per publish by {@link DemandCoordinator} — widened before it tells the host,
+     * exact after a successful publish. This end is idempotent and does not care which phase it is in:
+     * it hands each table the scopes currently demanded FOR IT, and the store decides.
+     *
+     * <p>Re-keyed from param ids to row COLUMNS here, with {@code ScopeMembership.byColumn}, because a
+     * demand scope names params and a row carries columns. Doing it with the shared helper rather than
+     * a fourth private copy is deliberate: the host has this mapping as {@code SourceRuntime.byColumn},
+     * #236's entry counter had to mirror its pass-through rule, and a mis-keyed fence DROPS rows —
+     * which is the failure {@code aScopeKeyedByTheWrongNameRefusesRowsRatherThanAdmittingThemAll} was
+     * written about, arriving on a new path.
+     *
+     * <p>A table with no demanded scope is still told, with an empty set: that is exactly the release
+     * case, and a table nobody mentions is a table whose rows should all be gone.
+     */
+    private void tellStoresWhatIsDemanded(final Set<TableScope> demanded) {
+        tables.forEach((tableRef, handle) -> {
+            final List<ScopeParam> params = handle.params();
+            if (params.isEmpty()) {
+                return;   // unscoped: nothing to fence against, and the store early-outs anyway
+            }
+            final Map<String, String> columnById = new LinkedHashMap<>();
+            final List<String> paramColumns = new ArrayList<>();
+            for (final ScopeParam param : params) {
+                columnById.put(param.id(), param.column());
+                paramColumns.add(param.column());
+            }
+            final Set<FieldMap> forThisTable = new LinkedHashSet<>();
+            for (final TableScope scope : demanded) {
+                if (tableRef.equals(scope.tableId())) {
+                    forThisTable.add(ScopeMembership.byColumn(scope.params(), columnById));
+                }
+            }
+            handle.table().scopeDemand(paramColumns, forThisTable);
+        });
     }
 
     /** Start a gap-recovering drain of one source table's bus stream into {@code target}. */

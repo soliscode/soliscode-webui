@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.soliscode.webui.common.field.FieldMap;
-import com.soliscode.webui.common.field.ScopeValues;
+import com.soliscode.webui.common.field.ScopeMembership;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.common.record.TableRecord;
@@ -85,8 +85,12 @@ public final class LastValueCache {
             throw new IllegalArgumentException("refusing to evict every row for an empty scope");
         }
         final int before = rows.size();
-        rows.entrySet().removeIf(entry -> inScope(entry.getValue(), params)
-                && retained.stream().noneMatch(scope -> inScope(entry.getValue(), scope)));
+        // SHARED with the UI server's store (#242): `ScopeMembership` is the one home for the
+        // comparison, the absent-column rule and the any-scope question, because `MaterializedTable`
+        // needs all three and `webui-view-engine` cannot depend on this module. Keeping a private copy
+        // here would be the two-gate drift this helper exists to prevent.
+        rows.entrySet().removeIf(entry -> ScopeMembership.inScope(entry.getValue(), params)
+                && !ScopeMembership.inAnyScope(entry.getValue(), retained));
         return before - rows.size();
     }
 
@@ -100,16 +104,12 @@ public final class LastValueCache {
      * nobody could attribute.
      */
     private static boolean inScope(final FieldMap row, final FieldMap params) {
-        for (final String column : params.columns()) {
-            // ScopeValues, not equals (#186). Wrong here in BOTH directions: `scopedRows` returning
-            // empty makes every pull refresh diff against nothing, so the whole scope is re-upserted
-            // each cadence tick, and `evictScope` matching nothing means a released scope's rows are
-            // never evicted.
-            if (!ScopeValues.matches(row.get(column), params.get(column))) {
-                return false;
-            }
-        }
-        return true;
+        // Delegates to the shared rule (#242) rather than repeating it. The reasoning it carries is
+        // still worth having here, because this is where it was paid for: ScopeValues, not equals
+        // (#186), and wrong in BOTH directions — `scopedRows` returning empty makes every pull refresh
+        // diff against nothing, so the whole scope is re-upserted each cadence tick, and `evictScope`
+        // matching nothing means a released scope's rows are never evicted.
+        return ScopeMembership.inScope(row, params);
     }
 
     /**
