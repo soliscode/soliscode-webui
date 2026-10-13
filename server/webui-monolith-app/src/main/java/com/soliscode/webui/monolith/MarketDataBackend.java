@@ -486,7 +486,7 @@ public final class MarketDataBackend {
      * case, and a table nobody mentions is a table whose rows should all be gone.
      */
     private void tellStoresWhatIsDemanded(final Set<TableScope> demanded) {
-        tellStores(tables, scopeContract().byTable().keySet(), demanded);
+        tellStores(tables, demanded);
     }
 
     /**
@@ -517,10 +517,9 @@ public final class MarketDataBackend {
      * live contributor. Those rows are not stale, since the contributor driving them is live, but they
      * are not demand-minimal either — which is the follow-up issue, not this one.
      */
-    static void tellStores(final Map<String, TableHandle> served, final Set<String> virtualOutputs,
-            final Set<TableScope> demanded) {
+    static void tellStores(final Map<String, TableHandle> served, final Set<TableScope> demanded) {
         served.forEach((tableRef, handle) -> {
-            if (virtualOutputs.contains(tableRef)) {
+            if (handle.derived()) {
                 return;
             }
             armStoreFence(handle.table(), tableRef, handle.params(), demanded);
@@ -786,16 +785,30 @@ public final class MarketDataBackend {
 
     /** A subscribable table and the column schema announced in its SUBSCRIBED frame. */
     /**
-     * @param params the table's declared SCOPE params (ADR-0035), empty for an unparameterised table.
-     *               Carried on the handle because the session validates an incoming value against the
-     *               declaration, and the session has a handle rather than the metadata.
+     * @param params  the table's declared SCOPE params (ADR-0035), empty for an unparameterised table.
+     *                Carried on the handle because the session validates an incoming value against the
+     *                declaration, and the session has a handle rather than the metadata.
+     * @param derived whether this is a VIRTUAL table's output rather than a source — which decides
+     *                whether its store is scope-fenced ({@link #tellStores}). Carried on the handle,
+     *                in the same put that makes the table reachable, for the same reason {@code params}
+     *                is: the alternative was reading it from {@code VirtualTableService}'s contract,
+     *                which is assigned AFTER the handle is published, so a demand publish landing in
+     *                that window saw a virtual output absent from the contract, fenced it as a source,
+     *                and — because later publishes then skip it — never cleared the fence. One write,
+     *                one source of truth, no window. (Found by this MR's review.)
      */
     public record TableHandle(MaterializedTable table, List<ColumnSchema> schema,
-            List<ScopeParam> params) {
+            List<ScopeParam> params, boolean derived) {
 
         /** The pre-ADR-0035 shape: a table that declares no scope params. */
         public TableHandle(final MaterializedTable materialized, final List<ColumnSchema> columns) {
             this(materialized, columns, List.of());
+        }
+
+        /** A SOURCE table — the default, because every source site predates the flag. */
+        public TableHandle(final MaterializedTable materialized, final List<ColumnSchema> columns,
+                final List<ScopeParam> scopeParams) {
+            this(materialized, columns, scopeParams, false);
         }
     }
 }

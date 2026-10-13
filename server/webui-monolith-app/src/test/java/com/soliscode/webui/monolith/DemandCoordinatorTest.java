@@ -295,4 +295,64 @@ final class DemandCoordinatorTest {
         }
     }
 
+
+    /**
+     * A publish whose demand MOVES mid-flight does not narrow to the set it started with.
+     *
+     * <p>{@code publish()} computes the set, widens, hands it to the host, then narrows. A session
+     * re-subscribing in that window — {@code sessionScopes} is not on this monitor — used to be
+     * narrowed away anyway: the source store would evict and fence a scope that is demanded again,
+     * while the host may still be streaming it, and nothing replays the rows dropped in between. That
+     * is this MR's own defect arriving through its own handover, and it was a review Blocker.
+     *
+     * <p>Driven deterministically rather than with threads: the publisher re-adds a scope from inside
+     * {@code demandScopes}, which is exactly "it landed between the publish and the narrow". Once only,
+     * or the inline scheduler would recurse.
+     */
+    @Test
+    void aPublishWhoseDemandMovesMidFlightDoesNotNarrowToTheStaleSet() {
+        final List<Set<TableScope>> handovers = new ArrayList<>();
+        final TableScope kept = scope(7L);
+        final DemandCoordinator[] box = new DemandCoordinator[1];
+        // ARMED only for the release publish. Without this the trap sprang on `metadataDemand`'s
+        // publish — also empty — so the re-subscribe landed during SETUP, the release then computed a
+        // non-empty set, and the window was never entered. The test passed, including its own
+        // `fired[0]` premise assertion, while asserting nothing.
+        final boolean[] armed = {false};
+        final boolean[] fired = {false};
+        final DemandPublisher republishing = new DemandPublisher() {
+            @Override
+            public void demand(final Set<String> tableIds) {
+                throw new AssertionError("the coordinator publishes SCOPES, never bare ids");
+            }
+
+            @Override
+            public void demandScopes(final Set<TableScope> scopes) {
+                if (armed[0] && !fired[0] && scopes.isEmpty()) {
+                    fired[0] = true;                            // the release publish is in flight...
+                    box[0].sessionScopes("s2", Set.of(kept));   // ...and a re-subscribe lands now
+                }
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        try (DemandCoordinator coordinator = new DemandCoordinator(republishing, handovers::add,
+                inline())) {
+            box[0] = coordinator;
+            coordinator.metadataDemand(Set.of(), Set.of(SCOPED), Set.of(), Set::of);
+            coordinator.sessionScopes("s1", Set.of(kept));
+            handovers.clear();
+            armed[0] = true;
+
+            coordinator.sessionScopes("s1", Set.of());   // release: this publish computes empty
+
+            assertTrue(fired[0], "premise: the re-subscribe landed inside the release publish");
+            assertTrue(handovers.get(handovers.size() - 1).contains(kept),
+                    "the stores must not be narrowed to a set that no longer describes the demand — "
+                            + "evicting a re-demanded scope drops rows nothing will resend: "
+                            + handovers);
+        }
+    }
 }

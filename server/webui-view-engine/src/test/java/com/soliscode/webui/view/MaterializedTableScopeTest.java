@@ -315,18 +315,21 @@ final class MaterializedTableScopeTest {
     }
 
     /**
-     * A RESEED through an armed fence LOSES what it fences, which is why the fence must be armed
-     * before a reseed rather than after it.
+     * A RESEED is fenced like any other write, and what it refuses does not come back.
      *
-     * <p>The primitive half of a review Blocker. {@code VirtualTableService} reuses an output table and
-     * reseeds it, so a fence still describing the previous activation drops rows the reseed carries —
-     * and {@code commit()} then installs the shortfall as the new truth, with no later delta to correct
-     * it. The ORDERING is asserted in {@code VirtualTableDemandTest} (it is that class's job, since the
-     * ordering lives in the service); what belongs here is that the primitive really does drop them, so
-     * the ordering is load-bearing rather than tidy.
+     * <p>Live for a source store: {@code SourceTableFeed} resnapshots on a detected gap, which reseeds
+     * through whatever fence is in force. A row the fence refuses never enters the shadow, and
+     * {@code commit()} then installs that shortfall as the new truth — there is no later delta to
+     * correct it, because a snapshot is the whole truth by construction.
+     *
+     * <p>Which is the right behaviour here (the refused rows are for scopes nothing demands) and is
+     * also why the fence and the demand set must not disagree: this is the mechanism by which a
+     * disagreement becomes permanent rather than transient. An earlier revision of this MR fenced
+     * virtual output tables too, and that is exactly how it emptied them — see
+     * {@code MarketDataBackend.tellStores} and #244.
      */
     @Test
-    void aReseedThroughAnArmedFenceLosesTheRowsItFences() {
+    void aReseedIsFencedAndWhatItRefusesDoesNotComeBack() {
         final MaterializedTable table = scoped("/home");
 
         try (MaterializedTable.ReseedSession session = table.beginReseed()) {

@@ -17,6 +17,7 @@ import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.view.MaterializedTable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The UI server's demand set = its served sources UNION every virtual table's physical-source closure (#45). */
 class VirtualTableDemandTest {
@@ -345,9 +346,13 @@ class VirtualTableDemandTest {
                 null, null);
         final Map<String, TableHandle> served = new java.util.LinkedHashMap<>();
         served.put("files", new TableHandle(files, List.of(), List.of(dir)));
-        served.put("big", new TableHandle(big, List.of(), List.of(folder)));
+        // `derived` is on the HANDLE, in the same put that makes the table reachable. It used to be
+        // read from `VirtualTableService`'s contract, which is assigned AFTER the handle is published —
+        // so a demand publish in that window fenced a virtual output as if it were a source and, since
+        // later publishes then skip it, never cleared the fence. A review Blocker; one write now.
+        served.put("big", new TableHandle(big, List.of(), List.of(folder), true));
 
-        MarketDataBackend.tellStores(served, Set.of("big"),
+        MarketDataBackend.tellStores(served,
                 Set.of(new TableScope("files", FieldMap.builder().put("dir", "/home").build())));
 
         files.apply(file("/home", "f1"));
@@ -360,6 +365,8 @@ class VirtualTableDemandTest {
         assertEquals(2, big.size(),
                 "and the virtual output store is NOT fenced: nothing holds a scope for `big`, and a "
                         + "fence armed from that would refuse everything with no path to refill it");
+        assertTrue(served.get("big").derived(),
+                "and the skip is driven by the handle, not by a separately-updated contract");
     }
 
     private static AppDefinition def(final String json) {

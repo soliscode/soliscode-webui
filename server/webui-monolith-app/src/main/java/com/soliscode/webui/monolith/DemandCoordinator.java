@@ -11,6 +11,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -100,6 +101,16 @@ final class DemandCoordinator implements AutoCloseable {
     /** Which of those tables declare params, and so must NOT be demanded unscoped. */
 
     private final AtomicBoolean dirty = new AtomicBoolean();
+    /**
+     * Bumped by every change to what is demanded, so a publish can tell whether the set it computed is
+     * still current by the time it narrows. See {@link #publish()}.
+     *
+     * <p>A counter rather than {@code dirty}, which cannot answer this: a publish clears {@code dirty}
+     * on entry, so with an inline or re-entrant scheduler an inner publish clears the very flag the
+     * outer one would have tested, and the outer then narrows to its stale set regardless. A monotonic
+     * revision is unaffected by how many publishes interleave.
+     */
+    private final AtomicLong revision = new AtomicLong();
     private volatile ScheduledFuture<?> pending;
     private volatile boolean closed;
 
@@ -213,6 +224,9 @@ final class DemandCoordinator implements AutoCloseable {
     }
 
     private void schedule() {
+        // Before the CAS, so a change is counted even when a publish is already pending and this
+        // returns early — the count is about what was DEMANDED, not about what was scheduled.
+        revision.incrementAndGet();
         if (closed || !dirty.compareAndSet(false, true)) {
             return;   // a publish is already pending; it will read the freshest state when it runs
         }
@@ -243,6 +257,8 @@ final class DemandCoordinator implements AutoCloseable {
         if (closed) {
             return;
         }
+        // Captured BEFORE the set is computed, so anything that lands from here on is counted.
+        final long revisionAtStart = revision.get();
         final Set<TableScope> demand = currentDemand();
         // TWO-PHASE HANDOVER to the UI-side store (#242), and the order is the design rather than a
         // detail. The store fences incoming rows by what is demanded and evicts what is not, so:
@@ -268,9 +284,25 @@ final class DemandCoordinator implements AutoCloseable {
         onDemandChanged.accept(widened);
         try {
             publisher.demandScopes(demand);
-            handedOver = Set.copyOf(demand);
-            onDemandChanged.accept(demand);
-            log.debug("declared demand for {} scope(s)", demand.size());
+            if (revision.get() != revisionAtStart) {
+                // Demand MOVED while we were publishing, so `demand` is no longer what is wanted and
+                // narrowing to it would evict a scope that is demanded again — rows a client is waiting
+                // for, dropped, with no replay to recover them. That is the defect this whole MR is
+                // about, arriving through its own handover.
+                //
+                // So stay WIDENED, which is the safe direction for the same reason the widen comes
+                // first: a fence wider than the demand leaks nothing a subscriber can see, while a
+                // fence narrower than it drops rows. `schedule()` has already queued the publish that
+                // will narrow with a fresh set, and `handedOver` records what the stores actually hold
+                // so the next widen is still a superset of it.
+                handedOver = Set.copyOf(widened);
+                log.debug("demand moved mid-publish; stores left widened at {} scope(s)",
+                        widened.size());
+            } else {
+                handedOver = Set.copyOf(demand);
+                onDemandChanged.accept(demand);
+                log.debug("declared demand for {} scope(s)", demand.size());
+            }
         } catch (final RuntimeException e) {
             // Contained: a failed publish must not kill the only thread that can ever publish again.
             // The next change re-publishes the whole set, so a transient failure self-heals.
