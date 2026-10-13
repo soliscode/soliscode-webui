@@ -618,6 +618,25 @@ final class VirtualTableService implements MetadataChangeListener {
         //
         // Without a coordinator (the test constructors) nothing ever arms a fence, so there is no
         // stale one to correct and the table is left alone rather than fenced against everything.
+        //
+        // NOTE the contribution here is still the PREVIOUS activation's: `reconcile` runs before
+        // `coordinator.metadataDemand(...)`, deliberately, because demand is a statement about what
+        // the served set needs and cannot be computed before the served set is known. That is safe
+        // for this call, and by enumeration rather than by luck — every entry in
+        // `currentStoreDemand()` that can carry THIS table's id comes from `bySession`, which is
+        // activation-independent:
+        //
+        //   fixedScopes          physical only; `metadataDemand` is given
+        //                        `tables.keySet() - servedVirtual`, so a virtual id is never in it
+        //   the unscoped loop    iterates `current.tables()`, the same physical set
+        //   the translated arm   expands a held scope to the PHYSICAL scopes it implies, and is
+        //                        documented on `currentDemand()` as the reason a virtual id can
+        //                        never leak into a demand set
+        //   bySession            the one that does name it, untranslated, and unaffected by which
+        //                        activation is current
+        //
+        // So a stale contribution cannot mis-arm a virtual output table's own fence. A source table's
+        // fence does depend on the translated arm, and is not armed here — only `output` is.
         if (coordinator != null) {
             MarketDataBackend.armStoreFence(output, id, compiled.params(),
                     coordinator.currentStoreDemand());
