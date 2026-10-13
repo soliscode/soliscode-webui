@@ -1,5 +1,7 @@
 package com.soliscode.webui.monolith;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -296,119 +298,49 @@ final class DemandCoordinatorTest {
     }
 
 
-    /**
-     * A publish whose demand MOVES mid-flight does not narrow to the set it started with.
-     *
-     * <p>{@code publish()} computes the set, widens, hands it to the host, then narrows. A session
-     * re-subscribing in that window — {@code sessionScopes} is not on this monitor — used to be
-     * narrowed away anyway: the source store would evict and fence a scope that is demanded again,
-     * while the host may still be streaming it, and nothing replays the rows dropped in between. That
-     * is this MR's own defect arriving through its own handover, and it was a review Blocker.
-     *
-     * <p>Driven deterministically rather than with threads: the publisher re-adds a scope from inside
-     * {@code demandScopes}, which is exactly "it landed between the publish and the narrow". Once only,
-     * or the inline scheduler would recurse.
-     */
-    @Test
-    void aPublishWhoseDemandMovesMidFlightDoesNotNarrowToTheStaleSet() {
-        final List<Set<TableScope>> handovers = new ArrayList<>();
-        final TableScope kept = scope(7L);
-        final DemandCoordinator[] box = new DemandCoordinator[1];
-        // ARMED only for the release publish. Without this the trap sprang on `metadataDemand`'s
-        // publish — also empty — so the re-subscribe landed during SETUP, the release then computed a
-        // non-empty set, and the window was never entered. The test passed, including its own
-        // `fired[0]` premise assertion, while asserting nothing.
-        final boolean[] armed = {false};
-        final boolean[] fired = {false};
-        final DemandPublisher republishing = new DemandPublisher() {
-            @Override
-            public void demand(final Set<String> tableIds) {
-                throw new AssertionError("the coordinator publishes SCOPES, never bare ids");
-            }
-
-            @Override
-            public void demandScopes(final Set<TableScope> scopes) {
-                if (armed[0] && !fired[0] && scopes.isEmpty()) {
-                    fired[0] = true;                            // the release publish is in flight...
-                    box[0].sessionScopes("s2", Set.of(kept));   // ...and a re-subscribe lands now
-                }
-            }
-
-            @Override
-            public void close() {
-            }
-        };
-        try (DemandCoordinator coordinator = new DemandCoordinator(republishing, handovers::add,
-                inline())) {
-            box[0] = coordinator;
-            coordinator.metadataDemand(Set.of(), Set.of(SCOPED), Set.of(), Set::of);
-            coordinator.sessionScopes("s1", Set.of(kept));
-            handovers.clear();
-            armed[0] = true;
-
-            coordinator.sessionScopes("s1", Set.of());   // release: this publish computes empty
-
-            assertTrue(fired[0], "premise: the re-subscribe landed inside the release publish");
-            assertTrue(handovers.get(handovers.size() - 1).contains(kept),
-                    "the stores must not be narrowed to a set that no longer describes the demand — "
-                            + "evicting a re-demanded scope drops rows nothing will resend: "
-                            + handovers);
-        }
-    }
 
     /**
-     * ...and the same for a METADATA change mid-publish, which arrives by a different door.
+     * EVERY mutator of what is demanded holds the publish monitor.
      *
-     * <p>`metadataDemand` does not go through `schedule()` — it publishes inline, deliberately, so the
-     * demand router seeds at startup rather than waiting out a linger — so it was the one demand change
-     * the revision counter did not see. An activation landing inside a publish therefore left that
-     * publish's revision unchanged, and it narrowed the stores to a set computed from the OLD
-     * contribution: rows evicted for scopes the new contribution still demands, which no later publish
-     * brings back.
+     * <p>This is the guard, so it is what gets asserted — and it is asserted structurally because the
+     * property is mutual exclusion, which a single-threaded test cannot exhibit. The handover must equal
+     * the demand at the moment the store applies it, and both alternatives are unsafe in opposite
+     * directions: narrowing to the set a publish computed evicts a scope re-subscribed meanwhile (rows
+     * dropped, nothing replays them), while leaving the stores widened keeps a scope released meanwhile
+     * and lets a new subscription be seeded from it — which is #242 itself. This MR shipped a revision
+     * counter for two rounds trying to split that difference; a counter can only notice the
+     * disagreement afterwards, by which time one of the two harms has happened.
      *
-     * <p>Found while answering a review question rather than by the review. The cross-thread case is
-     * closed by the monitor; this case is the RE-ENTRANT one, which a monitor cannot close because it
-     * is already held — and it is the one a single-threaded test can pin.
+     * <p>Two earlier tests DID exercise it behaviourally, by having the fake publisher mutate demand
+     * from inside {@code demandScopes}. They are deleted rather than fixed, because that is
+     * RE-ENTRANCY on the publishing thread, which a monitor cannot guard and which cannot occur:
+     *
+     * <ul>
+     *   <li>{@code publisher.demandScopes} fires {@code InProcTransport.fireDemandChanged}
+     *       synchronously, whose only listener is {@code DemandRouter::poll} — and neither
+     *       {@code webui-plugin-host} nor {@code webui-transport-inproc} can reach
+     *       {@code sessionScopes}/{@code metadataDemand}, because neither depends on
+     *       {@code webui-monolith-app}. That is a module-direction impossibility, not an absence of
+     *       calls today.</li>
+     *   <li>{@code onDemandChanged} reaches the stores, whose notifications are
+     *       {@code ViewInstance.onRowChange} over lock-free view-local state and tap drains that
+     *       enqueue. Neither changes a session's scopes nor activates metadata.</li>
+     * </ul>
+     *
+     * <p>Mutation: remove {@code synchronized} from either mutator and this fails.
      */
     @Test
-    void aMetadataChangeMidPublishAlsoPreventsTheStaleNarrow() {
-        final List<Set<TableScope>> handovers = new ArrayList<>();
-        final TableScope kept = scope(7L);
-        final DemandCoordinator[] box = new DemandCoordinator[1];
-        final boolean[] armed = {false};
-        final boolean[] fired = {false};
-        final DemandPublisher activating = new DemandPublisher() {
-            @Override
-            public void demand(final Set<String> tableIds) {
-                throw new AssertionError("the coordinator publishes SCOPES, never bare ids");
-            }
+    void everyMutatorOfWhatIsDemandedHoldsThePublishMonitor() throws NoSuchMethodException {
+        final List<Method> mutators = List.of(
+                DemandCoordinator.class.getDeclaredMethod("sessionScopes", String.class, Set.class),
+                DemandCoordinator.class.getDeclaredMethod("metadataDemand", Set.class, Set.class,
+                        Set.class, java.util.function.Function.class),
+                DemandCoordinator.class.getDeclaredMethod("publish"));
 
-            @Override
-            public void demandScopes(final Set<TableScope> scopes) {
-                if (armed[0] && !fired[0] && scopes.isEmpty()) {
-                    fired[0] = true;                 // the release publish is in flight...
-                    box[0].metadataDemand(Set.of(PLAIN), Set.of(), Set.of(), Set::of);  // ...activation
-                }
-            }
-
-            @Override
-            public void close() {
-            }
-        };
-        try (DemandCoordinator coordinator = new DemandCoordinator(activating, handovers::add,
-                inline())) {
-            box[0] = coordinator;
-            coordinator.metadataDemand(Set.of(), Set.of(SCOPED), Set.of(), Set::of);
-            coordinator.sessionScopes("s1", Set.of(kept));
-            handovers.clear();
-            armed[0] = true;
-
-            coordinator.sessionScopes("s1", Set.of());   // release: this publish computes empty
-
-            assertTrue(fired[0], "premise: the activation landed inside the release publish");
-            assertTrue(handovers.get(handovers.size() - 1).contains(TableScope.unscoped(PLAIN)),
-                    "the stores must not be narrowed past a contribution that arrived mid-publish: "
-                            + handovers);
+        for (final Method mutator : mutators) {
+            assertTrue(Modifier.isSynchronized(mutator.getModifiers()),
+                    mutator.getName() + " must hold the publish monitor, or what is demanded can "
+                            + "change between computing the demand set and handing it to the stores");
         }
     }
 }

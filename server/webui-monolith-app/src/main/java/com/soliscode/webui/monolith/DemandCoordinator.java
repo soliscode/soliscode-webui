@@ -11,7 +11,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -101,16 +100,6 @@ final class DemandCoordinator implements AutoCloseable {
     /** Which of those tables declare params, and so must NOT be demanded unscoped. */
 
     private final AtomicBoolean dirty = new AtomicBoolean();
-    /**
-     * Bumped by every change to what is demanded, so a publish can tell whether the set it computed is
-     * still current by the time it narrows. See {@link #publish()}.
-     *
-     * <p>A counter rather than {@code dirty}, which cannot answer this: a publish clears {@code dirty}
-     * on entry, so with an inline or re-entrant scheduler an inner publish clears the very flag the
-     * outer one would have tested, and the outer then narrows to its stale set regardless. A monotonic
-     * revision is unaffected by how many publishes interleave.
-     */
-    private final AtomicLong revision = new AtomicLong();
     private volatile ScheduledFuture<?> pending;
     private volatile boolean closed;
 
@@ -120,8 +109,10 @@ final class DemandCoordinator implements AutoCloseable {
 
     /**
      * @param uiStoreDemand told what this server demands, so the UI-side stores can fence and evict
-     *                      (#242). Called TWICE per publish — see {@link #publish()}. A no-op default
-     *                      keeps every existing caller and test unchanged.
+     *                      (#242). Called twice per SUCCESSFUL publish — widened, then exact — and
+     *                      ONCE when the publish fails, which leaves the stores widened on purpose
+     *                      (see {@link #publish()}). So it must be idempotent and must not assume it
+     *                      sees a pair. A no-op default keeps every existing caller and test unchanged.
      */
     DemandCoordinator(final DemandPublisher demandPublisher,
             final Consumer<Set<TableScope>> uiStoreDemand) {
@@ -171,21 +162,11 @@ final class DemandCoordinator implements AutoCloseable {
      */
     synchronized void metadataDemand(final Set<String> tableIds, final Set<String> withParams,
             final Set<TableScope> fixed, final Function<TableScope, Set<TableScope>> translator) {
-        // SYNCHRONIZED and revision-bumping, for the two ways a contribution swap can race the
-        // narrowing handover. This method does NOT go through `schedule()` — it publishes inline, by
-        // design, see above — so it is the one demand change the revision counter did not see.
-        //
-        //   ANOTHER THREAD mid-publish: the swap is a plain field write, so a publish already inside
-        //   `publisher.demandScopes` would have found its revision unchanged and narrowed the stores to
-        //   a set computed from the OLD contribution — evicting rows the new one still demands, which
-        //   the following publish cannot bring back. The monitor removes the interleaving entirely;
-        //   it costs nothing, because the `publish()` below takes the same monitor one line later.
-        //   RE-ENTRANTLY on this thread: a monitor does not help, since it is already held. The bump
-        //   does — the outer publish sees a changed revision and leaves the stores widened.
-        //
-        // Bumped BEFORE the swap so no publish can compute a demand set from the new contribution while
-        // still carrying the old revision.
-        revision.incrementAndGet();
+        // SYNCHRONIZED, which is now the whole guard. This method does not go through
+        // `schedule()` — it publishes inline, by design, see above — and the swap changes what
+        // `currentDemand()` returns, so without the monitor a publish already inside
+        // `publisher.demandScopes` would narrow the stores to a set computed from the OLD
+        // contribution. Free: the `publish()` below takes the same monitor one line later.
         this.contribution = new Contribution(Set.copyOf(tableIds), Set.copyOf(withParams),
                 Set.copyOf(fixed), translator);
         publish();
@@ -200,7 +181,27 @@ final class DemandCoordinator implements AutoCloseable {
      * session that ever existed. A session's teardown clears its scopes and fires this, so no separate
      * end-of-session wiring is needed and there is no path that forgets it.
      */
-    void sessionScopes(final String sessionId, final Set<TableScope> held) {
+    synchronized void sessionScopes(final String sessionId, final Set<TableScope> held) {
+        // SYNCHRONIZED on the same monitor as `publish()`, which is what makes the handover exact.
+        // Both alternatives are unsafe, in OPPOSITE directions, and this MR shipped each in turn:
+        //
+        //   narrow to the set the publish COMPUTED -> a scope re-subscribed meanwhile is evicted and
+        //     fenced while the host may still be streaming it, and nothing replays the dropped rows.
+        //   leave the stores WIDENED -> a scope RELEASED meanwhile stays in the store, and a client
+        //     subscribing to it is seeded from those rows before the next publish narrows. That is
+        //     #242 itself, which is what makes "widened is the safe direction" false here.
+        //
+        // So the handover must equal the demand AT THE MOMENT THE STORE APPLIES IT, and no counter
+        // reaches that: a counter can only detect the disagreement afterwards, by which time one of
+        // those two harms has already happened. Serialising removes the window instead of racing it.
+        //
+        // Safe from inversion, by enumeration of both directions rather than by inspection of one:
+        // this path reaches the coordinator with NO session lock held (`ResumableSession` runs
+        // `onScopesChanged` outside its lock, as `SourceIngestBridge` documents), and the publish path
+        // runs coordinator -> table monitor -> `ViewInstance.onRowChange`, which touches lock-free
+        // view-local state, plus tap drains that enqueue. Neither direction closes a cycle. Round 4's
+        // move of `derived` onto the handle removed the last coordinator -> `VirtualTableService` call
+        // from the publish path, which is what made this available at all.
         final boolean changed = held.isEmpty()
                 ? bySession.remove(sessionId) != null
                 : !Set.copyOf(held).equals(bySession.put(sessionId, Set.copyOf(held)));
@@ -239,9 +240,6 @@ final class DemandCoordinator implements AutoCloseable {
     }
 
     private void schedule() {
-        // Before the CAS, so a change is counted even when a publish is already pending and this
-        // returns early — the count is about what was DEMANDED, not about what was scheduled.
-        revision.incrementAndGet();
         if (closed || !dirty.compareAndSet(false, true)) {
             return;   // a publish is already pending; it will read the freshest state when it runs
         }
@@ -272,8 +270,6 @@ final class DemandCoordinator implements AutoCloseable {
         if (closed) {
             return;
         }
-        // Captured BEFORE the set is computed, so anything that lands from here on is counted.
-        final long revisionAtStart = revision.get();
         final Set<TableScope> demand = currentDemand();
         // TWO-PHASE HANDOVER to the UI-side store (#242), and the order is the design rather than a
         // detail. The store fences incoming rows by what is demanded and evicts what is not, so:
@@ -292,32 +288,21 @@ final class DemandCoordinator implements AutoCloseable {
         // nothing by construction, because a set that only grows makes nothing newly undemanded.
         // ONE set for both the host and the stores: the PUBLISHED (translated) demand, which is
         // exactly what a source table's store needs — and only source stores are fenced (see
-        // `MarketDataBackend.tellStoresWhatIsDemanded`). So there is no second form to keep in step,
-        // and no pair of reads that can disagree about which sessions exist.
+        // `MarketDataBackend.tellStores`). So there is no second form to keep in step, and — with
+        // `sessionScopes` and `metadataDemand` both on this monitor — nothing that can change what is
+        // demanded between computing this set and handing it over.
         final Set<TableScope> widened = new LinkedHashSet<>(handedOver);
         widened.addAll(demand);
         onDemandChanged.accept(widened);
         try {
             publisher.demandScopes(demand);
-            if (revision.get() != revisionAtStart) {
-                // Demand MOVED while we were publishing, so `demand` is no longer what is wanted and
-                // narrowing to it would evict a scope that is demanded again — rows a client is waiting
-                // for, dropped, with no replay to recover them. That is the defect this whole MR is
-                // about, arriving through its own handover.
-                //
-                // So stay WIDENED, which is the safe direction for the same reason the widen comes
-                // first: a fence wider than the demand leaks nothing a subscriber can see, while a
-                // fence narrower than it drops rows. `schedule()` has already queued the publish that
-                // will narrow with a fresh set, and `handedOver` records what the stores actually hold
-                // so the next widen is still a superset of it.
-                handedOver = Set.copyOf(widened);
-                log.debug("demand moved mid-publish; stores left widened at {} scope(s)",
-                        widened.size());
-            } else {
-                handedOver = Set.copyOf(demand);
-                onDemandChanged.accept(demand);
-                log.debug("declared demand for {} scope(s)", demand.size());
-            }
+            // EXACT, unconditionally: `sessionScopes` and `metadataDemand` are both on this
+            // monitor, so nothing can have changed what is demanded since `demand` was computed.
+            // A revision counter stood here for two rounds and was the wrong shape — see
+            // `sessionScopes` for why detecting the disagreement is already too late.
+            handedOver = Set.copyOf(demand);
+            onDemandChanged.accept(demand);
+            log.debug("declared demand for {} scope(s)", demand.size());
         } catch (final RuntimeException e) {
             // Contained: a failed publish must not kill the only thread that can ever publish again.
             // The next change re-publishes the whole set, so a transient failure self-heals.
