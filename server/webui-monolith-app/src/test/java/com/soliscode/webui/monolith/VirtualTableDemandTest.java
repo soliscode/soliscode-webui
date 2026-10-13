@@ -340,12 +340,16 @@ class VirtualTableDemandTest {
     void onlySourceStoresAreFenced() {
         final MaterializedTable files = new MaterializedTable("files");
         final MaterializedTable big = new MaterializedTable("big");
-        final ScopeParam dir = new ScopeParam("dir", "dir", "string", true, "client", List.of(),
-                null, null);
+        // The SOURCE's param id differs from its row column (`folder` -> `dir`) deliberately: a demand
+        // scope names PARAMS and a row carries COLUMNS, so this is the pairing that exercises
+        // `ScopeMembership.byColumn` on the live path. With an identity param it does not matter
+        // whether the re-key happens at all, and an earlier version of this case had the differing
+        // param only on the DERIVED handle — the one that is skipped — so dropping the re-key left it
+        // green while a real source with id != column would have refused every demanded row.
         final ScopeParam folder = new ScopeParam("folder", "dir", "string", true, "client", List.of(),
                 null, null);
         final Map<String, TableHandle> served = new java.util.LinkedHashMap<>();
-        served.put("files", new TableHandle(files, List.of(), List.of(dir)));
+        served.put("files", new TableHandle(files, List.of(), List.of(folder)));
         // `derived` is on the HANDLE, in the same put that makes the table reachable. It used to be
         // read from `VirtualTableService`'s contract, which is assigned AFTER the handle is published —
         // so a demand publish in that window fenced a virtual output as if it were a source and, since
@@ -353,12 +357,13 @@ class VirtualTableDemandTest {
         served.put("big", new TableHandle(big, List.of(), List.of(folder), true));
 
         MarketDataBackend.tellStores(served,
-                Set.of(new TableScope("files", FieldMap.builder().put("dir", "/home").build())));
+                Set.of(new TableScope("files", FieldMap.builder().put("folder", "/home").build())));
 
         files.apply(file("/home", "f1"));
         files.apply(file("/etc", "f2"));
         assertEquals(1, files.size(),
-                "the SOURCE store is fenced to the demanded scope — this is #242");
+                "the SOURCE store is fenced to the demanded scope, re-keyed from the param id it was "
+                        + "demanded under to the column the rows carry — this is #242");
 
         big.apply(file("/home", "f1"));
         big.apply(file("/etc", "f2"));

@@ -355,4 +355,60 @@ final class DemandCoordinatorTest {
                             + handovers);
         }
     }
+
+    /**
+     * ...and the same for a METADATA change mid-publish, which arrives by a different door.
+     *
+     * <p>`metadataDemand` does not go through `schedule()` — it publishes inline, deliberately, so the
+     * demand router seeds at startup rather than waiting out a linger — so it was the one demand change
+     * the revision counter did not see. An activation landing inside a publish therefore left that
+     * publish's revision unchanged, and it narrowed the stores to a set computed from the OLD
+     * contribution: rows evicted for scopes the new contribution still demands, which no later publish
+     * brings back.
+     *
+     * <p>Found while answering a review question rather than by the review. The cross-thread case is
+     * closed by the monitor; this case is the RE-ENTRANT one, which a monitor cannot close because it
+     * is already held — and it is the one a single-threaded test can pin.
+     */
+    @Test
+    void aMetadataChangeMidPublishAlsoPreventsTheStaleNarrow() {
+        final List<Set<TableScope>> handovers = new ArrayList<>();
+        final TableScope kept = scope(7L);
+        final DemandCoordinator[] box = new DemandCoordinator[1];
+        final boolean[] armed = {false};
+        final boolean[] fired = {false};
+        final DemandPublisher activating = new DemandPublisher() {
+            @Override
+            public void demand(final Set<String> tableIds) {
+                throw new AssertionError("the coordinator publishes SCOPES, never bare ids");
+            }
+
+            @Override
+            public void demandScopes(final Set<TableScope> scopes) {
+                if (armed[0] && !fired[0] && scopes.isEmpty()) {
+                    fired[0] = true;                 // the release publish is in flight...
+                    box[0].metadataDemand(Set.of(PLAIN), Set.of(), Set.of(), Set::of);  // ...activation
+                }
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        try (DemandCoordinator coordinator = new DemandCoordinator(activating, handovers::add,
+                inline())) {
+            box[0] = coordinator;
+            coordinator.metadataDemand(Set.of(), Set.of(SCOPED), Set.of(), Set::of);
+            coordinator.sessionScopes("s1", Set.of(kept));
+            handovers.clear();
+            armed[0] = true;
+
+            coordinator.sessionScopes("s1", Set.of());   // release: this publish computes empty
+
+            assertTrue(fired[0], "premise: the activation landed inside the release publish");
+            assertTrue(handovers.get(handovers.size() - 1).contains(TableScope.unscoped(PLAIN)),
+                    "the stores must not be narrowed past a contribution that arrived mid-publish: "
+                            + handovers);
+        }
+    }
 }

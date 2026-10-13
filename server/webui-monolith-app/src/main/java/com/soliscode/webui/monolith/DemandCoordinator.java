@@ -169,8 +169,23 @@ final class DemandCoordinator implements AutoCloseable {
      *                   physical table; for a virtual one it is the composed mapping, so a virtual
      *                   table's id never reaches a published demand set at all
      */
-    void metadataDemand(final Set<String> tableIds, final Set<String> withParams,
+    synchronized void metadataDemand(final Set<String> tableIds, final Set<String> withParams,
             final Set<TableScope> fixed, final Function<TableScope, Set<TableScope>> translator) {
+        // SYNCHRONIZED and revision-bumping, for the two ways a contribution swap can race the
+        // narrowing handover. This method does NOT go through `schedule()` — it publishes inline, by
+        // design, see above — so it is the one demand change the revision counter did not see.
+        //
+        //   ANOTHER THREAD mid-publish: the swap is a plain field write, so a publish already inside
+        //   `publisher.demandScopes` would have found its revision unchanged and narrowed the stores to
+        //   a set computed from the OLD contribution — evicting rows the new one still demands, which
+        //   the following publish cannot bring back. The monitor removes the interleaving entirely;
+        //   it costs nothing, because the `publish()` below takes the same monitor one line later.
+        //   RE-ENTRANTLY on this thread: a monitor does not help, since it is already held. The bump
+        //   does — the outer publish sees a changed revision and leaves the stores widened.
+        //
+        // Bumped BEFORE the swap so no publish can compute a demand set from the new contribution while
+        // still carrying the old revision.
+        revision.incrementAndGet();
         this.contribution = new Contribution(Set.copyOf(tableIds), Set.copyOf(withParams),
                 Set.copyOf(fixed), translator);
         publish();
