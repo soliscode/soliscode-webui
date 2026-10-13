@@ -36,6 +36,12 @@ final class MaterializedTableScopeTest {
                 FieldMap.builder().string(DIR, dir).string("n", key).build());
     }
 
+    /** A row carrying no param column at all, so no scope can own it. */
+    private static RecordDelta.Upsert orphan(final String key) {
+        return new RecordDelta.Upsert(RecordKey.of(key),
+                FieldMap.builder().string("n", key).build());
+    }
+
     private static MaterializedTable scoped(final String... demanded) {
         final MaterializedTable table = new MaterializedTable("files");
         final Set<FieldMap> scopes = new java.util.LinkedHashSet<>();
@@ -147,15 +153,24 @@ final class MaterializedTableScopeTest {
     }
 
     @Test
-    void anUnattributableRowIsAdmittedAndNeverEvicted() {
+    void anUnattributableRowIsRefusedAtTheDoorAndKeptOnceInside() {
         final MaterializedTable table = scoped("/home");
-        table.apply(new RecordDelta.Upsert(RecordKey.of("orphan"),
-                FieldMap.builder().string("n", "x").build()));
-        assertEquals(1, table.size(), "the fence cannot judge a row with no param column");
 
-        table.scopeDemand(PARAMS, Set.of());
+        table.apply(orphan("ghost"));
 
-        assertEquals(1, table.size(),
+        assertEquals(0, table.size(),
+                "a row with no param column belongs to NO scope, so admitting it would let a "
+                        + "subset-scoped subscriber receive it; the host drops this shape too");
+
+        // The other direction, which is NOT the negation: one that got in while the table was
+        // unscoped survives the fence being armed over it.
+        final MaterializedTable held = new MaterializedTable("files");
+        held.apply(orphan("ghost"));
+        assertEquals(1, held.size(), "premise: unscoped, so nothing judged it");
+
+        held.scopeDemand(PARAMS, Set.of(scope("/home")));
+
+        assertEquals(1, held.size(),
                 "and the eviction spares it: deleting data nobody can attribute is the worse failure");
     }
 
@@ -247,4 +262,87 @@ final class MaterializedTableScopeTest {
                         + "the rest of the activation");
     }
 
+
+    /**
+     * An UPSERT missing a param column is refused, matching the host's {@code missingParam}.
+     *
+     * <p>Two params here on purpose: with one, "missing a param column" and "carries nothing" are the
+     * same case, and the interesting row is the one that MATCHES on the column it does carry.
+     */
+    @Test
+    void anUpsertMissingOneOfTwoParamColumnsIsRefused() {
+        final MaterializedTable table = twoParam();
+
+        table.apply(new RecordDelta.Upsert(RecordKey.of("half"),
+                FieldMap.builder().string("tenant", "t2").string("n", "x").build()));
+
+        assertEquals(0, table.size(),
+                "it matches the demanded scope on `tenant` and is still refused: its `dir` is unknown, "
+                        + "so a {tenant:t2} subscription would receive a row no scope can own");
+    }
+
+    /**
+     * ...and the same for an INSERT-SHAPED patch, which is the case the host sends through
+     * {@code missingParam || outOfScope(requireEvery=true)} when its cache does not hold the key.
+     *
+     * <p>This was a Major on this MR's review: the store judged it with {@code evictable}, which keeps
+     * an unattributable row, so the patch was admitted and could seed a subset-scoped subscription
+     * before its demand had ever opened.
+     */
+    @Test
+    void anInsertShapedPatchMissingOneOfTwoParamColumnsIsRefused() {
+        final MaterializedTable table = twoParam();
+
+        table.apply(new RecordDelta.Patch(RecordKey.of("ghost"),
+                FieldMap.builder().string("tenant", "t2").build()));
+
+        assertEquals(0, table.size(),
+                "a patch for a key nothing holds CREATES the row, so it is judged as one");
+    }
+
+    /** But a patch onto a row already admitted is still judged leniently, by the merged row. */
+    @Test
+    void aPatchOntoAHeldUnattributableRowStillLands() {
+        final MaterializedTable table = new MaterializedTable("files");
+        table.apply(orphan("ghost"));
+        table.scopeDemand(PARAMS, Set.of(scope("/home")));
+
+        table.apply(new RecordDelta.Patch(RecordKey.of("ghost"),
+                FieldMap.builder().string("n", "updated").build()));
+
+        assertEquals(1, table.size(),
+                "it passed the door already; refusing its updates would strand it mid-stream");
+    }
+
+    /**
+     * A RESEED through an armed fence LOSES what it fences, which is why the fence must be armed
+     * before a reseed rather than after it.
+     *
+     * <p>The primitive half of a review Blocker. {@code VirtualTableService} reuses an output table and
+     * reseeds it, so a fence still describing the previous activation drops rows the reseed carries —
+     * and {@code commit()} then installs the shortfall as the new truth, with no later delta to correct
+     * it. The ORDERING is asserted in {@code VirtualTableDemandTest} (it is that class's job, since the
+     * ordering lives in the service); what belongs here is that the primitive really does drop them, so
+     * the ordering is load-bearing rather than tidy.
+     */
+    @Test
+    void aReseedThroughAnArmedFenceLosesTheRowsItFences() {
+        final MaterializedTable table = scoped("/home");
+
+        try (MaterializedTable.ReseedSession session = table.beginReseed()) {
+            table.apply(row("a", "/home"));
+            table.apply(row("b", "/etc"));
+            session.commit();
+        }
+
+        assertEquals(1, table.size(),
+                "the /etc row never made it into the shadow, and the commit made that the truth");
+    }
+
+    private static MaterializedTable twoParam() {
+        final MaterializedTable table = new MaterializedTable("files");
+        table.scopeDemand(List.of(DIR, "tenant"), Set.of(FieldMap.builder()
+                .string(DIR, "/home").string("tenant", "t2").build()));
+        return table;
+    }
 }

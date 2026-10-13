@@ -604,6 +604,24 @@ final class VirtualTableService implements MetadataChangeListener {
             final FilterOperator port = new FilterOperator(pinned);
             return tables.get(tableId).table().tap(delta -> port.apply(delta, onDelta::accept));
         };
+        // ARM THE FENCE BEFORE ANY ROW CAN ENTER (#242), and in BOTH paths below, so there is no
+        // window in which a scoped output table holds rows nothing demanded.
+        //
+        // The reuse path is the one that was broken: `output` keeps the PREVIOUS activation's
+        // `paramColumns` and demanded set, and reuse does not consider whether the params changed. A
+        // table republished from scoped to unscoped therefore reseeded through its old fence —
+        // `undemanded` dropped every reseed upsert, `commit()` installed an empty shadow, and the
+        // table came back EMPTY. Clearing the fence afterwards, when the next demand publish reaches
+        // `tellStoresWhatIsDemanded`, is too late: the rows are already gone. That is the project's
+        // latch rule (#229/#231/#232) — arm the guard before the state it protects — and getting the
+        // release right while leaving the arm late is how this arrived as a review Blocker.
+        //
+        // Without a coordinator (the test constructors) nothing ever arms a fence, so there is no
+        // stale one to correct and the table is left alone rather than fenced against everything.
+        if (coordinator != null) {
+            MarketDataBackend.armStoreFence(output, id, compiled.params(),
+                    coordinator.currentStoreDemand());
+        }
         final VirtualTable table;
         if (reuse) {
             // Reuse the output table but reseed it ATOMICALLY: the rebuild buffers into the table's shadow and

@@ -143,12 +143,29 @@ public final class MaterializedTable {
         }
         final Map<RecordKey, FieldMap> live = reseeding != null ? reseeding : rows;
         return switch (delta) {
-            case RecordDelta.Upsert upsert -> ScopeMembership.evictable(
+            // ADMISSION, so `inadmissible` and not `evictable`: they differ on the UNATTRIBUTABLE row,
+            // which must be refused here and kept once inside. Admitting one puts a row in the table
+            // that no scope can own, and a subscriber scoped by a SUBSET of the params then receives it
+            // (`inScope` examines only the columns the scope names). The host draws this same line in
+            // `SourceIngestBridge.unattributable` — `missingParam(...) || outOfScope(...)` — so a store
+            // that admits what the host drops is the lenient end of a divergence, which is #210's shape.
+            case RecordDelta.Upsert upsert -> ScopeMembership.inadmissible(
                     upsert.fields(), paramColumns, demandedByColumn);
             case RecordDelta.Patch patch -> {
                 final FieldMap held = live.get(patch.key());
-                final FieldMap effective = held == null ? patch.changed() : held.merge(patch.changed());
-                yield ScopeMembership.evictable(effective, paramColumns, demandedByColumn);
+                if (held == null) {
+                    // INSERT-SHAPED: it CREATES the row, so it is judged as one — the same case the
+                    // host sends through `missingParam || outOfScope(requireEvery=true)` when its cache
+                    // does not hold the key. A patch carrying some param columns but not all would
+                    // otherwise be admitted as "unattributable" and could seed a subset-scoped
+                    // subscription before its demand ever opened.
+                    yield ScopeMembership.inadmissible(patch.changed(), paramColumns, demandedByColumn);
+                }
+                // An UPDATE to a row already admitted, judged by the MERGED row: a patch carries only
+                // what changed, and the row it lands on has already passed the door. `evictable` here,
+                // so a held row that is not attributable is updated rather than stranded mid-stream.
+                yield ScopeMembership.evictable(held.merge(patch.changed()), paramColumns,
+                        demandedByColumn);
             }
             case RecordDelta.Delete ignored -> false;
             case RecordDelta.Clear ignored -> false;

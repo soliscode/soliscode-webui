@@ -8,6 +8,8 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
 import com.soliscode.webui.transport.spi.DemandPublisher;
@@ -256,6 +258,73 @@ class VirtualTableDemandTest {
         assertEquals(Set.of("prices", "blotter"), publisher.lastDemand,
                 "an unexpected parse failure still declares the base demand, not an empty set");
         assertEquals(1, publisher.calls, "demand is still declared exactly once");
+    }
+
+    /** A scheduler that NEVER runs the publish, so only the code under test can arm a fence. */
+    private static DemandCoordinator unpublishedCoordinator(final DemandPublisher publisher) {
+        return new DemandCoordinator(publisher, new java.util.concurrent.ScheduledThreadPoolExecutor(1) {
+            @Override
+            public java.util.concurrent.ScheduledFuture<?> schedule(final Runnable command,
+                    final long delay, final java.util.concurrent.TimeUnit unit) {
+                return super.schedule(() -> { }, 0, unit);   // swallowed: the publish never happens
+            }
+        });
+    }
+
+    private static RecordDelta file(final String dir, final String name) {
+        return new RecordDelta.Upsert(RecordKey.of(dir + "/" + name), FieldMap.builder()
+                .string("dir", dir).string("name", name).int64("size", 10L).build());
+    }
+
+    /**
+     * A served scoped virtual table is FENCED BEFORE IT IS SEEDED (#242, found by this MR's review).
+     *
+     * <p>The output table is reused across a republish when the schema allows, and reuse does not
+     * consider whether the params changed — so the fence in force during a reseed was the PREVIOUS
+     * activation's. A table republished out of a scope therefore reseeded through a stale fence that
+     * dropped every upsert, {@code commit()} installed an empty shadow, and the table came back empty.
+     * Clearing the fence on the next demand publish is too late: the rows are already gone. Arming it
+     * before the seed is the project's latch rule, and this MR had the release right and the arm late.
+     *
+     * <p>Deterministic because this coordinator's publish NEVER runs: {@code tellStoresWhatIsDemanded}
+     * cannot fire, so the only thing that can arm this table's fence is the arming call inside
+     * {@code VirtualTableService}. The property asserted is the one that matters either way — no row
+     * for an undemanded scope is ever in the table, not even transiently.
+     */
+    @Test
+    void aScopedVirtualTableIsFencedBeforeItIsSeeded() {
+        final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
+        final DemandCoordinator coordinator = unpublishedCoordinator(publisher);
+        final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();
+        final MaterializedTable files = new MaterializedTable("files");
+        tables.put("files", new TableHandle(files, List.of(),
+                List.of(new ScopeParam("dir", "dir", "string", true, "client", List.of(), null, null))));
+        // The input already holds rows for TWO scopes; only one of them is demanded.
+        files.apply(file("/home", "f1"));
+        files.apply(file("/etc", "f2"));
+        coordinator.sessionScopes("s1", Set.of(new TableScope("big",
+                FieldMap.builder().put("folder", "/home").build())));
+
+        new VirtualTableService(tables, (ref, schema) -> { }, coordinator, Set.of(), Set.of("files"))
+                .onActivated(def("{ \"tables\": [ " + SCOPED_SOURCE + """
+                    , {"id":"big","type":"virtual","key":["dir","name"],
+                       "params":[{"id":"folder","column":"dir","type":"string","required":true}],
+                       "pipeline":[{"op":"filter","input":"files","expr":"size > 0",
+                                    "paramMap":{"files":{"dir":{"ref":"folder"}}}}]} ] }"""));
+
+        final MaterializedTable big = tables.get("big").table();
+        assertEquals(1, big.size(),
+                "exactly the demanded scope's row: an undemanded scope's row must never be in the "
+                        + "table, even transiently, and a fence armed AFTER the seed cannot keep it out");
+
+        // ...and the fence that did it is live and keyed by the right COLUMN. Both follow-ups matter:
+        // the first says it still refuses, the second says it is not refusing everything, which is
+        // what a fence keyed by param ID instead of row column would do.
+        big.apply(file("/etc", "f3"));
+        assertEquals(1, big.size(), "a later row for the undemanded scope is refused too");
+        big.apply(file("/home", "f4"));
+        assertEquals(2, big.size(),
+                "while the DEMANDED scope still flows — a mis-keyed fence would drop this one too");
     }
 
     private static AppDefinition def(final String json) {

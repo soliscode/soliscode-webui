@@ -87,6 +87,42 @@ public final class ScopeMembership {
     }
 
     /**
+     * Whether a row being ADMITTED should be refused: it must be attributable AND in a demanded scope.
+     *
+     * <p><strong>This is not the negation of {@link #evictable}</strong>, and the difference is the
+     * whole point. Both fail closed, in OPPOSITE directions, because the two mistakes are not the same
+     * mistake:
+     *
+     * <pre>
+     *   inadmissible = !attributable || !inAnyScope
+     *   evictable    =  attributable &amp;&amp; !inAnyScope
+     * </pre>
+     *
+     * They agree on every attributable row and disagree on exactly one case — the UNATTRIBUTABLE row,
+     * which is inadmissible but not evictable. Admitting one CREATES data in a scope nobody can name,
+     * and a subscriber scoped by a SUBSET of the params will then receive it: a row carrying
+     * {@code tenant=t2} but no {@code dir} matches a {@code {tenant:t2}} subscription, because
+     * {@link #inScope} only examines the columns the scope names. Deleting one DESTROYS data nobody can
+     * attribute, which {@code LastValueCache.evictScope} calls "the worse of the two failures". So a row
+     * that cannot be attributed is refused at the door and kept once inside.
+     *
+     * <p>This is the UI-store half of the rule the host applies in {@code SourceIngestBridge}, whose
+     * {@code unattributable} is {@code missingParam(...) || outOfScope(..., requireEvery)} for an upsert
+     * and for an insert-shaped patch. The two stores must draw the same line: the host already drops
+     * these, so one reaching a store means the two ends disagree about the table's params, and the
+     * lenient side is the one that ends up serving a row to a scope that cannot own it (#210 is the same
+     * divergence in the conformance kit).
+     *
+     * <p>Callers judging an UPDATE to a row they already hold should ask {@link #evictable} about the
+     * MERGED row instead — a held row has already passed this door, and a patch carries only what
+     * changed.
+     */
+    public static boolean inadmissible(final FieldMap row, final List<String> paramColumns,
+            final Collection<FieldMap> demandedByColumn) {
+        return !attributable(row, paramColumns) || !inAnyScope(row, demandedByColumn);
+    }
+
+    /**
      * Re-key a scope from param IDS to row COLUMNS.
      *
      * <p>A value travels by param id — that is what demand names and what a plugin declares — while a

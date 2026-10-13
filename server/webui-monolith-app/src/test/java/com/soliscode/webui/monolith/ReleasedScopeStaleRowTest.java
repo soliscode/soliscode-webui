@@ -214,32 +214,47 @@ final class ReleasedScopeStaleRowTest {
     }
 
     /**
-     * An UNATTRIBUTABLE row is never evicted, however the question is phrased.
+     * An UNATTRIBUTABLE row is REFUSED at the door and never evicted once inside.
      *
-     * <p>A row carrying no param column belongs to no scope, so "in no demanded scope" is true of it —
-     * and acting on that would delete data nobody can attribute, which {@code evictScope} already calls
-     * "the worse of the two failures".
+     * <p>A row carrying no param column belongs to no scope, so "in no demanded scope" is true of it.
+     * The two directions then want opposite things, and both are the fail-closed one for their own
+     * side: deleting such a row destroys data nobody can attribute ({@code evictScope} calls that "the
+     * worse of the two failures"), while admitting one creates a row no scope can own.
      *
-     * <p><strong>The fence and the eviction want OPPOSITE things here, and my first version of this
-     * case assumed otherwise.</strong> The fence cannot judge such a row, so it admits it; the eviction
-     * must not delete it. Sparing wins, because the row is inert either way — no scoped view can match
-     * it, since a scope filter tests the very column it lacks — whereas deleting it is unrecoverable.
-     * It also cannot arrive in practice: {@code SourceIngestBridge.missingParam} refuses it upstream,
-     * so this is the defensive half of a rule the host already enforces.
+     * <p><strong>An earlier version of this case asserted that the door ADMITS it, on the grounds that
+     * the row is inert either way — "no scoped view can match it, since a scope filter tests the very
+     * column it lacks". That premise is false, and this MR's review found it.</strong> A scope filter
+     * tests only the columns the SCOPE names, so a subscription scoped by a SUBSET of the params
+     * matches a row missing the rest: with params {@code [dir, name]}, a {@code {dir:/home}}
+     * subscription receives a row that has {@code dir} and no {@code name}. The subset relation is the
+     * same one that made "a row belongs to one scope" false in #239, one step further on.
+     *
+     * <p>So the door is strict, which also makes this store agree with the host —
+     * {@code SourceIngestBridge.unattributable} is {@code missingParam || outOfScope} — rather than
+     * being the lenient end of a divergence, which is #210's shape.
      */
     @Test
-    void anUnattributableRowIsNeitherJudgedNorEvicted() {
+    void anUnattributableRowIsRefusedAtTheDoorAndSparedByTheEviction() {
         final MaterializedTable ui = new MaterializedTable(TABLE);
         ui.scopeDemand(PARAM_COLUMNS, Set.of(scope("/home")));
+
         ui.apply(new RecordDelta.Upsert(RecordKey.of("orphan"),
                 FieldMap.builder().string("name", "x").build()));
-        assertEquals(1, ui.size(), "the fence cannot judge a row with no param column, so it admits it");
 
-        ui.scopeDemand(PARAM_COLUMNS, Set.of());   // nothing demanded at all
+        assertEquals(0, ui.size(),
+                "refused: it belongs to no scope, and a subset-scoped subscription would receive it");
 
-        assertEquals(1, ui.size(),
-                "and the eviction spares it: deleting data nobody can attribute is the worse of the "
-                        + "two failures, and it is invisible to every scoped view anyway");
+        // The other half, which is NOT the negation of the first: a row that got in while the table
+        // was unscoped is spared when the fence is armed over it.
+        final MaterializedTable held = new MaterializedTable(TABLE);
+        held.apply(new RecordDelta.Upsert(RecordKey.of("orphan"),
+                FieldMap.builder().string("name", "x").build()));
+        assertEquals(1, held.size(), "premise: unscoped, so nothing judged it");
+
+        held.scopeDemand(PARAM_COLUMNS, Set.of());   // nothing demanded at all
+
+        assertEquals(1, held.size(),
+                "and the eviction spares it: deleting data nobody can attribute is unrecoverable");
     }
 
     /** An UNSCOPED table is untouched: no param columns means no fence and no eviction. */

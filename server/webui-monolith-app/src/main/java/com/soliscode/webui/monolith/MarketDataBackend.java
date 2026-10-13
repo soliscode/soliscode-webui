@@ -486,31 +486,44 @@ public final class MarketDataBackend {
      * case, and a table nobody mentions is a table whose rows should all be gone.
      */
     private void tellStoresWhatIsDemanded(final Set<TableScope> demanded) {
-        tables.forEach((tableRef, handle) -> {
-            final List<ScopeParam> params = handle.params();
-            if (params.isEmpty()) {
-                // STILL TOLD, with empty columns, rather than skipped. A virtual output table is
-                // REUSED across a republish when the schema allows (`VirtualTableService`), and reuse
-                // does not consider whether the params changed — so returning here would leave a
-                // previously-scoped table applying its stale fence forever, long after the current
-                // handle declares no params. Telling it clears both. (Found by this MR's review.)
-                handle.table().scopeDemand(List.of(), Set.of());
-                return;
+        tables.forEach((tableRef, handle) ->
+                armStoreFence(handle.table(), tableRef, handle.params(), demanded));
+    }
+
+    /**
+     * Arm ONE store's scope fence: tell {@code table} which of its own scopes are demanded (#242).
+     *
+     * <p>Static and package-private because it has two callers and a second private copy of this
+     * mapping is the drift point that matters most — a mis-keyed fence DROPS rows, which is what
+     * {@code aScopeKeyedByTheWrongNameRefusesRowsRatherThanAdmittingThemAll} was written about.
+     * {@link #tellStoresWhatIsDemanded} calls it for every served table on each publish;
+     * {@code VirtualTableService} calls it for one output table BEFORE seeding it, because a reused
+     * table's fence is otherwise still the previous activation's.
+     *
+     * <p>A table with no params is STILL TOLD, with empty columns, rather than skipped. A virtual
+     * output table is reused across a republish when the schema allows and reuse does not consider
+     * whether the params changed, so skipping would leave a previously-scoped table applying its stale
+     * fence long after the current handle declares no params. Telling it clears both.
+     */
+    static void armStoreFence(final MaterializedTable table, final String tableId,
+            final List<ScopeParam> params, final Set<TableScope> demanded) {
+        if (params.isEmpty()) {
+            table.scopeDemand(List.of(), Set.of());
+            return;
+        }
+        final Map<String, String> columnById = new LinkedHashMap<>();
+        final List<String> paramColumns = new ArrayList<>();
+        for (final ScopeParam param : params) {
+            columnById.put(param.id(), param.column());
+            paramColumns.add(param.column());
+        }
+        final Set<FieldMap> forThisTable = new LinkedHashSet<>();
+        for (final TableScope scope : demanded) {
+            if (tableId.equals(scope.tableId())) {
+                forThisTable.add(ScopeMembership.byColumn(scope.params(), columnById));
             }
-            final Map<String, String> columnById = new LinkedHashMap<>();
-            final List<String> paramColumns = new ArrayList<>();
-            for (final ScopeParam param : params) {
-                columnById.put(param.id(), param.column());
-                paramColumns.add(param.column());
-            }
-            final Set<FieldMap> forThisTable = new LinkedHashSet<>();
-            for (final TableScope scope : demanded) {
-                if (tableRef.equals(scope.tableId())) {
-                    forThisTable.add(ScopeMembership.byColumn(scope.params(), columnById));
-                }
-            }
-            handle.table().scopeDemand(paramColumns, forThisTable);
-        });
+        }
+        table.scopeDemand(paramColumns, forThisTable);
     }
 
     /** Start a gap-recovering drain of one source table's bus stream into {@code target}. */

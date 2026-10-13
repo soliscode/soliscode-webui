@@ -197,6 +197,65 @@ final class ScopeMembershipTest {
         assertTrue(ScopeMembership.evictable(FieldMap.empty(), List.of(), Set.of()));
     }
 
+    // ---- inadmissible, and how it differs from evictable ---------------------------------------
+
+    @Test
+    void aRowInADemandedScopeIsAdmissible() {
+        assertFalse(ScopeMembership.inadmissible(row("/kept", 1), DIR_AND_DEPTH, Set.of(scope("/kept"))));
+    }
+
+    @Test
+    void aRowInNoDemandedScopeIsInadmissible() {
+        assertTrue(ScopeMembership.inadmissible(row("/nope", 1), DIR_AND_DEPTH, Set.of(scope("/kept"))));
+        assertTrue(ScopeMembership.inadmissible(row("/nope", 1), DIR_AND_DEPTH, Set.of()),
+                "including when nothing at all is demanded");
+    }
+
+    /**
+     * THE case the two rules disagree on, which is the reason there are two of them.
+     *
+     * <p>An unattributable row is inadmissible AND not evictable: refused at the door, kept once
+     * inside. Collapsing either into the negation of the other reintroduces one of the two defects —
+     * admitting a row no scope can own, or deleting data nobody can attribute.
+     */
+    @Test
+    void anUnattributableRowIsInadmissibleYetNotEvictable() {
+        final FieldMap noDepth = FieldMap.builder().string("dir", "/a").build();
+
+        assertTrue(ScopeMembership.inadmissible(noDepth, DIR_AND_DEPTH, Set.of(scope("/a"))),
+                "it matches the demanded scope on the column it DOES carry, and is still refused");
+        assertFalse(ScopeMembership.evictable(noDepth, DIR_AND_DEPTH, Set.of(scope("/a"))),
+                "and the same row, already held, is never evicted");
+    }
+
+    /**
+     * Why admitting it would be unsafe, made concrete: a SUBSET-scoped subscriber would receive it.
+     *
+     * <p>{@code inScope} examines only the columns the scope names, so a {@code {dir}} subscription
+     * matches a row with no {@code depth} at all. That is the delivery an admitted unattributable row
+     * produces, and the reason the door is the strict side.
+     */
+    @Test
+    void anUnattributableRowWouldBeDeliveredToASubsetScopedSubscriber() {
+        final FieldMap noDepth = FieldMap.builder().string("dir", "/a").build();
+
+        assertTrue(ScopeMembership.inScope(noDepth, scope("/a")),
+                "pinning the hazard: a subset scope matches it, which is why it must not get in");
+    }
+
+    @Test
+    void theTwoRulesAgreeOnEveryATTRIBUTABLERow() {
+        final FieldMap in = row("/kept", 1);
+        final FieldMap out = row("/gone", 1);
+        final Set<FieldMap> demanded = Set.of(scope("/kept"));
+
+        assertEquals(ScopeMembership.evictable(in, DIR_AND_DEPTH, demanded),
+                ScopeMembership.inadmissible(in, DIR_AND_DEPTH, demanded));
+        assertEquals(ScopeMembership.evictable(out, DIR_AND_DEPTH, demanded),
+                ScopeMembership.inadmissible(out, DIR_AND_DEPTH, demanded),
+                "they diverge ONLY on the unattributable row");
+    }
+
     // ---- byColumn ------------------------------------------------------------------------------
 
     @Test
