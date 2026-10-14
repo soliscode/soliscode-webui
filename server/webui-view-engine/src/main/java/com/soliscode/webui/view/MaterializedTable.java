@@ -134,8 +134,16 @@ public final class MaterializedTable {
             for (final RecordKey key : gone) {
                 evicted.put(key, rows.remove(key));
             }
+            // The view snapshot is taken ONCE for the whole eviction, not per row: copying per row is
+            // an allocation per row on the publish thread while this monitor is held, and an eviction
+            // can be the whole table. Taking it once is equally safe — the only thing that can change
+            // `views` mid-eviction is a sink closing its own view reentrantly, and a closed view
+            // getting one more notification is harmless (it is detached and ignores it). A view
+            // ADDED mid-eviction cannot miss anything either, because `createView` seeds from the
+            // current rows, which by then already exclude everything evicted.
+            final List<SubscriptionView> notifying = List.copyOf(views);
             for (final Map.Entry<RecordKey, FieldMap> row : evicted.entrySet()) {
-                notifyEvictionToEveryView(row.getKey(), row.getValue());
+                notifyEviction(notifying, row.getKey(), row.getValue());
                 final RecordDelta delta = new RecordDelta.Delete(row.getKey());
                 for (final Tap tap : taps) {
                     if (tap.enqueueAndClaim(delta)) {
@@ -486,19 +494,16 @@ public final class MaterializedTable {
      * heals by resnapshot. So this contains a notification loss, not a state divergence, and that is
      * the reason it is safe rather than merely pragmatic.
      */
-    private void notifyEvictionToEveryView(final RecordKey key, final FieldMap previous) {
-        // A SNAPSHOT of `views`, not the live list. The table monitor keeps other threads out but is
-        // REENTRANT, so a sink can close its own view from inside `onRowChange`:
-        // `ViewInstance.close` synchronizes on this same table and reaches `removeView`, mutating the
-        // list this loop is walking. The next iterator step then throws
-        // ConcurrentModificationException — from OUTSIDE the per-view catch below, so `scopeDemand`
-        // would abort before enqueuing this row's tap delete and before notifying the later views.
-        // Rows already gone from `rows`, taps missing their deletes: #242 again, one level further in.
-        // Found by review round 11; the round-10 test could not see it because it mutates no view list.
-        //
-        // A view closed mid-loop still gets its notification, which is harmless — it is detached and
-        // ignores it — and is cheaper than re-checking membership per view.
-        for (final SubscriptionView view : List.copyOf(views)) {
+    private void notifyEviction(final List<SubscriptionView> notifying, final RecordKey key,
+            final FieldMap previous) {
+        // A SNAPSHOT, never the live `views` list. The table monitor keeps other threads out but is
+        // REENTRANT, so a sink can close its own view from inside `onRowChange`: `ViewInstance.close`
+        // synchronizes on this same table and reaches `removeView`, mutating the list. Walking the live
+        // list then threw ConcurrentModificationException from OUTSIDE the per-view catch below, so
+        // `scopeDemand` abandoned that row's tap delete and every later view — rows already gone from
+        // `rows`, taps missing their deletes. #242 again, and found by review round 11; the round-10
+        // test could not see it because it throws from a sink but mutates no view list.
+        for (final SubscriptionView view : notifying) {
             try {
                 view.onRowChange(key, previous, null);
             } catch (final RuntimeException e) {
