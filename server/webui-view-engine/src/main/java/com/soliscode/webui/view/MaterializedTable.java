@@ -136,11 +136,21 @@ public final class MaterializedTable {
             }
             // The view snapshot is taken ONCE for the whole eviction, not per row: copying per row is
             // an allocation per row on the publish thread while this monitor is held, and an eviction
-            // can be the whole table. Taking it once is equally safe — the only thing that can change
-            // `views` mid-eviction is a sink closing its own view reentrantly, and a closed view
-            // getting one more notification is harmless (it is detached and ignores it). A view
-            // ADDED mid-eviction cannot miss anything either, because `createView` seeds from the
-            // current rows, which by then already exclude everything evicted.
+            // can be the whole table.
+            //
+            // Taking it once means a view CLOSED mid-eviction still gets notified, and the reason that
+            // is harmless is not the one I first wrote. `ViewInstance.close` and
+            // `TreeViewInstance.close` have no closed flag — they only drop the view from `views` — so
+            // such a view does NOT ignore the notification: it runs `onRowChange` and emits. What makes
+            // it harmless is one layer further out: the sink `ConflationScheduler.register` hands the
+            // view is `delta -> { if (state.active) state.accept(delta); }`, and `deregister` has
+            // already set `active = false`, so the delta is dropped there. (Review round 12 caught the
+            // wrong reason, and warned it would matter to exactly this hoist. A test sink, having no
+            // such flag, does still receive it — which is why the test's healthy view is one that is
+            // never closed.)
+            //
+            // A view ADDED mid-eviction cannot miss anything either, because `createView` seeds from
+            // the current rows, which by then already exclude everything evicted.
             final List<SubscriptionView> notifying = List.copyOf(views);
             for (final Map.Entry<RecordKey, FieldMap> row : evicted.entrySet()) {
                 notifyEviction(notifying, row.getKey(), row.getValue());
