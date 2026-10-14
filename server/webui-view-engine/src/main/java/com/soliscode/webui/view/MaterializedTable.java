@@ -138,8 +138,16 @@ public final class MaterializedTable {
             // an allocation per row on the publish thread while this monitor is held, and an eviction
             // can be the whole table.
             //
-            // Taking it once means a view CLOSED mid-eviction still gets notified, and the reason that
-            // is harmless is not the one I first wrote. `ViewInstance.close` and
+            // WHAT CAN MUTATE `views` MID-EVICTION, completely: other threads are fenced by this
+            // monitor, so it is only same-thread reentrancy from a callback — and that is broader than
+            // the "a sink closes its own view" I first wrote. A sink can close ANY held view, and can
+            // create a new flat or tree view. Both are safe here, and for different reasons: a view
+            // closed from the snapshot still gets notified (see below), while one CREATED mid-eviction
+            // cannot miss anything, because the rows were removed before the snapshot was taken and
+            // `createView`/`createTreeView` seed from those already-pruned rows.
+            //
+            // A view closed mid-eviction still getting notified is harmless, and the reason is not the
+            // one I first wrote. `ViewInstance.close` and
             // `TreeViewInstance.close` have no closed flag — they only drop the view from `views` — so
             // such a view does NOT ignore the notification: it runs `onRowChange` and emits. What makes
             // it harmless is one layer further out: the sink `ConflationScheduler.register` hands the
@@ -147,10 +155,9 @@ public final class MaterializedTable {
             // already set `active = false`, so the delta is dropped there. (Review round 12 caught the
             // wrong reason, and warned it would matter to exactly this hoist. A test sink, having no
             // such flag, does still receive it — which is why the test's healthy view is one that is
-            // never closed.)
-            //
-            // A view ADDED mid-eviction cannot miss anything either, because `createView` seeds from
-            // the current rows, which by then already exclude everything evicted.
+            // never closed.) `TreeViewInstance` is the same in every respect that matters here: no
+            // closed flag, the same `removeView`, the same sink path.
+
             final List<SubscriptionView> notifying = List.copyOf(views);
             for (final Map.Entry<RecordKey, FieldMap> row : evicted.entrySet()) {
                 notifyEviction(notifying, row.getKey(), row.getValue());
