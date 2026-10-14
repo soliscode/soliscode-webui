@@ -3,6 +3,7 @@ package com.soliscode.webui.view;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -117,10 +118,31 @@ public final class MaterializedTable {
                 reseeding.entrySet().removeIf(row ->
                         ScopeMembership.evictable(row.getValue(), paramColumns, demandedByColumn));
             }
+            // REMOVE EVERYTHING FIRST, then notify, and contain each notification.
+            //
+            // Interleaving them — remove, notify, enqueue, next key — meant a view that threw on the
+            // first released row left every LATER released row resident, and skipped even the first
+            // row's tap delete. The caller's per-table containment cannot help: the damage is inside
+            // the one table. And the rows that stay are rows the host has already been told to stop
+            // streaming, so a re-subscribe seeds from them — #242, reached through its own fix. (Found
+            // by review round 9; the row filter and comparator a view runs here are caller-supplied, so
+            // a throw is reachable, which is why three other sites in this repo already contain it.)
+            //
+            // So the map is correct before anything observes it, and one bad subscriber cannot stop the
+            // others — or the taps — from seeing the delete.
+            final Map<RecordKey, FieldMap> evicted = new LinkedHashMap<>();
             for (final RecordKey key : gone) {
-                final FieldMap previous = rows.remove(key);
-                notifyChange(key, previous, null);
-                final RecordDelta delta = new RecordDelta.Delete(key);
+                evicted.put(key, rows.remove(key));
+            }
+            for (final Map.Entry<RecordKey, FieldMap> row : evicted.entrySet()) {
+                try {
+                    notifyChange(row.getKey(), row.getValue(), null);
+                } catch (final RuntimeException e) {
+                    LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
+                            + " view rejected the eviction of " + row.getKey()
+                            + "; the row is gone and the other views still see it", e);
+                }
+                final RecordDelta delta = new RecordDelta.Delete(row.getKey());
                 for (final Tap tap : taps) {
                     if (tap.enqueueAndClaim(delta)) {
                         toDrain.add(tap);

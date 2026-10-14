@@ -11,6 +11,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * open), and a parameterised table gaining unscoped demand asks a source for "all files".
  */
 final class DemandCoordinatorTest {
+
+    /** No store handover: the case is about the published demand, not about fencing a store. */
+    private static final Consumer<Set<TableScope>> NO_STORES = scopes -> { };
 
     private static final String SCOPED = "threads";
     private static final String PLAIN = "processes";
@@ -78,7 +82,7 @@ final class DemandCoordinatorTest {
     @Test
     void metadataDemandsUnparameterisedTablesOnly() {
         final RecordingPublisher publisher = new RecordingPublisher();
-        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, inline())) {
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, NO_STORES, inline())) {
             coordinator.metadataDemand(Set.of(PLAIN, SCOPED), Set.of(SCOPED));
 
             assertEquals(Set.of(TableScope.unscoped(PLAIN)), coordinator.currentDemand(),
@@ -96,7 +100,7 @@ final class DemandCoordinatorTest {
     @Test
     void sessionScopesUnionOnTopOfTheMetadataSet() {
         final RecordingPublisher publisher = new RecordingPublisher();
-        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, inline())) {
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, NO_STORES, inline())) {
             coordinator.metadataDemand(Set.of(PLAIN, SCOPED), Set.of(SCOPED));
             coordinator.sessionScopes("s1", Set.of(scope(42)));
 
@@ -108,7 +112,7 @@ final class DemandCoordinatorTest {
     @Test
     void twoSessionsOnOneScopeDemandItOnce() {
         final RecordingPublisher publisher = new RecordingPublisher();
-        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, inline())) {
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, NO_STORES, inline())) {
             coordinator.sessionScopes("s1", Set.of(scope(42)));
             coordinator.sessionScopes("s2", Set.of(scope(42)));
 
@@ -127,7 +131,7 @@ final class DemandCoordinatorTest {
     @Test
     void releasingTheLastScopeDropsTheContribution() {
         final RecordingPublisher publisher = new RecordingPublisher();
-        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, inline())) {
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, NO_STORES, inline())) {
             coordinator.metadataDemand(Set.of(PLAIN), Set.of());
             coordinator.sessionScopes("s1", Set.of(scope(42)));
             coordinator.sessionScopes("s1", Set.of());
@@ -156,7 +160,7 @@ final class DemandCoordinatorTest {
                 return super.schedule(() -> { }, 1, TimeUnit.HOURS);
             }
         };
-        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, never)) {
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, NO_STORES, never)) {
             coordinator.metadataDemand(Set.of(PLAIN), Set.of());
 
             assertEquals(1, publisher.published.size(), "metadata demand must not wait for a timer");
@@ -185,7 +189,7 @@ final class DemandCoordinatorTest {
             public void close() {
             }
         };
-        try (DemandCoordinator coordinator = new DemandCoordinator(throwing, inline())) {
+        try (DemandCoordinator coordinator = new DemandCoordinator(throwing, NO_STORES, inline())) {
             coordinator.metadataDemand(Set.of(PLAIN), Set.of());
             // The next change still computes, and the whole set is republished — so a transient
             // failure self-heals rather than leaving demand permanently behind.
@@ -404,7 +408,7 @@ final class DemandCoordinatorTest {
                 return super.schedule(() -> { }, 1, TimeUnit.HOURS);
             }
         };
-        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, never)) {
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, NO_STORES, never)) {
             final CountDownLatch recorded = new CountDownLatch(1);
             final Thread caller = new Thread(() -> {
                 coordinator.sessionScopes("s1", Set.of(scope(1L)));
@@ -491,6 +495,54 @@ final class DemandCoordinatorTest {
                     "an unchanged refresh must not re-publish the same demand to the host");
             assertEquals(told, handovers.size(),
                     "...nor re-hand it to the stores, which costs a full row scan per fenced table");
+        }
+    }
+
+    /**
+     * A FAILED publish is retried by the next publish, even when nothing new moved.
+     *
+     * <p>The "nothing moved" short-circuit added last round swallowed the retry the failure path
+     * relies on. Last successful demand {@code {1}}; a session moves to {@code {2}} and that publish
+     * throws, so {@code handedOver} stays {@code {1}}; an identical refresh then drains as "nothing
+     * moved" and returns — and the host sits on {@code {1}} indefinitely while {@code {2}} is what is
+     * wanted. The pre-short-circuit code could not have this, because every change published. Found by
+     * review round 9.
+     */
+    @Test
+    void aFailedPublishIsRetriedEvenWhenNothingMoved() {
+        final List<Set<TableScope>> attempts = new ArrayList<>();
+        final boolean[] failing = {false};
+        final DemandPublisher flaky = new DemandPublisher() {
+            @Override
+            public void demand(final Set<String> tableIds) {
+            }
+
+            @Override
+            public void demandScopes(final Set<TableScope> scopes) {
+                attempts.add(Set.copyOf(scopes));
+                if (failing[0]) {
+                    throw new IllegalStateException("bus down");
+                }
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        try (DemandCoordinator coordinator = new DemandCoordinator(flaky, NO_STORES, inline())) {
+            coordinator.sessionScopes("s1", Set.of(scope(1L)));   // succeeds
+            failing[0] = true;
+            coordinator.sessionScopes("s1", Set.of(scope(2L)));   // fails; handedOver stays {1}
+            failing[0] = false;
+            final int before = attempts.size();
+
+            coordinator.sessionScopes("s1", Set.of(scope(2L)));   // IDENTICAL: nothing moves
+
+            assertEquals(before + 1, attempts.size(),
+                    "a publish that failed must be retried by the next one, even though this refresh "
+                            + "changed nothing — otherwise the host keeps the stale set forever");
+            assertEquals(Set.of(scope(2L)), attempts.get(attempts.size() - 1),
+                    "and the retry carries the set that was wanted");
         }
     }
 }

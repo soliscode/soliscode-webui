@@ -77,6 +77,8 @@ final class DemandCoordinator implements AutoCloseable {
      * Each session's scopes. Written ONLY by {@link #drainPendingSessions} and read only under this
      * object's monitor, so a plain map states that single-writer rule structurally — a concurrent one
      * would suggest it is safe to touch from elsewhere, which is exactly what the queue exists to stop.
+     * Note {@code sessionScopes} itself is NOT on this monitor and does not touch this map: it enqueues,
+     * and the publishing thread applies.
      */
     private final Map<String, Set<TableScope>> bySession = new LinkedHashMap<>();
     /** Table ids the ACTIVE METADATA says to demand; replaced wholesale on each activation. */
@@ -117,19 +119,40 @@ final class DemandCoordinator implements AutoCloseable {
     private final Queue<SessionUpdate> pendingSessions = new ConcurrentLinkedQueue<>();
 
     private final AtomicBoolean dirty = new AtomicBoolean();
+    /**
+     * Set when a publish failed, so the next one runs even if nothing new moved.
+     *
+     * <p>Without it the "nothing moved" short-circuit swallows the retry the failure path relies on:
+     * last successful demand {@code {A}}, a session moves to {@code {B}}, the publish of {@code {B}}
+     * throws so {@code handedOver} stays {@code {A}}, and a later identical refresh then drains as
+     * "nothing moved" and returns — leaving the host on {@code {A}} indefinitely while {@code {B}} is
+     * what is wanted. The pre-short-circuit code could not have this, because every change published.
+     * Found by review round 9.
+     */
+    private boolean republishNeeded;
     private volatile ScheduledFuture<?> pending;
     private volatile boolean closed;
 
-    DemandCoordinator(final DemandPublisher demandPublisher) {
-        this(demandPublisher, scopes -> { });
-    }
-
     /**
+     * THERE IS NO CONSTRUCTOR WITHOUT {@code uiStoreDemand}, deliberately.
+     *
+     * <p>Two existed — one defaulting it to a no-op, one pairing that default with an injectable
+     * scheduler — and review round 8 found that reverting the production wiring to the no-op form left
+     * the whole module's suite green with #242 fully restored, because every test supplied its own
+     * consumer or took the default. Round 9 found the follow-up fix still did not pin it, since the
+     * test built the handover directly rather than observing what {@code start()} builds.
+     *
+     * <p>Removing the defaults makes that particular regression a COMPILE error rather than something a
+     * test has to notice. It does not make the wiring impossible to get wrong: passing an explicit
+     * {@code scopes -> { }} here would still compile, and nothing but a boot-level assertion would
+     * catch it. A test that wants no handover now says so at the call site, which is also the honest
+     * record of which tests cannot observe a fence.
+     *
      * @param uiStoreDemand told what this server demands, so the UI-side stores can fence and evict
-     *                      (#242). Called twice per SUCCESSFUL publish — widened, then exact — and
-     *                      ONCE when the publish fails, which leaves the stores widened on purpose
-     *                      (see {@link #publish(boolean)}). So it must be idempotent and must not assume it
-     *                      sees a pair. A no-op default keeps every existing caller and test unchanged.
+     *                      (#242). Called twice per SUCCESSFUL publish — widened, then exact — and ONCE
+     *                      when the publish fails, which leaves the stores widened on purpose (see
+     *                      {@link #publish(boolean)}). So it must be idempotent and must not assume it
+     *                      sees a pair.
      */
     DemandCoordinator(final DemandPublisher demandPublisher,
             final Consumer<Set<TableScope>> uiStoreDemand) {
@@ -141,10 +164,6 @@ final class DemandCoordinator implements AutoCloseable {
     }
 
     /** Test seam: an injectable scheduler, so a test can publish deterministically. */
-    DemandCoordinator(final DemandPublisher demandPublisher, final ScheduledExecutorService executor) {
-        this(demandPublisher, scopes -> { }, executor);
-    }
-
     DemandCoordinator(final DemandPublisher demandPublisher,
             final Consumer<Set<TableScope>> uiStoreDemand, final ScheduledExecutorService executor) {
         this.publisher = demandPublisher;
@@ -316,7 +335,7 @@ final class DemandCoordinator implements AutoCloseable {
             return;
         }
         final boolean moved = drainPendingSessions();
-        if (!force && !moved) {
+        if (!force && !moved && !republishNeeded) {
             // Nothing a session handed over actually changed the set, so the stores and the host are
             // already in step and re-publishing would only re-scan every fenced store. `force` is for
             // `metadataDemand`, whose change is in the contribution rather than the queue.
@@ -353,11 +372,15 @@ final class DemandCoordinator implements AutoCloseable {
             // A revision counter stood here for two rounds and was the wrong shape — see
             // `sessionScopes` for why detecting the disagreement is already too late.
             handedOver = Set.copyOf(demand);
+            republishNeeded = false;
             onDemandChanged.accept(demand);
             log.debug("declared demand for {} scope(s)", demand.size());
         } catch (final RuntimeException e) {
             // Contained: a failed publish must not kill the only thread that can ever publish again.
-            // The next change re-publishes the whole set, so a transient failure self-heals.
+            // The next publish re-publishes the whole set, so a transient failure self-heals — and
+            // `republishNeeded` is what makes "the next publish" happen even when the next change
+            // turns out to move nothing.
+            republishNeeded = true;
             log.warn("failed to publish demand ({} scopes): {}", demand.size(), e.getMessage());
         }
     }

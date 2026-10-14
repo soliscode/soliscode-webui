@@ -356,4 +356,45 @@ final class MaterializedTableScopeTest {
                 .string(DIR, "/home").string("tenant", "t2").build()));
         return table;
     }
+
+    /**
+     * A view that THROWS on one eviction does not leave the other released rows resident.
+     *
+     * <p>The eviction used to remove, notify, enqueue, next key — so a view throwing on the first
+     * released row left every later released row in the table, and skipped even the first row's tap
+     * delete. The caller's per-table containment cannot help, because the damage is inside the one
+     * table; and the rows that stay are rows the host has already been told to stop streaming, so a
+     * re-subscribe seeds from them. That is #242 reached through its own fix, and review round 9 found
+     * it.
+     *
+     * <p>The row filter and comparator a view runs here are caller-supplied, which is why a throw is
+     * reachable at all — and why three other sites in this repo already contain it
+     * ({@code ConflationScheduler.flush}, {@code Tap.drain}, {@code SourceTableFeed}'s snapshot apply).
+     */
+    @Test
+    void aViewThatThrowsOnAnEvictionDoesNotLeaveTheOtherRowsResident() {
+        final MaterializedTable table = scoped("/home", "/etc");
+        table.apply(row("a", "/etc"));
+        table.apply(row("b", "/etc"));
+        table.apply(row("c", "/home"));
+        assertEquals(3, table.size(), "premise: three rows across two demanded scopes");
+        // Armed only after `createView` has seeded the view from the current rows — it emits those as
+        // deltas, so an always-throwing sink would fail the setup rather than the eviction.
+        final boolean[] broken = {false};
+        table.createView(RowFilter.all(), List.of(SortKey.asc("n")), Viewport.of(0, 100),
+                delta -> {
+                    if (broken[0]) {
+                        throw new IllegalStateException("this subscriber is broken");
+                    }
+                });
+        broken[0] = true;
+
+        table.scopeDemand(PARAMS, Set.of(scope("/home")));   // /etc released: a and b must both go
+
+        assertEquals(1, table.size(),
+                "both released rows are gone: a throwing view must not strand the ones after it");
+        final Set<String> left = table.snapshotRows().values().stream()
+                .map(r -> r.getString(DIR)).collect(java.util.stream.Collectors.toSet());
+        assertEquals(Set.of("/home"), left, "and what is left is exactly the demanded scope: " + left);
+    }
 }

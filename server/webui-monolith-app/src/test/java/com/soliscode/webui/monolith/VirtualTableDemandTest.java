@@ -3,6 +3,10 @@ package com.soliscode.webui.monolith;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -24,6 +28,9 @@ class VirtualTableDemandTest {
 
     /** Records the last (full-set) demand declared. */
     /** A source scoped by `dir`, and the tables a virtual one can be built over it. */
+    /** No store handover: these cases are about the published demand, not about fencing. */
+    private static final Consumer<Set<TableScope>> NO_STORES = scopes -> { };
+
     private static final String SCOPED_SOURCE = """
             {"id":"files","type":"source","source":"s","key":["dir","name"],
              "params":[{"id":"dir","column":"dir","type":"string","required":true}],
@@ -59,10 +66,13 @@ class VirtualTableDemandTest {
      * independently would clobber each other last-writer-wins.
      */
     private static DemandCoordinator inlineCoordinator(final DemandPublisher publisher) {
-        return new DemandCoordinator(publisher, new java.util.concurrent.ScheduledThreadPoolExecutor(1) {
+        // NO_STORES explicitly: these cases assert the published DEMAND, not a store fence, and that is
+        // now stated at the call site instead of inherited from a default. The default is what let the
+        // production wiring go unpinned for eight rounds (#242, review rounds 8-9).
+        return new DemandCoordinator(publisher, NO_STORES, new ScheduledThreadPoolExecutor(1) {
             @Override
-            public java.util.concurrent.ScheduledFuture<?> schedule(final Runnable command,
-                    final long delay, final java.util.concurrent.TimeUnit unit) {
+            public ScheduledFuture<?> schedule(final Runnable command, final long delay,
+                    final TimeUnit unit) {
                 command.run();
                 return super.schedule(() -> { }, 0, unit);
             }
