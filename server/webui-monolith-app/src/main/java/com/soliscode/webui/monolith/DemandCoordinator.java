@@ -237,10 +237,20 @@ final class DemandCoordinator implements AutoCloseable {
         // So the change is HANDED OVER instead of applied: the publishing thread is the single writer
         // of `bySession` and drains this queue before it computes anything. The invariant that makes
         // that safe is stronger than the one two earlier revisions chased — a store's fence always
-        // equals the demand LAST PUBLISHED TO THE HOST, because both come from the same drained
-        // snapshot. A change arriving mid-publish waits for the next one, during which the store and
+        // is NEVER NARROWER than the demand last published to the host, because both come from the same
+        // drained snapshot. It EQUALS it after a successful publish and is deliberately wider after a
+        // failed one, where the host was not told either — and "never narrower" is the half that
+        // matters, since narrower drops rows nothing will resend. A change arriving mid-publish waits for the next
+        // one, during which the store and
         // the host agree: no row is admitted that the host is not streaming, and no row is held for a
         // scope the host has been told to stop.
+        //
+        // ONE KNOWN BOUNDARY, pre-existing and not closed here: `SessionManager` evaluates
+        // `session.heldScopes()` when the listener fires, and the SUBSCRIBE path fires it OUTSIDE
+        // `subsLock` while the drop path fires it inside. Two threads can therefore enqueue snapshots
+        // out of order for one session, leaving a released scope demanded until that session's next
+        // change. The host keeps streaming it, so the rows are live rather than stale — but they are
+        // retained, which is the edge of the sentence above rather than an exception to it.
         //
         // An empty set still means "forget this session", which is applied at the drain.
         pendingSessions.add(new SessionUpdate(sessionId, Set.copyOf(held)));
@@ -360,8 +370,9 @@ final class DemandCoordinator implements AutoCloseable {
         // ONE set for both the host and the stores: the PUBLISHED (translated) demand, which is
         // exactly what a source table's store needs — and only source stores are fenced (see
         // `MarketDataBackend.tellStores`). So there is no second form to keep in step, and — with
-        // `sessionScopes` and `metadataDemand` both on this monitor — nothing that can change what is
-        // demanded between computing this set and handing it over.
+        // the only writers of what is demanded being `metadataDemand` (on this monitor) and
+        // `drainPendingSessions` (called only from under it) — so nothing can change the set between
+        // computing it and handing it over. `sessionScopes` itself takes no monitor; it enqueues.
         final Set<TableScope> widened = new LinkedHashSet<>(handedOver);
         widened.addAll(demand);
         onDemandChanged.accept(widened);

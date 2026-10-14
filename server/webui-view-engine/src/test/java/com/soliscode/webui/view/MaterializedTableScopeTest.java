@@ -378,13 +378,23 @@ final class MaterializedTableScopeTest {
         table.apply(row("b", "/etc"));
         table.apply(row("c", "/home"));
         assertEquals(3, table.size(), "premise: three rows across two demanded scopes");
-        // Armed only after `createView` has seeded the view from the current rows — it emits those as
+        // Armed only after `createView` has seeded each view from the current rows — it emits those as
         // deltas, so an always-throwing sink would fail the setup rather than the eviction.
         final boolean[] broken = {false};
+        final List<RecordKey> healthySaw = new ArrayList<>();
         table.createView(RowFilter.all(), List.of(SortKey.asc("n")), Viewport.of(0, 100),
                 delta -> {
                     if (broken[0]) {
                         throw new IllegalStateException("this subscriber is broken");
+                    }
+                });
+        // Registered AFTER the broken one, which is the half the first version of this test missed: it
+        // asserted only table residency with a single view, so a fan-out that stopped at the first
+        // throw passed. Review round 10 found that.
+        table.createView(RowFilter.all(), List.of(SortKey.asc("n")), Viewport.of(0, 100),
+                delta -> {
+                    if (delta instanceof final ViewDelta.Leave left) {
+                        healthySaw.add(left.key());   // a removal, as a VIEW sees it
                     }
                 });
         broken[0] = true;
@@ -396,5 +406,9 @@ final class MaterializedTableScopeTest {
         final Set<String> left = table.snapshotRows().values().stream()
                 .map(r -> r.getString(DIR)).collect(java.util.stream.Collectors.toSet());
         assertEquals(Set.of("/home"), left, "and what is left is exactly the demanded scope: " + left);
+        assertEquals(List.of(RecordKey.of("a"), RecordKey.of("b")), healthySaw,
+                "and the HEALTHY view saw both deletes: a view that throws must not cost the views "
+                        + "after it their notification, or they keep a deleted row in their membership "
+                        + "forever while the table and the taps are correct");
     }
 }

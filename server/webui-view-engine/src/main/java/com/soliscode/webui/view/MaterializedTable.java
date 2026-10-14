@@ -135,13 +135,7 @@ public final class MaterializedTable {
                 evicted.put(key, rows.remove(key));
             }
             for (final Map.Entry<RecordKey, FieldMap> row : evicted.entrySet()) {
-                try {
-                    notifyChange(row.getKey(), row.getValue(), null);
-                } catch (final RuntimeException e) {
-                    LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
-                            + " view rejected the eviction of " + row.getKey()
-                            + "; the row is gone and the other views still see it", e);
-                }
+                notifyEvictionToEveryView(row.getKey(), row.getValue());
                 final RecordDelta delta = new RecordDelta.Delete(row.getKey());
                 for (final Tap tap : taps) {
                     if (tap.enqueueAndClaim(delta)) {
@@ -458,6 +452,31 @@ public final class MaterializedTable {
     private void register(final SubscriptionView view) {
         views.add(view);
         view.seed(rows);
+    }
+
+    /**
+     * Tell EVERY view about an eviction, containing each one separately.
+     *
+     * <p>Not {@link #notifyChange}, which fans out as a single call: a view throwing there skips the
+     * views after it, so a healthy subscriber would keep the deleted row in its membership forever
+     * while {@code rows} and the taps were correct. Containing per ROW was not enough for the same
+     * reason containing per TABLE was not enough for the row loop — the granularity has to match the
+     * thing that can fail, and here that is one view. (Review rounds 9 and 10 found those two in turn.)
+     *
+     * <p>The apply paths deliberately keep the uncontained {@code notifyChange}: there a throw reaches
+     * {@code SourceTableFeed}, which catches it and resnapshots, so swallowing it here would replace a
+     * recovery with a silent divergence. An eviction has no such recovery, which is why it contains.
+     */
+    private void notifyEvictionToEveryView(final RecordKey key, final FieldMap previous) {
+        for (final SubscriptionView view : views) {
+            try {
+                view.onRowChange(key, previous, null);
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId + " view rejected the "
+                        + "eviction of " + key + "; the row is gone and the other views still see it",
+                        e);
+            }
+        }
     }
 
     private void notifyChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
