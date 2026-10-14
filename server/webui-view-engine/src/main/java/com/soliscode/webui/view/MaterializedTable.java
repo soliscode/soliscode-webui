@@ -3,6 +3,7 @@ package com.soliscode.webui.view;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,7 @@ import java.util.Queue;
 import java.util.Set;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.ScopeMembership;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 
@@ -41,9 +43,188 @@ public final class MaterializedTable {
     // inline on the drainer's thread, so a slow listener backpressures that table's ingest — but holds no
     // monitor while it runs (a re-entrant same-table apply from a listener therefore only enqueues).
     private final Set<Tap> taps = new LinkedHashSet<>();
+    /**
+     * This table's declared param columns, and the scopes (keyed by COLUMN) anything currently demands
+     * — the admission fence and the eviction's retained set (#242). Both guarded by this monitor.
+     *
+     * <p>EMPTY param columns means "not a scoped table", and then neither the fence nor the eviction
+     * does anything: every unscoped table, and every table whose owner has not called
+     * {@link #scopeDemand}, behaves exactly as before. That is the same early-out
+     * {@code SourceIngestBridge} uses, for the same reason — an unscoped table has one scope, "all of
+     * it", and there is nothing to admit or evict against.
+     */
+    private List<String> paramColumns = List.of();
+    private Set<FieldMap> demandedByColumn = Set.of();
 
     public MaterializedTable(final String id) {
         this.tableId = id;
+    }
+
+    /**
+     * Replace what this table's owner says is demanded, and drop the rows nothing wants any more
+     * (#242).
+     *
+     * <p><strong>Why this is ONE call and not two.</strong> The fence and the eviction share a set, and
+     * doing them separately leaves a window: evict first and a late delta from a stream the host has
+     * not yet closed re-fills the rows; fence first and the eviction reads a set the fence has already
+     * moved past. Both happen in one critical section instead, so there is no order to get wrong —
+     * which was round 1's Blocker on #242, where a ~150ms demand linger made that window wide enough
+     * to lose to reliably.
+     *
+     * <p><strong>Why it is here and not at the feed.</strong> An earlier design fenced in
+     * {@code SourceTableFeed}, which covers the bus but not a virtual table's output: those are written
+     * through {@code output::apply} and through {@link #beginReseed}, and rows already resident from
+     * before a release stay resident however well the inputs are fenced, because an aggregate carries
+     * state. The mutation boundary is the only place every writer passes.
+     *
+     * <p>Evicted rows are delivered as REMOVALS, exactly as a {@code Delete} is — to views and to taps
+     * alike. A store that quietly shrank would leave a live view showing rows it no longer holds, and a
+     * virtual table deriving from rows that are gone: the same defect one layer up.
+     *
+     * @param tableParamColumns this table's param columns; empty disables both the fence and eviction
+     * @param demanded          every currently-demanded scope, keyed by row COLUMN (see
+     *                          {@link ScopeMembership#byColumn})
+     */
+    public void scopeDemand(final List<String> tableParamColumns, final Set<FieldMap> demanded) {
+        final List<Tap> toDrain = new ArrayList<>();
+        synchronized (this) {
+            this.paramColumns = List.copyOf(tableParamColumns);
+            this.demandedByColumn = Set.copyOf(demanded);
+            if (paramColumns.isEmpty()) {
+                return;
+            }
+            final List<RecordKey> gone = new ArrayList<>();
+            for (final Map.Entry<RecordKey, FieldMap> row : rows.entrySet()) {
+                if (ScopeMembership.evictable(row.getValue(), paramColumns, demandedByColumn)) {
+                    gone.add(row.getKey());
+                }
+            }
+            // The SHADOW too, if a reseed is buffering: removing only from `rows` would let the commit
+            // install the shadow wholesale and RESURRECT every evicted row, with no later delta to
+            // correct it.
+            //
+            // UNCOVERED BY ANY PRODUCTION PATH TODAY, and the honest statement is that rather than a
+            // liveness claim. A fence exists only where `paramColumns` is non-empty, which `tellStores`
+            // arranges only for SOURCE stores — and no source store is ever reseeded:
+            // `SourceTableFeed` re-snapshots a gap as a `Clear` plus the snapshot rows, not through
+            // `beginReseed`, whose single production call site is `VirtualTableService` on a VIRTUAL
+            // output table, and those are deliberately not fenced (#244). So `reseeding != null` and a
+            // non-empty `paramColumns` cannot both hold yet. This is defence for #244, when virtual
+            // outputs are fenced and that combination becomes reachable.
+            //
+            // An earlier revision asserted the opposite, citing `SourceTableFeed`'s re-snapshot as if it
+            // reseeded. Found by review round 8 — the same species as this MR's round-7 lock proof.
+            if (reseeding != null) {
+                reseeding.entrySet().removeIf(row ->
+                        ScopeMembership.evictable(row.getValue(), paramColumns, demandedByColumn));
+            }
+            // REMOVE EVERYTHING FIRST, then notify, and contain each notification.
+            //
+            // Interleaving them — remove, notify, enqueue, next key — meant a view that threw on the
+            // first released row left every LATER released row resident, and skipped even the first
+            // row's tap delete. The caller's per-table containment cannot help: the damage is inside
+            // the one table. And the rows that stay are rows the host has already been told to stop
+            // streaming, so a re-subscribe seeds from them — #242, reached through its own fix. (Found
+            // by review round 9; the row filter and comparator a view runs here are caller-supplied, so
+            // a throw is reachable, which is why three other sites in this repo already contain it.)
+            //
+            // So the map is correct before anything observes it, and one bad subscriber cannot stop the
+            // others — or the taps — from seeing the delete.
+            final Map<RecordKey, FieldMap> evicted = new LinkedHashMap<>();
+            for (final RecordKey key : gone) {
+                evicted.put(key, rows.remove(key));
+            }
+            // The view snapshot is taken ONCE for the whole eviction, not per row: copying per row is
+            // an allocation per row on the publish thread while this monitor is held, and an eviction
+            // can be the whole table.
+            //
+            // WHAT CAN MUTATE `views` MID-EVICTION, completely: other threads are fenced by this
+            // monitor, so it is only same-thread reentrancy from a callback — and that is broader than
+            // the "a sink closes its own view" I first wrote. A sink can close ANY held view, and can
+            // create a new flat or tree view. Both are safe here, and for different reasons: a view
+            // closed from the snapshot still gets notified (see below), while one CREATED mid-eviction
+            // cannot miss anything, because the rows were removed before the snapshot was taken and
+            // `createView`/`createTreeView` seed from those already-pruned rows.
+            //
+            // A view closed mid-eviction still getting notified is harmless, and the reason is not the
+            // one I first wrote. `ViewInstance.close` and
+            // `TreeViewInstance.close` have no closed flag — they only drop the view from `views` — so
+            // such a view does NOT ignore the notification: it runs `onRowChange` and emits. What makes
+            // it harmless is one layer further out: the sink `ConflationScheduler.register` hands the
+            // view is `delta -> { if (state.active) state.accept(delta); }`, and `deregister` has
+            // already set `active = false`, so the delta is dropped there. (Review round 12 caught the
+            // wrong reason, and warned it would matter to exactly this hoist. A test sink, having no
+            // such flag, does still receive it — which is why the test's healthy view is one that is
+            // never closed.) `TreeViewInstance` is the same in every respect that matters here: no
+            // closed flag, the same `removeView`, the same sink path.
+
+            final List<SubscriptionView> notifying = List.copyOf(views);
+            for (final Map.Entry<RecordKey, FieldMap> row : evicted.entrySet()) {
+                notifyEviction(notifying, row.getKey(), row.getValue());
+                final RecordDelta delta = new RecordDelta.Delete(row.getKey());
+                for (final Tap tap : taps) {
+                    if (tap.enqueueAndClaim(delta)) {
+                        toDrain.add(tap);
+                    }
+                }
+            }
+            if (!gone.isEmpty()) {
+                LOG.log(System.Logger.Level.DEBUG, () -> "table " + tableId + " evicted " + gone.size()
+                        + " row(s) no demanded scope holds");
+            }
+        }
+        for (final Tap tap : toDrain) {
+            tap.drain();
+        }
+    }
+
+    /**
+     * Whether an incoming delta is for a scope nothing demands, and is therefore dropped (#242).
+     *
+     * <p>Mirrors {@code SourceIngestBridge}'s admission rule one layer up, including the part that was
+     * #239's whole subject: a {@code Patch} carries only what MOVED, so it usually cannot be attributed
+     * from its own fields. Held key → judge the MERGED row, which is what this store would hold. Not
+     * held → the patch inserts, so it must carry its scope like an upsert. Deletes and clears remove
+     * rather than add, so there is nothing to admit.
+     *
+     * <p>Caller holds the monitor: the held-row read and the decision must not straddle a concurrent
+     * apply.
+     */
+    private boolean undemanded(final RecordDelta delta) {
+        if (paramColumns.isEmpty()) {
+            return false;
+        }
+        // `reseeding` when a reseed is buffering, for the same reason and with the same caveat as in
+        // `scopeDemand`: not reachable for a fenced table today, kept for #244.
+        final Map<RecordKey, FieldMap> live = reseeding != null ? reseeding : rows;
+        return switch (delta) {
+            // ADMISSION, so `inadmissible` and not `evictable`: they differ on the UNATTRIBUTABLE row,
+            // which must be refused here and kept once inside. Admitting one puts a row in the table
+            // that no scope can own, and a subscriber scoped by a SUBSET of the params then receives it
+            // (`inScope` examines only the columns the scope names). The host draws this same line in
+            // `SourceIngestBridge.unattributable` — `missingParam(...) || outOfScope(...)` — so a store
+            // that admits what the host drops is the lenient end of a divergence, which is #210's shape.
+            case RecordDelta.Upsert upsert -> ScopeMembership.inadmissible(
+                    upsert.fields(), paramColumns, demandedByColumn);
+            case RecordDelta.Patch patch -> {
+                final FieldMap held = live.get(patch.key());
+                if (held == null) {
+                    // INSERT-SHAPED: it CREATES the row, so it is judged as one — the same case the
+                    // host sends through `missingParam || outOfScope(requireEvery=true)` when its cache
+                    // does not hold the key. A patch carrying some param columns but not all would
+                    // otherwise be admitted as "unattributable" and could seed a subset-scoped
+                    // subscription before its demand ever opened.
+                    yield ScopeMembership.inadmissible(patch.changed(), paramColumns, demandedByColumn);
+                }
+                // An UPDATE to a row already admitted, judged by the MERGED row: a patch carries only
+                // what changed, and the row it lands on has already passed the door. `evictable` here,
+                // so a held row that is not attributable is updated rather than stranded mid-stream.
+                yield ScopeMembership.evictable(held.merge(patch.changed()), paramColumns,
+                        demandedByColumn);
+            }
+            case RecordDelta.Delete ignored -> false;
+            case RecordDelta.Clear ignored -> false;
+        };
     }
 
     public String tableId() {
@@ -58,6 +239,12 @@ public final class MaterializedTable {
     public void apply(final RecordDelta delta) {
         final List<Tap> toDrain = new ArrayList<>();
         synchronized (this) {
+            // The fence (#242), BEFORE either path: an undemanded row must not enter the live rows or
+            // the reseed shadow. Dropping it in the shadow matters as much — the shadow is installed
+            // wholesale at commit, so admitting there is admitting, one step later.
+            if (undemanded(delta)) {
+                return;
+            }
             if (reseeding != null) {
                 // A reseed is buffering: mutate the shadow only, deliver nothing. The live rows + subscribers
                 // are untouched until commitReseed installs the whole new state atomically.
@@ -290,6 +477,58 @@ public final class MaterializedTable {
     private void register(final SubscriptionView view) {
         views.add(view);
         view.seed(rows);
+    }
+
+    /**
+     * Tell EVERY view about an eviction, containing each one separately.
+     *
+     * <p>Not {@link #notifyChange}, which fans out as a single call: a view throwing there skips the
+     * views after it, so a healthy subscriber would keep the deleted row in its membership forever
+     * while {@code rows} and the taps were correct. Containing per ROW was not enough for the same
+     * reason containing per TABLE was not enough for the row loop — the granularity has to match the
+     * thing that can fail, and here that is one view. (Review rounds 9 and 10 found those two in turn.)
+     *
+     * <p>The apply paths deliberately keep the uncontained {@code notifyChange}, and the reason is NOT
+     * the one an earlier version of this comment gave. It said a throw there "reaches
+     * {@code SourceTableFeed}, which catches it and resnapshots". That is false and review round 11
+     * caught it: {@code SourceTableFeed.onDelta} calls {@code target.apply(delta)} with no catch at
+     * all, so a throw propagates into the transport's delivery loop — Kafka logs and exits its consumer
+     * loop, in-proc propagates to the publisher. The only catch there is around the SNAPSHOT apply, and
+     * its recovery is to resume from the stream start, not to resnapshot. (I had conflated the two
+     * paths; it is the third false citation of this kind in this MR, and it was in the commit that
+     * claimed to carry its proof.)
+     *
+     * <p>What is actually true, and is enough: the apply path is FAIL-FAST, and failing there is loud —
+     * it takes down a delivery loop, which gets noticed and recovered by reconnect. An eviction has no
+     * delivery loop to fail; an uncontained throw there just leaves a released scope's rows in place,
+     * silently. Loud-and-recoverable versus silent-and-wrong is the asymmetry.
+     *
+     * <p><strong>What swallowing costs, exactly.</strong> {@code ViewInstance.onRowChange} mutates its
+     * membership BEFORE it emits — {@code removeMember} does {@code members.remove} and
+     * {@code tree.delete} and emits nothing, and the emits come after — so a sink that throws leaves
+     * that view's own state CORRECT, with the row already gone. What is lost is the delta to its
+     * client, which is the one failure the protocol already recovers from: a client that missed a delta
+     * heals by resnapshot. So this contains a notification loss, not a state divergence, and that is
+     * the reason it is safe rather than merely pragmatic.
+     */
+    private void notifyEviction(final List<SubscriptionView> notifying, final RecordKey key,
+            final FieldMap previous) {
+        // A SNAPSHOT, never the live `views` list. The table monitor keeps other threads out but is
+        // REENTRANT, so a sink can close its own view from inside `onRowChange`: `ViewInstance.close`
+        // synchronizes on this same table and reaches `removeView`, mutating the list. Walking the live
+        // list then threw ConcurrentModificationException from OUTSIDE the per-view catch below, so
+        // `scopeDemand` abandoned that row's tap delete and every later view — rows already gone from
+        // `rows`, taps missing their deletes. #242 again, and found by review round 11; the round-10
+        // test could not see it because it throws from a sink but mutates no view list.
+        for (final SubscriptionView view : notifying) {
+            try {
+                view.onRowChange(key, previous, null);
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId + " view rejected the "
+                        + "eviction of " + key + "; the row is gone and the other views still see it",
+                        e);
+            }
+        }
     }
 
     private void notifyChange(final RecordKey key, final FieldMap previous, final FieldMap current) {

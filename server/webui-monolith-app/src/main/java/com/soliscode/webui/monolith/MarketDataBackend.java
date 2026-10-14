@@ -4,6 +4,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -13,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import jakarta.annotation.PostConstruct;
@@ -27,6 +30,7 @@ import org.springframework.stereotype.Component;
 import com.soliscode.webui.command.CommandAudit;
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.ScopeMembership;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.filesystem.FilesystemPlugin;
@@ -217,7 +221,7 @@ public final class MarketDataBackend {
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
         // ONE writer of demand (ADR-0035): metadata and the live subscriptions are both contributors,
         // because `demand` is a full-set replace per UI server and two writers would clobber.
-        demandCoordinator = new DemandCoordinator(demandPublisher);
+        demandCoordinator = new DemandCoordinator(demandPublisher, storeHandover(tables));
         final Set<String> parameterised = served.tables().keySet().stream()
                 .filter(id -> !served.paramsOf(id).isEmpty()).collect(Collectors.toSet());
         // ONE activation snapshot (ADR-0035 slice 5b): serving and demand from the SAME parse, in one
@@ -465,6 +469,128 @@ public final class MarketDataBackend {
         return generation % 2 == 0 && scopeGeneration() == generation;
     }
 
+    /**
+     * Tell each served table's store which of its scopes are demanded, so it can fence and evict (#242).
+     *
+     * <p>Called by {@link DemandCoordinator}: widened before it tells the host, then exact afterwards —
+     * though not always twice. The exact call is skipped when the publish FAILED, which leaves the
+     * stores widened on purpose: the host was not told either, so the fence still matches what it
+     * believes it is streaming. (A second skip, for demand moving mid-publish, existed for two review
+     * rounds and is gone — the demand mutators are serialised against publishing instead.) So this end
+     * is idempotent and does not care which phase it is in, nor whether it sees a pair at all: it hands
+     * each table the scopes currently demanded FOR IT, and the store decides.
+     *
+     * <p>Re-keyed from param ids to row COLUMNS here, with {@code ScopeMembership.byColumn}, because a
+     * demand scope names params and a row carries columns. Doing it with the shared helper rather than
+     * a fourth private copy is deliberate: the host has this mapping as {@code SourceRuntime.byColumn},
+     * #236's entry counter had to mirror its pass-through rule, and a mis-keyed fence DROPS rows —
+     * which is the failure {@code aScopeKeyedByTheWrongNameRefusesRowsRatherThanAdmittingThemAll} was
+     * written about, arriving on a new path.
+     *
+     * <p>A table with no demanded scope is still told, with an empty set: that is exactly the release
+     * case, and a table nobody mentions is a table whose rows should all be gone.
+     */
+    /**
+     * The handover that makes #242's fix live: what this server demands, told to the stores that hold
+     * the rows.
+     *
+     * <p>A named static rather than a lambda at the construction site, so a test can build exactly what
+     * {@code start()} builds. Round 8 of this MR's review found that reverting the wiring to the
+     * handover-less constructor left the ENTIRE suite green — every test either injects its own
+     * consumer or takes the no-op default — so the one line this MR exists for was pinned by nothing.
+     * {@code ReleasedScopeStaleRowTest} now drives this.
+     *
+     * <p>What is still not pinned by a test is {@code start()}'s single call to it; only a boot-level
+     * assertion would cover that, and this MR does not add one.
+     */
+    static Consumer<Set<TableScope>> storeHandover(final Map<String, TableHandle> served) {
+        return demanded -> tellStores(served, demanded);
+    }
+
+    /**
+     * Which stores get a fence, and with what — the decision, split out from where its inputs come
+     * from so it can be tested without booting a backend.
+     *
+     * <p><strong>Virtual output tables are not fenced here</strong>, and that exclusion is the whole of
+     * this method's subtlety. #242 is a defect of a SOURCE table: two stores hold one source's rows and
+     * only the host's {@code LastValueCache} evicted by scope, so the UI store kept serving a released
+     * scope and a re-subscribe was seeded from it. A derived table has no second copy of a SOURCE's
+     * rows, so it has no instance of that defect — which is not the same as being demand-minimal, and
+     * the paragraph below says where it is not.
+     *
+     * <p>Fencing them was tried, three review rounds running, and each round found the same hole from a
+     * different angle. The general form: such a fence can only be armed from scopes held against the
+     * table's OWN id, so until a session subscribes to it nothing is demanded and the fence refuses
+     * everything — and nothing repopulates it, because {@code MaterializedTable.tap()} replays rows only
+     * at attach and {@code scopeDemand} only evicts, never backfills. Subscribing to {@code big{/a}} and
+     * later to {@code big{/b}} is then permanently empty for {@code /b} whenever a direct subscriber
+     * already holds {@code files{dir=/b}} open, because the published physical demand does not change
+     * and the host has no reason to resend anything.
+     *
+     * <p>What is claimed instead, and no more than this: virtual operators retract a stale contribution
+     * when their live input state retracts — a source table's eviction enqueues a
+     * {@code RecordDelta.Delete} to every tap, which is the path virtual tables already depend on for
+     * every other reason a row leaves a source. A virtual output store is NOT guaranteed to hold only
+     * currently-demanded scopes: a left-outer join whose RIGHT side is the scoped one keeps its left row
+     * ({@code JoinOperator.onRightDelete} re-emits it unenriched), and a union can fall back to another
+     * live contributor. Those rows are not stale, since the contributor driving them is live, but they
+     * are not demand-minimal either — which is the follow-up issue, not this one.
+     */
+    static void tellStores(final Map<String, TableHandle> served, final Set<TableScope> demanded) {
+        served.forEach((tableRef, handle) -> {
+            if (handle.derived()) {
+                return;
+            }
+            // CONTAINED PER TABLE, so a throw on table 1 of N cannot leave tables 2..N un-narrowed
+            // after the host has been told the narrower set — a released scope retained with nothing
+            // streaming it, which is #242 verbatim. Found by round 8 of this MR's review.
+            //
+            // NEAR-DEAD NOW, and worth saying so rather than letting it read as load-bearing: the
+            // throw it was written for was a view rejecting an eviction, and `scopeDemand` contains
+            // that per view itself since round 10. What can still reach here is a malformed argument
+            // (`List.copyOf`/`Set.copyOf` on a null element) or something a future change adds. Kept
+            // because the cost of being wrong about "nothing here throws" is one store silently
+            // keeping a released scope, and the cost of the try/catch is nothing.
+            try {
+                armStoreFence(handle.table(), tableRef, handle.params(), demanded);
+            } catch (final RuntimeException e) {
+                log.warn("could not tell table {} what is demanded; its fence is unchanged: {}",
+                        tableRef, e.toString());
+            }
+        });
+    }
+
+    /**
+     * Arm ONE source store's scope fence: tell {@code table} which of its own scopes are demanded.
+     *
+     * <p>Re-keyed from param ids to row COLUMNS with {@code ScopeMembership.byColumn}: a demand scope
+     * names params and a row carries columns. The reasoning for sharing that helper, and what a
+     * mis-keyed fence costs, is on the helper itself rather than repeated here.
+     *
+     * <p>A table with no params is STILL TOLD, with empty columns, rather than skipped — it keeps this
+     * idempotent, so the caller does not have to reason about which tables have been told what.
+     */
+    private static void armStoreFence(final MaterializedTable table, final String tableId,
+            final List<ScopeParam> params, final Set<TableScope> demanded) {
+        if (params.isEmpty()) {
+            table.scopeDemand(List.of(), Set.of());
+            return;
+        }
+        final Map<String, String> columnById = new LinkedHashMap<>();
+        final List<String> paramColumns = new ArrayList<>();
+        for (final ScopeParam param : params) {
+            columnById.put(param.id(), param.column());
+            paramColumns.add(param.column());
+        }
+        final Set<FieldMap> forThisTable = new LinkedHashSet<>();
+        for (final TableScope scope : demanded) {
+            if (tableId.equals(scope.tableId())) {
+                forThisTable.add(ScopeMembership.byColumn(scope.params(), columnById));
+            }
+        }
+        table.scopeDemand(paramColumns, forThisTable);
+    }
+
     /** Start a gap-recovering drain of one source table's bus stream into {@code target}. */
     private void startFeed(final String tableRef, final MaterializedTable target) {
         // Source health reaches the CLIENT from here (doc 08 `TABLE_STATUS`). The frame, its codec
@@ -691,16 +817,30 @@ public final class MarketDataBackend {
 
     /** A subscribable table and the column schema announced in its SUBSCRIBED frame. */
     /**
-     * @param params the table's declared SCOPE params (ADR-0035), empty for an unparameterised table.
-     *               Carried on the handle because the session validates an incoming value against the
-     *               declaration, and the session has a handle rather than the metadata.
+     * @param params  the table's declared SCOPE params (ADR-0035), empty for an unparameterised table.
+     *                Carried on the handle because the session validates an incoming value against the
+     *                declaration, and the session has a handle rather than the metadata.
+     * @param derived whether this is a VIRTUAL table's output rather than a source — which decides
+     *                whether its store is scope-fenced ({@link #tellStores}). Carried on the handle,
+     *                in the same put that makes the table reachable, for the same reason {@code params}
+     *                is: the alternative was reading it from {@code VirtualTableService}'s contract,
+     *                which is assigned AFTER the handle is published, so a demand publish landing in
+     *                that window saw a virtual output absent from the contract, fenced it as a source,
+     *                and — because later publishes then skip it — never cleared the fence. One write,
+     *                one source of truth, no window. (Found by this MR's review.)
      */
     public record TableHandle(MaterializedTable table, List<ColumnSchema> schema,
-            List<ScopeParam> params) {
+            List<ScopeParam> params, boolean derived) {
 
         /** The pre-ADR-0035 shape: a table that declares no scope params. */
         public TableHandle(final MaterializedTable materialized, final List<ColumnSchema> columns) {
             this(materialized, columns, List.of());
+        }
+
+        /** A SOURCE table — the default, because every source site predates the flag. */
+        public TableHandle(final MaterializedTable materialized, final List<ColumnSchema> columns,
+                final List<ScopeParam> scopeParams) {
+            this(materialized, columns, scopeParams, false);
         }
     }
 }

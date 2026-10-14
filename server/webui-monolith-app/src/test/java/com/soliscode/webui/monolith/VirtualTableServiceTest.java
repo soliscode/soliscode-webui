@@ -704,6 +704,7 @@ class VirtualTableServiceTest {
                     public void close() {
                     }
                 },
+                scopes -> { },   // no store handover: this case asserts the published demand
                 new ScheduledThreadPoolExecutor(1) {
                     @Override
                     public ScheduledFuture<?> schedule(final Runnable command, final long delay,

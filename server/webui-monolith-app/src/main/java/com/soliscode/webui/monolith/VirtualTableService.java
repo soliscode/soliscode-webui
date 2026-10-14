@@ -623,7 +623,11 @@ final class VirtualTableService implements MetadataChangeListener {
         // scope, no membership predicate, and every demanded scope reaching every subscriber. That
         // is what slice 5a refused to serve at all rather than risk, and attaching them afterwards
         // would re-open exactly the window the refusal existed to close.
-        tables.put(id, new TableHandle(output, columns(compiled.outputSchema()), compiled.params()));
+        // `derived` travels in the SAME put, for the reason the params do (see TableHandle): read from
+        // the contract instead, it is assigned below this point and a demand publish in between fences
+        // this table as if it were a source.
+        tables.put(id, new TableHandle(output, columns(compiled.outputSchema()), compiled.params(),
+                true));
         running.put(id, new Running(compiled, output, table));
         if (retained != null && !reuse) {
             // A persisting id that got a FRESH table: its live subscribers are stranded on the now-detached
