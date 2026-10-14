@@ -240,10 +240,12 @@ final class DemandCoordinator implements AutoCloseable {
         // is NEVER NARROWER than the demand last published to the host, because both come from the same
         // drained snapshot. It EQUALS it after a successful publish and is deliberately wider after a
         // failed one, where the host was not told either — and "never narrower" is the half that
-        // matters, since narrower drops rows nothing will resend. A change arriving mid-publish waits for the next
-        // one, during which the store and
-        // the host agree: no row is admitted that the host is not streaming, and no row is held for a
-        // scope the host has been told to stop.
+        // matters, since narrower drops rows nothing will resend. A change handed over mid-publish is picked up by
+        // whichever drain runs after it — `publish()` drains, then `currentDemand()` drains again — and
+        // one landing after both waits for the next publish, which its own `schedule()` has queued.
+        // Either way the host and the stores receive the SAME set, because both are handed the result
+        // of one computation: no row is admitted that the host is not streaming, and no row is held for
+        // a scope the host has been told to stop.
         //
         // ONE KNOWN BOUNDARY, pre-existing and not closed here: `SessionManager` evaluates
         // `session.heldScopes()` when the listener fires, and the SUBSCRIBE path fires it OUTSIDE
@@ -378,10 +380,14 @@ final class DemandCoordinator implements AutoCloseable {
         onDemandChanged.accept(widened);
         try {
             publisher.demandScopes(demand);
-            // EXACT, unconditionally: `sessionScopes` and `metadataDemand` are both on this
-            // monitor, so nothing can have changed what is demanded since `demand` was computed.
-            // A revision counter stood here for two rounds and was the wrong shape — see
-            // `sessionScopes` for why detecting the disagreement is already too late.
+            // EXACT, unconditionally. Nothing can have changed what is demanded since `demand` was
+            // computed, and the reason is NOT that both mutators hold this monitor — `sessionScopes`
+            // deliberately does not, which is round 7's fix. It is that the only WRITERS of the state
+            // `currentDemand()` reads are `metadataDemand` (on this monitor) and
+            // `drainPendingSessions` (called only from under it); `sessionScopes` enqueues and writes
+            // nothing. A revision counter stood here for two rounds and was the wrong shape — see
+            // `sessionScopes` for why detecting the disagreement is already too late. (Third time this
+            // particular stale claim has been corrected: it had three copies and I swept twice.)
             handedOver = Set.copyOf(demand);
             republishNeeded = false;
             onDemandChanged.accept(demand);

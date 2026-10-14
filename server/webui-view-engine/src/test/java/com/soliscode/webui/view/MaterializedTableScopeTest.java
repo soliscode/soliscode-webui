@@ -411,4 +411,60 @@ final class MaterializedTableScopeTest {
                         + "after it their notification, or they keep a deleted row in their membership "
                         + "forever while the table and the taps are correct");
     }
+
+    /**
+     * A sink that CLOSES ITS OWN VIEW during an eviction does not abort the rest of the eviction.
+     *
+     * <p>The table monitor keeps other threads out but is reentrant, so this is reachable from inside
+     * {@code onRowChange}: {@code ViewInstance.close} synchronizes on the same table and mutates the
+     * {@code views} list the eviction is walking. Iterating it live threw
+     * ConcurrentModificationException from outside the per-view catch, so the eviction abandoned this
+     * row's tap delete and every later view — rows already gone from the table, taps missing their
+     * deletes. #242 again, one level further in than round 10's fix, and found by round 11.
+     *
+     * <p>The round-10 test could not see this: it throws from a sink but mutates no view list.
+     */
+    @Test
+    void aSinkThatClosesItsOwnViewMidEvictionDoesNotAbortTheRest() {
+        final MaterializedTable table = scoped("/home", "/etc");
+        table.apply(row("a", "/etc"));
+        table.apply(row("b", "/etc"));
+        table.apply(row("c", "/home"));
+        final List<RecordKey> healthySaw = new ArrayList<>();
+        final List<RecordKey> tapSaw = new ArrayList<>();
+        final AutoCloseable[] selfClosing = new AutoCloseable[1];
+        final boolean[] armed = {false};
+
+        selfClosing[0] = table.createView(RowFilter.all(), List.of(SortKey.asc("n")),
+                Viewport.of(0, 100), delta -> {
+                    if (armed[0]) {
+                        try {
+                            selfClosing[0].close();   // reentrant: takes this same table's monitor
+                        } catch (final Exception e) {
+                            throw new IllegalStateException(e);
+                        }
+                    }
+                });
+        table.createView(RowFilter.all(), List.of(SortKey.asc("n")), Viewport.of(0, 100),
+                delta -> {
+                    if (delta instanceof final ViewDelta.Leave left) {
+                        healthySaw.add(left.key());
+                    }
+                });
+        table.tap(delta -> {
+            if (delta instanceof final RecordDelta.Delete deleted) {
+                tapSaw.add(deleted.key());
+            }
+        });
+        armed[0] = true;
+
+        table.scopeDemand(PARAMS, Set.of(scope("/home")));
+
+        assertEquals(1, table.size(), "the released rows are gone");
+        assertEquals(List.of(RecordKey.of("a"), RecordKey.of("b")), healthySaw,
+                "the view registered AFTER the self-closing one still saw both removals");
+        assertEquals(List.of(RecordKey.of("a"), RecordKey.of("b")), tapSaw,
+                "and the taps still got both deletes — a virtual table reading this one must not be "
+                        + "left deriving from rows that are gone");
+    }
 }

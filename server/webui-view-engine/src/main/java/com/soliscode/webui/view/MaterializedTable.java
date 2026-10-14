@@ -463,9 +463,20 @@ public final class MaterializedTable {
      * reason containing per TABLE was not enough for the row loop — the granularity has to match the
      * thing that can fail, and here that is one view. (Review rounds 9 and 10 found those two in turn.)
      *
-     * <p>The apply paths deliberately keep the uncontained {@code notifyChange}: there a throw reaches
-     * {@code SourceTableFeed}, which catches it and resnapshots, so swallowing it would replace a
-     * recovery with a silent divergence. An eviction has no such recovery, which is why it contains.
+     * <p>The apply paths deliberately keep the uncontained {@code notifyChange}, and the reason is NOT
+     * the one an earlier version of this comment gave. It said a throw there "reaches
+     * {@code SourceTableFeed}, which catches it and resnapshots". That is false and review round 11
+     * caught it: {@code SourceTableFeed.onDelta} calls {@code target.apply(delta)} with no catch at
+     * all, so a throw propagates into the transport's delivery loop — Kafka logs and exits its consumer
+     * loop, in-proc propagates to the publisher. The only catch there is around the SNAPSHOT apply, and
+     * its recovery is to resume from the stream start, not to resnapshot. (I had conflated the two
+     * paths; it is the third false citation of this kind in this MR, and it was in the commit that
+     * claimed to carry its proof.)
+     *
+     * <p>What is actually true, and is enough: the apply path is FAIL-FAST, and failing there is loud —
+     * it takes down a delivery loop, which gets noticed and recovered by reconnect. An eviction has no
+     * delivery loop to fail; an uncontained throw there just leaves a released scope's rows in place,
+     * silently. Loud-and-recoverable versus silent-and-wrong is the asymmetry.
      *
      * <p><strong>What swallowing costs, exactly.</strong> {@code ViewInstance.onRowChange} mutates its
      * membership BEFORE it emits — {@code removeMember} does {@code members.remove} and
@@ -476,7 +487,18 @@ public final class MaterializedTable {
      * the reason it is safe rather than merely pragmatic.
      */
     private void notifyEvictionToEveryView(final RecordKey key, final FieldMap previous) {
-        for (final SubscriptionView view : views) {
+        // A SNAPSHOT of `views`, not the live list. The table monitor keeps other threads out but is
+        // REENTRANT, so a sink can close its own view from inside `onRowChange`:
+        // `ViewInstance.close` synchronizes on this same table and reaches `removeView`, mutating the
+        // list this loop is walking. The next iterator step then throws
+        // ConcurrentModificationException — from OUTSIDE the per-view catch below, so `scopeDemand`
+        // would abort before enqueuing this row's tap delete and before notifying the later views.
+        // Rows already gone from `rows`, taps missing their deletes: #242 again, one level further in.
+        // Found by review round 11; the round-10 test could not see it because it mutates no view list.
+        //
+        // A view closed mid-loop still gets its notification, which is harmless — it is detached and
+        // ignores it — and is cheaper than re-checking membership per view.
+        for (final SubscriptionView view : List.copyOf(views)) {
             try {
                 view.onRowChange(key, previous, null);
             } catch (final RuntimeException e) {
