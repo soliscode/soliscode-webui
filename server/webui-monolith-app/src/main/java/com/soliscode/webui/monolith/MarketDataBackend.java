@@ -541,15 +541,16 @@ public final class MarketDataBackend {
             if (handle.derived()) {
                 return;
             }
-            // CONTAINED PER TABLE. `scopeDemand` notifies views inside the table monitor, which runs a
-            // subscription's own `RowFilter` and comparator over row values, so a RuntimeException is
-            // reachable here — this repo already treats "a view sink threw" as live in three places
-            // (`ConflationScheduler.flush`, `Tap.drain`, `SourceTableFeed`'s snapshot apply).
+            // CONTAINED PER TABLE, so a throw on table 1 of N cannot leave tables 2..N un-narrowed
+            // after the host has been told the narrower set — a released scope retained with nothing
+            // streaming it, which is #242 verbatim. Found by round 8 of this MR's review.
             //
-            // Uncontained, a throw on table 1 of N left tables 2..N un-narrowed while the host had
-            // already been told the narrower set: a released scope retained in those stores with
-            // nothing streaming it, which is #242 verbatim, until the next demand change. Found by
-            // round 8 of this MR's review.
+            // NEAR-DEAD NOW, and worth saying so rather than letting it read as load-bearing: the
+            // throw it was written for was a view rejecting an eviction, and `scopeDemand` contains
+            // that per view itself since round 10. What can still reach here is a malformed argument
+            // (`List.copyOf`/`Set.copyOf` on a null element) or something a future change adds. Kept
+            // because the cost of being wrong about "nothing here throws" is one store silently
+            // keeping a released scope, and the cost of the try/catch is nothing.
             try {
                 armStoreFence(handle.table(), tableRef, handle.params(), demanded);
             } catch (final RuntimeException e) {

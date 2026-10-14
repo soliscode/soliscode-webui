@@ -464,8 +464,16 @@ public final class MaterializedTable {
      * thing that can fail, and here that is one view. (Review rounds 9 and 10 found those two in turn.)
      *
      * <p>The apply paths deliberately keep the uncontained {@code notifyChange}: there a throw reaches
-     * {@code SourceTableFeed}, which catches it and resnapshots, so swallowing it here would replace a
+     * {@code SourceTableFeed}, which catches it and resnapshots, so swallowing it would replace a
      * recovery with a silent divergence. An eviction has no such recovery, which is why it contains.
+     *
+     * <p><strong>What swallowing costs, exactly.</strong> {@code ViewInstance.onRowChange} mutates its
+     * membership BEFORE it emits — {@code removeMember} does {@code members.remove} and
+     * {@code tree.delete} and emits nothing, and the emits come after — so a sink that throws leaves
+     * that view's own state CORRECT, with the row already gone. What is lost is the delta to its
+     * client, which is the one failure the protocol already recovers from: a client that missed a delta
+     * heals by resnapshot. So this contains a notification loss, not a state divergence, and that is
+     * the reason it is safe rather than merely pragmatic.
      */
     private void notifyEvictionToEveryView(final RecordKey key, final FieldMap previous) {
         for (final SubscriptionView view : views) {
