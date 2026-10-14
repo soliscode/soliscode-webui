@@ -310,16 +310,24 @@ final class MaterializedTableScopeTest {
         table.apply(new RecordDelta.Patch(RecordKey.of("ghost"),
                 FieldMap.builder().string("n", "updated").build()));
 
-        assertEquals(1, table.size(),
+        // The FIELD, not `size()`. A refused patch leaves the row in place, so size is 1 either way —
+        // this case asserted that for a round and could not fail, leaving the lenient held-row branch
+        // (the strict-vs-lenient distinction rounds 5-6 were about) uncovered. Found by review round 8.
+        assertEquals("updated", table.snapshotRows().get(RecordKey.of("ghost")).getString("n"),
                 "it passed the door already; refusing its updates would strand it mid-stream");
+        assertEquals(1, table.size(), "and it is still the same single row");
     }
 
     /**
      * A RESEED is fenced like any other write, and what it refuses does not come back.
      *
-     * <p>Live for a source store: {@code SourceTableFeed} resnapshots on a detected gap, which reseeds
-     * through whatever fence is in force. A row the fence refuses never enters the shadow, and
-     * {@code commit()} then installs that shortfall as the new truth — there is no later delta to
+     * <p><strong>Not reachable in production today</strong>, and an earlier version of this javadoc
+     * claimed it was, citing {@code SourceTableFeed} as if its gap re-snapshot went through
+     * {@code beginReseed}. It does not — it applies a {@code Clear} plus the snapshot rows — and the
+     * single production {@code beginReseed} call site is {@code VirtualTableService}, on a virtual
+     * output table, which is deliberately not fenced (#244). So this exercises the primitive for the
+     * case #244 will make live, and says what happens then: a row the fence refuses never enters the
+     * shadow, and {@code commit()} installs that shortfall as the new truth, with no later delta to
      * correct it, because a snapshot is the whole truth by construction.
      *
      * <p>Which is the right behaviour here (the refused rows are for scopes nothing demands) and is

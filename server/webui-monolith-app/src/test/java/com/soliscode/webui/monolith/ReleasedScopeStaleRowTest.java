@@ -4,14 +4,21 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
 import com.soliscode.webui.plugin.host.ingest.LastValueCache;
+import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.view.MaterializedTable;
 import com.soliscode.webui.view.RowFilter;
 import com.soliscode.webui.view.SortKey;
@@ -267,5 +274,73 @@ final class ReleasedScopeStaleRowTest {
 
         assertEquals(1, ui.size(),
                 "an unscoped table has one scope, 'all of it' — there is nothing to admit against");
+    }
+
+    /**
+     * THE COMPOSITION, which until round 8 of this MR's review nothing exercised: a scope released at
+     * the coordinator leaves the store that holds its rows.
+     *
+     * <p>Every other case in this file drives {@code MaterializedTable.scopeDemand} by hand, which
+     * tests the primitive and says nothing about whether anything calls it. The review mutated the
+     * production wiring — {@code new DemandCoordinator(demandPublisher, storeHandover(tables))} back to
+     * the handover-less constructor — and <strong>all 603 tests in this module stayed green</strong>,
+     * because every other test either injects its own consumer or takes the no-op default. The one line
+     * this MR exists for was pinned by nothing.
+     *
+     * <p>So this builds the handover with {@code MarketDataBackend.storeHandover}, exactly as
+     * {@code start()} does, and drives it through a real {@code DemandCoordinator}: subscribe a scope,
+     * see its rows admitted, release it, and require both that the rows are gone and that a
+     * re-subscribing view is seeded with nothing. What remains unpinned is {@code start()}'s single call
+     * to {@code storeHandover}; only a boot-level assertion would cover that.
+     */
+    @Test
+    void aScopeReleasedAtTheCoordinatorLeavesTheStoreThatHoldsItsRows() {
+        final MaterializedTable ui = new MaterializedTable(TABLE);
+        final Map<String, TableHandle> served = Map.of(TABLE, new TableHandle(ui, List.of(),
+                List.of(new ScopeParam(DIR, DIR, "string", true, "client", List.of(), null, null))));
+        final DemandPublisher publisher = new DemandPublisher() {
+            @Override
+            public void demand(final Set<String> tableIds) {
+                throw new AssertionError("the coordinator publishes SCOPES, never bare ids");
+            }
+
+            @Override
+            public void demandScopes(final Set<TableScope> scopes) {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher,
+                MarketDataBackend.storeHandover(served), inlineScheduler())) {
+            coordinator.metadataDemand(Set.of(), Set.of(TABLE));
+            coordinator.sessionScopes("s1", Set.of(new TableScope(TABLE, scope("/home"))));
+
+            ui.apply(row("/home", "a"));
+            assertEquals(1, ui.size(), "premise: the demanded scope's rows are admitted");
+
+            coordinator.sessionScopes("s1", Set.of());   // the client goes away
+
+            assertEquals(0, ui.size(),
+                    "the released scope's rows must leave the UI store — nothing else evicts them, "
+                            + "which is the whole of #242");
+            assertEquals(0, seededRows(ui, "/home"),
+                    "...and a re-subscribing view is seeded with nothing, which is how the defect was "
+                            + "observed: a stale seed before demand reopens");
+        }
+    }
+
+    /** Runs a lingered publish INLINE, so the assertions are on the handover rather than on a timer. */
+    private static ScheduledThreadPoolExecutor inlineScheduler() {
+        return new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public ScheduledFuture<?> schedule(final Runnable command, final long delay,
+                    final TimeUnit unit) {
+                command.run();
+                return super.schedule(() -> { }, 0, unit);
+            }
+        };
     }
 }

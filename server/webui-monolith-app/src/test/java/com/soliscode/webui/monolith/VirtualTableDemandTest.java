@@ -267,7 +267,14 @@ class VirtualTableDemandTest {
     }
 
     /**
-     * A scoped virtual table's output store is NOT fenced by its own demand (#242, after three rounds).
+     * A scoped virtual table KEEPS the rows it derives from a live input, even with no scope held for
+     * it — which is the state a first subscription to it is seeded from.
+     *
+     * <p>Named for what it can observe. It drives a coordinator built with the handover-less
+     * constructor, so {@code tellStores} is never called here and this case cannot see a fence either
+     * way; {@code onlySourceStoresAreFenced} is where the skip is pinned, and
+     * {@code aScopeReleasedAtTheCoordinatorLeavesTheStoreThatHoldsItsRows} is where the composition is.
+     * An earlier name promised an observation about fencing that this test does not make.
      *
      * <p>It was, for three review rounds, and every round found the same hole from a different angle.
      * The general form: such a fence can only be armed from scopes held against the table's OWN id, so
@@ -284,7 +291,7 @@ class VirtualTableDemandTest {
      * tap — the path virtual tables already depend on for every other reason a row leaves a source.
      */
     @Test
-    void aScopedVirtualTableIsNotFencedByItsOwnDemand() {
+    void aScopedVirtualTableKeepsTheRowsItDerivesFromALiveInput() {
         final RecordingDemandPublisher publisher = new RecordingDemandPublisher();
         final DemandCoordinator coordinator = inlineCoordinator(publisher);
         final Map<String, TableHandle> tables = new java.util.concurrent.ConcurrentHashMap<>();

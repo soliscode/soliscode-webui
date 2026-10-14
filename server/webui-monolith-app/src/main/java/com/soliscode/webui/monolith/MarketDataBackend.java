@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import jakarta.annotation.PostConstruct;
@@ -220,7 +221,7 @@ public final class MarketDataBackend {
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
         // ONE writer of demand (ADR-0035): metadata and the live subscriptions are both contributors,
         // because `demand` is a full-set replace per UI server and two writers would clobber.
-        demandCoordinator = new DemandCoordinator(demandPublisher, this::tellStoresWhatIsDemanded);
+        demandCoordinator = new DemandCoordinator(demandPublisher, storeHandover(tables));
         final Set<String> parameterised = served.tables().keySet().stream()
                 .filter(id -> !served.paramsOf(id).isEmpty()).collect(Collectors.toSet());
         // ONE activation snapshot (ADR-0035 slice 5b): serving and demand from the SAME parse, in one
@@ -489,8 +490,21 @@ public final class MarketDataBackend {
      * <p>A table with no demanded scope is still told, with an empty set: that is exactly the release
      * case, and a table nobody mentions is a table whose rows should all be gone.
      */
-    private void tellStoresWhatIsDemanded(final Set<TableScope> demanded) {
-        tellStores(tables, demanded);
+    /**
+     * The handover that makes #242's fix live: what this server demands, told to the stores that hold
+     * the rows.
+     *
+     * <p>A named static rather than a lambda at the construction site, so a test can build exactly what
+     * {@code start()} builds. Round 8 of this MR's review found that reverting the wiring to the
+     * handover-less constructor left the ENTIRE suite green — every test either injects its own
+     * consumer or takes the no-op default — so the one line this MR exists for was pinned by nothing.
+     * {@code ReleasedScopeStaleRowTest} now drives this.
+     *
+     * <p>What is still not pinned by a test is {@code start()}'s single call to it; only a boot-level
+     * assertion would cover that, and this MR does not add one.
+     */
+    static Consumer<Set<TableScope>> storeHandover(final Map<String, TableHandle> served) {
+        return demanded -> tellStores(served, demanded);
     }
 
     /**
@@ -500,8 +514,9 @@ public final class MarketDataBackend {
      * <p><strong>Virtual output tables are not fenced here</strong>, and that exclusion is the whole of
      * this method's subtlety. #242 is a defect of a SOURCE table: two stores hold one source's rows and
      * only the host's {@code LastValueCache} evicted by scope, so the UI store kept serving a released
-     * scope and a re-subscribe was seeded from it. A derived table has no such second store — its rows
-     * arrive and leave with its inputs.
+     * scope and a re-subscribe was seeded from it. A derived table has no second copy of a SOURCE's
+     * rows, so it has no instance of that defect — which is not the same as being demand-minimal, and
+     * the paragraph below says where it is not.
      *
      * <p>Fencing them was tried, three review rounds running, and each round found the same hole from a
      * different angle. The general form: such a fence can only be armed from scopes held against the
@@ -526,18 +541,30 @@ public final class MarketDataBackend {
             if (handle.derived()) {
                 return;
             }
-            armStoreFence(handle.table(), tableRef, handle.params(), demanded);
+            // CONTAINED PER TABLE. `scopeDemand` notifies views inside the table monitor, which runs a
+            // subscription's own `RowFilter` and comparator over row values, so a RuntimeException is
+            // reachable here — this repo already treats "a view sink threw" as live in three places
+            // (`ConflationScheduler.flush`, `Tap.drain`, `SourceTableFeed`'s snapshot apply).
+            //
+            // Uncontained, a throw on table 1 of N left tables 2..N un-narrowed while the host had
+            // already been told the narrower set: a released scope retained in those stores with
+            // nothing streaming it, which is #242 verbatim, until the next demand change. Found by
+            // round 8 of this MR's review.
+            try {
+                armStoreFence(handle.table(), tableRef, handle.params(), demanded);
+            } catch (final RuntimeException e) {
+                log.warn("could not tell table {} what is demanded; its fence is unchanged: {}",
+                        tableRef, e.toString());
+            }
         });
     }
 
     /**
      * Arm ONE source store's scope fence: tell {@code table} which of its own scopes are demanded.
      *
-     * <p>Re-keyed from param ids to row COLUMNS with {@code ScopeMembership.byColumn}, because a demand
-     * scope names params and a row carries columns. Using the shared helper rather than a private copy
-     * is deliberate: the host has this mapping as {@code SourceRuntime.byColumn}, #236's entry counter
-     * had to mirror its pass-through rule, and a mis-keyed fence DROPS rows — which is what
-     * {@code aScopeKeyedByTheWrongNameRefusesRowsRatherThanAdmittingThemAll} was written about.
+     * <p>Re-keyed from param ids to row COLUMNS with {@code ScopeMembership.byColumn}: a demand scope
+     * names params and a row carries columns. The reasoning for sharing that helper, and what a
+     * mis-keyed fence costs, is on the helper itself rather than repeated here.
      *
      * <p>A table with no params is STILL TOLD, with empty columns, rather than skipped — it keeps this
      * idempotent, so the caller does not have to reason about which tables have been told what.

@@ -1322,8 +1322,8 @@ final class ResumableSession {
             onScopesChanged.run();
             return;
         }
-        // Outside the lock: the coordinator is the single writer of this server's demand and takes
-        // its own monitor, and holding a session lock across it would couple two unrelated orders.
+        // Outside the lock ON THIS PATH ONLY. !446 read this as "never under a session lock", made the
+        // coordinator's end synchronized, and deadlocked: the two sites below fire it holding one.
         onScopesChanged.run();
         conflation.flush(subId);
     }
@@ -1817,6 +1817,9 @@ final class ResumableSession {
         subScopeContracts.remove(subId);
         injectedClaims.forget(subId);
         if (scopes.remove(subId) != null) {
+            // INSIDE `subsLock` (and `sendLock` on resume), so the listener must not block:
+            // `sessionScopes` hands the change off and takes no monitor (#242). The lock also makes
+            // read-and-hand-over atomic per session, which is the ordering the coordinator needs.
             onScopesChanged.run();
         }
         return view != null;
@@ -1991,7 +1994,7 @@ final class ResumableSession {
         // would keep enumerating a directory after the last tab holding it closed.
         if (!scopes.isEmpty()) {
             scopes.clear();
-            onScopesChanged.run();
+            onScopesChanged.run();   // inside a lock too — see `dropSubLocked`
         }
     }
 }

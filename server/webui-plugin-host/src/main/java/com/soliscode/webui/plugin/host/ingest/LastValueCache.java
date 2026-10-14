@@ -89,7 +89,10 @@ public final class LastValueCache {
         // comparison, the absent-column rule and the any-scope question, because `MaterializedTable`
         // needs all three and `webui-view-engine` cannot depend on this module. Keeping a private copy
         // here would be the two-gate drift this helper exists to prevent.
-        rows.entrySet().removeIf(entry -> ScopeMembership.inScope(entry.getValue(), params)
+        // Through the private wrapper like the other three sites, not straight to `ScopeMembership`:
+        // the wrapper is where the #186 comparison reasoning lives, and one of four call sites
+        // bypassing it is how that reasoning stops being found.
+        rows.entrySet().removeIf(entry -> inScope(entry.getValue(), params)
                 && !ScopeMembership.inAnyScope(entry.getValue(), retained));
         return before - rows.size();
     }

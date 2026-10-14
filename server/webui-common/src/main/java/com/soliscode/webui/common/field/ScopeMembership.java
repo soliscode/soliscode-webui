@@ -127,10 +127,14 @@ public final class ScopeMembership {
      *
      * <p>A value travels by param id — that is what demand names and what a plugin declares — while a
      * ROW carries it in a column, which metadata lets differ. Everything that examines rows must ask by
-     * column, and this is the shared version of that mapping: the host has it as
-     * {@code SourceRuntime.byColumn}, #236's entry counter had to mirror its pass-through rule, and a
-     * third private copy for #242's fence would be the drift point that matters most — a mis-keyed
-     * fence DROPS rows.
+     * column, and a mis-keyed fence DROPS rows rather than admitting them all, so this is the worst
+     * place for the rule to exist twice.
+     *
+     * <p>It is still twice. {@code SourceRuntime.byColumn} in the host is a second implementation —
+     * semantically identical today, pass-through rule and empty early-out included — and this helper
+     * did NOT collapse it; it only stopped #242's fence from becoming a third. There is no module
+     * obstacle to collapsing it ({@code webui-plugin-host} already depends on this module), so the
+     * honest statement is that one copy remains and this javadoc is not a claim that it does not.
      *
      * <p>A param the map does not name is passed through unchanged rather than dropped, exactly as the
      * host does: it cannot match a row either way, and discarding it would turn a caller's mistake into

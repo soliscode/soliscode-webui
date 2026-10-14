@@ -98,9 +98,21 @@ public final class MaterializedTable {
                     gone.add(row.getKey());
                 }
             }
-            // The SHADOW too, if a reseed is buffering. Removing only from `rows` would let
-            // `commitReseed` install the shadow wholesale and RESURRECT every evicted row, with no
-            // later delta to correct it — the defect being fixed, arriving through the reseed path.
+            // The SHADOW too, if a reseed is buffering: removing only from `rows` would let the commit
+            // install the shadow wholesale and RESURRECT every evicted row, with no later delta to
+            // correct it.
+            //
+            // UNCOVERED BY ANY PRODUCTION PATH TODAY, and the honest statement is that rather than a
+            // liveness claim. A fence exists only where `paramColumns` is non-empty, which `tellStores`
+            // arranges only for SOURCE stores — and no source store is ever reseeded:
+            // `SourceTableFeed` re-snapshots a gap as a `Clear` plus the snapshot rows, not through
+            // `beginReseed`, whose single production call site is `VirtualTableService` on a VIRTUAL
+            // output table, and those are deliberately not fenced (#244). So `reseeding != null` and a
+            // non-empty `paramColumns` cannot both hold yet. This is defence for #244, when virtual
+            // outputs are fenced and that combination becomes reachable.
+            //
+            // An earlier revision asserted the opposite, citing `SourceTableFeed`'s re-snapshot as if it
+            // reseeded. Found by review round 8 — the same species as this MR's round-7 lock proof.
             if (reseeding != null) {
                 reseeding.entrySet().removeIf(row ->
                         ScopeMembership.evictable(row.getValue(), paramColumns, demandedByColumn));
@@ -141,6 +153,8 @@ public final class MaterializedTable {
         if (paramColumns.isEmpty()) {
             return false;
         }
+        // `reseeding` when a reseed is buffering, for the same reason and with the same caveat as in
+        // `scopeDemand`: not reachable for a fenced table today, kept for #244.
         final Map<RecordKey, FieldMap> live = reseeding != null ? reseeding : rows;
         return switch (delta) {
             // ADMISSION, so `inadmissible` and not `evictable`: they differ on the UNATTRIBUTABLE row,

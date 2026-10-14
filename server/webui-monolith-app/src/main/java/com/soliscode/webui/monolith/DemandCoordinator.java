@@ -1,12 +1,12 @@
 package com.soliscode.webui.monolith;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -73,7 +73,12 @@ final class DemandCoordinator implements AutoCloseable {
     private Set<TableScope> handedOver = Set.of();
     private final ScheduledExecutorService scheduler;
     /** Per-session scope contributions, by session id — removed when a session ends. */
-    private final Map<String, Set<TableScope>> bySession = new ConcurrentHashMap<>();
+    /**
+     * Each session's scopes. Written ONLY by {@link #drainPendingSessions} and read only under this
+     * object's monitor, so a plain map states that single-writer rule structurally — a concurrent one
+     * would suggest it is safe to touch from elsewhere, which is exactly what the queue exists to stop.
+     */
+    private final Map<String, Set<TableScope>> bySession = new LinkedHashMap<>();
     /** Table ids the ACTIVE METADATA says to demand; replaced wholesale on each activation. */
     /**
      * The metadata contribution, as ONE value.
@@ -123,7 +128,7 @@ final class DemandCoordinator implements AutoCloseable {
      * @param uiStoreDemand told what this server demands, so the UI-side stores can fence and evict
      *                      (#242). Called twice per SUCCESSFUL publish — widened, then exact — and
      *                      ONCE when the publish fails, which leaves the stores widened on purpose
-     *                      (see {@link #publish()}). So it must be idempotent and must not assume it
+     *                      (see {@link #publish(boolean)}). So it must be idempotent and must not assume it
      *                      sees a pair. A no-op default keeps every existing caller and test unchanged.
      */
     DemandCoordinator(final DemandPublisher demandPublisher,
@@ -181,7 +186,7 @@ final class DemandCoordinator implements AutoCloseable {
         // contribution. Free: the `publish()` below takes the same monitor one line later.
         this.contribution = new Contribution(Set.copyOf(tableIds), Set.copyOf(withParams),
                 Set.copyOf(fixed), translator);
-        publish();
+        publish(true);
     }
 
     /**
@@ -223,16 +228,26 @@ final class DemandCoordinator implements AutoCloseable {
         schedule();
     }
 
-    /** Apply the handed-over session changes. Callers hold this object's monitor. */
-    private void drainPendingSessions() {
+    /**
+     * Apply the handed-over session changes. Callers hold this object's monitor.
+     *
+     * @return whether any of them actually moved what is demanded — the "changed" test the pre-queue
+     *     version did at the call site. Without it every scope event publishes, and every publish
+     *     re-scans every parameterised source store twice (once per handover phase, each a full row
+     *     scan with the membership predicate) on the one thread that can ever publish. A scoped view
+     *     re-subscribes on every param change, so that is not a rare path.
+     */
+    private boolean drainPendingSessions() {
+        boolean changed = false;
         for (SessionUpdate update = pendingSessions.poll(); update != null;
                 update = pendingSessions.poll()) {
             if (update.held().isEmpty()) {
-                bySession.remove(update.sessionId());
+                changed |= bySession.remove(update.sessionId()) != null;
             } else {
-                bySession.put(update.sessionId(), update.held());
+                changed |= !update.held().equals(bySession.put(update.sessionId(), update.held()));
             }
         }
+        return changed;
     }
 
     /**
@@ -244,7 +259,8 @@ final class DemandCoordinator implements AutoCloseable {
 
     synchronized Set<TableScope> currentDemand() {
         // Drains first, so this really is "what would be published right now" — a handed-over session
-        // change is otherwise invisible here until the next publish.
+        // change is otherwise invisible here until the next publish. A no-op when `publish()` just
+        // drained; it earns its place for a direct caller, which today means the tests.
         drainPendingSessions();
         // ONE read of the contribution, so every part of this set comes from the same activation.
         final Contribution current = contribution;
@@ -272,7 +288,8 @@ final class DemandCoordinator implements AutoCloseable {
             return;   // a publish is already pending; it will read the freshest state when it runs
         }
         try {
-            pending = scheduler.schedule(this::publish, LINGER.toMillis(), TimeUnit.MILLISECONDS);
+            pending = scheduler.schedule(() -> publish(false), LINGER.toMillis(),
+                    TimeUnit.MILLISECONDS);
         } catch (final RuntimeException e) {
             dirty.set(false);
             if (!closed) {
@@ -293,12 +310,18 @@ final class DemandCoordinator implements AutoCloseable {
      * <p>Computing inside the lock is what makes the last writer also the freshest: whichever thread
      * acquires last reads current state and publishes it, whatever order they arrived in.
      */
-    private synchronized void publish() {
+    private synchronized void publish(final boolean force) {
         dirty.set(false);
         if (closed) {
             return;
         }
-        drainPendingSessions();
+        final boolean moved = drainPendingSessions();
+        if (!force && !moved) {
+            // Nothing a session handed over actually changed the set, so the stores and the host are
+            // already in step and re-publishing would only re-scan every fenced store. `force` is for
+            // `metadataDemand`, whose change is in the contribution rather than the queue.
+            return;
+        }
         final Set<TableScope> demand = currentDemand();
         // TWO-PHASE HANDOVER to the UI-side store (#242), and the order is the design rather than a
         // detail. The store fences incoming rows by what is demanded and evicts what is not, so:
@@ -341,6 +364,9 @@ final class DemandCoordinator implements AutoCloseable {
 
     @Override
     public void close() {
+        // Anything a session hands over from here on is never drained: `schedule()` returns early once
+        // closed. Bounded by the number of sessions ending during shutdown, and the demand set is about
+        // to stop mattering, so it is left rather than drained into a map nobody will read.
         closed = true;
         final ScheduledFuture<?> inFlight = pending;
         if (inFlight != null) {

@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
@@ -250,14 +251,87 @@ final class DemandCoordinatorTest {
             public void close() {
             }
         };
+        // A publisher that succeeds ONCE, so `handedOver` is a real previous set rather than empty.
+        // With an empty one the widening equals the exact set and the property in this test's name is
+        // unobservable — which is what it asserted for two rounds (found by review round 8).
+        final boolean[] failFrom = {false};
+        final DemandPublisher failsAfterTheFirst = new DemandPublisher() {
+            @Override
+            public void demand(final Set<String> tableIds) {
+            }
+
+            @Override
+            public void demandScopes(final Set<TableScope> scopes) {
+                if (failFrom[0]) {
+                    throw new IllegalStateException("bus down");
+                }
+            }
+
+            @Override
+            public void close() {
+            }
+        };
         try (DemandCoordinator coordinator =
-                new DemandCoordinator(throwing, handovers::add, inline())) {
-            coordinator.sessionScopes("s1", Set.of(scope(1L)));
+                new DemandCoordinator(failsAfterTheFirst, handovers::add, inline())) {
+            coordinator.sessionScopes("s1", Set.of(scope(1L)));   // succeeds: handedOver = {1}
+            handovers.clear();
+            failFrom[0] = true;
+
+            coordinator.sessionScopes("s1", Set.of(scope(2L)));   // swap 1 -> 2, and the publish throws
 
             assertEquals(1, handovers.size(),
-                    "only the widening handover happened: the exact one is inside the success path, so "
-                            + "a contained publish failure cannot leave the fence tighter than the "
-                            + "host's view of what it should be streaming");
+                    "only the widening handover happened: the exact one is inside the success path");
+            assertEquals(Set.of(scope(1L), scope(2L)), handovers.get(0),
+                    "and it is the UNION, so the fence is never tighter than what the host still "
+                            + "believes it is streaming — the failed publish did not take effect, so "
+                            + "scope 1 is still live and evicting its rows would drop rows a client can "
+                            + "see with nothing to resend them");
+        }
+        assertEquals(1, handovers.size(), "and nothing narrowed it afterwards");
+    }
+
+    /**
+     * ...and {@code handedOver} records the last SUCCESSFULLY published set, not the last attempted one.
+     *
+     * <p>The mutation this exists for: move {@code handedOver = Set.copyOf(demand)} out of the try (into
+     * a finally, say). A failed publish would then record its own set, so the NEXT publish widens from
+     * a set the host never received — narrowing past the scopes it is still streaming. Round 8 found
+     * that no test failed under it.
+     */
+    @Test
+    void aFailedPublishDoesNotBecomeTheBaselineForTheNextWidening() {
+        final List<Set<TableScope>> handovers = new ArrayList<>();
+        final boolean[] failing = {false};
+        final DemandPublisher flaky = new DemandPublisher() {
+            @Override
+            public void demand(final Set<String> tableIds) {
+            }
+
+            @Override
+            public void demandScopes(final Set<TableScope> scopes) {
+                if (failing[0]) {
+                    throw new IllegalStateException("bus down");
+                }
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        try (DemandCoordinator coordinator =
+                new DemandCoordinator(flaky, handovers::add, inline())) {
+            coordinator.sessionScopes("s1", Set.of(scope(1L)));   // succeeds: handedOver = {1}
+
+            failing[0] = true;
+            coordinator.sessionScopes("s1", Set.of(scope(2L)));   // fails; must NOT record {2}
+            failing[0] = false;
+            handovers.clear();
+
+            coordinator.sessionScopes("s1", Set.of(scope(3L)));   // succeeds
+
+            assertEquals(Set.of(scope(1L), scope(3L)), handovers.get(0),
+                    "the widening baseline is the last SUCCESSFUL set {1}, not the failed {2}: scope 1 "
+                            + "is what the host is still streaming, so it must stay fenced in");
         }
     }
 
@@ -350,24 +424,73 @@ final class DemandCoordinatorTest {
     }
 
     /**
-     * ...and the contribution swap DOES hold it, which is the other half.
+     * ...and the contribution swap holds the monitor — asserted STRUCTURALLY, and here that is the
+     * honest form rather than a cop-out.
      *
-     * <p>`metadataDemand` is the one demand change that is applied rather than handed over, because it
-     * must publish inline for the startup ordering. It is reached from a metadata activation holding
-     * only {@code VirtualTableService}'s monitor, and nothing in the publish path takes that monitor,
-     * so the order is service -> coordinator with no reverse edge. Round 4's move of `derived` onto the
-     * handle is what removed the last coordinator -> service call.
+     * <p>I first wrote this behaviourally, as the inverse of the sibling: hold the monitor, call
+     * {@code metadataDemand} from another thread, require it not to complete. <strong>The mutation
+     * showed that test cannot fail.</strong> Removing {@code synchronized} from {@code metadataDemand}
+     * leaves it blocking anyway, because the very next thing it does is call {@code publish(true)},
+     * which is synchronized. The method's completion is therefore not a signal about its own modifier,
+     * and the thing that differs — whether the contribution SWAP lands between a publish's compute and
+     * its handover — has no observable without instrumenting the publish.
+     *
+     * <p>So the distinction from the round-6 mistake is about availability, not taste: there a
+     * behavioural test existed and the modifier assertion stood in for it (and passed while a deadlock
+     * was reachable); here no behavioural test exists. What this proves is that the modifier is
+     * present; what it does not prove is the absence of another path to the same state. That is stated
+     * rather than implied.
+     *
+     * <p>The other assertion IS load-bearing. Serialising the swap is deadlock-free only because
+     * nothing the publish path touches can reach {@code VirtualTableService}'s monitor, and the reason
+     * is structural: {@code tellStores} is {@code static} and takes only a map and a set, so it holds
+     * no reference to the service to reach it with.
      */
     @Test
     void theContributionSwapIsSerialisedAgainstPublishing() throws NoSuchMethodException {
         final Method swap = DemandCoordinator.class.getDeclaredMethod("metadataDemand", Set.class,
                 Set.class, Set.class, java.util.function.Function.class);
-        final Method publish = DemandCoordinator.class.getDeclaredMethod("publish");
-
         assertTrue(Modifier.isSynchronized(swap.getModifiers()),
                 "the contribution swap must not interleave with a publish, or the stores are handed a "
                         + "set computed from the previous activation");
-        assertTrue(Modifier.isSynchronized(publish.getModifiers()),
-                "and the publish itself must be the serialised one");
+
+        final Method handover = MarketDataBackend.class.getDeclaredMethod("tellStores", Map.class,
+                Set.class);
+        assertTrue(Modifier.isStatic(handover.getModifiers()),
+                "tellStores must be static and take only (Map, Set): that is what makes it unable to "
+                        + "reach VirtualTableService's monitor from under the coordinator's, which is "
+                        + "what makes serialising the contribution swap deadlock-free");
+    }
+
+    /**
+     * An UNCHANGED scope refresh does not re-publish, and so does not re-scan every fenced store.
+     *
+     * <p>The pre-queue version tested "did this change anything" at the call site and only scheduled
+     * when it had. Handing the update over moved that test to the drain, and for a round it was simply
+     * dropped: every scope event published, and every publish walks every parameterised source store
+     * twice (once per handover phase, each a full row scan with the membership predicate) on the one
+     * thread that can ever publish. A scoped view re-subscribes on every param change, so that is a hot
+     * path, not a rare one.
+     *
+     * <p>Behavioural rather than a comment, because a dropped optimisation leaves no other trace: the
+     * suite stayed green with it gone.
+     */
+    @Test
+    void anUnchangedScopeRefreshDoesNotRepublish() {
+        final RecordingPublisher publisher = new RecordingPublisher();
+        final List<Set<TableScope>> handovers = new ArrayList<>();
+        try (DemandCoordinator coordinator = new DemandCoordinator(publisher, handovers::add,
+                inline())) {
+            coordinator.sessionScopes("s1", Set.of(scope(1L)));
+            final int publishes = publisher.published.size();
+            final int told = handovers.size();
+
+            coordinator.sessionScopes("s1", Set.of(scope(1L)));   // byte-identical refresh
+
+            assertEquals(publishes, publisher.published.size(),
+                    "an unchanged refresh must not re-publish the same demand to the host");
+            assertEquals(told, handovers.size(),
+                    "...nor re-hand it to the stores, which costs a full row scan per fenced table");
+        }
     }
 }
