@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
   return {
     build: {
       sourcemap: true,
-      rollupOptions: { input: { index: 'index.html', shell: 'shell.html' } },
+      rolldownOptions: { input: { index: 'index.html', shell: 'shell.html' } },
     },
     worker: { format: 'es' },
     // `pnpm demo` runs DEV, not preview (tools/run-demo.sh), so dev carries the same policy as the

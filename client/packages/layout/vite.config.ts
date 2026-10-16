@@ -6,6 +6,6 @@ export default defineConfig({
   build: {
     lib: { entry: { index: 'src/index.ts' }, formats: ['es'] },
     sourcemap: true,
-    rollupOptions: { external: ['react', 'react-dom', 'react/jsx-runtime', 'dockview'] },
+    rolldownOptions: { external: ['react', 'react-dom', 'react/jsx-runtime', 'dockview'] },
   },
 });
