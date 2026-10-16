@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
   return {
     build: {
       sourcemap: true,
-      rollupOptions: { input: { index: 'index.html', shell: 'shell.html' } },
+      rolldownOptions: { input: { index: 'index.html', shell: 'shell.html' } },
     },
     worker: { format: 'es' },
     // Per REQUEST, not static headers: the SWP origin follows the page's own host, so a

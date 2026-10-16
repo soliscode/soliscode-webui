@@ -6,10 +6,10 @@ export default defineConfig({
   build: {
     lib: { entry: { index: 'src/index.ts' }, formats: ['es'] },
     sourcemap: true,
-    rollupOptions: {
+    rolldownOptions: {
       external: [
         'react',
-        'react-dom',
+        /^react-dom(\/.*)?$/, // subpaths too: `react-dom/client` (chart-view.tsx) is NOT matched by the bare id
         'react/jsx-runtime',
         'antd',
         'dockview',

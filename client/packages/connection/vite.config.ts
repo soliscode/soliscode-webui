@@ -8,7 +8,7 @@ export default defineConfig({
       formats: ['es'],
     },
     sourcemap: true,
-    rollupOptions: {
+    rolldownOptions: {
       external: ['@soliscode/protocol', '@bufbuild/protobuf'],
     },
   },
