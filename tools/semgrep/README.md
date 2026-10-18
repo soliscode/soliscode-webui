@@ -4,9 +4,26 @@ The dataflow half of the client security gate. The lint half (ESLint security pl
 see [doc 09 §Browser-side](../../docs/design/system/09-security.md).
 
 ```sh
-pnpm sast        # the gate: project rules + registry packs over client/
-pnpm sast:test   # the rules' own unit tests — run this when you touch a rule
+pnpm sast        # the gate: project rules + registry packs over client/ (via sast.py)
+pnpm sast:test   # the rules' own unit tests + sast.py's selftest — run this when you touch either
 ```
+
+## A scan with gaps is not a pass (#247)
+
+Semgrep exits 0 with `Findings: 0` when a rule **did not finish** on a file. That happens in two
+ways: a per-rule timeout (default 5s, which the slowest pair here, `express-ssrf` on
+`app-shell.tsx`, took 4.67s of on an idle machine — so any load tipped it over), or a file only
+**partially parsed**. A third way leaves no error at all: files over `--max-target-bytes` (default
+1 MB) are skipped silently, so the gate passes `--max-target-bytes 0` rather than trying to detect it. `--timeout-threshold 0` does not help on its own: it only stops semgrep
+*abandoning* a file after three timeouts, and a single timeout still exits 0.
+
+So the gate is [`sast.py`](sast.py), the one definition `pnpm sast` and CI both run. It passes a 60s
+per-rule budget (headroom, not the guard) and then reads semgrep's JSON `errors`: **any** error
+fails the run, except a partial parse listed in `KNOWN_PARTIAL_PARSES` with its reason. Those are
+real coverage holes — code no rule sees — printed on every run rather than silenced, and an entry
+that stops occurring also fails, so the list cannot outlive the hole. Today there are two, both
+semgrep TypeScript-parser limits on valid code. `sast.py --selftest` pins the check in both
+directions, the same way the rule fixture pins the rules.
 
 ## What runs
 
