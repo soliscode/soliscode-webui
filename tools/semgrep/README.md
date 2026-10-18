@@ -13,7 +13,8 @@ pnpm sast:test   # the rules' own unit tests + sast.py's selftest — run this w
 Semgrep exits 0 with `Findings: 0` when a rule **did not finish** on a file. That happens in two
 ways: a per-rule timeout (default 5s, which the slowest pair here, `express-ssrf` on
 `app-shell.tsx`, took 4.67s of on an idle machine — so any load tipped it over), or a file only
-**partially parsed**. `--timeout-threshold 0` does not help on its own: it only stops semgrep
+**partially parsed**. A third way leaves no error at all: files over `--max-target-bytes` (default
+1 MB) are skipped silently, so the gate passes `--max-target-bytes 0` rather than trying to detect it. `--timeout-threshold 0` does not help on its own: it only stops semgrep
 *abandoning* a file after three timeouts, and a single timeout still exits 0.
 
 So the gate is [`sast.py`](sast.py), the one definition `pnpm sast` and CI both run. It passes a 60s

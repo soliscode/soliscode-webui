@@ -80,6 +80,8 @@ def check(results, known=KNOWN_PARTIAL_PARSES):
 
 
 def run():
+    # CONFIGS, TARGET and the allowlist are repo-relative.
+    os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     with tempfile.TemporaryDirectory() as tmp:
         json_path = os.path.join(tmp, "sast.json")
         cmd = ["semgrep"]
@@ -87,6 +89,9 @@ def run():
             cmd += ["--config", c]
         cmd += [TARGET, "--error", "--metrics=off",
                 "--timeout", TIMEOUT_SECONDS, "--timeout-threshold", "0",
+                # The default skips files over 1 MB with NO entry in `errors`, so check() could not
+                # see it. Nothing in client/ is near that (largest ~316 KB); no cap, no hole.
+                "--max-target-bytes", "0",
                 f"--json-output={json_path}"]
         code = subprocess.call(cmd)
         try:
@@ -117,6 +122,11 @@ def selftest():
         ("an unknown partial parse fails", {"errors": [partial("a.ts"), partial("c.ts")]}, 1),
         ("a stale allowlist entry fails", {"errors": []}, 1),
         ("any other error kind fails", {"errors": [partial("a.ts"), {"type": "Other", "level": "error"}]}, 1),
+        # The allowlist covers PARTIAL PARSES of a file, never every error on it.
+        ("a timeout on an allowlisted file fails", {"errors": [partial("a.ts"), {**timeout, "path": "a.ts"}]}, 1),
+        ("a partial parse with no spans fails", {"errors": [partial("a.ts"), {"type": ["PartialParsing", []]}]}, 1),
+        ("a partial parse with a top-level path is matched",
+         {"errors": [{"level": "warn", "type": ["PartialParsing", []], "path": "a.ts"}]}, 0),
     ]
     failed = 0
     for name, results, want in cases:
