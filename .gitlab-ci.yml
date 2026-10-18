@@ -130,10 +130,14 @@ quality:client:
 quality:sast:
   stage: quality
   image: semgrep/semgrep:1.173.0
+  #
+  # The scan goes through tools/semgrep/sast.py, the one definition `pnpm sast` also runs: semgrep
+  # exits 0 when a rule times out or a file only partially parses, and the script fails on that
+  # (#247). Python because the semgrep CLI is Python, so the image is guaranteed to have it.
   script:
     - semgrep --test --config tools/semgrep/rules tools/semgrep/rules --metrics=off
-    - semgrep --config tools/semgrep/rules --config p/typescript --config p/react --config p/xss
-      --config p/secrets client/ --error --metrics=off
+    - python3 -I tools/semgrep/sast.py --selftest
+    - python3 -I tools/semgrep/sast.py
 
 # CVE audit (doc 12 quality stage). Set NVD_API_KEY as a masked CI/CD variable —
 # without it the NVD data download is throttled to uselessness.

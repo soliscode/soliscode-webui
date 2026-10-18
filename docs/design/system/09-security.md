@@ -225,6 +225,11 @@ previously enforced:
 Alongside them run the registry packs `p/typescript`, `p/react`, `p/xss`, `p/secrets` (~110 rules,
 0 findings when introduced).
 
+The gate fails on **incomplete coverage**, not just on findings: semgrep exits 0 when a rule times
+out on a file or a file only partially parses, so `tools/semgrep/sast.py` reads its error list and
+fails on any entry outside a reasoned allowlist of known parser limits (#247; details in
+[`tools/semgrep/README.md`](../../../tools/semgrep/README.md#a-scan-with-gaps-is-not-a-pass-247)).
+
 **These are exact-shape matchers, not taint analysis.** They catch the dangerous construct written
 the way people write it; they do not survive a value being aliased through a local
 (`const w = window; w.addEventListener('message', …)`, or a const-extracted storage key). Those

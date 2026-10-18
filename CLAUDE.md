@@ -82,7 +82,9 @@ Run these before opening or merging an MR; **all must be green.**
 - `pnpm arch` (dependency-cruiser layering) · `pnpm knip` (unused exports/deps)
 - **Security** (doc 09 §Browser-side): `pnpm lint:selftest` proves the security lint is live (it is
   not a duplicate of `pnpm lint` — it catches a rule that is *configured but not covering*).
-  `pnpm sast` runs Semgrep, `pnpm sast:test` its rule fixtures. Semgrep must be on `PATH`
+  `pnpm sast` runs Semgrep through `tools/semgrep/sast.py`, which fails on a rule timeout or partial
+  parse (Semgrep exits 0 on both, #247); `pnpm sast:test` runs the rule fixtures and the script's
+  selftest. Semgrep must be on `PATH`
   (`brew install semgrep`); its first run fetches the registry packs, so it needs network once.
   `pnpm csp:test` covers the CSP builder (`tools/csp`, ADR-0025) — the shell's policy is emitted by
   the Vite dev/preview servers, and `vite preview` reads its config once at startup, so a preview left
