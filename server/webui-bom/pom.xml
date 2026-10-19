@@ -8,10 +8,15 @@
        embedders (modules/server-core-modules.md §webui-bom). -->
   <groupId>com.soliscode.webui</groupId>
   <artifactId>webui-bom</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>${revision}</version>
   <packaging>pom</packaging>
 
   <name>SolisCode WebUI — BOM</name>
+  <properties>
+    <!-- ADR-0043 D2: no parent, so the root's <revision> is not inherited; this copy must equal it,
+         and `release_lib.py revision-check` (tools/release) fails if the two ever differ. -->
+    <revision>0.1.0-SNAPSHOT</revision>
+  </properties>
   <description>Bill of Materials pinning com.soliscode.webui artifact versions plus the
     third-party versions the SPIs expose. dependencyManagement only; no code.
     Additions are minor, removals major.</description>
@@ -21,27 +26,27 @@
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-common</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-protocol</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-transport-spi</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-transport-inproc</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-datasource-spi</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
@@ -51,39 +56,71 @@
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-datasource-simulator</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-view-engine</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-conflation</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-observability</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-repository-spi</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-repository-sql</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-audit</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>${project.version}</version>
       </dependency>
       <!-- Modules are added here as they come into existence (doc 12 tree). -->
     </dependencies>
   </dependencyManagement>
+  <build>
+    <plugins>
+      <!-- ADR-0043 D2: resolve ${revision} in the installed/deployed poms, so a consumer of a release
+           sees 0.1.N rather than an expression. resolveCiFriendliesOnly leaves everything else as
+           written (property declarations included), which is why D7 checks resolved models, not text. -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>flatten-maven-plugin</artifactId>
+        <version>1.7.3</version>
+        <configuration>
+          <updatePomFile>true</updatePomFile>
+          <flattenMode>resolveCiFriendliesOnly</flattenMode>
+        </configuration>
+        <executions>
+          <execution>
+            <id>flatten</id>
+            <phase>process-resources</phase>
+            <goals>
+              <goal>flatten</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>flatten-clean</id>
+            <phase>clean</phase>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
 </project>

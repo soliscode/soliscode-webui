@@ -16,8 +16,14 @@
     <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
-    <!-- The version of the framework you build against. -->
+    <!-- The version of the framework you build against: a release (0.1.N, see RELEASES.md in the
+         framework repo) with the `webui-release` profile below, or 0.1.0-SNAPSHOT from a local install
+         of a framework checkout. -->
     <webui.version>0.1.0-SNAPSHOT</webui.version>
+    <!-- Where releases are published (ADR-0043). The local default; replace it with the GitLab URL
+         when releases move there, or set it in a ~/.m2/settings.xml profile so the POM names only a
+         version. -->
+    <webui.release.repo>file://${user.home}/.soliscode/maven-repo</webui.release.repo>
 
     <!-- THE DATA-SOURCE SPI VERSION, AND THE ONE THING MOST LIKELY TO BITE YOU.
          Two separate checks run at load time and they are NOT the same check:
@@ -204,4 +210,19 @@
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <!-- Resolve framework RELEASES (-P webui-release). Copy this into your own project, or into a
+         ~/.m2/settings.xml profile. Releases only: a release repository never serves a SNAPSHOT. -->
+    <profile>
+      <id>webui-release</id>
+      <repositories>
+        <repository>
+          <id>webui-release</id>
+          <url>${webui.release.repo}</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
+    </profile>
+  </profiles>
 </project>

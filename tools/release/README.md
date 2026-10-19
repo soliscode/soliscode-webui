@@ -1,0 +1,69 @@
+# Releases (ADR-0043)
+
+A release is `0.1.N` for **every** Maven artifact and **every** `@soliscode/*` npm package, built once
+from the commit its gates passed on, proven as each consumer will use it **before** anything is
+published, then published, tagged `v0.1.N` on that commit, and recorded in [`RELEASES.md`](../../RELEASES.md).
+How to *depend* on a release is in [`docs/consuming/README.md`](../../docs/consuming/README.md); this
+page is how to *make* one. The why is [ADR-0043](../../docs/design/decisions/adr-0043-pinned-releases.md).
+
+## Making one
+
+```bash
+tools/release/registry.sh start          # the local npm registry, once per boot
+tools/release/gates.sh                   # every gate in gates.list, recorded per gate for this tree
+echo "None." > /tmp/visible.md           # what a consumer sees differently, or "None."
+tools/release/release.sh --caller-visible /tmp/visible.md [--push]
+```
+
+`gates.sh` is slow: it is the whole documented gate set, three e2e suites included. A gate that
+fails (or flakes, #224/#235) is re-run alone with `tools/release/gates.sh <gate>`, and everything
+already recorded for this tree stands. `gates.sh --status` lists what is missing.
+
+It records nothing unless the working copy is **clean**, in the sense `release_lib.py clean` defines:
+nothing modified or untracked, and nothing ignored except build output and IDE metadata, since an
+ignored `.env` would be read by a gate and absent from the release build. `gates.sh --check-clean`
+shows what is in the way.
+
+## Where releases go
+
+[`registries.env`](registries.env), overridable from the environment:
+
+| | local (now) | GitLab (ADR-0043 D10, not built) |
+|---|---|---|
+| Maven | `file://~/.soliscode/maven-repo`, separate from the `~/.m2` cache | `…/projects/83231365/packages/maven` |
+| npm | Verdaccio on `127.0.0.1:4873`, pinned in [`verdaccio/`](verdaccio) with its lockfile | `…/projects/83231365/packages/npm/` |
+
+`registry.sh selftest` proves, on a throwaway instance started from the same committed config, that a
+version cannot be republished or unpublished, and that nothing outside `@soliscode` can be published.
+Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/config.yaml), an unpublish
+**succeeds** and the version disappears: the selftest is how that line stays in.
+
+## When it fails
+
+- **Before anything is published** (the build, or any consumer check), the release abandons itself:
+  staging is deleted, `~/.m2` is purged of `0.1.N`, and the next run reuses `N`. Nothing left the
+  machine.
+- **After the first byte is published**, it can only be finished: `release.sh --resume 0.1.N` continues
+  from the kept staging (`~/.soliscode/release/0.1.N/`) and the recorded commit, never rebuilding.
+- `release.sh --abandon 0.1.N` drops an unpublished one by hand, and refuses a published one.
+- An abandoned release keeps its logs in `~/.soliscode/release/failed-<version>-<time>/`. They are not pruned;
+  delete old ones by hand.
+- **`buf` rate limits.** The release builds from a fresh worktree, so protobuf codegen runs again, and
+  it calls the Buf Schema Registry's remote plugins. Unauthenticated calls are rate-limited, and a day
+  of builds can exhaust them (`Failure: resource_exhausted: too many requests` in `build-client.log` or
+  `build-maven.log`). Nothing is published; wait, or `buf registry login` for a higher limit, then run
+  again.
+- Every publish step is idempotent **for this release**: on resume, what already reached a registry is
+  accepted only if it is byte-identical to staging (npm: the same `dist.shasum`), so an interrupt
+  anywhere, mid-file included, resumes. Anything else is a different release and is refused.
+- One run at a time: `~/.soliscode/release/.lock`. A lock whose pid is gone is taken over; one with no
+  pid is treated as held, so remove it by hand only if no release is running.
+
+## What is checked before publishing, and for whom
+
+| check | the consumer it stands for |
+|---|---|
+| every module resolves at `0.1.N` through the BOM (or pinned, for the 13 it does not manage), with no SNAPSHOT anywhere in the graph | every Maven consumer |
+| `webui-plugin-kafka:jar:plugin` declares its SPI version; every `webui-*` jar inside `webui-monolith-app` is `0.1.N` | market, which runs both |
+| `tools/plugin-template/verify.sh --released`, through the `webui-release` profile consumers copy | an out-of-repo plugin (simulator's shape) |
+| a scratch project installs all nine packages; every `exports` target exists; importing every entry point typechecks | an npm consumer |

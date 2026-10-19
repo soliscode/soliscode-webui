@@ -51,6 +51,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0040](adr-0040-search-action-replaces-loaded-rows-find.md) | A Search action replaces the loaded-rows find (amends ADR-0028) | Accepted |
 | [ADR-0041](adr-0041-ui-font-is-a-standard-property.md) | The UI font is a standard property, not a theme token | Accepted |
 | [ADR-0042](adr-0042-column-chooser.md) | The column chooser lists declared columns, and a column may be declared off (amends ADR-0028) | Accepted |
+| [ADR-0043](adr-0043-pinned-releases.md) | Pinned releases (0.1.N) to a local registry, with a tested path to GitLab | Accepted |
 
 ## Format
 

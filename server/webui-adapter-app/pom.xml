@@ -7,7 +7,7 @@
   <parent>
     <groupId>com.soliscode.webui</groupId>
     <artifactId>webui-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>${revision}</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
 
@@ -25,34 +25,34 @@
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-common</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-transport-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-transport-kafka</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-plugin-host</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <!-- Compiled-in dev/default source: production loads real plugin jars from webui.plugins.dir
          instead (server-apps-and-plugins.md — "simulator can be compiled-in for dev profile"). -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-simulator</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
 
     <!-- Embedded server only for the actuator health/metrics surface on the internal network

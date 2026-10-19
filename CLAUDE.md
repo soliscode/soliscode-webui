@@ -75,7 +75,9 @@ Run these before opening or merging an MR; **all must be green.**
   monorepo with a non-empty `scopeParams()`, and when that case was made to skip, `mvn verify` stayed
   green and a per-suite floor of "at least 8" did too — only the exact count and the by-name check
   caught it. If a legitimate kit change moves a number, update it there *after* checking which case
-  stopped running.
+  stopped running. `verify.sh --released 0.1.N --repo <url>` builds the template against a *release*
+  instead (no install, online, through the `webui-release` profile consumers copy); the release process
+  runs it against staging before publishing.
 
 **Client** — from the repo root (Turbo orchestrates the workspace):
 - `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm build` · `pnpm format:check`
@@ -127,7 +129,14 @@ Run these before opening or merging an MR; **all must be green.**
   does not have our per-technology modules for. Do not reorder them — a `requireSameVersions`
   enforcer rule fails the build if the group ever splits again.
 - **Stale local repo**: after changing a module that a downstream module/test depends on, reinstall it
-  first: `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.skip=true` if no tests run).
+  first: `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.skip=true` if no tests run). That is
+  for *in-repo* work at `0.1.0-SNAPSHOT`. Other projects depend on a **release** instead.
+- **Versions and releases** (ADR-0043): every pom's version is `${revision}` (default `0.1.0-SNAPSHOT`,
+  declared in the root **and** in parentless `webui-bom`, pinned equal by
+  `release_lib.py revision-check`). Sibling dependencies are `${project.version}`: **never a literal
+  version**, or a release ships depending on a SNAPSHOT. `flatten-maven-plugin` resolves `${revision}`
+  in installed poms (`.flattened-pom.xml`, gitignored). Releases (`0.1.N`, all Maven + npm in lockstep)
+  are made by `tools/release/` (`gates.sh`, then `release.sh`); see its README, and `RELEASES.md`.
 
 ## Before designing a change: reconnaissance
 

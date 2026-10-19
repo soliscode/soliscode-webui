@@ -6,7 +6,7 @@
 
   <groupId>com.soliscode.webui</groupId>
   <artifactId>webui-parent</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>${revision}</version>
   <packaging>pom</packaging>
 
   <name>SolisCode WebUI — Parent</name>
@@ -53,6 +53,10 @@
   </modules>
 
   <properties>
+    <!-- ADR-0043 D2: the version of every module. Day-to-day builds are 0.1.0-SNAPSHOT; only
+         tools/release/release.sh sets -Drevision=0.1.N. webui-bom (no parent) declares the same default,
+         and `release_lib.py revision-check` (tools/release) fails if the two ever differ. -->
+    <revision>0.1.0-SNAPSHOT</revision>
     <java.version>25</java.version>
     <maven.compiler.release>${java.version}</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -430,6 +434,34 @@
     </pluginManagement>
 
     <plugins>
+      <!-- ADR-0043 D2: resolve ${revision} in the installed/deployed poms, so a consumer of a release
+           sees 0.1.N rather than an expression. resolveCiFriendliesOnly leaves everything else as
+           written (property declarations included), which is why D7 checks resolved models, not text. -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>flatten-maven-plugin</artifactId>
+        <version>1.7.3</version>
+        <configuration>
+          <updatePomFile>true</updatePomFile>
+          <flattenMode>resolveCiFriendliesOnly</flattenMode>
+        </configuration>
+        <executions>
+          <execution>
+            <id>flatten</id>
+            <phase>process-resources</phase>
+            <goals>
+              <goal>flatten</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>flatten-clean</id>
+            <phase>clean</phase>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-checkstyle-plugin</artifactId>

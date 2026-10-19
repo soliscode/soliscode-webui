@@ -7,7 +7,7 @@
   <parent>
     <groupId>com.soliscode.webui</groupId>
     <artifactId>webui-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>${revision}</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
 
@@ -23,33 +23,33 @@
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-protocol</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <!-- The M1 data path: simulator → in-proc transport → view engine → conflation. -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-common</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-transport-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-transport-inproc</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-simulator</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <!-- The demo-system OSHI source (ADR-0024): compiled in like the simulator; carries OSHI/JNA
          transitively, hence the ban-native-deps skip below. Inert outside the demo-system profile
@@ -57,64 +57,64 @@
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-filesystem</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-system</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-plugin-host</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-command</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-view-engine</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-conflation</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-metadata</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-workspace</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-observability</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-audit</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <!-- User-owned themes (M6.31): the ThemeRepository SPI + its SQL impl. Used directly by
          ThemeConfiguration/ThemeService (transitive via webui-audit is not relied on for a direct API). -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-repository-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-repository-sql</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
 
     <!-- Embedded server + Jakarta WebSocket (assembly rule: only *-app modules use starters). -->

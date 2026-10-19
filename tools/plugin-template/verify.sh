@@ -31,7 +31,27 @@
 # Run: tools/plugin-template/verify.sh
 # After: any change to webui-datasource-spi's or webui-datasource-tck's MAIN sources.
 # Precondition: a warmed ~/.m2 (it runs Maven with -o). Run it after at least one `mvn verify`.
+#
+# RELEASED MODE (ADR-0043 D7.3): tools/plugin-template/verify.sh --released 0.1.N --repo <url>
+#   Builds the template against a RELEASED coordinate instead of the working tree: no install, the
+#   template's `webui-release` profile (the one consumers copy) adds <url>, and Maven runs ONLINE —
+#   offline Maven refuses a file:// repository. The same exact counts and by-name check apply. It
+#   refuses to run while ~/.m2 already holds com.soliscode.webui:*:0.1.N, because the build would then
+#   resolve the cache and prove nothing about the repository; tools/release/release.sh purges first.
 set -uo pipefail
+
+RELEASED=""
+REPO=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --released) RELEASED="$2"; shift 2 ;;
+        --repo) REPO="$2"; shift 2 ;;
+        *) printf 'usage: %s [--released <version> --repo <url>]\n' "$0" >&2; exit 2 ;;
+    esac
+done
+if [ -n "$RELEASED" ] && [ -z "$REPO" ]; then
+    printf '%s: --released needs --repo\n' "$0" >&2; exit 2
+fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TEMPLATE="$ROOT/tools/plugin-template"
@@ -54,23 +74,38 @@ TEMPLATE_DEPS="server/webui-datasource-spi,server/webui-common,server/webui-data
 
 mkdir -p "$ROOT/target"   # the log redirections below are what fail first if it is absent
 
-note "== 1. installing the template's in-repo dependencies from the working tree"
-if ! mvn -o -q -f "$ROOT/pom.xml" install -DskipTests -Djacoco.skip=true \
-        -pl "$TEMPLATE_DEPS" -am > "$ROOT/target/template-install.log" 2>&1; then
-    note "  the install FAILED — the template cannot be tested against this tree:"
-    tail -25 "$ROOT/target/template-install.log" | sed 's/^/    /'
-    exit 1
+if [ -z "$RELEASED" ]; then
+    # `clean`: a non-clean install can jar classes an IDE compiled into target/ (ADR-0043 D4).
+    note "== 1. installing the template's in-repo dependencies from the working tree"
+    if ! mvn -o -q -f "$ROOT/pom.xml" clean install -DskipTests -Djacoco.skip=true \
+            -pl "$TEMPLATE_DEPS" -am > "$ROOT/target/template-install.log" 2>&1; then
+        note "  the install FAILED — the template cannot be tested against this tree:"
+        tail -25 "$ROOT/target/template-install.log" | sed 's/^/    /'
+        exit 1
+    fi
+    pass "installed from $ROOT: $TEMPLATE_DEPS"
+    MVN_ARGS=(-o)
+    LOG="$ROOT/target/template-verify.log"
+else
+    note "== 1. released mode: com.soliscode.webui:*:$RELEASED from $REPO only"
+    CACHED="$(ls -d "${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}"/com/soliscode/webui/*/"$RELEASED" 2>/dev/null | head -3)"
+    if [ -n "$CACHED" ]; then
+        note "  ~/.m2 already holds $RELEASED, so the build would resolve the cache, not $REPO:"
+        printf '    %s\n' $CACHED
+        exit 1
+    fi
+    pass "~/.m2 holds no $RELEASED; every webui coordinate must come from $REPO"
+    MVN_ARGS=(-P webui-release -Dwebui.version="$RELEASED" -Dwebui.release.repo="$REPO")
+    LOG="$ROOT/target/template-verify-$RELEASED.log"
 fi
-pass "installed from $ROOT: $TEMPLATE_DEPS"
 
 note "== 2. building the template"
-LOG="$ROOT/target/template-verify.log"
 BUILD_OK=1
-mvn -o -f "$TEMPLATE/pom.xml" clean verify > "$LOG" 2>&1 || BUILD_OK=0
+mvn "${MVN_ARGS[@]}" -f "$TEMPLATE/pom.xml" clean verify > "$LOG" 2>&1 || BUILD_OK=0
 if [ "$BUILD_OK" -eq 1 ]; then
     pass "mvn verify (see $LOG)"
 else
-    fail "mvn verify — the template no longer builds against this tree"
+    fail "mvn verify — the template no longer builds against ${RELEASED:-this tree}"
     grep -E "^\[ERROR\]" "$LOG" | head -15 | sed 's/^/    /'
 fi
 
