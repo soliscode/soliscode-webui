@@ -46,7 +46,7 @@ on_exit() {
       echo "release: $VERSION is published part-way; finish it with: $0 --resume $VERSION" >&2
     elif [[ $CREATED -eq 1 ]]; then
       abandon_dir
-      echo "release: nothing was published; $VERSION was abandoned and may be reused" >&2
+      echo "release: nothing was published; $VERSION was abandoned and may be reused (logs kept in $RHOME/failed-$VERSION-*)" >&2
     fi
   fi
   [[ -n "$LOCK" ]] && rm -rf "$LOCK" || true
@@ -65,6 +65,11 @@ valid_version() { [[ "$1" =~ ^0\.1\.[1-9][0-9]*$ ]] || die "not a release versio
 
 abandon_dir() {
   [[ -n "$DIR" && "$DIR" == "$RHOME"/0.1.* ]] || die "refusing to remove $DIR"
+  # Keep the evidence of WHY: the logs (and state) outlive the abandon; staging does not.
+  local keep="$RHOME/failed-$(basename "$DIR")-$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$keep" && cp "$DIR"/*.log "$DIR/state" "$keep/" 2>/dev/null || true
+  [[ -d "$DIR/check-maven" ]] && cp "$DIR"/check-maven/*.log "$keep/" 2>/dev/null || true
+  [[ -d "$DIR/check-npm" ]] && cp "$DIR"/check-npm/*.log "$DIR"/check-npm/tsc.txt "$keep/" 2>/dev/null || true
   [[ -d "$DIR/src" ]] && git -C "$root" worktree remove --force "$DIR/src" 2>/dev/null || true
   git -C "$root" worktree prune || true
   rm -rf "$DIR"
@@ -193,7 +198,7 @@ if ! done_step built; then
     mvn -B -Drevision="$VERSION" -P consumer-artifacts -DskipTests -Djacoco.skip=true deploy \
       -DaltDeploymentRepository="webui-release-staging-$VERSION::file://$DIR/maven" > "$DIR/build-maven.log" 2>&1 \
       || { grep -E '^\[ERROR\]' "$DIR/build-maven.log" | head -20; exit 1; }
-  ) || die "the release build failed (logs in $DIR)"
+  ) || die "the release build failed"
   record built
 fi
 STAGING_URL="file://$DIR/maven"
