@@ -275,12 +275,14 @@ step completed.
   continues from the recorded step, **using the kept staging and `C`, whatever `main`'s HEAD is now**.
   It never rebuilds, so one version cannot mix bytes from two builds, and a merge after a partial
   publish cannot strand N. A new release refuses to start while a published-but-incomplete release
-  exists. Staging is needed until the release is recorded, and `cleanup` is recorded before staging is
-  deleted, so a crash at any step resumes.
+  exists. Staging is needed only until the release is recorded; after `recorded` nothing reads it, so a crash
+  during cleanup resumes too.
 
 **One run at a time.** An exclusive lock in the release home (`mkdir`, with the pid renamed in) covers
-the whole run. A lock with no pid yet counts as held; a stale one (its pid gone) is taken over by
-rename, so of two runs doing that only one wins. A run that never took the lock touches nothing on
+the whole run. A lock with no pid yet counts as held. A stale one (its pid gone, or reused by a
+process that is not `release.sh`) is taken over under a second, takeover lock, re-checking the pid
+inside it and verifying that the lock moved away is the one judged stale. Without that, checking and
+renaming are two steps, and a run that took over in between would lose its live lock. A run that never took the lock touches nothing on
 exit. Without the lock, a second run's leftover sweep would delete a live run's staging.
 
 ### D8. Tag the gated commit, then record

@@ -486,6 +486,8 @@ def maven_publish(staging, repo, version):
             if not os.path.exists(os.path.join(dst, f)):
                 tmp = os.path.join(dst, f".{f}.part")
                 shutil.copyfile(os.path.join(src, f), tmp)
+                with open(tmp, "rb") as fh:
+                    os.fsync(fh.fileno())   # durable BEFORE the rename, so a renamed file is never short
                 os.replace(tmp, os.path.join(dst, f))
         meta_dst = os.path.join(dst_group, a, "maven-metadata.xml")
         existing = open(meta_dst, encoding="utf-8").read() if os.path.exists(meta_dst) else None
@@ -609,7 +611,7 @@ def selftest():
         maven_publish(staging, repo, "0.1.3")
         check("an interrupted copy (.part left behind) is resumed", sorted(os.listdir(os.path.join(repo, art, "0.1.3"))),
               ["webui-x-0.1.3.jar", "webui-x-0.1.3.pom"])
-        check("metadata is written atomically (no .part left)",
+        check("a publish leaves no temp file behind in the artifact dir",
               [f for f in os.listdir(os.path.join(repo, art)) if f.endswith(".part")], [])
         open(os.path.join(repo, art, "0.1.3", "webui-x-0.1.3.jar"), "w").write("different bytes")
         try:

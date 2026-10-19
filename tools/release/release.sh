@@ -104,14 +104,25 @@ if [[ $mode != new ]]; then valid_version "$arg_version"; VERSION="$arg_version"
 # the instant between mkdir and rename — which is treated as HELD, never as stale.
 mkdir -p "$RHOME"
 take_lock() { mkdir "$RHOME/.lock" 2>/dev/null || return 1; echo $$ > "$RHOME/.lock/pid.$$"; mv "$RHOME/.lock/pid.$$" "$RHOME/.lock/pid"; }
+# A holder is live only if its pid runs THIS script; a pid reused by an unrelated process is stale.
+holder_live() { [[ -n "$1" ]] && ps -p "$1" -o command= 2>/dev/null | grep -q "release\.sh"; }
 if ! take_lock; then
   holder="$(cat "$RHOME/.lock/pid" 2>/dev/null || true)"
   [[ -n "$holder" ]] || die "$RHOME/.lock is held (no pid yet, or a run is starting); if no release is running, remove it by hand"
-  kill -0 "$holder" 2>/dev/null && die "another release run (pid $holder) holds $RHOME/.lock"
-  # Stale (its holder is gone). Take it over by RENAME: of two runs doing this, only one rename wins.
-  mv "$RHOME/.lock" "$RHOME/.lock.stale.$$" 2>/dev/null || die "lost the race to take over a stale $RHOME/.lock"
+  holder_live "$holder" && die "another release run (pid $holder) holds $RHOME/.lock"
+  # Stale. The TAKEOVER itself is serialised: checking the pid and renaming the lock away are two steps,
+  # and without this a run that took over in between would have its LIVE lock renamed away by us.
+  mkdir "$RHOME/.lock.takeover" 2>/dev/null \
+    || die "another run is taking over $RHOME/.lock (if none is, remove $RHOME/.lock.takeover by hand)"
+  holder="$(cat "$RHOME/.lock/pid" 2>/dev/null || true)"           # re-read under the takeover
+  if [[ -z "$holder" ]] || holder_live "$holder"; then rmdir "$RHOME/.lock.takeover"; die "$RHOME/.lock is held"; fi
+  mv "$RHOME/.lock" "$RHOME/.lock.stale.$$" 2>/dev/null || { rmdir "$RHOME/.lock.takeover"; die "could not move the stale $RHOME/.lock"; }
+  # Belt and braces: what we moved must be the lock we judged stale.
+  [[ "$(cat "$RHOME/.lock.stale.$$/pid" 2>/dev/null)" == "$holder" ]] \
+    || { mv "$RHOME/.lock.stale.$$" "$RHOME/.lock" 2>/dev/null; rmdir "$RHOME/.lock.takeover"; die "the lock changed hands during takeover"; }
   rm -rf "$RHOME/.lock.stale.$$"
-  take_lock || die "lost the race to take $RHOME/.lock"
+  take_lock || { rmdir "$RHOME/.lock.takeover"; die "lost the race to take $RHOME/.lock"; }
+  rmdir "$RHOME/.lock.takeover"
 fi
 LOCK="$RHOME/.lock"
 
@@ -351,6 +362,9 @@ fi
 
 if $push; then
   if ! done_step pushed-commit; then
+    # Checked here too: on a resume after `recorded`, the recording block (which checks it) is skipped,
+    # and the rebase below would rewrite whatever branch is checked out.
+    [[ "$(git rev-parse --abbrev-ref HEAD)" == main ]] || die "pushing $VERSION needs main checked out"
     git fetch -q origin main
     git rebase -q origin/main
     ahead="$(git rev-list origin/main..HEAD)"
@@ -362,9 +376,7 @@ if $push; then
   if ! done_step pushed-tag; then git push -q origin "v$VERSION"; record pushed-tag; fi
 fi
 
-# Recorded first, so a crash during cleanup resumes (no staging needed after `recorded`) instead of
-# leaving a published-but-not-done release with no staging.
-done_step cleanup || record cleanup
+# A crash in here resumes: after `recorded`, nothing reads staging (see the resume preconditions).
 git worktree remove --force "$DIR/src" 2>/dev/null || true
 rm -rf "$DIR/maven" "$DIR/npm" "$DIR/check-maven" "$DIR/check-npm" "$DIR/check-published"
 record done
