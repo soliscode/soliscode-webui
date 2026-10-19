@@ -11,6 +11,7 @@ MIT
 SPDX-License-Identifier: MIT
 BSD License
 BSD-2-Clause
+BSD 2-Clause License
 BSD-3-Clause
 The BSD License
 Eclipse Public License - v 2.0
