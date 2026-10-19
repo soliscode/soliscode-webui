@@ -180,7 +180,7 @@ if ! done_step checked; then
   (cd "$nc" && pnpm install --silent > "$nc/install.log" 2>&1) \
     || { tail -20 "$nc/install.log"; die "the staged npm packages do not install as a consumer's dependencies"; }
   "${lib[@]}" npm-check-installed "$nc" "$VERSION"
-  "$DIR/src/node_modules/.bin/tsc" -p "$nc/tsconfig.json" \
+  "$nc/node_modules/.bin/tsc" -p "$nc/tsconfig.json" \
     || die "a consumer importing every entry point of the staged packages does not typecheck"
   record checked
 fi

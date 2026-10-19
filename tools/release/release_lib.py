@@ -301,7 +301,8 @@ def cmd_npm_consumer(directory, version, out):
     types = {}
     for m in manifests.values():
         for d, spec in (m.get("devDependencies") or {}).items():
-            if d.startswith("@types/") and d != "@types/node":
+            # ...and the TypeScript they were built with, which the typecheck below runs.
+            if (d.startswith("@types/") and d != "@types/node") or d == "typescript":
                 types.setdefault(d, spec)
     pkg = {"name": "webui-release-npm-consumer", "private": True, "type": "module",
            "dependencies": {n: version for n in names},
