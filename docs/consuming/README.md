@@ -63,7 +63,7 @@ minimumReleaseAgeExclude:
 
 **The browser shell** is not a release artifact: its gateway URL and OIDC settings are fixed at build
 time, so you build it with your own. Build it from the released source, not from whatever a checkout
-has on it:
+has on it (`buf` must be on your `PATH`: the protocol package generates its sources at build time):
 
 ```bash
 git -C <framework checkout> worktree add --detach ~/.soliscode/webui-src/0.1.N v0.1.N

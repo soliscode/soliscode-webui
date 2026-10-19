@@ -51,6 +51,7 @@ launch() {
   nohup "$here/node_modules/.bin/verdaccio" --config "$dir/config.yaml" --listen "127.0.0.1:$port" \
     > "$dir/verdaccio.log" 2>&1 &
   echo $! > "$dir/verdaccio.pid"
+  disown   # no "Terminated" job notice when it is stopped
   for _ in $(seq 1 60); do
     answers "$port" && return 0
     kill -0 "$(cat "$dir/verdaccio.pid")" 2>/dev/null || break
@@ -115,7 +116,16 @@ case "$cmd" in
   stop) halt "$home"; echo "registry: stopped" ;;
   status)
     port="$(live_port)"
-    if answers "$port"; then echo "registry: up on 127.0.0.1:$port"; else echo "registry: down"; exit 1; fi
+    answers "$port" || { echo "registry: down"; exit 1; }
+    # The selftest proves the COMMITTED config; a registry started from an older one (say, before the
+    # unpublish deny) would keep running after the selftest passed. So the live one must match it.
+    fresh="$(mktemp -d)"; runtime_config "$fresh" >/dev/null
+    if ! diff -q <(sed 1d "$home/config.yaml" 2>/dev/null) <(sed 1d "$fresh/config.yaml") >/dev/null; then
+      rm -rf "$fresh"
+      echo "registry: up on 127.0.0.1:$port, but NOT running the committed config — stop and start it"; exit 1
+    fi
+    rm -rf "$fresh"
+    echo "registry: up on 127.0.0.1:$port, running the committed config"
     ;;
   selftest) selftest ;;
   *) echo "usage: $0 start|stop|status|selftest" >&2; exit 2 ;;

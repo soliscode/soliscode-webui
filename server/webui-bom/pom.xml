@@ -14,7 +14,7 @@
   <name>SolisCode WebUI — BOM</name>
   <properties>
     <!-- ADR-0043 D2: no parent, so the root's <revision> is not inherited; this copy must equal it,
-         and tools/release/preflight.sh fails if the two ever differ. -->
+         and `release_lib.py revision-check` (tools/release) fails if the two ever differ. -->
     <revision>0.1.0-SNAPSHOT</revision>
   </properties>
   <description>Bill of Materials pinning com.soliscode.webui artifact versions plus the

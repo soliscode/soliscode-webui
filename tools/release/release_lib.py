@@ -10,7 +10,7 @@ so it can be selftested (`release_lib.py selftest`) instead of living in shell o
     check-files DIR V             D7.2: the copied plugin jar and fat jar are what market runs
     npm-order DIR                 D7: the staged tarballs, leaves first
     npm-names DIR                 the package names in the staged tarballs
-    npm-check-staging DIR V       D7.4: each staged package.json pins V for itself and every sibling
+    npm-check-staging DIR V SRC   D7.4: exactly SRC's packages are staged, each pinning V for itself and every sibling
     npm-consumer DIR V OUT        D7.4: write the scratch npm consumer (overrides -> file:)
     npm-check-installed OUT V     D7.4: each package resolved at V with every exports target present
     tsc-check OUTPUT              D7.4: tsc errors in OUR packages fail; third-party .d.ts errors are listed
@@ -19,6 +19,7 @@ so it can be selftested (`release_lib.py selftest`) instead of living in shell o
     selftest
 """
 
+import filecmp
 import hashlib
 import json
 import os
@@ -37,7 +38,7 @@ NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 
 # D4. Derived from a dry run of `git status --porcelain --ignored` on this repo's working copy.
 BUILD_OUTPUT = {"node_modules", "target", "dist", ".turbo", "coverage", "test-results",
-                "playwright-report", "blob-report", ".flattened-pom.xml"}
+                "playwright-report", "blob-report", ".flattened-pom.xml", "__pycache__"}
 IDE_METADATA = {".idea", ".project", ".classpath", ".settings", ".vscode", ".DS_Store"}
 # An input, but it only replays earlier failures FIRST: it can make a run stricter, never more lenient.
 REPLAY_ONLY = {".jqwik-database"}
@@ -58,7 +59,7 @@ def ignored_offender(path):
         return None
     if any(p in BUILD_OUTPUT | IDE_METADATA | REPLAY_ONLY for p in parts):
         return None
-    if parts[-1].endswith(".iml") or "src/gen" in path:
+    if parts[-1].endswith(".iml") or any(parts[i:i + 2] == ["src", "gen"] for i in range(len(parts) - 1)):
         return None
     return "ignored, but not build output or IDE metadata: a gate may read it and the release build will not"
 
@@ -272,11 +273,27 @@ def npm_staging_problems(manifests, version):
     return problems
 
 
-def cmd_npm_check_staging(directory, version):
+def source_package_names(src):
+    names = set()
+    packages = os.path.join(src, "client", "packages")
+    for d in sorted(os.listdir(packages)):
+        pj = os.path.join(packages, d, "package.json")
+        if os.path.isfile(pj):
+            with open(pj, encoding="utf-8") as f:
+                names.add(json.load(f)["name"])
+    return names
+
+
+def cmd_npm_check_staging(directory, version, src):
     manifests = tarball_manifests(directory)
     if not manifests:
         die(f"npm-check-staging: no tarballs in {directory}")
     problems = npm_staging_problems(manifests, version)
+    # Every source package must be staged: a pack that failed silently would otherwise publish 8 of 9.
+    staged = {m["name"] for m in manifests.values()}
+    expected = source_package_names(src)
+    problems += [f"{n}: in client/packages but not staged" for n in sorted(expected - staged)]
+    problems += [f"{n}: staged but not in client/packages" for n in sorted(staged - expected)]
     for p in problems:
         print(f"  - {p}")
     if problems:
@@ -297,8 +314,9 @@ def cmd_npm_consumer(directory, version, out):
     manifests = tarball_manifests(directory)
     os.makedirs(out, exist_ok=True)
     names = sorted(m["name"] for m in manifests.values())
-    # A React consumer supplies @types/* itself (React 19 ships no types), at the versions the packages
-    # were built against: taken from their own devDependencies, not guessed.
+    # A React consumer supplies @types/* itself (React 19 ships no types). Taken from the packages' own
+    # devDependencies, so the RANGES match what they were built with; the resolved versions are fresh,
+    # not the workspace lockfile's, which is what a new consumer gets too.
     types = {}
     for m in manifests.values():
         for d, spec in (m.get("devDependencies") or {}).items():
@@ -370,12 +388,16 @@ def tsc_ours(output):
     """
     ours, theirs = [], []
     for line in output.splitlines():
-        m = TSC_ERROR.match(line.strip())
-        if not m:
+        line = line.strip()
+        if "error TS" not in line:
             continue
-        path = m.group("path")
-        mine = "@soliscode" in path or "node_modules" not in path
-        (ours if mine else theirs).append(line.strip())
+        m = TSC_ERROR.match(line)
+        # Only an error positively LOCATED in a third-party package is theirs. Anything else counts,
+        # including an error with no location at all ("Cannot find type definition file ...").
+        if m and "node_modules" in m.group("path") and "@soliscode" not in m.group("path"):
+            theirs.append(line)
+        else:
+            ours.append(line)
     return ours, theirs
 
 
@@ -433,11 +455,25 @@ def maven_publish(staging, repo, version):
     artifacts = sorted(a for a in os.listdir(src_group) if os.path.isdir(os.path.join(src_group, a, version)))
     if not artifacts:
         die(f"maven-publish: staging holds no {version}")
-    clash = [a for a in artifacts if os.path.exists(os.path.join(dst_group, a, version))]
-    if clash:
-        die(f"maven-publish: {version} already exists in {repo} for {clash}; a release is immutable")
+    # Idempotent, so a publish interrupted part-way can be RESUMED: an artifact already present is
+    # accepted only if every file is byte-identical to staging (it is this release, copied before the
+    # interrupt). Anything else already there is a different release, and immutability refuses it.
+    # A partial copy of ONE artifact is completed file by file under the same rule.
     for a in artifacts:
-        shutil.copytree(os.path.join(src_group, a, version), os.path.join(dst_group, a, version))
+        src, dst = os.path.join(src_group, a, version), os.path.join(dst_group, a, version)
+        if os.path.exists(dst):
+            extra = sorted(set(os.listdir(dst)) - set(os.listdir(src)))
+            differ = [f for f in os.listdir(dst) if f in os.listdir(src)
+                      and not filecmp.cmp(os.path.join(src, f), os.path.join(dst, f), shallow=False)]
+            if extra or differ:
+                die(f"maven-publish: {a}:{version} already exists in {repo} and is NOT this release "
+                    f"(extra {extra}, different {differ}); a release is immutable")
+        os.makedirs(dst, exist_ok=True)
+        for f in sorted(os.listdir(src)):
+            if not os.path.exists(os.path.join(dst, f)):
+                tmp = os.path.join(dst, f".{f}.part")
+                shutil.copyfile(os.path.join(src, f), tmp)
+                os.replace(tmp, os.path.join(dst, f))
         meta_dst = os.path.join(dst_group, a, "maven-metadata.xml")
         existing = open(meta_dst, encoding="utf-8").read() if os.path.exists(meta_dst) else None
         staged = open(os.path.join(src_group, a, "maven-metadata.xml"), encoding="utf-8").read()
@@ -489,6 +525,7 @@ def selftest():
     check("IDE metadata is allowed", clean_offenders("!! server/webui-common/.classpath\n!! webui.iml\n"), [])
     check("generated sources are allowed", clean_offenders("!! client/packages/protocol/src/gen/\n"), [])
     check("settings.local.json is allowed", clean_offenders("!! .claude/settings.local.json\n"), [])
+    check("python bytecode is allowed", clean_offenders("!! tools/release/__pycache__/\n"), [])
     check("an ignored .env is refused", len(clean_offenders("!! client/apps/demo/.env.local\n")), 1)
     check("an untracked source is refused", len(clean_offenders("?? server/x/src/main/java/A.java\n")), 1)
     check("a modified file is refused", len(clean_offenders(" M pom.xml\n")), 1)
@@ -522,6 +559,8 @@ def selftest():
     check("an error in our .d.ts counts", any("@soliscode/app-shell" in o for o in ours), True)
     check("an error in the entry file counts", any(o.startswith("entry.ts") for o in ours), True)
     check("a third-party .d.ts error does not count", len(theirs), 1)
+    check("an error with no location counts", tsc_ours("error TS2688: Cannot find type definition file for 'react'.\n")[0] != [], True)
+    check("src/gen is matched as a segment", ignored_offender("client/packages/x/src/genre/a.ts") is not None, True)
     # D6: two prior versions survive a publish, and an existing version is refused.
     with tempfile.TemporaryDirectory() as tmp:
         staging, repo = os.path.join(tmp, "s"), os.path.join(tmp, "r")
@@ -545,12 +584,20 @@ def selftest():
         sha1 = open(os.path.join(repo, art, "maven-metadata.xml.sha1")).read()
         check("metadata checksum is regenerated",
               sha1, hashlib.sha1(open(os.path.join(repo, art, "maven-metadata.xml"), "rb").read()).hexdigest())
+        check("re-publishing the SAME release is accepted (resume)", maven_publish(staging, repo, "0.1.3"), ["webui-x"])
+        # an interrupt part-way: the version dir exists with only some files
+        os.remove(os.path.join(repo, art, "0.1.3", "webui-x-0.1.3.jar"))
+        open(os.path.join(staging, art, "0.1.3", "webui-x-0.1.3.pom"), "w").write("<project/>")
+        maven_publish(staging, repo, "0.1.3")
+        check("a partial copy is completed on resume", sorted(os.listdir(os.path.join(repo, art, "0.1.3"))),
+              ["webui-x-0.1.3.jar", "webui-x-0.1.3.pom"])
+        open(os.path.join(repo, art, "0.1.3", "webui-x-0.1.3.jar"), "w").write("different bytes")
         try:
             maven_publish(staging, repo, "0.1.3")
             refused = False
         except SystemExit:
             refused = True
-        check("an existing version is refused", refused, True)
+        check("a DIFFERENT artifact at the same version is refused", refused, True)
     # D8
     log = ("Merge branch 'feat/m5.249-knip-redundant-entries' into 'main'\nM5.249 (2/2): x\n"
            "Merge branch 'feat/m5.247-sast-timeout' into 'main'\n")
@@ -570,7 +617,7 @@ def main(argv):
         "consumer-pom": (cmd_consumer_pom, 3), "check-deps": (cmd_check_deps, 2), "check-files": (cmd_check_files, 2),
         "npm-order": (lambda d: print("\n".join(npm_order(tarball_manifests(d)))) or 0, 1),
         "npm-names": (lambda d: print("\n".join(sorted(m["name"] for m in tarball_manifests(d).values()))) or 0, 1),
-        "npm-check-staging": (cmd_npm_check_staging, 2), "npm-consumer": (cmd_npm_consumer, 3),
+        "npm-check-staging": (cmd_npm_check_staging, 3), "npm-consumer": (cmd_npm_consumer, 3),
         "npm-check-installed": (cmd_npm_check_installed, 2), "maven-publish": (cmd_maven_publish, 3),
         "issues": (cmd_issues, 2), "tsc-check": (cmd_tsc_check, 1), "selftest": (selftest, 0),
     }

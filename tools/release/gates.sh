@@ -14,6 +14,10 @@ set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root" || exit 2
 lib=(python3 -I tools/release/release_lib.py)
+# A recorded gate must have EXECUTED. Turbo's cache (.turbo/) would otherwise replay an earlier pass —
+# its task inputs are narrower than what a lint, test or typecheck actually reads (no upstream
+# packages, no tsconfig for lint) — and the evidence would claim a run that never happened.
+export TURBO_FORCE=true
 evidence_root="$(cd "$(git rev-parse --git-common-dir)" && pwd)/release-evidence"
 logs="${TMPDIR:-/tmp}/webui-gates"
 mkdir -p "$logs"
@@ -55,6 +59,7 @@ if [[ $# -gt 0 ]]; then selected=("$@"); else
   for g in $(gate_names); do [[ -f "$evidence_root/$before/$g" ]] || selected+=("$g"); done
 fi
 
+if [[ ${#selected[@]} -eq 0 ]]; then echo "gates: every gate is already recorded for $before"; status; exit $?; fi
 failed=()
 for g in "${selected[@]}"; do
   cmd="$(gate_cmd "$g")"

@@ -86,7 +86,7 @@ in-tree placeholder and is never published. Day-to-day builds stay at `0.1.0-SNA
   `<parent><version>` becomes `${revision}`, and every sibling literal becomes `${project.version}`.
 - `webui-bom`: its own `<revision>` (same default), `<version>${revision}</version>`, and its own
   flatten execution.
-- **The two `revision` defaults are pinned equal** by a check in `tools/release/preflight.sh`, which
+- **The two `revision` defaults are pinned equal** by a check in `tools/release/release_lib.py revision-check`, which
   both `gates.sh` and `release.sh` run.
 - `flatten-maven-plugin` 1.7.3, `resolveCiFriendliesOnly`, `updatePomFile=true`, bound to
   `process-resources` and `clean`. `.flattened-pom.xml` is gitignored.
@@ -214,7 +214,7 @@ check exists because of a specific consumer:
    - It declares the rest at an explicit `0.1.N`. The BOM manages only 13 of the 26 modules; the rest
      include `webui-plugin-host`, `webui-metadata`, `webui-plugin-kafka` and `webui-monolith-app`, which
      the consumers take. Run `comm` over the BOM's artifactIds and the `<module>` list to see this.
-   - `preflight.sh` computes the two sets from the BOM and the module list, so a module added later
+   - `release_lib.py module-sets` computes the two sets from the BOM and the module list, so a module added later
      lands in one of them, with no hand-kept list to drift.
 
    Run `dependency:list` with only the staging repository added. Assert that every resolved
@@ -300,7 +300,7 @@ After publishing:
 - tag absent;
 - version absent from both registries;
 - no published-but-incomplete release (an unpublished leftover is auto-abandoned, D7);
-- `registry.sh selftest` and `preflight.sh` pass.
+- `registry.sh selftest` and `release_lib.py revision-check` pass; the registry runs the committed config.
 
 ### D9. Consumers: a version-only reference, and the shell from the tag
 
