@@ -1,0 +1,23 @@
+# The gates a release requires (ADR-0043 D4): one per line, `<name> <command…>`, run from the repo root
+# in this order. tools/release/gates.sh records each that passes, per tree; release.sh requires ALL.
+# Order matters where a gate reads what an earlier one built: enforcer-selftest resolves offline from the
+# ~/.m2 that server-verify populated.
+server-verify          mvn clean verify
+server-license         mvn -P license-check clean verify
+enforcer-selftest      bash tools/enforcer-selftest/selftest.sh
+plugin-template        bash tools/plugin-template/verify.sh
+client-build           pnpm build
+client-typecheck       pnpm typecheck
+client-lint            pnpm lint
+client-test            pnpm test
+client-format          pnpm format:check
+client-arch            pnpm arch
+client-knip            pnpm knip
+security-lint-selftest pnpm lint:selftest
+security-sast          pnpm sast
+security-sast-test     pnpm sast:test
+security-csp           pnpm csp:test
+release-selftest       python3 -I tools/release/release_lib.py selftest
+e2e-dev-harness        pnpm --filter dev-harness e2e
+e2e-demo               pnpm --filter demo e2e
+e2e-demo-system        pnpm --filter demo e2e:system

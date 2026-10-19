@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+"""Helpers for tools/release/*.sh (ADR-0043). Stdlib only; every check that a release rests on is here,
+so it can be selftested (`release_lib.py selftest`) instead of living in shell one-liners.
+
+    clean                         D4: refuse a working copy whose gate input differs from the commit
+    revision-check                D2: the root and webui-bom <revision> defaults are equal
+    module-sets                   D7.1: modules the BOM manages / does not manage, as JSON
+    consumer-pom V STAGING OUT    D7.1+D7.2: write the scratch consumer pom
+    check-deps LIST V             D7.1: every resolved com.soliscode.webui coordinate is V; no SNAPSHOT
+    check-files DIR V             D7.2: the copied plugin jar and fat jar are what market runs
+    npm-order DIR                 D7: the staged tarballs, leaves first
+    npm-names DIR                 the package names in the staged tarballs
+    npm-check-staging DIR V       D7.4: each staged package.json pins V for itself and every sibling
+    npm-consumer DIR V OUT        D7.4: write the scratch npm consumer (overrides -> file:)
+    npm-check-installed OUT V     D7.4: each package resolved at V with every exports target present
+    maven-publish STAGING REPO V  D6: copy */V only, MERGE maven-metadata.xml (+ checksums)
+    issues FROM TO                D8: the issues merged in FROM..TO, from first-parent merge subjects
+    selftest
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+GROUP = "com.soliscode.webui"
+NS = {"m": "http://maven.apache.org/POM/4.0.0"}
+
+# D4. Derived from a dry run of `git status --porcelain --ignored` on this repo's working copy.
+BUILD_OUTPUT = {"node_modules", "target", "dist", ".turbo", "coverage", "test-results",
+                "playwright-report", "blob-report", ".flattened-pom.xml"}
+IDE_METADATA = {".idea", ".project", ".classpath", ".settings", ".vscode", ".DS_Store"}
+# An input, but it only replays earlier failures FIRST: it can make a run stricter, never more lenient.
+REPLAY_ONLY = {".jqwik-database"}
+ALLOWED_PATHS = {".claude/settings.local.json"}
+
+
+def die(msg, code=1):
+    print(f"release_lib: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+# ---------------------------------------------------------------------------------------------- D4
+def ignored_offender(path):
+    """None if an ignored path is allowed, else the reason it is not."""
+    path = path.rstrip("/")
+    parts = path.split("/")
+    if path in ALLOWED_PATHS:
+        return None
+    if any(p in BUILD_OUTPUT | IDE_METADATA | REPLAY_ONLY for p in parts):
+        return None
+    if parts[-1].endswith(".iml") or "src/gen" in path:
+        return None
+    return "ignored, but not build output or IDE metadata: a gate may read it and the release build will not"
+
+
+def clean_offenders(porcelain):
+    """Offenders in `git status --porcelain --ignored --untracked-files=all` output."""
+    out = []
+    for line in porcelain.splitlines():
+        if not line.strip():
+            continue
+        code, path = line[:2], line[3:]
+        if code == "!!":
+            why = ignored_offender(path)
+            if why:
+                out.append(f"{path}: {why}")
+        else:
+            out.append(f"{path}: {'untracked' if code == '??' else 'modified'} — not in the commit")
+    return out
+
+
+def cmd_clean():
+    porcelain = subprocess.run(["git", "status", "--porcelain", "--ignored", "--untracked-files=all"],
+                               cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    offenders = clean_offenders(porcelain)
+    for o in offenders:
+        print(f"  {o}")
+    return 1 if offenders else 0
+
+
+# ---------------------------------------------------------------------------------------------- D2
+def pom(path):
+    return ET.parse(path).getroot()
+
+
+def text(el, xpath):
+    found = el.find(xpath, NS)
+    return found.text.strip() if found is not None and found.text else None
+
+
+def cmd_revision_check():
+    root_rev = text(pom(os.path.join(ROOT, "pom.xml")), "m:properties/m:revision")
+    bom_rev = text(pom(os.path.join(ROOT, "server/webui-bom/pom.xml")), "m:properties/m:revision")
+    if not root_rev or root_rev != bom_rev:
+        die(f"<revision> differs: root {root_rev!r}, webui-bom {bom_rev!r} (ADR-0043 D2: they must be equal)")
+    print(f"revision-check: root and webui-bom both default to {root_rev}")
+    return 0
+
+
+# -------------------------------------------------------------------------------------------- D7.1
+def module_sets():
+    root = pom(os.path.join(ROOT, "pom.xml"))
+    modules = []
+    for m in root.findall("m:modules/m:module", NS):
+        a = text(pom(os.path.join(ROOT, m.text.strip(), "pom.xml")), "m:artifactId")
+        if a != "webui-bom":
+            modules.append(a)
+    bom = pom(os.path.join(ROOT, "server/webui-bom/pom.xml"))
+    managed = {text(d, "m:artifactId") for d in bom.findall("m:dependencyManagement/m:dependencies/m:dependency", NS)
+               if text(d, "m:groupId") == GROUP}
+    return {"managed": sorted(m for m in modules if m in managed),
+            "unmanaged": sorted(m for m in modules if m not in managed),
+            "bom_only": sorted(managed - set(modules))}
+
+
+def cmd_module_sets():
+    sets = module_sets()
+    if sets["bom_only"]:
+        die(f"webui-bom manages artifacts that are not modules: {sets['bom_only']}")
+    print(json.dumps(sets, indent=2))
+    return 0
+
+
+def consumer_pom(version, staging_url, sets):
+    deps = "".join(f"""
+    <dependency><groupId>{GROUP}</groupId><artifactId>{a}</artifactId></dependency>""" for a in sets["managed"])
+    deps += "".join(f"""
+    <dependency><groupId>{GROUP}</groupId><artifactId>{a}</artifactId><version>{version}</version></dependency>"""
+                    for a in sets["unmanaged"])
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!-- Generated by tools/release/release_lib.py (ADR-0043 D7.1/D7.2): a consumer of release {version}. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>release.check</groupId>
+  <artifactId>webui-release-consumer</artifactId>
+  <version>1</version>
+  <packaging>pom</packaging>
+  <repositories>
+    <repository>
+      <id>webui-release-staging-{version}</id>
+      <url>{staging_url}</url>
+    </repository>
+  </repositories>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>{GROUP}</groupId><artifactId>webui-bom</artifactId><version>{version}</version>
+        <type>pom</type><scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+  <dependencies>{deps}
+  </dependencies>
+</project>
+"""
+
+
+def cmd_consumer_pom(version, staging_url, out):
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "pom.xml"), "w", encoding="utf-8") as f:
+        f.write(consumer_pom(version, staging_url, module_sets()))
+    return 0
+
+
+DEP_LINE = re.compile(r"^\s*([\w.\-]+):([\w.\-]+):([\w.\-]+)(?::([\w.\-]+))?:([\w.\-]+):(\w+)")
+
+
+def deps_problems(listing, version, expected):
+    problems, seen = [], set()
+    for line in listing.splitlines():
+        m = DEP_LINE.match(line)
+        if not m:
+            continue
+        g, a, _type, _cls, v, _scope = m.groups()
+        if "SNAPSHOT" in v:
+            problems.append(f"{g}:{a}:{v} is a SNAPSHOT")
+        if g == GROUP:
+            seen.add(a)
+            if v != version:
+                problems.append(f"{g}:{a} resolved at {v}, not {version}")
+    for a in sorted(set(expected) - seen):
+        problems.append(f"{GROUP}:{a} was not resolved at all")
+    return problems
+
+
+def cmd_check_deps(listing_path, version):
+    sets = module_sets()
+    with open(listing_path, encoding="utf-8") as f:
+        problems = deps_problems(f.read(), version, sets["managed"] + sets["unmanaged"])
+    for p in problems:
+        print(f"  - {p}")
+    if problems:
+        die(f"check-deps: {len(problems)} problem(s) in the resolved model of {version}")
+    print(f"check-deps: all {len(sets['managed']) + len(sets['unmanaged'])} modules resolve at {version} "
+          f"({len(sets['managed'])} through the BOM); no SNAPSHOT anywhere in the graph")
+    return 0
+
+
+# -------------------------------------------------------------------------------------------- D7.2
+def cmd_check_files(directory, version):
+    problems = []
+    plugin = os.path.join(directory, f"webui-plugin-kafka-{version}-plugin.jar")
+    fat = os.path.join(directory, f"webui-monolith-app-{version}.jar")
+    for p in (plugin, fat):
+        if not os.path.isfile(p):
+            problems.append(f"missing {os.path.basename(p)}")
+    if os.path.isfile(plugin):
+        with zipfile.ZipFile(plugin) as z:
+            manifest = z.read("META-INF/MANIFEST.MF").decode()
+        if "SolisCode-SPI-Version:" not in manifest:
+            problems.append("the -plugin jar's manifest declares no SolisCode-SPI-Version")
+    if os.path.isfile(fat):
+        with zipfile.ZipFile(fat) as z:
+            libs = [n.split("/")[-1] for n in z.namelist() if re.match(r"BOOT-INF/lib/webui-.*\.jar$", n)]
+        if not libs:
+            problems.append("the fat jar bundles no webui-* jars")
+        problems += [f"the fat jar bundles {n}" for n in libs if not n.endswith(f"-{version}.jar")]
+    for p in problems:
+        print(f"  - {p}")
+    if problems:
+        die(f"check-files: {len(problems)} problem(s)")
+    print(f"check-files: plugin jar declares its SPI; fat jar bundles {len(libs)} webui-* jars, all {version}")
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------- npm
+def tarball_manifests(directory):
+    out = {}
+    for name in sorted(os.listdir(directory)):
+        if name.endswith(".tgz"):
+            with tarfile.open(os.path.join(directory, name)) as t:
+                out[name] = json.load(t.extractfile("package/package.json"))
+    return out
+
+
+def npm_order(manifests):
+    """Tarball names, every package after its @soliscode dependencies (leaves first)."""
+    by_name = {m["name"]: tgz for tgz, m in manifests.items()}
+    deps = {m["name"]: {d for d in m.get("dependencies", {}) if d in by_name} for m in manifests.values()}
+    order, done = [], set()
+    while len(order) < len(deps):
+        ready = sorted(n for n in deps if n not in done and deps[n] <= done)
+        if not ready:
+            die(f"npm-order: dependency cycle among {sorted(set(deps) - done)}")
+        for n in ready:
+            order.append(by_name[n])
+            done.add(n)
+    return order
+
+
+def npm_staging_problems(manifests, version):
+    problems = []
+    for tgz, m in manifests.items():
+        if m.get("version") != version:
+            problems.append(f"{tgz}: version {m.get('version')}, not {version}")
+        for section in ("dependencies", "peerDependencies", "optionalDependencies"):
+            for d, spec in m.get(section, {}).items():
+                if d.startswith("@soliscode/") and spec != version:
+                    problems.append(f"{tgz}: {section} {d}@{spec}, not exactly {version}")
+                if str(spec).startswith("workspace:"):
+                    problems.append(f"{tgz}: {section} {d}@{spec} was not rewritten")
+    return problems
+
+
+def cmd_npm_check_staging(directory, version):
+    manifests = tarball_manifests(directory)
+    if not manifests:
+        die(f"npm-check-staging: no tarballs in {directory}")
+    problems = npm_staging_problems(manifests, version)
+    for p in problems:
+        print(f"  - {p}")
+    if problems:
+        die(f"npm-check-staging: {len(problems)} problem(s)")
+    print(f"npm-check-staging: {len(manifests)} packages, each {version} and pinning every sibling at {version}")
+    return 0
+
+
+def export_targets(exports):
+    if isinstance(exports, str):
+        return [exports]
+    if isinstance(exports, dict):
+        return [t for v in exports.values() for t in export_targets(v)]
+    return []
+
+
+def cmd_npm_consumer(directory, version, out):
+    manifests = tarball_manifests(directory)
+    os.makedirs(out, exist_ok=True)
+    names = sorted(m["name"] for m in manifests.values())
+    # A React consumer supplies @types/* itself (React 19 ships no types), at the versions the packages
+    # were built against: taken from their own devDependencies, not guessed.
+    types = {}
+    for m in manifests.values():
+        for d, spec in (m.get("devDependencies") or {}).items():
+            if d.startswith("@types/") and d != "@types/node":
+                types.setdefault(d, spec)
+    pkg = {"name": "webui-release-npm-consumer", "private": True, "type": "module",
+           "dependencies": {n: version for n in names},
+           "devDependencies": types,
+           "pnpm": {"overrides": {m["name"]: "file:" + os.path.join(os.path.abspath(directory), tgz)
+                                  for tgz, m in manifests.items()}}}
+    with open(os.path.join(out, "package.json"), "w", encoding="utf-8") as f:
+        json.dump(pkg, f, indent=2)
+    # Every entry point of every package, so a missing runtime dependency or type fails tsc.
+    lines = []
+    for m in sorted(manifests.values(), key=lambda m: m["name"]):
+        for i, sub in enumerate(sorted(k for k in (m.get("exports") or {".": None}) if k.startswith("."))):
+            spec = m["name"] + ("" if sub == "." else sub[1:])
+            lines.append(f"import * as m{len(lines)} from '{spec}';")
+    lines.append("export const all = [" + ", ".join(f"m{i}" for i in range(len(lines))) + "];")
+    with open(os.path.join(out, "entry.ts"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    with open(os.path.join(out, "tsconfig.json"), "w", encoding="utf-8") as f:
+        json.dump({"compilerOptions": {"target": "ES2022", "module": "ESNext", "moduleResolution": "bundler",
+                                       "jsx": "react-jsx", "strict": True, "noEmit": True, "skipLibCheck": False,
+                                       "types": []}, "files": ["entry.ts"]}, f, indent=2)
+    return 0
+
+
+def cmd_npm_check_installed(out, version):
+    problems = []
+    with open(os.path.join(out, "package.json"), encoding="utf-8") as f:
+        names = sorted(json.load(f)["dependencies"])
+    for n in names:
+        base = os.path.join(out, "node_modules", *n.split("/"))
+        try:
+            with open(os.path.join(base, "package.json"), encoding="utf-8") as f:
+                m = json.load(f)
+        except OSError:
+            problems.append(f"{n}: not installed")
+            continue
+        if m.get("version") != version:
+            problems.append(f"{n}: installed {m.get('version')}, not {version}")
+        for t in export_targets(m.get("exports")) + [m.get("main"), m.get("types")]:
+            if t and not os.path.isfile(os.path.join(base, t)):
+                problems.append(f"{n}: export target {t} is not in the package")
+    for p in problems:
+        print(f"  - {p}")
+    if problems:
+        die(f"npm-check-installed: {len(problems)} problem(s)")
+    print(f"npm-check-installed: {len(names)} packages at {version}, every exports target present")
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------- D6
+def checksums(path):
+    data = open(path, "rb").read()
+    for algo in ("md5", "sha1"):
+        with open(f"{path}.{algo}", "w", encoding="ascii") as f:
+            f.write(hashlib.new(algo, data).hexdigest())
+
+
+def merge_metadata(existing_xml, staged_xml, version):
+    """The repository's artifact metadata with `version` added; staged gives groupId/artifactId."""
+    staged = ET.fromstring(staged_xml)
+    base = ET.fromstring(existing_xml) if existing_xml else staged
+    versioning = base.find("versioning")
+    if versioning is None:
+        versioning = ET.SubElement(base, "versioning")
+    versions_el = versioning.find("versions")
+    if versions_el is None:
+        versions_el = ET.SubElement(versioning, "versions")
+    have = [v.text for v in versions_el.findall("version")]
+    if version not in have:
+        ET.SubElement(versions_el, "version").text = version
+    for tag in ("latest", "release"):
+        el = versioning.find(tag)
+        if el is None:
+            el = ET.SubElement(versioning, tag)
+        el.text = version
+    stamp = staged.find("versioning/lastUpdated")
+    last = versioning.find("lastUpdated")
+    if last is None:
+        last = ET.SubElement(versioning, "lastUpdated")
+    last.text = stamp.text if stamp is not None else last.text
+    ET.indent(base)
+    return ET.tostring(base, encoding="unicode", xml_declaration=True) + "\n"
+
+
+def maven_publish(staging, repo, version):
+    src_group = os.path.join(staging, *GROUP.split("."))
+    dst_group = os.path.join(repo, *GROUP.split("."))
+    artifacts = sorted(a for a in os.listdir(src_group) if os.path.isdir(os.path.join(src_group, a, version)))
+    if not artifacts:
+        die(f"maven-publish: staging holds no {version}")
+    clash = [a for a in artifacts if os.path.exists(os.path.join(dst_group, a, version))]
+    if clash:
+        die(f"maven-publish: {version} already exists in {repo} for {clash}; a release is immutable")
+    for a in artifacts:
+        shutil.copytree(os.path.join(src_group, a, version), os.path.join(dst_group, a, version))
+        meta_dst = os.path.join(dst_group, a, "maven-metadata.xml")
+        existing = open(meta_dst, encoding="utf-8").read() if os.path.exists(meta_dst) else None
+        staged = open(os.path.join(src_group, a, "maven-metadata.xml"), encoding="utf-8").read()
+        with open(meta_dst, "w", encoding="utf-8") as f:
+            f.write(merge_metadata(existing, staged, version))
+        checksums(meta_dst)
+    return artifacts
+
+
+def cmd_maven_publish(staging, repo_url, version):
+    if not repo_url.startswith("file://"):
+        die(f"maven-publish: {repo_url} is not a file:// repository; the GitLab path (ADR-0043 D10) is not built")
+    artifacts = maven_publish(staging, repo_url[len("file://"):], version)
+    print(f"maven-publish: {len(artifacts)} artifacts at {version} into {repo_url}; metadata merged")
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------- D8
+MERGE_SUBJECT = re.compile(r"Merge branch 'feat/m(\d+)\.(\d+)-([^']*)'")
+
+
+def issues(log):
+    out, seen = [], set()
+    for subject in log.splitlines():
+        m = MERGE_SUBJECT.search(subject)
+        if m and m.group(2) not in seen:
+            seen.add(m.group(2))
+            out.append(f"- #{m.group(2)} ({m.group(3)})")
+    return out
+
+
+def cmd_issues(frm, to):
+    rng = f"{frm}..{to}" if frm else to
+    log = subprocess.run(["git", "log", "--first-parent", "--merges", "--format=%s", rng],
+                         cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    print("\n".join(reversed(issues(log))) or "- (none)")
+    return 0
+
+
+# ------------------------------------------------------------------------------------------ selftest
+def selftest():
+    cases = []
+
+    def check(name, got, want):
+        cases.append((name, got == want, got, want))
+
+    # D4
+    check("build output under a module is allowed", clean_offenders("!! server/webui-common/target/\n"), [])
+    check("IDE metadata is allowed", clean_offenders("!! server/webui-common/.classpath\n!! webui.iml\n"), [])
+    check("generated sources are allowed", clean_offenders("!! client/packages/protocol/src/gen/\n"), [])
+    check("settings.local.json is allowed", clean_offenders("!! .claude/settings.local.json\n"), [])
+    check("an ignored .env is refused", len(clean_offenders("!! client/apps/demo/.env.local\n")), 1)
+    check("an untracked source is refused", len(clean_offenders("?? server/x/src/main/java/A.java\n")), 1)
+    check("a modified file is refused", len(clean_offenders(" M pom.xml\n")), 1)
+    # D7.1
+    listing = ("   com.soliscode.webui:webui-common:jar:0.1.5:compile -- module x\n"
+               "   com.soliscode.webui:webui-plugin-kafka:jar:plugin:0.1.5:compile\n"
+               "   org.example:lib:jar:2.0:compile\n")
+    check("a clean graph passes", deps_problems(listing, "0.1.5", ["webui-common", "webui-plugin-kafka"]), [])
+    check("a sibling at another version fails",
+          len(deps_problems(listing.replace("webui-common:jar:0.1.5", "webui-common:jar:0.1.4"), "0.1.5",
+                            ["webui-common"])), 1)
+    check("a third-party SNAPSHOT fails", len(deps_problems(listing.replace("2.0", "2.1-SNAPSHOT"), "0.1.5", [])), 1)
+    check("a module missing from the graph fails", len(deps_problems(listing, "0.1.5", ["webui-common", "webui-x"])), 1)
+    # npm
+    good = {"a.tgz": {"name": "@soliscode/a", "version": "0.1.5"},
+            "b.tgz": {"name": "@soliscode/b", "version": "0.1.5", "dependencies": {"@soliscode/a": "0.1.5"}}}
+    check("a staged set pinning every sibling passes", npm_staging_problems(good, "0.1.5"), [])
+    bad = json.loads(json.dumps(good))
+    bad["b.tgz"]["dependencies"]["@soliscode/a"] = "^0.1.5"
+    check("a ranged sibling fails", len(npm_staging_problems(bad, "0.1.5")), 1)
+    bad["b.tgz"]["dependencies"]["@soliscode/a"] = "workspace:*"
+    check("an unrewritten workspace: fails", len(npm_staging_problems(bad, "0.1.5")), 2)
+    check("leaves come first", npm_order({"b.tgz": good["b.tgz"], "a.tgz": good["a.tgz"]}), ["a.tgz", "b.tgz"])
+    check("every exports target is listed",
+          sorted(export_targets({".": {"types": "./d.ts", "import": "./i.js"}, "./worker": "./w.js"})),
+          ["./d.ts", "./i.js", "./w.js"])
+    # D6: two prior versions survive a publish, and an existing version is refused.
+    with tempfile.TemporaryDirectory() as tmp:
+        staging, repo = os.path.join(tmp, "s"), os.path.join(tmp, "r")
+        art = os.path.join(*GROUP.split("."), "webui-x")
+        for v in ("0.1.1", "0.1.2"):
+            os.makedirs(os.path.join(repo, art, v))
+        with open(os.path.join(repo, art, "maven-metadata.xml"), "w") as f:
+            f.write("<metadata><groupId>g</groupId><artifactId>webui-x</artifactId><versioning><release>0.1.2"
+                    "</release><versions><version>0.1.1</version><version>0.1.2</version></versions>"
+                    "<lastUpdated>1</lastUpdated></versioning></metadata>")
+        os.makedirs(os.path.join(staging, art, "0.1.3"))
+        open(os.path.join(staging, art, "0.1.3", "webui-x-0.1.3.jar"), "w").close()
+        with open(os.path.join(staging, art, "maven-metadata.xml"), "w") as f:
+            f.write("<metadata><groupId>g</groupId><artifactId>webui-x</artifactId><versioning><release>0.1.3"
+                    "</release><versions><version>0.1.3</version></versions><lastUpdated>2</lastUpdated>"
+                    "</versioning></metadata>")
+        maven_publish(staging, repo, "0.1.3")
+        merged = ET.parse(os.path.join(repo, art, "maven-metadata.xml")).getroot()
+        check("metadata keeps prior versions", [v.text for v in merged.iter("version")], ["0.1.1", "0.1.2", "0.1.3"])
+        check("metadata release is the new version", merged.findtext("versioning/release"), "0.1.3")
+        sha1 = open(os.path.join(repo, art, "maven-metadata.xml.sha1")).read()
+        check("metadata checksum is regenerated",
+              sha1, hashlib.sha1(open(os.path.join(repo, art, "maven-metadata.xml"), "rb").read()).hexdigest())
+        try:
+            maven_publish(staging, repo, "0.1.3")
+            refused = False
+        except SystemExit:
+            refused = True
+        check("an existing version is refused", refused, True)
+    # D8
+    log = ("Merge branch 'feat/m5.249-knip-redundant-entries' into 'main'\nM5.249 (2/2): x\n"
+           "Merge branch 'feat/m5.247-sast-timeout' into 'main'\n")
+    check("issues come from merge subjects", issues(log),
+          ["- #249 (knip-redundant-entries)", "- #247 (sast-timeout)"])
+
+    failed = 0
+    for name, ok, got, want in cases:
+        failed += not ok
+        print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" (got {got!r}, want {want!r})"))
+    return 1 if failed else 0
+
+
+def main(argv):
+    commands = {
+        "clean": (cmd_clean, 0), "revision-check": (cmd_revision_check, 0), "module-sets": (cmd_module_sets, 0),
+        "consumer-pom": (cmd_consumer_pom, 3), "check-deps": (cmd_check_deps, 2), "check-files": (cmd_check_files, 2),
+        "npm-order": (lambda d: print("\n".join(npm_order(tarball_manifests(d)))) or 0, 1),
+        "npm-names": (lambda d: print("\n".join(sorted(m["name"] for m in tarball_manifests(d).values()))) or 0, 1),
+        "npm-check-staging": (cmd_npm_check_staging, 2), "npm-consumer": (cmd_npm_consumer, 3),
+        "npm-check-installed": (cmd_npm_check_installed, 2), "maven-publish": (cmd_maven_publish, 3),
+        "issues": (cmd_issues, 2), "selftest": (selftest, 0),
+    }
+    if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
+        print(__doc__, file=sys.stderr)
+        return 2
+    fn, _ = commands[argv[0]]
+    return fn(*argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

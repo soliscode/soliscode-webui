@@ -1,0 +1,8 @@
+{
+  "name": "webui-release-registry",
+  "private": true,
+  "description": "The local npm registry for releases (ADR-0043 D6). Pinned here WITH its lockfile so its transitive dependencies are pinned too; installed by tools/release/registry.sh, outside the workspace.",
+  "dependencies": {
+    "verdaccio": "6.10.4"
+  }
+}

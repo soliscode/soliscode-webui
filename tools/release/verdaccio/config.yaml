@@ -1,0 +1,35 @@
+# The local npm registry for releases (ADR-0043 D6).
+#
+# `storage` and the listen address are NOT here: tools/release/registry.sh prepends `storage:` and passes
+# `--listen 127.0.0.1:<port>`, so the live registry and `registry.sh selftest`'s throwaway one run these
+# exact rules. Everything that makes a release safe lives below, and the selftest proves it.
+
+auth:
+  htpasswd:
+    file: ./htpasswd
+    # No self-registration. Publishing is anonymous, which is acceptable ONLY because registry.sh binds
+    # 127.0.0.1: nothing off this machine can reach it.
+    max_users: -1
+
+# No uplinks at all. A consumer maps only the @soliscode scope here, so nothing else is ever asked of
+# this registry, and an unknown @soliscode/* name can never fall through to a public package of the same
+# name (dependency confusion). GitLab's npm forwarding defaults the other way (ADR-0043 D10).
+uplinks: {}
+
+packages:
+  '@soliscode/*':
+    access: $all
+    publish: $all
+    # A release is immutable. Republishing an existing version is refused by Verdaccio itself; unpublish
+    # is denied here explicitly, because an unset `unpublish` falls back to `publish` ($all), and
+    # unpublish-then-republish is a way to reuse a version. No user or group has this name.
+    unpublish: release-versions-are-immutable
+  '**':
+    access: $all
+    publish: release-registry-holds-soliscode-only
+    unpublish: release-registry-holds-soliscode-only
+
+logs:
+  type: stdout
+  format: pretty
+  level: warn

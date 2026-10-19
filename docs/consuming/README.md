@@ -10,30 +10,87 @@ yet, it says so rather than describing the intent.
 
 ## 1. Get the artifacts
 
-There is **no published repository yet** (issue #208). Until there is, build once from a checkout and
-install into your local repository:
+Depend on a **release**: `0.1.N`, one version for every Maven artifact and every `@soliscode/*` npm
+package, listed newest-first in [`RELEASES.md`](../../RELEASES.md) and tagged `v0.1.N` on the commit its
+gates passed on (ADR-0043). A release never changes once published.
+
+Releases are currently published to registries **on the framework developer's machine**: a Maven
+repository at `~/.soliscode/maven-repo` and a Verdaccio npm registry on `http://127.0.0.1:4873/`
+(`tools/release/registry.sh start`). When they move to GitLab, only the two URLs below change; your
+POM and `package.json` name a version, never a location.
+
+**Maven.** Put the repository in `~/.m2/settings.xml`, so your committed POM names only a version:
+
+```xml
+<profiles>
+  <profile>
+    <id>webui-release</id>
+    <repositories>
+      <repository>
+        <id>webui-release</id>
+        <url>file://${user.home}/.soliscode/maven-repo</url>
+        <releases><enabled>true</enabled></releases>
+        <snapshots><enabled>false</enabled></snapshots>
+      </repository>
+    </repositories>
+  </profile>
+</profiles>
+<activeProfiles><activeProfile>webui-release</activeProfile></activeProfiles>
+```
+
+then `<webui.version>0.1.N</webui.version>`. [`tools/plugin-template`](../../tools/plugin-template)'s
+`webui-release` profile is the same block, and the release process builds the template through it
+before publishing, so this recipe is under test.
+
+**A plugin bundle is a classifier**, and nothing resolves it for you: to run a framework plugin such as
+Kafka, fetch `com.soliscode.webui:webui-plugin-kafka:${webui.version}:jar:plugin` yourself (e.g.
+`dependency:copy`). Copying it out of `~/.m2` by path works only for a version something else already
+put there.
+
+**npm.** Map the scope in `~/.npmrc`:
+
+```ini
+@soliscode:registry=http://127.0.0.1:4873/
+```
+
+and exempt it from pnpm's minimum-release-age policy, or a version published minutes ago is refused.
+That setting lives in your `pnpm-workspace.yaml` (or the global pnpm config), **not** `.npmrc`:
+
+```yaml
+minimumReleaseAgeExclude:
+  - '@soliscode/*'
+```
+
+**The browser shell** is not a release artifact: its gateway URL and OIDC settings are fixed at build
+time, so you build it with your own. Build it from the released source, not from whatever a checkout
+has on it:
+
+```bash
+git -C <framework checkout> worktree add --detach ~/.soliscode/webui-src/0.1.N v0.1.N
+cd ~/.soliscode/webui-src/0.1.N && pnpm install --frozen-lockfile && VITE_SWP_URL=ws://localhost:<port>/swp pnpm build
+```
+
+**Read the javadoc.** Every release carries **sources and javadoc jars**. The contracts of this SPI
+live there, not in prose documents: what `stop()` promises about in-flight callbacks, why
+`ScheduledHandle.cancel()` is non-interrupting, what a refusal message may and may not say. With the
+javadoc jar attached your IDE shows all of it on hover.
+
+A BOM exists (`webui-bom`) but manages only **13** of the 26 modules: `webui-common`, `-protocol`,
+`-transport-spi`, `-transport-inproc`, `-datasource-spi`, `-datasource-tck`, `-datasource-simulator`,
+`-view-engine`, `-conflation`, `-observability`, `-repository-spi`, `-repository-sql`, `-audit`.
+Everything else, including `webui-plugin-host`, `webui-metadata`, `webui-expr` and `webui-command`, you
+pin yourself at `${webui.version}`. **Do not inherit `webui-parent`**: import the BOM instead.
+
+### Alternative: build from a checkout (unreleased changes)
 
 ```bash
 mvn -P consumer-artifacts install -DskipTests
 ```
 
-`buf` must be on your `PATH` — the protocol module generates protobuf sources at build time and does
-not commit them.
-
-The `consumer-artifacts` profile is the part that matters to you: it attaches **sources and javadoc
-jars**. They are not attached by default, because every module would pay a javadoc run on every build
-for value that is only realised elsewhere.
-
-**Read the javadoc.** The contracts of this SPI live there, not in prose documents: what `stop()`
-promises about in-flight callbacks, why `ScheduledHandle.cancel()` is non-interrupting, what a
-refusal message may and may not say. With the javadoc jar attached your IDE shows all of it on hover.
-
-Coordinates: `com.soliscode.webui:*:0.1.0-SNAPSHOT`. A BOM exists (`webui-bom`) but manages only
-**13** of the 27 modules — `webui-common`, `-protocol`, `-transport-spi`, `-transport-inproc`,
-`-datasource-spi`, `-datasource-tck`, `-datasource-simulator`, `-view-engine`, `-conflation`, `-observability`,
-`-repository-spi`, `-repository-sql`, `-audit`. Everything else, including `webui-plugin-host`,
-`webui-metadata`, `webui-expr` and `webui-command`, you pin yourself. **Do not inherit `webui-parent`**: a module outside this tree resolves a *stale*
-parent from `~/.m2` and builds against it silently. Import the BOM instead.
+installs `com.soliscode.webui:*:0.1.0-SNAPSHOT` into `~/.m2`. `buf` must be on your `PATH`. A SNAPSHOT
+is "whatever was last installed", possibly from another branch, and a module outside this tree that
+inherits `webui-parent` resolves a *stale* parent from `~/.m2` silently. Use it only to try changes not
+yet released.
 
 ## 2. Choose a topology
 
