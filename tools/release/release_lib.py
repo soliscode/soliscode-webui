@@ -305,11 +305,15 @@ def cmd_npm_consumer(directory, version, out):
                 types.setdefault(d, spec)
     pkg = {"name": "webui-release-npm-consumer", "private": True, "type": "module",
            "dependencies": {n: version for n in names},
-           "devDependencies": types,
-           "pnpm": {"overrides": {m["name"]: "file:" + os.path.join(os.path.abspath(directory), tgz)
-                                  for tgz, m in manifests.items()}}}
+           "devDependencies": types}
     with open(os.path.join(out, "package.json"), "w", encoding="utf-8") as f:
         json.dump(pkg, f, indent=2)
+    # pnpm 11 reads overrides from pnpm-workspace.yaml only (a "pnpm" field in package.json is ignored
+    # with a warning). This makes the scratch project its own workspace root. JSON strings are YAML.
+    with open(os.path.join(out, "pnpm-workspace.yaml"), "w", encoding="utf-8") as f:
+        f.write("overrides:\n" + "".join(
+            f"  {json.dumps(m['name'])}: {json.dumps('file:' + os.path.join(os.path.abspath(directory), tgz))}\n"
+            for tgz, m in sorted(manifests.items())))
     # Every entry point of every package, so a missing runtime dependency or type fails tsc.
     lines = []
     for m in sorted(manifests.values(), key=lambda m: m["name"]):

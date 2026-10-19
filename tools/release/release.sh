@@ -177,7 +177,7 @@ if ! done_step checked; then
   purge_m2
   nc="$DIR/check-npm"; rm -rf "$nc"
   "${lib[@]}" npm-consumer "$DIR/npm" "$VERSION" "$nc"
-  (cd "$nc" && pnpm install --ignore-workspace --silent > "$nc/install.log" 2>&1) \
+  (cd "$nc" && pnpm install --silent > "$nc/install.log" 2>&1) \
     || { tail -20 "$nc/install.log"; die "the staged npm packages do not install as a consumer's dependencies"; }
   "${lib[@]}" npm-check-installed "$nc" "$VERSION"
   "$DIR/src/node_modules/.bin/tsc" -p "$nc/tsconfig.json" \
