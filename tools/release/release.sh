@@ -180,8 +180,11 @@ if ! done_step checked; then
   (cd "$nc" && pnpm install --silent > "$nc/install.log" 2>&1) \
     || { tail -20 "$nc/install.log"; die "the staged npm packages do not install as a consumer's dependencies"; }
   "${lib[@]}" npm-check-installed "$nc" "$VERSION"
-  "$nc/node_modules/.bin/tsc" -p "$nc/tsconfig.json" \
-    || die "a consumer importing every entry point of the staged packages does not typecheck"
+  # Errors are judged by WHERE they are (release_lib.py tsc-check), so tsc's own exit status is not.
+  (cd "$nc" && ./node_modules/.bin/tsc -p tsconfig.json --pretty false > "$nc/tsc.txt" 2>&1) || true
+  grep -q "error TS" "$nc/tsc.txt" || [[ ! -s "$nc/tsc.txt" ]] \
+    || { cat "$nc/tsc.txt"; die "tsc failed without reporting a type error"; }
+  "${lib[@]}" tsc-check "$nc/tsc.txt"
   record checked
 fi
 

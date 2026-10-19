@@ -13,6 +13,7 @@ so it can be selftested (`release_lib.py selftest`) instead of living in shell o
     npm-check-staging DIR V       D7.4: each staged package.json pins V for itself and every sibling
     npm-consumer DIR V OUT        D7.4: write the scratch npm consumer (overrides -> file:)
     npm-check-installed OUT V     D7.4: each package resolved at V with every exports target present
+    tsc-check OUTPUT              D7.4: tsc errors in OUR packages fail; third-party .d.ts errors are listed
     maven-publish STAGING REPO V  D6: copy */V only, MERGE maven-metadata.xml (+ checksums)
     issues FROM TO                D8: the issues merged in FROM..TO, from first-parent merge subjects
     selftest
@@ -356,6 +357,41 @@ def cmd_npm_check_installed(out, version):
     return 0
 
 
+TSC_ERROR = re.compile(r"^(?P<path>[^\s(]+)\(\d+,\d+\): error (?P<code>TS\d+)")
+
+
+def tsc_ours(output):
+    """(ours, theirs): tsc errors located in @soliscode packages or the entry file, and the rest.
+
+    The typecheck runs with skipLibCheck OFF so that our published .d.ts files are checked as a consumer
+    compiles them; that also checks every third-party .d.ts, and antd's ecosystem does not pass (two
+    errors in @rc-component when this was written). Those are not ours to fix and say nothing about
+    this release, so they are reported and not counted.
+    """
+    ours, theirs = [], []
+    for line in output.splitlines():
+        m = TSC_ERROR.match(line.strip())
+        if not m:
+            continue
+        path = m.group("path")
+        mine = "@soliscode" in path or "node_modules" not in path
+        (ours if mine else theirs).append(line.strip())
+    return ours, theirs
+
+
+def cmd_tsc_check(output_path):
+    with open(output_path, encoding="utf-8") as f:
+        ours, theirs = tsc_ours(f.read())
+    for t in theirs:
+        print(f"  (third-party, not counted) {t[:160]}")
+    for o in ours:
+        print(f"  - {o}")
+    if ours:
+        die(f"tsc-check: {len(ours)} error(s) in the @soliscode packages as a consumer compiles them")
+    print(f"tsc-check: every entry point typechecks; {len(theirs)} third-party .d.ts error(s) not counted")
+    return 0
+
+
 # ---------------------------------------------------------------------------------------------- D6
 def checksums(path):
     data = open(path, "rb").read()
@@ -479,6 +515,13 @@ def selftest():
     check("every exports target is listed",
           sorted(export_targets({".": {"types": "./d.ts", "import": "./i.js"}, "./worker": "./w.js"})),
           ["./d.ts", "./i.js", "./w.js"])
+    tsc = ("node_modules/.pnpm/@rc-component+picker@1/node_modules/@rc-component/picker/es/x.d.ts(40,3): error TS2344: a\n"
+           "node_modules/.pnpm/@soliscode+app-shell@file+x/node_modules/@soliscode/app-shell/dist/index.d.ts(1,20): error TS7016: b\n"
+           "entry.ts(3,1): error TS2307: c\n")
+    ours, theirs = tsc_ours(tsc)
+    check("an error in our .d.ts counts", any("@soliscode/app-shell" in o for o in ours), True)
+    check("an error in the entry file counts", any(o.startswith("entry.ts") for o in ours), True)
+    check("a third-party .d.ts error does not count", len(theirs), 1)
     # D6: two prior versions survive a publish, and an existing version is refused.
     with tempfile.TemporaryDirectory() as tmp:
         staging, repo = os.path.join(tmp, "s"), os.path.join(tmp, "r")
@@ -529,7 +572,7 @@ def main(argv):
         "npm-names": (lambda d: print("\n".join(sorted(m["name"] for m in tarball_manifests(d).values()))) or 0, 1),
         "npm-check-staging": (cmd_npm_check_staging, 2), "npm-consumer": (cmd_npm_consumer, 3),
         "npm-check-installed": (cmd_npm_check_installed, 2), "maven-publish": (cmd_maven_publish, 3),
-        "issues": (cmd_issues, 2), "selftest": (selftest, 0),
+        "issues": (cmd_issues, 2), "tsc-check": (cmd_tsc_check, 1), "selftest": (selftest, 0),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
         print(__doc__, file=sys.stderr)
