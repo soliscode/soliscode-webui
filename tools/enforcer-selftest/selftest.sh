@@ -64,7 +64,7 @@ write_pom() {
   <parent>
     <groupId>com.soliscode.webui</groupId>
     <artifactId>webui-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>\${revision}</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
   <artifactId>enforcer-selftest</artifactId>

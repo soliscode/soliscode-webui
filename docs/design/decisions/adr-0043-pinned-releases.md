@@ -1,6 +1,6 @@
 # ADR-0043: pinned releases (0.1.N) to a local registry, with a tested path to GitLab
 
-**Status**: Proposed (design gate round 3)
+**Status**: Accepted (design gate: 2 rounds + confirmation, stand-in reviewer)
 **Issue**: [#248](https://gitlab.com/soliscode/soliscode-webui/-/issues/248)
 **Ported from**: `~/aidev/market` T-0263 (`scripts/release/{system-suite,release}.sh`, `RELEASES.md`)
 **Keeps**: [ADR-0015](adr-0015-versioning-and-compatibility.md): one lockstep version for every Maven
@@ -126,7 +126,7 @@ closes the other inputs that can differ between a gate run and the D3 build:
 |---|---|---|
 | untracked files (e.g. a stray `src/main/*.java`) | compiled by the gate, absent from the worktree | `git status --porcelain --untracked-files=all` must be empty |
 | ignored files Vite or Maven read (`.env`, `.env.local`, `.gitignore:24-25`) | read by the gate, absent from the worktree | refuse if `git status --porcelain --ignored` lists anything outside the allowlist below |
-| `target/` (incl. IDE-compiled classes: m2e is active here, see `.classpath` ×25) | a non-clean build reuses them | server gates run **`mvn clean …`**, so `target/` is regenerated rather than trusted |
+| `target/` (incl. IDE-compiled classes: m2e is active here, see `.classpath` ×25) | a non-clean build reuses them | server gates run **`mvn clean …`**, so `target/` is regenerated rather than trusted; this includes `tools/plugin-template/verify.sh`'s working-tree install (`verify.sh:58`), which gains `clean` |
 | `node_modules` | working copy not matching the lockfile | `pnpm install --frozen-lockfile --offline` before the first gate |
 | the tree moving during a long gate | evidence written for a tree the gate did not run on | tree and cleanliness are compared **before and after** each gate; a mismatch records nothing |
 | version and profile | gates run at SNAPSHOT without `consumer-artifacts` | accepted (D3) |
@@ -260,8 +260,10 @@ step completed.
   has left the machine. The script **abandons automatically**: it deletes staging and state, and
   purges `~/.m2`. **N may then be reused**, by a fixed commit or the same one, because no consumer can
   have seen it. This is the one exception to "a version is never reused", and it is exact: the
-  boundary is the first byte written to either registry. `release.sh --abandon 0.1.N` does the same by
-  hand, and refuses once `state` records any publish.
+  boundary is the first byte written to either registry. To keep it exact under a `kill -9`, `state`
+  records `publishing`, **fsynced, before the first registry write**. A crash between the two then errs
+  toward resume-only, never toward reuse. `release.sh --abandon 0.1.N` does the same by hand, and
+  refuses once `state` records `publishing`.
 - **From the first published byte on**, the release is **resume-only**. `release.sh --resume 0.1.N`
   continues from the recorded step, **using the kept staging and `C`, whatever `main`'s HEAD is now**.
   It never rebuilds, so one version cannot mix bytes from two builds, and a merge after a partial
@@ -297,7 +299,7 @@ After publishing:
 - every gate in `gates.list` recorded for `C`'s tree;
 - tag absent;
 - version absent from both registries;
-- no incomplete release;
+- no published-but-incomplete release (an unpublished leftover is auto-abandoned, D7);
 - `registry.sh selftest` and `preflight.sh` pass.
 
 ### D9. Consumers: a version-only reference, and the shell from the tag

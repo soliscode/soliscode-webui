@@ -7,7 +7,7 @@
   <parent>
     <groupId>com.soliscode.webui</groupId>
     <artifactId>webui-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>${revision}</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
 
@@ -23,19 +23,19 @@
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-datasource-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <!-- Transport SPI: TableStatus (supervision), RecordPublisher + SnapshotProvider (ingest/snapshot). -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-transport-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <!-- Record model: RecordDelta / FieldMap / RecordKey / TableRecord (host normalizes plugin output). -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-common</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
 
     <dependency>
@@ -47,7 +47,7 @@
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-transport-inproc</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
       <scope>test</scope>
     </dependency>
   </dependencies>

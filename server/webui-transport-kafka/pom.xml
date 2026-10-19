@@ -7,7 +7,7 @@
   <parent>
     <groupId>com.soliscode.webui</groupId>
     <artifactId>webui-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>${revision}</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
 
@@ -22,18 +22,18 @@
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-common</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-transport-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <!-- BusRecord + the reused SWP FieldValue (generated Protobuf) live in webui-protocol. -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-protocol</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
     </dependency>
     <!-- Kafka producer/consumer/admin; version managed by spring-boot-dependencies (parent). -->
     <dependency>
@@ -50,7 +50,7 @@
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-transport-spi</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>${project.version}</version>
       <type>test-jar</type>
       <scope>test</scope>
     </dependency>
