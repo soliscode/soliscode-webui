@@ -46,6 +46,12 @@ Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/con
 - **After the first byte is published**, it can only be finished: `release.sh --resume 0.1.N` continues
   from the kept staging (`~/.soliscode/release/0.1.N/`) and the recorded commit, never rebuilding.
 - `release.sh --abandon 0.1.N` drops an unpublished one by hand, and refuses a published one.
+- An abandoned release keeps its logs in `~/.soliscode/release/failed-<version>-<time>/`.
+- **`buf` rate limits.** The release builds from a fresh worktree, so protobuf codegen runs again, and
+  it calls the Buf Schema Registry's remote plugins. Unauthenticated calls are rate-limited, and a day
+  of builds can exhaust them (`Failure: resource_exhausted: too many requests` in `build-client.log` or
+  `build-maven.log`). Nothing is published; wait, or `buf registry login` for a higher limit, then run
+  again.
 - Every publish step is idempotent **for this release**: on resume, what already reached a registry is
   accepted only if it is byte-identical to staging (npm: the same `dist.shasum`), so an interrupt
   anywhere, mid-file included, resumes. Anything else is a different release and is refused.
