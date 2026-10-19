@@ -46,6 +46,11 @@ Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/con
 - **After the first byte is published**, it can only be finished: `release.sh --resume 0.1.N` continues
   from the kept staging (`~/.soliscode/release/0.1.N/`) and the recorded commit, never rebuilding.
 - `release.sh --abandon 0.1.N` drops an unpublished one by hand, and refuses a published one.
+- Every publish step is idempotent **for this release**: on resume, what already reached a registry is
+  accepted only if it is byte-identical to staging (npm: the same `dist.shasum`), so an interrupt
+  anywhere, mid-file included, resumes. Anything else is a different release and is refused.
+- One run at a time: `~/.soliscode/release/.lock`. A lock whose pid is gone is taken over; one with no
+  pid is treated as held, so remove it by hand only if no release is running.
 
 ## What is checked before publishing, and for whom
 

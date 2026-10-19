@@ -32,10 +32,14 @@ DIR=""
 CREATED=0
 LOCK=""
 M2="${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}"
-purge_m2() { [[ -n "$VERSION" ]] && rm -rf "$M2"/com/soliscode/webui/*/"$VERSION" || true; }
+# Guarded HERE as well as at parse time: this runs from the EXIT trap, so it must never see a string
+# that failed validation (`--resume ../../x` would otherwise reach outside ~/.m2).
+purge_m2() { [[ "$VERSION" =~ ^0\.1\.[1-9][0-9]*$ ]] && rm -rf "$M2"/com/soliscode/webui/*/"$VERSION" || true; }
 published() { [[ -n "$DIR" && -f "$DIR/state" ]] && grep -qx 'step=publishing' "$DIR/state"; }
 on_exit() {
   local code=$?
+  # A run that never took the lock touches nothing: another run may be live, using ~/.m2 and $DIR.
+  [[ -n "$LOCK" ]] || return 0
   purge_m2
   if [[ $code -ne 0 && -n "$DIR" && -d "$DIR" ]]; then
     if published; then
@@ -62,7 +66,7 @@ valid_version() { [[ "$1" =~ ^0\.1\.[1-9][0-9]*$ ]] || die "not a release versio
 abandon_dir() {
   [[ -n "$DIR" && "$DIR" == "$RHOME"/0.1.* ]] || die "refusing to remove $DIR"
   [[ -d "$DIR/src" ]] && git -C "$root" worktree remove --force "$DIR/src" 2>/dev/null || true
-  git -C "$root" worktree prune
+  git -C "$root" worktree prune || true
   rm -rf "$DIR"
 }
 record() { echo "step=$1" >> "$DIR/state"; python3 -I -c "import os,sys; f=open(sys.argv[1]); os.fsync(f.fileno())" "$DIR/state"; }
@@ -74,32 +78,37 @@ npm_has() { [[ -n "$(npm view "$1@$VERSION" version --registry "$WEBUI_NPM_REGIS
 maven_has_any() { ls -d "${WEBUI_MAVEN_REPO#file://}"/com/soliscode/webui/*/"$VERSION" >/dev/null 2>&1; }
 
 # ---- arguments ---------------------------------------------------------------------------------------
-caller_visible="" push=false mode=new
+caller_visible="" push=false mode=new arg_version=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --caller-visible) caller_visible="$2"; shift 2 ;;
-    --resume) mode=resume; VERSION="$2"; shift 2 ;;
-    --abandon) mode=abandon; VERSION="$2"; shift 2 ;;
+    --resume) mode=resume; arg_version="$2"; shift 2 ;;
+    --abandon) mode=abandon; arg_version="$2"; shift 2 ;;
     --push) push=true; shift ;;
     *) echo "release: unknown argument $1" >&2; exit 2 ;;
   esac
 done
-[[ $mode == new ]] || valid_version "$VERSION"
+# VERSION is assigned only once valid: everything that deletes is keyed on it.
+if [[ $mode != new ]]; then valid_version "$arg_version"; VERSION="$arg_version"; fi
 
 [[ "$WEBUI_MAVEN_REPO" == file://* ]] \
   || die "WEBUI_MAVEN_REPO=$WEBUI_MAVEN_REPO: only the local file:// repository is built (the GitLab path is ADR-0043 D10)"
 
 # ---- one run at a time -------------------------------------------------------------------------------
+# mkdir is atomic. The pid is written into a temp file and renamed in, so a reader sees no pid only in
+# the instant between mkdir and rename — which is treated as HELD, never as stale.
 mkdir -p "$RHOME"
-if mkdir "$RHOME/.lock" 2>/dev/null; then
-  LOCK="$RHOME/.lock"
-else
+take_lock() { mkdir "$RHOME/.lock" 2>/dev/null || return 1; echo $$ > "$RHOME/.lock/pid.$$"; mv "$RHOME/.lock/pid.$$" "$RHOME/.lock/pid"; }
+if ! take_lock; then
   holder="$(cat "$RHOME/.lock/pid" 2>/dev/null || true)"
-  if [[ -n "$holder" ]] && kill -0 "$holder" 2>/dev/null; then die "another release run (pid $holder) holds $RHOME/.lock"; fi
-  rm -rf "$RHOME/.lock"; mkdir "$RHOME/.lock" || die "could not take $RHOME/.lock"
-  LOCK="$RHOME/.lock"
+  [[ -n "$holder" ]] || die "$RHOME/.lock is held (no pid yet, or a run is starting); if no release is running, remove it by hand"
+  kill -0 "$holder" 2>/dev/null && die "another release run (pid $holder) holds $RHOME/.lock"
+  # Stale (its holder is gone). Take it over by RENAME: of two runs doing this, only one rename wins.
+  mv "$RHOME/.lock" "$RHOME/.lock.stale.$$" 2>/dev/null || die "lost the race to take over a stale $RHOME/.lock"
+  rm -rf "$RHOME/.lock.stale.$$"
+  take_lock || die "lost the race to take $RHOME/.lock"
 fi
-echo $$ > "$LOCK/pid"
+LOCK="$RHOME/.lock"
 
 if [[ $mode == abandon ]]; then
   DIR="$RHOME/$VERSION"
@@ -157,7 +166,10 @@ else
   [[ -f "$DIR/state" ]] || { DIR=""; die "no release $VERSION in progress"; }
   published || { DIR=""; die "$VERSION published nothing; there is nothing to resume (it is abandoned on the next run)"; }
   done_step done && { DIR=""; say "$VERSION is already complete"; exit 0; }
-  [[ -d "$DIR/src" && -d "$DIR/maven" && -d "$DIR/npm" ]] || die "the kept staging for $VERSION is incomplete; it cannot be resumed without rebuilding"
+  # Staging is needed until the release is recorded; after that only tagging/pushing/cleanup remain.
+  if ! done_step recorded; then
+    [[ -d "$DIR/src" && -d "$DIR/maven" && -d "$DIR/npm" ]] || die "the kept staging for $VERSION is incomplete; it cannot be resumed without rebuilding"
+  fi
   PREVIOUS="$(state_get previous)"
   preflight_registries
 fi
@@ -220,8 +232,13 @@ if ! done_step checked; then
   (cd "$nc" && pnpm install --silent > "$nc/install.log" 2>&1) \
     || { tail -20 "$nc/install.log"; die "the staged npm packages do not install as a consumer's dependencies"; }
   "${src_lib[@]}" npm-check-installed "$nc" "$VERSION"
-  # Errors are judged by WHERE they are (tsc-check), so tsc's own exit status is not.
-  (cd "$nc" && ./node_modules/.bin/tsc -p tsconfig.json --pretty false > "$nc/tsc.txt" 2>&1) || true
+  # Errors are judged by WHERE they are (tsc-check). But a tsc that failed WITHOUT reporting a type
+  # error (a crash, OOM, a bad install) must not read as "typechecks".
+  tsc_code=0
+  (cd "$nc" && ./node_modules/.bin/tsc -p tsconfig.json --pretty false > "$nc/tsc.txt" 2>&1) || tsc_code=$?
+  if [[ $tsc_code -ne 0 ]] && ! grep -q "error TS" "$nc/tsc.txt"; then
+    tail -20 "$nc/tsc.txt"; die "tsc exited $tsc_code without reporting a type error; the typecheck did not run"
+  fi
   "${src_lib[@]}" tsc-check "$nc/tsc.txt"
   record checked
 fi
@@ -305,8 +322,12 @@ if ! done_step recorded; then
     say "the Release $VERSION commit already exists (an interrupted earlier run); not adding it twice"
   else
     git fetch -q origin main
+    # An MR merged during the gates leaves main BEHIND origin: fast-forward (clean tree, tag already on C).
+    if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]] && git merge-base --is-ancestor HEAD origin/main; then
+      git merge -q --ff-only origin/main
+    fi
     [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] \
-      || die "main is not at origin/main; pull (or push through an MR) first, so the Release commit is the only one this pushes"
+      || die "main has commits origin/main does not; they must go through an MR first, so the Release commit is the only one pushed"
     if [[ ! -f RELEASES.md ]]; then
       printf '# Releases\n\nEach release is `0.1.N` for every Maven artifact and every `@soliscode/*` package, tagged `v0.1.N` on\nthe commit its gates passed on. How to depend on one: [docs/consuming/README.md](docs/consuming/README.md).\nHow one is made: [tools/release/README.md](tools/release/README.md) and ADR-0043.\n' > RELEASES.md
     fi
@@ -336,6 +357,9 @@ if $push; then
   if ! done_step pushed-tag; then git push -q origin "v$VERSION"; record pushed-tag; fi
 fi
 
+# Recorded first, so a crash during cleanup resumes (no staging needed after `recorded`) instead of
+# leaving a published-but-not-done release with no staging.
+done_step cleanup || record cleanup
 git worktree remove --force "$DIR/src" 2>/dev/null || true
 rm -rf "$DIR/maven" "$DIR/npm" "$DIR/check-maven" "$DIR/check-npm" "$DIR/check-published"
 record done

@@ -415,11 +415,20 @@ def cmd_tsc_check(output_path):
 
 
 # ---------------------------------------------------------------------------------------------- D6
+def write_atomic(path, data):
+    """Write via a temp file and rename, so an interrupt leaves the old file or the new one, never half."""
+    tmp = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.part")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def checksums(path):
     data = open(path, "rb").read()
     for algo in ("md5", "sha1"):
-        with open(f"{path}.{algo}", "w", encoding="ascii") as f:
-            f.write(hashlib.new(algo, data).hexdigest())
+        write_atomic(f"{path}.{algo}", hashlib.new(algo, data).hexdigest().encode("ascii"))
 
 
 def merge_metadata(existing_xml, staged_xml, version):
@@ -462,6 +471,10 @@ def maven_publish(staging, repo, version):
     for a in artifacts:
         src, dst = os.path.join(src_group, a, version), os.path.join(dst_group, a, version)
         if os.path.exists(dst):
+            # A `.part` file is only ever ours: a copy interrupted mid-file. Drop it and copy again.
+            for f in os.listdir(dst):
+                if f.startswith(".") and f.endswith(".part"):
+                    os.remove(os.path.join(dst, f))
             extra = sorted(set(os.listdir(dst)) - set(os.listdir(src)))
             differ = [f for f in os.listdir(dst) if f in os.listdir(src)
                       and not filecmp.cmp(os.path.join(src, f), os.path.join(dst, f), shallow=False)]
@@ -477,8 +490,7 @@ def maven_publish(staging, repo, version):
         meta_dst = os.path.join(dst_group, a, "maven-metadata.xml")
         existing = open(meta_dst, encoding="utf-8").read() if os.path.exists(meta_dst) else None
         staged = open(os.path.join(src_group, a, "maven-metadata.xml"), encoding="utf-8").read()
-        with open(meta_dst, "w", encoding="utf-8") as f:
-            f.write(merge_metadata(existing, staged, version))
+        write_atomic(meta_dst, merge_metadata(existing, staged, version).encode("utf-8"))
         checksums(meta_dst)
     return artifacts
 
@@ -591,6 +603,14 @@ def selftest():
         maven_publish(staging, repo, "0.1.3")
         check("a partial copy is completed on resume", sorted(os.listdir(os.path.join(repo, art, "0.1.3"))),
               ["webui-x-0.1.3.jar", "webui-x-0.1.3.pom"])
+        # an interrupt MID-FILE: a leftover .part and no final file
+        os.remove(os.path.join(repo, art, "0.1.3", "webui-x-0.1.3.pom"))
+        open(os.path.join(repo, art, "0.1.3", ".webui-x-0.1.3.pom.part"), "w").write("<proj")
+        maven_publish(staging, repo, "0.1.3")
+        check("an interrupted copy (.part left behind) is resumed", sorted(os.listdir(os.path.join(repo, art, "0.1.3"))),
+              ["webui-x-0.1.3.jar", "webui-x-0.1.3.pom"])
+        check("metadata is written atomically (no .part left)",
+              [f for f in os.listdir(os.path.join(repo, art)) if f.endswith(".part")], [])
         open(os.path.join(repo, art, "0.1.3", "webui-x-0.1.3.jar"), "w").write("different bytes")
         try:
             maven_publish(staging, repo, "0.1.3")

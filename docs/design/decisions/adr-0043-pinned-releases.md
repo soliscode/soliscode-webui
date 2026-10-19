@@ -178,11 +178,18 @@ The script branches on scheme: `file://` takes the D6 publish path, and `https:/
 
 **Maven: a file repository** at `~/.soliscode/maven-repo`, separate from the `~/.m2` cache. Publishing
 into it, after D7 passes:
-1. refuse if any `com/soliscode/webui/*/0.1.N/` exists;
-2. copy **only** the `*/0.1.N/` directories from staging;
-3. **merge** each artifact's `maven-metadata.xml`: add the version, set `latest`/`release` and
-   `lastUpdated`, and regenerate its `.md5`/`.sha1`, rather than overwriting it. A Python stdlib
-   helper does this, with a selftest over a fixture holding two prior versions.
+1. a *new* release refuses to start if any `com/soliscode/webui/*/0.1.N/` exists (preflight);
+2. copy **only** the `*/0.1.N/` directories from staging, file by file through a temp file and a
+   rename. The copy is **idempotent for this release**, so an interrupted publish can be resumed:
+   a file already present must be byte-identical to staging, a missing one is copied, and a leftover
+   temp file from a copy cut off mid-file is discarded and copied again. Anything else already there
+   is a different release, and the copy refuses it;
+3. **merge** each artifact's `maven-metadata.xml` rather than overwriting it: add the version, set
+   `latest`/`release` and `lastUpdated`, and regenerate its `.md5`/`.sha1`, all written atomically. A
+   Python stdlib helper does this, with a selftest over a fixture holding two prior versions.
+
+npm is idempotent the same way: on resume, a version already in the registry is accepted only if its
+`dist.shasum` equals the staged tarball's.
 
 **npm: Verdaccio**, pinned **with its transitive dependencies**. A committed `package.json` and
 lockfile under `tools/release/verdaccio/` are installed with `--ignore-workspace --frozen-lockfile`.
@@ -268,7 +275,13 @@ step completed.
   continues from the recorded step, **using the kept staging and `C`, whatever `main`'s HEAD is now**.
   It never rebuilds, so one version cannot mix bytes from two builds, and a merge after a partial
   publish cannot strand N. A new release refuses to start while a published-but-incomplete release
-  exists.
+  exists. Staging is needed until the release is recorded, and `cleanup` is recorded before staging is
+  deleted, so a crash at any step resumes.
+
+**One run at a time.** An exclusive lock in the release home (`mkdir`, with the pid renamed in) covers
+the whole run. A lock with no pid yet counts as held; a stale one (its pid gone) is taken over by
+rename, so of two runs doing that only one wins. A run that never took the lock touches nothing on
+exit. Without the lock, a second run's leftover sweep would delete a live run's staging.
 
 ### D8. Tag the gated commit, then record
 
