@@ -228,8 +228,20 @@ class SwpAuthIntegrationTest {
          * answer "did a DELTA arrive before the reject?" — by the time it has found the reject, anything
          * that preceded it is gone. A #233 test asserts exactly that absence, and asserting it against
          * the queue would have proved only that nothing arrived AFTERWARDS.
+         *
+         * <p>Appended by the WebSocket receive thread, so READ IT ONLY THROUGH {@link #seenSnapshot}. The
+         * synchronized wrapper makes each call atomic, not a sequence of calls and not iteration: an
+         * `indexOf` + `subList(...).stream()` on the live list threw ConcurrentModificationException when a
+         * frame arrived in between (#256).
          */
         private final List<SwpFrame> seen = Collections.synchronizedList(new ArrayList<>());
+
+        /** Every frame received so far, copied under the list's own lock. */
+        List<SwpFrame> seenSnapshot() {
+            synchronized (seen) {
+                return List.copyOf(seen);
+            }
+        }
 
         @Override
         public void onOpen(final Session session, final EndpointConfig config) {
@@ -603,12 +615,6 @@ class SwpAuthIntegrationTest {
             // containment itself — that the re-pointed table does not keep the output its subscribers
             // are attached to, so no row from the NEW input can reach them — is pinned where it can be
             // observed, in `VirtualTableServiceTest`.
-            final int rejectAt = client.seen.indexOf(reject);
-            assertTrue(rejectAt >= 0, "the reject is in the record");
-            assertTrue(client.seen.subList(rejectAt + 1, client.seen.size()).stream()
-                            .noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA && f.subId() == subId),
-                    "the drop is terminal: not one DELTA on that sub id after it");
-
             // ...and the re-subscribe is refused, which is where this session learns it is not entitled.
             send(session, new SwpFrame(4, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
                     Subscribe.newBuilder().setTableRef(DERIVED_VIEW)
@@ -618,6 +624,16 @@ class SwpAuthIntegrationTest {
             assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
                     ((SubscribeReject) refused.payload()).getCode(),
                     "now it is a denial: the table it asks for reads something it may not read");
+
+            // Taken AFTER that answer, so the window it can see is everything the server sent on this
+            // socket before answering the re-subscribe — not merely what had arrived when the reject
+            // did. Later frames are still unobserved; that is the edge of this claim, not outside it.
+            final List<SwpFrame> seen = client.seenSnapshot();
+            final int rejectAt = seen.indexOf(reject);
+            assertTrue(rejectAt >= 0, "the reject is in the record");
+            assertTrue(seen.subList(rejectAt + 1, seen.size()).stream()
+                            .noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA && f.subId() == subId),
+                    "the drop is terminal: not one DELTA on that sub id after it, up to the re-subscribe's answer");
         } finally {
             republish(document(MarketDataBackend.TABLE_REF, false));
             session.close();
@@ -705,7 +721,15 @@ class SwpAuthIntegrationTest {
                             || code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
                     "terminal, by whichever observer got there first; was " + code);
             assertNotNull(await(second, MsgType.MSG_TYPE_RESUMED, 5_000), "resume still completes");
-            assertTrue(second.seen.stream().noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA
+            // The replay is written AFTER RESUMED, so a snapshot taken on RESUMED cannot see it — and the
+            // replay is exactly the "not replayed" half of this claim. A PING is handled on this socket's
+            // message thread after the HELLO (and so the whole resume) has returned, so its PONG follows
+            // every replayed frame: snapshot after it. Correct by that ordering, but NOT yet shown by a
+            // mutation: in this test the activation's fence drops the sub before the RESUME arrives (the
+            // reject is STALE, ahead of RESUMED), so no replay is ever attempted — #258.
+            send(secondSocket, SwpFrame.of(2, MsgType.MSG_TYPE_PING, Ping.newBuilder().setTs(1L).build()));
+            assertNotNull(await(second, MsgType.MSG_TYPE_PONG, 5_000), "no PONG after the resume");
+            assertTrue(second.seenSnapshot().stream().noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA
                             && f.subId() == subId),
                     "and not one DELTA for it across the whole resume — not replayed, not continued");
         } finally {
