@@ -228,8 +228,20 @@ class SwpAuthIntegrationTest {
          * answer "did a DELTA arrive before the reject?" — by the time it has found the reject, anything
          * that preceded it is gone. A #233 test asserts exactly that absence, and asserting it against
          * the queue would have proved only that nothing arrived AFTERWARDS.
+         *
+         * <p>Appended by the WebSocket receive thread, so READ IT ONLY THROUGH {@link #seenSnapshot}. The
+         * synchronized wrapper makes each call atomic, not a sequence of calls and not iteration: an
+         * `indexOf` + `subList(...).stream()` on the live list threw ConcurrentModificationException when a
+         * frame arrived in between (#256).
          */
         private final List<SwpFrame> seen = Collections.synchronizedList(new ArrayList<>());
+
+        /** Every frame received so far, copied under the list's own lock. */
+        List<SwpFrame> seenSnapshot() {
+            synchronized (seen) {
+                return List.copyOf(seen);
+            }
+        }
 
         @Override
         public void onOpen(final Session session, final EndpointConfig config) {
@@ -603,9 +615,11 @@ class SwpAuthIntegrationTest {
             // containment itself — that the re-pointed table does not keep the output its subscribers
             // are attached to, so no row from the NEW input can reach them — is pinned where it can be
             // observed, in `VirtualTableServiceTest`.
-            final int rejectAt = client.seen.indexOf(reject);
+            // One snapshot for all three reads: frames arriving later are outside the window anyway.
+            final List<SwpFrame> seen = client.seenSnapshot();
+            final int rejectAt = seen.indexOf(reject);
             assertTrue(rejectAt >= 0, "the reject is in the record");
-            assertTrue(client.seen.subList(rejectAt + 1, client.seen.size()).stream()
+            assertTrue(seen.subList(rejectAt + 1, seen.size()).stream()
                             .noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA && f.subId() == subId),
                     "the drop is terminal: not one DELTA on that sub id after it");
 
@@ -705,7 +719,7 @@ class SwpAuthIntegrationTest {
                             || code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
                     "terminal, by whichever observer got there first; was " + code);
             assertNotNull(await(second, MsgType.MSG_TYPE_RESUMED, 5_000), "resume still completes");
-            assertTrue(second.seen.stream().noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA
+            assertTrue(second.seenSnapshot().stream().noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA
                             && f.subId() == subId),
                     "and not one DELTA for it across the whole resume — not replayed, not continued");
         } finally {
