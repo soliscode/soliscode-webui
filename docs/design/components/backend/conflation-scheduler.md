@@ -108,7 +108,7 @@ class producer).
   *As implemented (v1, #257):* there is no deterministic encode failure to fail on yet. The DELTA
   encoder maps every field carrier and leaves an unknown one unset, so a subscription is never failed
   with `ERROR`. What is guaranteed is the other half: **others unaffected, and the cadence survives.**
-  A sink failure keeps its batch and is retried on the next tick, and the timer task isolates each
+  A sink failure puts its keys back in the dirty set and the next tick resends their latest values, and the timer task isolates each
   subscription and lets nothing escape, because a periodic task that throws is cancelled for good. A
   failure that repeats is logged once per streak with its trace, then once on recovery.
 

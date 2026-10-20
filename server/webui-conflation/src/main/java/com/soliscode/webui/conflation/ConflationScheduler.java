@@ -67,7 +67,9 @@ public final class ConflationScheduler implements AutoCloseable {
     private Thread delivering;
     // Failures in the current streak, per subscription (#257). A failure that repeats does so on every
     // tick, so only the first of a streak is logged with its stack trace; success logs the recovery.
-    private final Map<Integer, Integer> failureStreaks = new ConcurrentHashMap<>();
+    // Guarded by flushLock: every read and write is under it, so a report cannot land on the NEXT
+    // registration of a reused sub id (a re-SUBSCRIBE deregisters and registers the same id).
+    private final Map<Integer, Integer> failureStreaks = new HashMap<>();
     private ScheduledExecutorService timer;
 
     public ConflationScheduler(final FlushSink sink) {
@@ -210,25 +212,40 @@ public final class ConflationScheduler implements AutoCloseable {
      */
     public void flushAll() {
         for (final Integer subId : subscriptions.keySet()) {
-            try {
-                flush(subId);
-            } catch (final Throwable t) {   // the timer must outlive any one subscription's failure
-                reportFailure(subId, t);
+            // flushLock across the flush AND its report (reentrant; `flush` takes it anyway): released
+            // between them, a deregister + register of the same id could run in the gap and inherit this
+            // failure. UNCOVERED by a test: the gap cannot be forced without a hook in production code.
+            synchronized (flushLock) {
+                try {
+                    flush(subId);
+                } catch (final Throwable t) {   // the timer must outlive any one subscription's failure
+                    reportFailure(subId, t);
+                }
             }
         }
     }
 
-    /** Logs the FIRST failure of a streak with its trace; later ones only count (see the field). */
+    /**
+     * Logs the FIRST failure of a streak with its trace; later ones only count (see the field). Caller
+     * holds flushLock. Never throws: it runs inside the timer's catch, where a throw (an OOM building
+     * the message, a failing log backend) would cancel the timer after all.
+     */
     private void reportFailure(final int subId, final Throwable t) {
-        if (failureStreaks.merge(subId, 1, Integer::sum) == 1) {
-            LOG.log(t instanceof Error ? Level.ERROR : Level.WARNING, "conflation flush failed for sub " + subId
-                    + "; retrying every tick, further failures are not logged until it recovers", t);
+        try {
+            if (failureStreaks.merge(subId, 1, Integer::sum) == 1) {
+                LOG.log(t instanceof Error ? Level.ERROR : Level.WARNING, "conflation flush failed for sub "
+                        + subId + "; retrying every tick, further failures are not logged until it recovers", t);
+            }
+        } catch (final Throwable ignored) {   // see the javadoc: nothing may escape the timer task
+            // Nothing safer to do: the next tick retries the subscription regardless.
         }
     }
 
     /** Whether {@code subId} is in a failure streak (for tests). */
     boolean failing(final int subId) {
-        return failureStreaks.containsKey(subId);
+        synchronized (flushLock) {
+            return failureStreaks.containsKey(subId);
+        }
     }
 
     /** Starts a single global cadence timer flushing all subscriptions (v1; per-view wheel later). */
