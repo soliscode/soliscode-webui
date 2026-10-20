@@ -167,6 +167,11 @@ if [[ $mode == new ]]; then
   VERSION="0.1.$(( ${last:-0} + 1 ))"
   PREVIOUS="${last:+v0.1.$last}"
   git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null && die "tag v$VERSION already exists"
+  # One release per commit (#251). The client version reads the release tag on HEAD for a consumer
+  # building from it, and a commit carrying two cannot say which it is. NEW mode only: on --resume, C
+  # legitimately carries this release's own tag once the `tagged` step has run.
+  already="$(git tag --points-at HEAD --list 'v0.1.*')"
+  [[ -z "$already" ]] || die "HEAD is already released as $(echo $already); make a new commit to release again"
   maven_has_any && die "$VERSION already exists in $WEBUI_MAVEN_REPO"
   preflight_registries
   for n in $(npm_names); do npm_has "$n" && die "$n@$VERSION already exists in $WEBUI_NPM_REGISTRY"; done

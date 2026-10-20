@@ -97,7 +97,9 @@ soliscode-webui/
   strict; ESLint + Prettier; Vitest per package; Playwright in `client/apps/dev-harness` and the
   example app.
 - Versioning: all `@soliscode/*` packages version in lockstep with the repo release (single
-  version, semantic; ADR-0015). Changesets not needed while versions are locked.
+  version, semantic; ADR-0015). Changesets not needed while versions are locked. The client's
+  HELLO `ver` is that release version, set at build time by `tools/client-version` (ADR-0043
+  §Consequences).
 - The optional unified build (`-Pwith-client` Maven profile) drives pnpm via
   `frontend-maven-plugin` so `mvn verify` can build everything for release; day-to-day dev uses
   the native toolchains directly.

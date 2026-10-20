@@ -17,6 +17,7 @@ security-lint-selftest pnpm lint:selftest
 security-sast          pnpm sast
 security-sast-test     pnpm sast:test
 security-csp           pnpm csp:test
+client-version-test    pnpm client-version:test
 release-selftest       python3 -I tools/release/release_lib.py selftest
 e2e-dev-harness        pnpm --filter dev-harness e2e
 e2e-demo               pnpm --filter demo e2e

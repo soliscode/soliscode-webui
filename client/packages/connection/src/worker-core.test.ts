@@ -218,6 +218,18 @@ describe('worker token custody', () => {
     expect((hello.payload as Hello).token).toBe('dev-xyz');
   });
 
+  // #251: `client.ver` is the build-time constant, not a literal. vitest.config.ts defines it as a
+  // value no build produces, so this fails if the frame hard-codes a version again.
+  it('HELLO carries the build-time client version', () => {
+    const { send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    const ws = socket();
+    ws.open();
+    const hello = lastFrame(ws.sent);
+    expect(hello.type).toBe(MsgType.HELLO);
+    expect((hello.payload as Hello).client?.ver).toBe('9.9.9-test');
+  });
+
   it('OIDC mode waits for login, exchanges the code, then HELLOs with the access token', async () => {
     vi.stubGlobal(
       'fetch',

@@ -104,8 +104,35 @@ def cmd_revision_check():
     bom_rev = text(pom(os.path.join(ROOT, "server/webui-bom/pom.xml")), "m:properties/m:revision")
     if not root_rev or root_rev != bom_rev:
         die(f"<revision> differs: root {root_rev!r}, webui-bom {bom_rev!r} (ADR-0043 D2: they must be equal)")
-    print(f"revision-check: root and webui-bom both default to {root_rev}")
+    # The npm side of the same rule: in-tree package versions are the never-published placeholder
+    # (D1). The client version (#251, tools/client-version) reads "not the placeholder" as "a stamped
+    # release build", so a stray bump would make every dev build claim to be a release.
+    problems = npm_placeholder_problems(source_package_versions(ROOT))
+    if problems:
+        # In the message itself: both callers discard stdout (`revision-check >/dev/null`).
+        die(f"revision-check: not at the placeholder {NPM_PLACEHOLDER}: " + "; ".join(problems))
+    print(f"revision-check: root and webui-bom both default to {root_rev}; client packages at {NPM_PLACEHOLDER}")
     return 0
+
+
+NPM_PLACEHOLDER = "0.1.0"
+
+
+def source_package_versions(src):
+    out = {}
+    packages = os.path.join(src, "client", "packages")
+    for d in sorted(os.listdir(packages)):
+        pj = os.path.join(packages, d, "package.json")
+        if os.path.isfile(pj):
+            with open(pj, encoding="utf-8") as f:
+                m = json.load(f)
+            out[m["name"]] = m.get("version")
+    return out
+
+
+def npm_placeholder_problems(versions):
+    return [f"{n}: version {v}, not the placeholder {NPM_PLACEHOLDER}"
+            for n, v in sorted(versions.items()) if v != NPM_PLACEHOLDER]
 
 
 # -------------------------------------------------------------------------------------------- D7.1
@@ -244,6 +271,27 @@ def tarball_manifests(directory):
     return out
 
 
+def tarball_dist_js(path):
+    """Every JavaScript file under package/dist of one tarball, by member name (source maps excluded)."""
+    with tarfile.open(path) as t:
+        return {m.name: t.extractfile(m).read().decode("utf-8", "replace") for m in t.getmembers()
+                if m.isfile() and m.name.startswith("package/dist/") and m.name.endswith(".js")}
+
+
+def client_version_problems(js_files, version):
+    """HELLO's `client.ver` (#251) as BUILT into @soliscode/connection: present, and fully substituted.
+
+    Every file, not `worker-core.js`: the two lib entries share code, so that file is a one-line
+    re-export and the literal lives in a content-hashed chunk. A define that was not applied leaves the
+    identifier itself behind (its `typeof` guard), which does not depend on quoting or folding."""
+    problems = []
+    if not any(f'"{version}"' in src or f"'{version}'" in src for src in js_files.values()):
+        problems.append(f"@soliscode/connection: no dist/*.js carries the client version {version}")
+    problems += [f"@soliscode/connection: {name} still references __SC_CLIENT_VERSION__ (define not applied)"
+                 for name, src in sorted(js_files.items()) if "__SC_CLIENT_VERSION__" in src]
+    return problems
+
+
 def npm_order(manifests):
     """Tarball names, every package after its @soliscode dependencies (leaves first)."""
     by_name = {m["name"]: tgz for tgz, m in manifests.items()}
@@ -294,6 +342,9 @@ def cmd_npm_check_staging(directory, version, src):
     expected = source_package_names(src)
     problems += [f"{n}: in client/packages but not staged" for n in sorted(expected - staged)]
     problems += [f"{n}: staged but not in client/packages" for n in sorted(staged - expected)]
+    for tgz, m in manifests.items():
+        if m["name"] == "@soliscode/connection":
+            problems += client_version_problems(tarball_dist_js(os.path.join(directory, tgz)), version)
     for p in problems:
         print(f"  - {p}")
     if problems:
@@ -562,6 +613,16 @@ def selftest():
     check("a ranged sibling fails", len(npm_staging_problems(bad, "0.1.5")), 1)
     bad["b.tgz"]["dependencies"]["@soliscode/a"] = "workspace:*"
     check("an unrewritten workspace: fails", len(npm_staging_problems(bad, "0.1.5")), 2)
+    # #251: the stub-plus-chunk layout the lib build really produces
+    chunks = {"package/dist/worker-core.js": 'export { t as runConnectionWorker } from "./worker-core-Ab1.js";',
+              "package/dist/worker-core-Ab1.js": 'const v = "0.1.5"; send({ ver: v });'}
+    check("the version in a shared chunk passes", client_version_problems(chunks, "0.1.5"), [])
+    check("a missing version fails", len(client_version_problems(chunks, "0.1.6")), 1)
+    left = dict(chunks, **{"package/dist/worker-core-Ab1.js":
+                           'const v = typeof __SC_CLIENT_VERSION__ === "string" ? __SC_CLIENT_VERSION__ : "0.1.5";'})
+    check("an unapplied define fails even when the fallback matches", len(client_version_problems(left, "0.1.5")), 1)
+    check("client packages at the placeholder pass", npm_placeholder_problems({"@soliscode/a": "0.1.0"}), [])
+    check("a bumped client package fails", len(npm_placeholder_problems({"@soliscode/a": "0.1.0", "@soliscode/b": "0.1.2"})), 1)
     check("leaves come first", npm_order({"b.tgz": good["b.tgz"], "a.tgz": good["a.tgz"]}), ["a.tgz", "b.tgz"])
     check("every exports target is listed",
           sorted(export_targets({".": {"types": "./d.ts", "import": "./i.js"}, "./worker": "./w.js"})),
