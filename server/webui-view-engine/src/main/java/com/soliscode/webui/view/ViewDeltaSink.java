@@ -3,6 +3,14 @@ package com.soliscode.webui.view;
 /**
  * Receiver of a view's {@link ViewDelta} stream — implemented by the Conflation Scheduler in
  * production (view-engine.md). One sink per subscription.
+ *
+ * <p><strong>Called holding the table's monitor.</strong> Every view operation — an applied record, a
+ * viewport or filter change, a reseed — emits under {@code synchronized (table)}, so whatever lock an
+ * implementation takes becomes reachable from that table's ingest and from every thread that holds it.
+ * Everything an implementation can reach from here must END in a leaf lock (one under which nothing
+ * else is called): the SWP seam's own monitor leads only to the conflation scheduler's per-subscription
+ * state, which is a leaf. A session's send lock is not, and reaching it from here was a deadlock (#245,
+ * session-manager.md §Lock order).
  */
 @FunctionalInterface
 public interface ViewDeltaSink {
