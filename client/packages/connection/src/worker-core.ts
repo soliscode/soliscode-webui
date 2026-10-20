@@ -78,6 +78,7 @@ import {
 } from '@soliscode/protocol';
 
 import { exchangeCode, refreshTokens, type OidcConfig, type TokenSet } from './auth.js';
+import { CLIENT_VERSION } from './client-version.js';
 import { type HostConnectEvent, type HostPort, type HostScope } from './host-port.js';
 import { LinkBusCore } from './link-bus.js';
 import {
@@ -1332,7 +1333,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           payload: create(HelloSchema, {
             token: tokens?.accessToken ?? devToken ?? 'dev',
             proto: { major: PROTOCOL_VERSION_MAJOR, minor: PROTOCOL_VERSION_MINOR },
-            client: { app: clientApp, ver: '0.1.0' },
+            client: { app: clientApp, ver: CLIENT_VERSION },
             resume: resumePayload(),
           }),
         })

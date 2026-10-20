@@ -364,11 +364,24 @@ only be shown by that first real publish.
   one flake from forcing a full re-run.
 - `RELEASES.md` is the caller-facing record; `~/.soliscode/` holds the local registries and the kept
   staging.
-- **Left wrong, and filed as a follow-up**: the client HELLO sends a hard-coded `ver: '0.1.0'`
-  (`worker-core.ts:1335`), while `session.proto:41` specifies the "repo release version". Nothing on the
-  server reads `ClientInfo` (`git grep "ClientInfo\|hasClient" -- 'server/*/src/main'` → empty). The
-  shell is built by consumers from the tag, where the package versions are the placeholder, so stamping
-  it needs its own decision.
+- **The client's HELLO version** (`ClientInfo.ver`, `session.proto`; #251). It is fixed when
+  `@soliscode/connection` is built, and the two builds that produce a released client see different
+  inputs. The release build has package.json stamped (D3) but no tag yet; a consumer's build from the
+  tag has the tag but the placeholder package.json (D9). So `tools/client-version` takes, in order:
+  1. `SC_CLIENT_VERSION` if set: the consumer guide passes it. A value contradicting the single
+     release tag on HEAD is refused.
+  2. connection's package.json if it is not the placeholder `0.1.0`: the release build.
+     `revision-check` asserts the in-tree versions are the placeholder, so a stray bump cannot pose
+     as a release.
+  3. The single `v0.1.N` tag on a clean HEAD (`git tag --points-at`, not `describe`, which reports the
+     newest of two). Two such tags is an error, and `release.sh` refuses to release a commit that is
+     already released, so it cannot create that state.
+  4. Otherwise `0.1.0-SNAPSHOT`, matching Maven's day-to-day version.
+
+  The root `build` and `typecheck` run through its `--exec` wrapper, which sets the variable for Turbo.
+  `turbo.json` declares it, so it is hashed and a tag change cannot replay a stale build.
+  `npm-check-staging` asserts that the staged connection tarball carries `"0.1.N"` and no unsubstituted
+  `__SC_CLIENT_VERSION__`.
 
 ## Alternatives considered
 

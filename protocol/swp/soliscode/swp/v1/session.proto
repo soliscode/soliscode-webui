@@ -38,7 +38,9 @@ message Resume {
 message ClientInfo {
   // Application id from the Application Definition (doc 07), e.g. "market-app".
   string app = 1;
-  // Client build version (repo release version, doc 12).
+  // Client build version (repo release version, doc 12): "0.1.N" for a released client, else
+  // "0.1.0-SNAPSHOT". Fixed when @soliscode/connection is built; where it comes from is ADR-0043
+  // §Consequences (#251).
   string ver = 2;
 }
 

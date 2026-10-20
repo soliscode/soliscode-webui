@@ -4,6 +4,8 @@ import { defineConfig } from 'vitest/config';
 // worker core + real WebSocket handshake are exercised by the dev-harness Playwright e2e).
 // Q2 coverage gates arrive with the full connection layer in M1.
 export default defineConfig({
+  // A value no build produces, so the HELLO test proves the frame carries the DEFINED constant (#251).
+  define: { __SC_CLIENT_VERSION__: JSON.stringify('9.9.9-test') },
   test: {
     coverage: {
       provider: 'v8',

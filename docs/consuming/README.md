@@ -67,8 +67,11 @@ has on it (`buf` must be on your `PATH`: the protocol package generates its sour
 
 ```bash
 git -C <framework checkout> worktree add --detach ~/.soliscode/webui-src/0.1.N v0.1.N
-cd ~/.soliscode/webui-src/0.1.N && pnpm install --frozen-lockfile && VITE_SWP_URL=ws://localhost:<port>/swp pnpm build
+cd ~/.soliscode/webui-src/0.1.N && pnpm install --frozen-lockfile && SC_CLIENT_VERSION=0.1.N VITE_SWP_URL=ws://localhost:<port>/swp pnpm build
 ```
+
+`SC_CLIENT_VERSION` is the version the browser reports in its handshake. Without it the build takes the
+release tag on the checked-out commit, and refuses a value that contradicts that tag.
 
 **Read the javadoc.** Every release carries **sources and javadoc jars**. The contracts of this SPI
 live there, not in prose documents: what `stop()` promises about in-flight callbacks, why
