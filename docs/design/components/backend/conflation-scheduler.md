@@ -105,6 +105,12 @@ class producer).
   is metered — sustained overrun is a capacity signal (R3 sizing), not a correctness issue since
   conflation absorbs the delay.
 - Encode failure for a frame (schema bug): subscription is failed with `ERROR`, others unaffected.
+  *As implemented (v1, #257):* there is no deterministic encode failure to fail on yet. The DELTA
+  encoder maps every field carrier and leaves an unknown one unset, so a subscription is never failed
+  with `ERROR`. What is guaranteed is the other half: **others unaffected, and the cadence survives.**
+  A sink failure keeps its batch and is retried on the next tick, and the timer task isolates each
+  subscription and lets nothing escape, because a periodic task that throws is cancelled for good. A
+  failure that repeats is logged once per streak with its trace, then once on recovery.
 
 ## Performance notes
 

@@ -97,6 +97,75 @@ class ConflationLifecycleTest {
                 "latest value must be resent after a failed flush");
     }
 
+    /**
+     * #257: the cadence timer's task must never throw — a periodic task that throws is cancelled for
+     * good, and the session silently stops flushing. Mutation: remove the per-subscription catch in
+     * {@code flushAll} → the first Error cancels the timer → the latch never opens → red.
+     */
+    @Test
+    void theTimerOutlivesAnErrorFromTheSink() throws InterruptedException {
+        final AtomicInteger calls = new AtomicInteger();
+        final CountDownLatch deliveredAfterTheError = new CountDownLatch(1);
+        final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> {
+            if (calls.getAndIncrement() == 0) {
+                throw new AssertionError("induced Error on the timer thread");
+            }
+            deliveredAfterTheError.countDown();
+        });
+        scheduler.register(1).onViewDelta(new ViewDelta.Enter(0, K, FieldMap.builder().int64("a", 1).build()));
+        scheduler.start(20);
+        try {
+            assertTrue(deliveredAfterTheError.await(5, TimeUnit.SECONDS),
+                    "the timer must keep flushing after a sink Error");
+        } finally {
+            scheduler.close();
+        }
+    }
+
+    /** One subscription's failure does not stop the others in the same pass. Mutation: as above → red. */
+    @Test
+    void flushAllIsolatesEachSubscription() {
+        final List<Integer> delivered = new ArrayList<>();
+        final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> {
+            if (subId == 1) {
+                throw new AssertionError("sub 1 always fails");
+            }
+            delivered.add(subId);
+        });
+        scheduler.register(1).onViewDelta(new ViewDelta.Enter(0, K, FieldMap.builder().int64("a", 1).build()));
+        scheduler.register(2).onViewDelta(new ViewDelta.Enter(0, K, FieldMap.builder().int64("a", 2).build()));
+        scheduler.flushAll();
+        assertEquals(List.of(2), delivered);
+        assertTrue(scheduler.failing(1));
+        assertFalse(scheduler.failing(2));
+    }
+
+    /** The streak that keys the log-once policy: set on failure, cleared by success and by deregister. */
+    @Test
+    void aFailureStreakIsClearedBySuccessAndByDeregister() {
+        final AtomicInteger calls = new AtomicInteger();
+        final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> {
+            if (calls.getAndIncrement() < 2) {
+                throw new IllegalStateException("fails twice");
+            }
+        });
+        scheduler.register(1).onViewDelta(new ViewDelta.Enter(0, K, FieldMap.builder().int64("a", 1).build()));
+        scheduler.flushAll();
+        scheduler.flushAll();
+        assertTrue(scheduler.failing(1), "still failing after two attempts");
+        scheduler.flushAll();
+        assertFalse(scheduler.failing(1), "a delivery ends the streak");
+
+        final ConflationScheduler always = new ConflationScheduler((subId, batch) -> {
+            throw new IllegalStateException("always");
+        });
+        always.register(3).onViewDelta(new ViewDelta.Enter(0, K, FieldMap.builder().int64("a", 1).build()));
+        always.flushAll();
+        assertTrue(always.failing(3));
+        always.deregister(3);
+        assertFalse(always.failing(3), "deregister forgets the streak");
+    }
+
     @Test
     void acceptAllIngestsABatchAtomicallyAndIgnoresUnknownOrInactiveSubs() {
         final List<ViewDelta> delivered = new ArrayList<>();

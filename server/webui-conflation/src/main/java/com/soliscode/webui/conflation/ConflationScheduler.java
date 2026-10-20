@@ -65,6 +65,9 @@ public final class ConflationScheduler implements AutoCloseable {
     // get: an inner flush would settle its newer snapshot first and the outer one would then overwrite
     // the client mirror with an older one, a lost value (D2). Unreachable today; refused, not assumed.
     private Thread delivering;
+    // Failures in the current streak, per subscription (#257). A failure that repeats does so on every
+    // tick, so only the first of a streak is logged with its stack trace; success logs the recovery.
+    private final Map<Integer, Integer> failureStreaks = new ConcurrentHashMap<>();
     private ScheduledExecutorService timer;
 
     public ConflationScheduler(final FlushSink sink) {
@@ -91,6 +94,7 @@ public final class ConflationScheduler implements AutoCloseable {
      */
     public void deregister(final int subId) {
         synchronized (flushLock) {
+            failureStreaks.remove(subId);
             final SubState state = subscriptions.remove(subId);
             if (state != null) {
                 synchronized (state) {
@@ -172,7 +176,7 @@ public final class ConflationScheduler implements AutoCloseable {
                 downstream.onFlush(subId, inFlight.batch());
                 delivered = true;
             } catch (final RuntimeException e) {
-                LOG.log(Level.WARNING, "conflation flush sink failed for sub " + subId + "; will retry", e);
+                reportFailure(subId, e);
             } finally {
                 delivering = null;
                 // In `finally`, not only after the catch: an Error escaping the sink must still put the
@@ -185,14 +189,46 @@ public final class ConflationScheduler implements AutoCloseable {
                     }
                 }
             }
+            if (delivered) {
+                final Integer failed = failureStreaks.remove(subId);
+                if (failed != null) {
+                    LOG.log(Level.INFO, "conflation flush for sub " + subId + " recovered after " + failed
+                            + " failed attempt(s)");
+                }
+            }
         }
     }
 
-    /** Flushes every subscription, one at a time; {@code flushLock} is released between them. */
+    /**
+     * Flushes every subscription, one at a time; {@code flushLock} is released between them.
+     *
+     * <p>This is the cadence timer's task, and a periodic task that throws is CANCELLED for good: the
+     * session would never flush on its cadence again, and nothing would say so (#257). So each
+     * subscription is isolated and nothing escapes: an {@code Error} from the sink (which {@link #flush}
+     * restores and rethrows for explicit callers), or anything thrown outside the sink, is reported and
+     * that subscription is retried on the next tick while the others carry on.
+     */
     public void flushAll() {
         for (final Integer subId : subscriptions.keySet()) {
-            flush(subId);
+            try {
+                flush(subId);
+            } catch (final Throwable t) {   // the timer must outlive any one subscription's failure
+                reportFailure(subId, t);
+            }
         }
+    }
+
+    /** Logs the FIRST failure of a streak with its trace; later ones only count (see the field). */
+    private void reportFailure(final int subId, final Throwable t) {
+        if (failureStreaks.merge(subId, 1, Integer::sum) == 1) {
+            LOG.log(t instanceof Error ? Level.ERROR : Level.WARNING, "conflation flush failed for sub " + subId
+                    + "; retrying every tick, further failures are not logged until it recovers", t);
+        }
+    }
+
+    /** Whether {@code subId} is in a failure streak (for tests). */
+    boolean failing(final int subId) {
+        return failureStreaks.containsKey(subId);
     }
 
     /** Starts a single global cadence timer flushing all subscriptions (v1; per-view wheel later). */
