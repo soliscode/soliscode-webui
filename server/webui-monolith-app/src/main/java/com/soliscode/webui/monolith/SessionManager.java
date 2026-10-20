@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -18,6 +19,7 @@ import jakarta.websocket.Session;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -44,12 +46,7 @@ public final class SessionManager {
     // Notified with a session id when a session is unregistered (e.g. the notification fan-out releases
     // that session's delivery mailbox). Registered at startup; no dependency back from this class.
     private final List<Consumer<String>> sessionClosedListeners = new CopyOnWriteArrayList<>();
-    private final ScheduledExecutorService retention =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                final Thread t = new Thread(r, "swp-session-retention");
-                t.setDaemon(true);
-                return t;
-            });
+    private final ScheduledExecutorService retention;
     // Per-session fan-out runs here, not on the caller's thread: a session's write is synchronous and
     // can block under backpressure (a slow/subscribed client), and one such client must not stall the
     // publisher or the other sessions. One task per session → independent, isolated writes.
@@ -65,8 +62,22 @@ public final class SessionManager {
     private final SessionLimits limits;
     private final SwpFrameMetrics frameMetrics;
 
+    @Autowired
     public SessionManager(final Environment env, final ResourceAuthorizer resourceAuthorizer,
             final SessionLimits sessionLimits, final SwpFrameMetrics swpFrameMetrics) {
+        this(env, resourceAuthorizer, sessionLimits, swpFrameMetrics,
+                Executors.newSingleThreadScheduledExecutor(r -> {
+                    final Thread t = new Thread(r, "swp-session-retention");
+                    t.setDaemon(true);
+                    return t;
+                }));
+    }
+
+    /** With the retention executor supplied, so a test can run a deferred detach itself (#245). */
+    SessionManager(final Environment env, final ResourceAuthorizer resourceAuthorizer,
+            final SessionLimits sessionLimits, final SwpFrameMetrics swpFrameMetrics,
+            final ScheduledExecutorService retentionExecutor) {
+        this.retention = retentionExecutor;
         this.retentionMs = env.getProperty("webui.session.retention-ms", Long.class, 30_000L);
         this.bufferFrames = env.getProperty("webui.session.resume-buffer-frames", Integer.class, 2048);
         this.bufferBytes = env.getProperty("webui.session.resume-buffer-bytes", Long.class, 8L << 20);
@@ -148,6 +159,24 @@ public final class SessionManager {
     // The retention task self-cancels via the bind-generation check, so the future is not retained.
     @SuppressWarnings("FutureReturnValueIgnored")
     void detach(final ResumableSession session, final Session closing) {
+        // A FAILED WRITE CLOSES THE SOCKET ON THE WRITING THREAD. Tomcat's blocking send calls
+        // `doClose` on a timeout, an interrupt or an I/O error, and `doClose` runs `@OnClose` inline —
+        // so this can be reached holding the session's `sendLock` (every session write is under it),
+        // and `session.detach` takes `lifecycleLock`, which `sendIfMinorAtLeast` and the
+        // re-authorization sweeps take BEFORE `sendLock`. Detaching here would close that cycle (#245).
+        // So a close raised by a write is handed to the retention thread. Deferring is safe: `detach`
+        // is identity-checked, a resume that gets there first already treats the old socket as
+        // possibly still attached (`rebindAndReauthorize`), and a closed socket is never written to.
+        if (session.writingOnCurrentThread()) {
+            try {
+                retention.execute(() -> detach(session, closing));
+            } catch (final RejectedExecutionException shuttingDown) {
+                // Only at shutdown: `shutdown()` stops this executor and then ends every session,
+                // which interrupts a write in flight. The session is being ended anyway.
+                log.debug("SWP detach not deferred, shutting down: session={}", session.sessionId());
+            }
+            return;
+        }
         if (!session.detach(closing)) {
             return; // a reconnect already rebound a newer socket; this is a stale close
         }

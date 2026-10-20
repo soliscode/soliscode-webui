@@ -230,6 +230,13 @@ final class DemandCoordinator implements AutoCloseable {
         //                                the conflation lock for that subscription
         //   SubState -> sendLock         a flushing thread holds the conflation lock and sends
         //
+        // #245 has since removed that third edge (the conflation state lock is now a leaf; a flush
+        // sends holding only the scheduler's flush lock), so THIS cycle is closed twice. That does
+        // not make this method free to synchronize: `DemandCoordinator → SourceRuntime → subsLock` (a
+        // refresh completing inline) still closes a cycle against a session calling here under
+        // `subsLock`. This records the cycle !446 closed, not the whole order, which is written as edges
+        // in session-manager.md §Lock order and checked in `SessionLockOrder`.
+        //
         // An earlier revision claimed `ResumableSession` always runs `onScopesChanged` outside its
         // locks. That was a citation of the comment on the SUBSCRIBE path generalised to every path,
         // and it is false for drop, unsubscribe, resume and the re-authorization sweep.

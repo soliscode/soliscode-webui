@@ -41,6 +41,16 @@ same-thread call — no hand-off on the per-record path); the flush walks it fro
 tick via a single-producer hand-off per subscription (a "claim" flag), keeping the hot path
 lock-free.
 
+*As implemented (v1, #245)*, the claim is a lock pair rather than a flag, with one rule that matters
+more than the lock-free target: **the per-subscription state lock is a leaf** — nothing is called while
+it is held, because views feed it under their table monitor. A flush claims the dirty set under it
+(moving the keys and their as-sent values into an in-flight snapshot), releases it, delivers holding
+only the scheduler's `flushLock`, and settles under it again: success advances the client mirror to the
+snapshot (not to the current rows, which may have moved during delivery), failure — any `Throwable` —
+puts the claimed keys back. `deregister` waits on `flushLock`, so a deregistered subscription receives
+no further delivery; a nested flush from inside a delivery is refused. The whole session lock order is
+in [session-manager.md §Lock order](session-manager.md).
+
 **Flush timer wheel.** A hashed timer wheel (tick 10 ms, 512 slots) runs on a dedicated platform
 thread of the engine pool. Each subscription occupies one slot per its effective cadence
 (session default 100 ms; per-view override from metadata `updateCadenceMs`, clamped to policy —

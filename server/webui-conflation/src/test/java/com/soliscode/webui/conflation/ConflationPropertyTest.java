@@ -1,5 +1,6 @@
 package com.soliscode.webui.conflation;
 
+import java.util.Iterator;
 import java.util.List;
 
 import net.jqwik.api.Arbitraries;
@@ -74,6 +75,71 @@ class ConflationPropertyTest {
                 "conflation must not amplify the delta count (" + conflatedCount[0] + " > "
                         + directCount[0] + ")");
     }
+
+    /**
+     * #245: the same convergence with deltas arriving WHILE a batch is being delivered, and deliveries
+     * failing at random. The scheduler no longer holds a subscription's state across delivery, so a
+     * change can land between "batch computed" and "batch settled"; settling the client mirror to what
+     * is CURRENT at that point (rather than what was sent) would mark those changes delivered when they
+     * were not, and the conflated window would diverge from the oracle. The ops run on the delivering
+     * thread, from inside {@code onFlush}, so the interleaving is exact rather than timing-dependent.
+     */
+    @Property(tries = 300)
+    void convergesWhenDeltasArriveDuringDeliveryAndDeliveriesFail(
+            @ForAll("ops") final List<Op> ops,
+            @ForAll("filters") final int filterChoice,
+            @ForAll("sorts") final List<SortKey> sort,
+            @ForAll("viewports") final Viewport viewport,
+            @ForAll("deliveries") final List<Delivery> deliveries) {
+        final MaterializedTable table = new MaterializedTable("t");
+        final RowFilter filter = filterFor(filterChoice);
+        final WindowModel direct = new WindowModel();
+        table.createView(filter, sort, viewport, direct);
+
+        final WindowModel conflated = new WindowModel();
+        final Iterator<Op> pending = ops.iterator();
+        final Iterator<Delivery> plan = deliveries.iterator();
+        final boolean[] settling = {false};
+        final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> {
+            final Delivery d = settling[0] || !plan.hasNext() ? new Delivery(0, false) : plan.next();
+            // Ops land mid-delivery: after the batch was computed, before it settles.
+            for (int i = 0; i < d.opsDuring() && pending.hasNext(); i++) {
+                applyOp(table, pending.next());
+            }
+            if (d.fails()) {
+                throw new IllegalStateException("induced delivery failure");
+            }
+            batch.forEach(conflated::onViewDelta);
+        });
+        table.createView(filter, sort, viewport, scheduler.register(7));
+
+        int n = 0;
+        while (pending.hasNext()) {
+            applyOp(table, pending.next());
+            if (++n % 3 == 0) {
+                scheduler.flush(7);
+            }
+        }
+        // Settle: no more failures, no more mid-delivery ops; flush until nothing is left to send.
+        settling[0] = true;
+        scheduler.flush(7);
+        scheduler.flush(7);
+
+        assertEquals(direct.keys(), conflated.keys(), "window order");
+        assertEquals(direct.total(), conflated.total(), "total rows");
+        for (final RecordKey key : direct.keys()) {
+            assertEquals(direct.fieldsOf(key), conflated.fieldsOf(key), "fields for " + key);
+        }
+    }
+
+    @Provide
+    Arbitrary<List<Delivery>> deliveries() {
+        return Combinators.combine(Arbitraries.integers().between(0, 3), Arbitraries.of(false, false, true))
+                .as(Delivery::new).list().ofMaxSize(40);
+    }
+
+    /** One delivery's behaviour: how many ops land while it is in flight, and whether it fails. */
+    record Delivery(int opsDuring, boolean fails) { }
 
     private static void applyOp(final MaterializedTable table, final Op op) {
         switch (op.kind()) {

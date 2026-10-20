@@ -581,6 +581,11 @@ final class ResumableSession {
         }
     }
 
+    /** Whether the current thread is inside one of this session's socket writes (#245). */
+    boolean writingOnCurrentThread() {
+        return Thread.holdsLock(sendLock);
+    }
+
     /**
      * Detaches on socket close, but only if {@code closing} is still the bound socket — a reconnect
      * may have already rebound a newer one, and that older socket's late close must not detach it.
@@ -588,6 +593,7 @@ final class ResumableSession {
      */
     @SuppressWarnings("ReferenceEquality") // Session identity (same instance), not value equality.
     boolean detach(final Session closing) {
+        SessionLockOrder.requireNotWriting(sendLock, sessionId);
         synchronized (lifecycleLock) {
             if (closed || this.socket != closing) {
                 return false;
@@ -653,26 +659,6 @@ final class ResumableSession {
     }
 
     /**
-     * The one ordering rule between this session's locks: {@code subsLock} is taken BEFORE
-     * {@code sendLock}, never after.
-     *
-     * <p>Checked rather than documented because the violation is a deadlock, and a deadlock is the
-     * one failure that leaves nothing to read: a status task holding {@code subsLock} and waiting for
-     * {@code sendLock}, against a resume holding {@code sendLock} and waiting for {@code subsLock} —
-     * two threads, no exception, no log line, a session that simply stops. It happened once already,
-     * inside the fix for the routing race that introduced {@code subsLock}. This turns the inversion
-     * into a thrown exception at the moment it is made, naming the rule it broke.
-     */
-    private void requireSubsBeforeSend() {
-        // Already holding it is not an inversion: the order was respected when it was first taken,
-        // and a monitor is reentrant. Only taking it FRESH under `sendLock` is the cycle.
-        if (Thread.holdsLock(sendLock) && !Thread.holdsLock(subsLock)) {
-            throw new IllegalStateException(
-                    "lock order: subsLock must be taken before sendLock (session " + sessionId + ")");
-        }
-    }
-
-    /**
      * Push the CURRENT source health to every live subscription on {@code tableId} (doc 08).
      *
      * <p>Per SUBSCRIPTION, not per session: the frame rides a `sub_id`, and a client routes it to the
@@ -692,7 +678,7 @@ final class ResumableSession {
         if (!attached()) {
             return;
         }
-        requireSubsBeforeSend();
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
         synchronized (subsLock) {
             for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
                 if (tableId.equals(entry.getValue())) {
@@ -758,7 +744,7 @@ final class ResumableSession {
         if (!attached()) {
             return;
         }
-        requireSubsBeforeSend();
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
         synchronized (subsLock) {
             for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
                 // FORWARDS. A wake announces a PHYSICAL scope, and the subscriptions that care are
@@ -790,7 +776,7 @@ final class ResumableSession {
         if (!attached()) {
             return;
         }
-        requireSubsBeforeSend();
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
         synchronized (subsLock) {
             subTableRefs.forEach((subId, tableRef) -> sendCurrentSubState(subId, tableRef));
         }
@@ -999,8 +985,9 @@ final class ResumableSession {
      * Reconnect (doc 08 §resume): per active subscription decide CONTINUOUS (the buffer still covers
      * the client's last seq for that stream) vs GAP (it overflowed), send RESUMED, replay the missed
      * frames for the continuous ones, and drop the gapped ones (the client re-subscribes). Held under
-     * {@code sendLock} so no live flush interleaves. The replay frames are captured <em>before</em>
-     * RESUMED is sent, because appending RESUMED can itself evict the oldest buffered frame.
+     * the conflation flush lock (no flush is in flight or starts) and {@code sendLock}. The replay
+     * frames are captured <em>before</em> RESUMED is sent, because appending RESUMED can itself evict
+     * the oldest buffered frame.
      */
     void resume(final Map<Integer, Long> lastSeqBySub, final long controlSeq) {
         // `subsLock` OUTSIDE `sendLock` — this session's one order — so the gapped subs can be dropped
@@ -1008,40 +995,11 @@ final class ResumableSession {
         // one round) leaves a window in which the conflation timer can flush a DELTA for a stream the
         // client has just been told to re-snapshot: the client re-SUBSCRIBEs that sub id immediately
         // and routes deltas on it unconditionally, so old-view rows land in the pending reset.
-        requireSubsBeforeSend();
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
         synchronized (subsLock) {
-            synchronized (sendLock) {
-                final List<SubResume> verdicts = new ArrayList<>();
-                // Control scope (sub 0) is never gapped — RESUMED itself re-establishes it.
-                verdicts.add(SubResume.newBuilder().setSubId(0)
-                        .setVerdict(ResumeVerdict.RESUME_VERDICT_CONTINUOUS).build());
-                final List<Integer> gapped = new ArrayList<>();
-                final List<SentFrame> toReplay = new ArrayList<>();
-                for (final int subId : new ArrayList<>(views.keySet())) {
-                    final long last = lastSeqBySub.getOrDefault(subId, 0L);
-                    final boolean continuous = resumeBuffer.covers(subId, last);
-                    verdicts.add(SubResume.newBuilder().setSubId(subId).setVerdict(continuous
-                            ? ResumeVerdict.RESUME_VERDICT_CONTINUOUS
-                            : ResumeVerdict.RESUME_VERDICT_GAP).build());
-                    if (continuous) {
-                        toReplay.addAll(resumeBuffer.replay(subId, last));
-                    } else {
-                        gapped.add(subId);
-                    }
-                }
-                // Replay in original send order across streams.
-                toReplay.sort((a, b) -> Long.compare(a.seq(), b.seq()));
-                send(0, MsgType.MSG_TYPE_RESUMED, Resumed.newBuilder().addAllSubs(verdicts).build());
-                for (final SentFrame frame : toReplay) {
-                    writeBytes(frame.bytes());
-                }
-                // `dropSub` re-enters `subsLock` (already held, so not an inversion) and deregisters
-                // the stream before any flush can run.
-                for (final int subId : gapped) {
-                    dropSub(subId);
-                }
-                log.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
-            }
+            // The flush lock BEFORE `sendLock`: the gapped drop deregisters under `sendLock`, and a
+            // deregister waits out an in-flight flush, which waits for `sendLock` to send (#245).
+            conflation.excludingFlushes(() -> resumeLocked(lastSeqBySub, controlSeq));
             // Re-assert source health after the replay, with `sendLock` released (each frame takes it
             // again). A status is never retained, so a session that was detached heard nothing while
             // it was gone — and the source may have recovered in that time. This is the frame that
@@ -1050,11 +1008,48 @@ final class ResumableSession {
         }
     }
 
+    /** {@link #resume}'s critical section: the caller holds `subsLock` and the conflation flush lock. */
+    private void resumeLocked(final Map<Integer, Long> lastSeqBySub, final long controlSeq) {
+        synchronized (sendLock) {
+            final List<SubResume> verdicts = new ArrayList<>();
+            // Control scope (sub 0) is never gapped — RESUMED itself re-establishes it.
+            verdicts.add(SubResume.newBuilder().setSubId(0)
+                    .setVerdict(ResumeVerdict.RESUME_VERDICT_CONTINUOUS).build());
+            final List<Integer> gapped = new ArrayList<>();
+            final List<SentFrame> toReplay = new ArrayList<>();
+            for (final int subId : new ArrayList<>(views.keySet())) {
+                final long last = lastSeqBySub.getOrDefault(subId, 0L);
+                final boolean continuous = resumeBuffer.covers(subId, last);
+                verdicts.add(SubResume.newBuilder().setSubId(subId).setVerdict(continuous
+                        ? ResumeVerdict.RESUME_VERDICT_CONTINUOUS
+                        : ResumeVerdict.RESUME_VERDICT_GAP).build());
+                if (continuous) {
+                    toReplay.addAll(resumeBuffer.replay(subId, last));
+                } else {
+                    gapped.add(subId);
+                }
+            }
+            // Dropped BEFORE anything is written: a write that fails below would otherwise leave a sub
+            // registered that RESUMED has already told the client is gapped. `dropSub` re-enters
+            // `subsLock` (already held, so not an inversion) and sends nothing.
+            for (final int subId : gapped) {
+                dropSub(subId);
+            }
+            // Replay in original send order across streams.
+            toReplay.sort((a, b) -> Long.compare(a.seq(), b.seq()));
+            send(0, MsgType.MSG_TYPE_RESUMED, Resumed.newBuilder().addAllSubs(verdicts).build());
+            for (final SentFrame frame : toReplay) {
+                writeBytes(frame.bytes());
+            }
+            log.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
+        }
+    }
+
     /** Push the current health and data state of everything this session still subscribes to. */
     private void resendTableStatuses() {
         final Set<String> tables;
         final Map<Integer, TableScope> subScopes = new LinkedHashMap<>();
-        requireSubsBeforeSend();
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
         synchronized (subsLock) {
             tables = new LinkedHashSet<>(subTableRefs.values());
             for (final Map.Entry<Integer, String> entry : subTableRefs.entrySet()) {
@@ -1203,7 +1198,7 @@ final class ResumableSession {
         // Not merged with the rebind block below: this must happen BEFORE the teardown, and that
         // must happen AFTER `SUBSCRIBED`, and holding the lock across a view build is holding it
         // across the one thing here that is not bounded.
-        requireSubsBeforeSend();
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
         synchronized (subsLock) {
             subTableRefs.remove(subId);
         }
@@ -1234,7 +1229,7 @@ final class ResumableSession {
         // rebind would send one table's health on a subscription that is now reading another's —
         // which is the routing this frame exists to get right. Reading under the lock (there) and
         // writing outside it (here) is not a guard, it is half of one.
-        requireSubsBeforeSend();
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
         synchronized (subsLock) {
             // Register the scope so the demand coordinator can union it. A scoped table is only fed
             // BECAUSE something demanded this scope, so the entry and the subscription must have the
@@ -1560,7 +1555,7 @@ final class ResumableSession {
     void onRefresh(final int subId, final long correlation) {
         final TableScope scope;
         final long tenure;
-        requireSubsBeforeSend();
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
         synchronized (subsLock) {
             final String tableRef = subTableRefs.get(subId);
             if (tableRef == null || !views.containsKey(subId)) {
@@ -1602,7 +1597,7 @@ final class ResumableSession {
             // released, the sub id can be dropped or re-subscribed in the gap — and the answer would
             // be flushed and delivered to whoever holds that id now, which is the very thing the
             // tenure exists to prevent. `subsLock` before `sendLock`, this session's one order.
-            requireSubsBeforeSend();
+            SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
             synchronized (subsLock) {
                 if (tenure != subTenure.getOrDefault(subId, -1L)) {
                     // The sub id moved on while the source was reading. Whoever holds it now did not
@@ -1793,7 +1788,7 @@ final class ResumableSession {
 
     /** @return whether this call removed a LIVE subscription (false if something else got there first). */
     private boolean dropSub(final int subId) {
-        requireSubsBeforeSend();
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
         synchronized (subsLock) {
             return dropSubLocked(subId);
         }
@@ -1804,6 +1799,8 @@ final class ResumableSession {
      *     once more than one thread can perform one (#233)
      */
     private boolean dropSubLocked(final int subId) {
+        // FIRST, before anything is removed, so a violation leaves the subscription visibly in place.
+        SessionLockOrder.requireFlushBeforeSendToDrop(sendLock, conflation, sessionId);
         final SubscriptionView view = views.remove(subId);
         if (view != null) {
             view.close();

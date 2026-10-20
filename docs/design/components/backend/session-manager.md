@@ -81,6 +81,43 @@ concurrency (semaphore), `ACTION_LOG` batch rate/size, plus structural caps: max
 max subscribed rows (C3 — enforced jointly with the Subscription Manager). Violations → typed
 rejects; repeated violations → close `4429` (doc 09).
 
+### Lock order (as implemented, #245)
+
+"A → B" means B may be taken while holding A, never the reverse. Every edge below is in the code; the
+order is partial, so it is written as edges rather than one chain.
+
+```
+lifecycleLock → subsLock → conflation flushLock → sendLock → table monitor → SubSink → conflation state
+lifecycleLock → Materialisation.readLock        (onRefresh runs under runIfCurrent; readLock is a leaf)
+DemandCoordinator → SourceRuntime → subsLock    (a refresh future completes INLINE on a host thread)
+DemandCoordinator → table monitor               (scope eviction)
+```
+
+Three callouts are easy to miss, and each one closed a cycle before it was written down:
+
+- **A view emits under its table monitor.** Every `ViewInstance`/`TreeViewInstance` operation feeds
+  conflation while holding the table, so the conflation state lock is a **leaf**: nothing is called
+  while it is held. Until #245 a flush delivered under it, and a delivery sends — which gave
+  `table → state → sendLock`, closed by a resume (`sendLock → table` via `view.close()`) and, with
+  only two threads, by a resume dropping the very subscription the timer was flushing.
+- **A flush sends.** It holds the scheduler's `flushLock` across delivery, and `deregister` waits on
+  that lock (so "deregistered" still means "no further delivery"). A thread that holds `sendLock` and
+  must drop a subscription therefore takes `flushLock` first (`resume`); `dropSubLocked` throws if it
+  does not.
+- **A failed socket write closes the socket on the writing thread.** Tomcat's blocking send calls
+  `doClose` on a timeout, interrupt or I/O error, which runs `@OnClose` inline — inside `sendLock`.
+  `SessionManager.detach` hands that case to the retention thread, and `ResumableSession.detach`
+  refuses to run under `sendLock`.
+
+The cost, accepted: `flushLock` is per session, so a `deregister` (and the sweeps and re-SUBSCRIBE
+that call it under `lifecycleLock`) waits behind ANY of that session's in-flight writes, bounded by the
+container's send timeout. Before #245 a slow write held a subscription's state lock instead, which
+stalled the table's ingest for every session reading it.
+
+The checks that turn a violation into an exception at the point it is made: `requireSubsBeforeSend`,
+the guard at the top of `dropSubLocked`, the entry guard in `ResumableSession.detach`, and
+`ConflationScheduler.flush` refusing to run from inside its own delivery.
+
 ## Interactions
 
 Gateway (frame dispatch in/out, close codes), Subscription Manager (subscription set ownership,
