@@ -5,6 +5,7 @@ import java.lang.System.Logger.Level;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -27,18 +28,43 @@ import com.soliscode.webui.view.ViewDeltaSink;
  * value (and any net rank/total change) since the previous flush — converting update rate into
  * frame rate without ever dropping a key's final value (D2).
  *
- * <p>M1.5/M1.6 v1 keeps the contract correct with a per-subscription lock on the
- * accept/flush boundary; the design's lock-free single-producer "claim" hand-off, per-view cadence
- * timer wheel, frame size caps, ORDERED-class FIFOs, and the lane-pressure degradation ladder are
- * later milestones. Output frames ride {@link Lane#DATA} via {@link LaneWriter} in the gateway
- * (M1.7).
- */
+ * <p>M1.5/M1.6 v1 keeps the contract correct with locks rather than the design's lock-free
+ * single-producer "claim" hand-off; the per-view cadence timer wheel, frame size caps, ORDERED-class
+ * FIFOs, and the lane-pressure degradation ladder are later milestones. Output frames ride
+ * {@link Lane#DATA} via {@link LaneWriter} in the gateway (M1.7).
+ *
+ * <p><strong>Lock order (#245).</strong> Two locks, and the rule between them is what keeps this class
+ * out of every caller's lock cycle:
+ * <ul>
+ *   <li>Each subscription's state is a <em>LEAF</em> lock: nothing outside this class is ever called
+ *       while it is held. That matters because the view engine feeds {@link #acceptAll} while holding
+ *       a <em>table</em> monitor ({@code ViewInstance} emits under {@code synchronized (table)}), so
+ *       anything a state lock held would be reachable from every table's ingest. It once held the
+ *       downstream delivery, which took the session's send lock, and that closed two cycles: the
+ *       flush timer against a resume dropping the same subscription, and
+ *       table &rarr; state &rarr; send lock &rarr; table.</li>
+ *   <li>{@code flushLock}, one per scheduler, is held across {@link FlushSink#onFlush}. It serialises
+ *       this scheduler's flushes and makes {@link #deregister} wait for an in-flight delivery, which is
+ *       the guarantee callers rely on: once {@code deregister} returns, nothing more is delivered for
+ *       that subscription. A caller holding a lock the sink takes must therefore take
+ *       {@code flushLock} FIRST, via {@link #excludingFlushes}.</li>
+ * </ul>
+ * The sink is called holding {@code flushLock} only, so the order seen from outside is
+ * <em>caller's locks &rarr; flushLock &rarr; sink's locks</em>, and a state lock never appears in it.
+  */
 public final class ConflationScheduler implements AutoCloseable {
 
     private static final Logger LOG = System.getLogger(ConflationScheduler.class.getName());
 
     private final FlushSink downstream;
     private final Map<Integer, SubState> subscriptions = new ConcurrentHashMap<>();
+    // Held across delivery; see the class javadoc. Never taken under a state lock.
+    private final Object flushLock = new Object();
+    // The thread inside FlushSink#onFlush, guarded by flushLock. flushLock is a monitor, so it is
+    // reentrant — which `deregister` needs (a resume holds it and drops) and a nested FLUSH must not
+    // get: an inner flush would settle its newer snapshot first and the outer one would then overwrite
+    // the client mirror with an older one, a lost value (D2). Unreachable today; refused, not assumed.
+    private Thread delivering;
     private ScheduledExecutorService timer;
 
     public ConflationScheduler(final FlushSink sink) {
@@ -58,13 +84,37 @@ public final class ConflationScheduler implements AutoCloseable {
         };
     }
 
+    /**
+     * Stops a subscription. Waits for an in-flight delivery of it to finish, so once this returns no
+     * further {@link FlushSink#onFlush} for {@code subId}'s current registration happens (a later
+     * {@link #register} of the same id is a new subscription).
+     */
     public void deregister(final int subId) {
-        final SubState state = subscriptions.remove(subId);
-        if (state != null) {
-            synchronized (state) {
-                state.active = false;
+        synchronized (flushLock) {
+            final SubState state = subscriptions.remove(subId);
+            if (state != null) {
+                synchronized (state) {
+                    state.active = false;
+                }
             }
         }
+    }
+
+    /**
+     * Runs {@code body} with this scheduler's flushes excluded: none is in flight while it runs and
+     * none starts until it returns. For a caller that must hold a lock the sink also takes (a session's
+     * send lock) while it deregisters — taking {@code flushLock} first keeps the order
+     * flushLock &rarr; sink's locks that every flush uses.
+     */
+    public void excludingFlushes(final Runnable body) {
+        synchronized (flushLock) {
+            body.run();
+        }
+    }
+
+    /** Whether the current thread holds {@code flushLock} — for callers asserting their lock order. */
+    public boolean flushesHeldByCurrentThread() {
+        return Thread.holdsLock(flushLock);
     }
 
     /**
@@ -87,34 +137,58 @@ public final class ConflationScheduler implements AutoCloseable {
 
     /**
      * Flushes one subscription's accumulated dirty state to the downstream sink. The client mirror
-     * is advanced (and the dirty set cleared) <em>only after</em> the downstream delivery succeeds —
-     * a failed flush retains the dirty state so the next flush resends the latest values (D2; no
-     * lost value). The lock is held across delivery in v1 (the lock-free claim hand-off is deferred).
+     * advances to what was SENT, and only after the delivery succeeds; a failed delivery puts the sent
+     * keys back in the dirty set so the next flush resends their latest values (D2, no lost value).
+     *
+     * <p>The state lock is NOT held across delivery (see the class javadoc): the batch is computed
+     * under it, delivered under {@code flushLock} alone, and settled under it again. A delta accepted
+     * while the batch is in flight re-dirties its key, and the next flush diffs it against what was
+     * actually sent, never against what was current when this one settled.
      */
     public void flush(final int subId) {
-        final SubState state = subscriptions.get(subId);
-        if (state == null) {
-            return;
-        }
-        synchronized (state) {
-            if (!state.active) {
+        synchronized (flushLock) {
+            if (delivering == Thread.currentThread()) {
+                throw new IllegalStateException("flush re-entered from inside a delivery (sub " + subId + ")");
+            }
+            // Looked up and checked UNDER flushLock: a deregister that returned before this point has
+            // already removed or deactivated it, which is what makes its guarantee hold.
+            final SubState state = subscriptions.get(subId);
+            if (state == null) {
                 return;
             }
-            final List<ViewDelta> batch = state.computeBatch();
-            if (batch.isEmpty()) {
+            final InFlight inFlight;
+            synchronized (state) {
+                if (!state.active) {
+                    return;
+                }
+                inFlight = state.claim();
+            }
+            if (inFlight == null) {
                 return;
             }
+            boolean delivered = false;
+            delivering = Thread.currentThread();
             try {
-                downstream.onFlush(subId, batch);
+                downstream.onFlush(subId, inFlight.batch());
+                delivered = true;
             } catch (final RuntimeException e) {
-                // Delivery failed: do not commit — the dirty state is retained and retried (D2).
                 LOG.log(Level.WARNING, "conflation flush sink failed for sub " + subId + "; will retry", e);
-                return;
+            } finally {
+                delivering = null;
+                // In `finally`, not only after the catch: an Error escaping the sink must still put the
+                // claimed keys back, or they would be neither sent nor dirty.
+                synchronized (state) {
+                    if (delivered) {
+                        state.settle(inFlight);
+                    } else {
+                        state.restore(inFlight);
+                    }
+                }
             }
-            state.commit();
         }
     }
 
+    /** Flushes every subscription, one at a time; {@code flushLock} is released between them. */
     public void flushAll() {
         for (final Integer subId : subscriptions.keySet()) {
             flush(subId);
@@ -204,8 +278,12 @@ public final class ConflationScheduler implements AutoCloseable {
             }
         }
 
-        /** Computes the net delta batch without mutating the client mirror (idempotent until commit). */
-        List<ViewDelta> computeBatch() {
+        /**
+         * Computes the net delta batch and CLAIMS it: the dirty keys move into the returned snapshot
+         * (with each key's row and rank as sent, and the total), and the dirty set starts empty, so a
+         * delta accepted during delivery is recorded as a fresh change. Null when there is nothing to send.
+         */
+        InFlight claim() {
             final List<ViewDelta> out = new ArrayList<>();
             if (!clientTotalInit || clientTotal != total) {
                 out.add(new ViewDelta.TotalRows(total));
@@ -234,23 +312,47 @@ public final class ConflationScheduler implements AutoCloseable {
                     }
                 }
             }
-            return out;
+            if (out.isEmpty()) {
+                return null;
+            }
+            // What the client will hold for each claimed key once this batch lands: its row and rank
+            // now, or absent. FieldMap is immutable, so holding the reference is holding the value.
+            final Map<RecordKey, Sent> sent = new LinkedHashMap<>();
+            for (final RecordKey key : dirty) {
+                sent.put(key, rows.containsKey(key) ? new Sent(rows.get(key), ranks.get(key)) : null);
+            }
+            dirty.clear();
+            return new InFlight(out, sent, total);
         }
 
-        /** Advances the client mirror to the engine mirror for all dirty keys, then clears dirty. */
-        void commit() {
-            for (final RecordKey key : dirty) {
-                if (rows.containsKey(key)) {
-                    clientRows.put(key, rows.get(key));
-                    clientRanks.put(key, ranks.get(key));
+        /** The batch landed: the client mirror becomes what was SENT, not what is current now. */
+        void settle(final InFlight inFlight) {
+            for (final Map.Entry<RecordKey, Sent> entry : inFlight.sent().entrySet()) {
+                final Sent value = entry.getValue();
+                if (value != null) {
+                    clientRows.put(entry.getKey(), value.fields());
+                    clientRanks.put(entry.getKey(), value.rank());
                 } else {
-                    clientRows.remove(key);
-                    clientRanks.remove(key);
+                    clientRows.remove(entry.getKey());
+                    clientRanks.remove(entry.getKey());
                 }
             }
-            clientTotal = total;
+            clientTotal = inFlight.total();
             clientTotalInit = true;
+        }
+
+        /** The batch did not land: its keys are dirty again, ahead of any dirtied during delivery. */
+        void restore(final InFlight inFlight) {
+            final Set<RecordKey> merged = new LinkedHashSet<>(inFlight.sent().keySet());
+            merged.addAll(dirty);
             dirty.clear();
+            dirty.addAll(merged);
         }
     }
+
+    /** One claimed batch: what was sent, and per key what the client holds if it lands (null = absent). */
+    private record InFlight(List<ViewDelta> batch, Map<RecordKey, Sent> sent, long total) { }
+
+    /** A key's row and rank as sent. */
+    private record Sent(FieldMap fields, int rank) { }
 }
