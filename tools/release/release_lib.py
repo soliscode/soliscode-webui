@@ -108,10 +108,9 @@ def cmd_revision_check():
     # (D1). The client version (#251, tools/client-version) reads "not the placeholder" as "a stamped
     # release build", so a stray bump would make every dev build claim to be a release.
     problems = npm_placeholder_problems(source_package_versions(ROOT))
-    for p in problems:
-        print(f"  - {p}")
     if problems:
-        die(f"revision-check: {len(problems)} client package(s) not at the placeholder {NPM_PLACEHOLDER}")
+        # In the message itself: both callers discard stdout (`revision-check >/dev/null`).
+        die(f"revision-check: not at the placeholder {NPM_PLACEHOLDER}: " + "; ".join(problems))
     print(f"revision-check: root and webui-bom both default to {root_rev}; client packages at {NPM_PLACEHOLDER}")
     return 0
 

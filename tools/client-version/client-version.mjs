@@ -14,7 +14,7 @@
 // `--exec` rather than `SC_CLIENT_VERSION=$(node …) turbo …`: a shell ignores the exit status of a
 // command substitution that only prefixes a command, so a failure here would build `ver: ''`.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { constants } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,11 +50,17 @@ export function resolveClientVersion({ env, packageVersion, git }) {
       ? git.tags.map((t) => RELEASE_TAG.exec(t)?.[1]).filter((v) => v !== undefined)
       : [];
   // 1. Explicit. The consumer guide passes it, because the reader already typed N for the worktree —
-  //    and so can mistype it: an explicit value contradicting the ONE release tag on HEAD is refused.
+  //    and so can mistype it, or leave it exported: a value contradicting the single release tag on
+  //    HEAD, or a stamped package.json (the release build), is refused.
   if (env !== undefined && env !== '') {
     assertClientVersion(env);
     if (tagged.length === 1 && tagged[0] !== env) {
       throw new Error(`SC_CLIENT_VERSION=${env}, but HEAD is tagged v${tagged[0]} (#251)`);
+    }
+    if (packageVersion !== PLACEHOLDER && packageVersion !== env) {
+      throw new Error(
+        `SC_CLIENT_VERSION=${env}, but package.json is stamped ${packageVersion} (#251)`
+      );
     }
     return env;
   }
@@ -142,6 +148,12 @@ function main(argv) {
   return execWithVersion(version, cmd, args);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Through realpath: Node resolves symlinks for the module URL but not for argv[1], so started via a
+// symlinked path a plain comparison is false, nothing runs, and the process exits 0 — a false green
+// for a gate (#251 review).
+if (
+  process.argv[1] !== undefined &&
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   process.exit(main(process.argv.slice(2)));
 }

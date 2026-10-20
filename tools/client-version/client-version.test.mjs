@@ -6,9 +6,10 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   DEV_VERSION,
   PLACEHOLDER,
@@ -22,11 +23,22 @@ import {
 const clean = (tags) => ({ tags, dirty: false });
 
 describe('resolveClientVersion: the precedence', () => {
-  // Over a stamp and over an untagged HEAD; over a CONTRADICTING tag it is refused (below).
-  test('an explicit SC_CLIENT_VERSION wins over a stamped package.json', () => {
+  test('an explicit SC_CLIENT_VERSION wins over an untagged, unstamped build', () => {
     assert.equal(
-      resolveClientVersion({ env: '0.1.7', packageVersion: '0.1.3', git: clean([]) }),
+      resolveClientVersion({ env: '0.1.7', packageVersion: PLACEHOLDER, git: clean([]) }),
       '0.1.7'
+    );
+  });
+
+  // A releaser's shell still exporting the value from following the consumer guide.
+  test('an explicit value contradicting a stamped package.json is refused', () => {
+    assert.throws(
+      () => resolveClientVersion({ env: '0.1.2', packageVersion: '0.1.3', git: clean([]) }),
+      /package\.json is stamped 0\.1\.3/
+    );
+    assert.equal(
+      resolveClientVersion({ env: '0.1.3', packageVersion: '0.1.3', git: clean([]) }),
+      '0.1.3'
     );
   });
 
@@ -123,6 +135,27 @@ describe('execWithVersion: the exit status', () => {
 
   test('a command that cannot start is a failure, not 0', () => {
     assert.equal(execWithVersion('0.1.5', 'no-such-binary-251', []), 127);
+  });
+});
+
+describe('the CLI entry point', () => {
+  // gates.sh records exit 0 as a pass: started through a symlink, the CLI must still run.
+  test('started through a symlinked path, --exec still runs and fails with the child', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'client-version-link-'));
+    try {
+      const here = fileURLToPath(new URL('.', import.meta.url));
+      symlinkSync(here, join(dir, 'link'));
+      const r = spawnSync(
+        process.execPath,
+        [join(dir, 'link', 'client-version.mjs'), '--exec', 'false'],
+        {
+          encoding: 'utf8',
+        }
+      );
+      assert.equal(r.status, 1, r.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

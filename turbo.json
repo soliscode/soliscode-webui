@@ -7,7 +7,7 @@
     },
     "build": {
       "dependsOn": ["^build", "codegen"],
-      "inputs": ["$TURBO_DEFAULT$", "../../../tools/client-version/**"],
+      "inputs": ["$TURBO_DEFAULT$", "../../../tools/client-version/client-version.mjs"],
       "env": ["SC_CLIENT_VERSION"],
       "outputs": ["dist/**"]
     },
