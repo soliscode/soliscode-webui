@@ -176,14 +176,19 @@ class ConflationLockOrderTest {
 
     /**
      * flushLock is reentrant for {@code deregister}, not for a nested flush: one run from inside the
-     * sink would settle out of order. Mutation: drop the guard → the nested flush runs (and is empty,
-     * so nothing else would notice) → red.
+     * sink would settle out of order. The sink nests ONCE (a depth flag), so the mutation — drop the
+     * guard — is red on the refusal assertion, not on a runaway recursion.
      */
     @Test
     void aFlushFromInsideADeliveryIsRefusedButDeregisterIsNot() {
         final ConflationScheduler[] ref = new ConflationScheduler[1];
         final List<Throwable> nested = new ArrayList<>();
+        final boolean[] nesting = {false};
         final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> {
+            if (nesting[0]) {
+                return;
+            }
+            nesting[0] = true;
             try {
                 ref[0].flush(subId);
             } catch (final IllegalStateException e) {

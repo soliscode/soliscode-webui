@@ -109,6 +109,11 @@ Three callouts are easy to miss, and each one closed a cycle before it was writt
   `SessionManager.detach` hands that case to the retention thread, and `ResumableSession.detach`
   refuses to run under `sendLock`.
 
+The cost, accepted: `flushLock` is per session, so a `deregister` (and the sweeps and re-SUBSCRIBE
+that call it under `lifecycleLock`) waits behind ANY of that session's in-flight writes, bounded by the
+container's send timeout. Before #245 a slow write held a subscription's state lock instead, which
+stalled the table's ingest for every session reading it.
+
 The checks that turn a violation into an exception at the point it is made: `requireSubsBeforeSend`,
 the guard at the top of `dropSubLocked`, the entry guard in `ResumableSession.detach`, and
 `ConflationScheduler.flush` refusing to run from inside its own delivery.

@@ -985,8 +985,9 @@ final class ResumableSession {
      * Reconnect (doc 08 §resume): per active subscription decide CONTINUOUS (the buffer still covers
      * the client's last seq for that stream) vs GAP (it overflowed), send RESUMED, replay the missed
      * frames for the continuous ones, and drop the gapped ones (the client re-subscribes). Held under
-     * {@code sendLock} so no live flush interleaves. The replay frames are captured <em>before</em>
-     * RESUMED is sent, because appending RESUMED can itself evict the oldest buffered frame.
+     * the conflation flush lock (no flush is in flight or starts) and {@code sendLock}. The replay
+     * frames are captured <em>before</em> RESUMED is sent, because appending RESUMED can itself evict
+     * the oldest buffered frame.
      */
     void resume(final Map<Integer, Long> lastSeqBySub, final long controlSeq) {
         // `subsLock` OUTSIDE `sendLock` — this session's one order — so the gapped subs can be dropped
@@ -998,45 +999,49 @@ final class ResumableSession {
         synchronized (subsLock) {
             // The flush lock BEFORE `sendLock`: the gapped drop deregisters under `sendLock`, and a
             // deregister waits out an in-flight flush, which waits for `sendLock` to send (#245).
-            conflation.excludingFlushes(() -> {
-            synchronized (sendLock) {
-                final List<SubResume> verdicts = new ArrayList<>();
-                // Control scope (sub 0) is never gapped — RESUMED itself re-establishes it.
-                verdicts.add(SubResume.newBuilder().setSubId(0)
-                        .setVerdict(ResumeVerdict.RESUME_VERDICT_CONTINUOUS).build());
-                final List<Integer> gapped = new ArrayList<>();
-                final List<SentFrame> toReplay = new ArrayList<>();
-                for (final int subId : new ArrayList<>(views.keySet())) {
-                    final long last = lastSeqBySub.getOrDefault(subId, 0L);
-                    final boolean continuous = resumeBuffer.covers(subId, last);
-                    verdicts.add(SubResume.newBuilder().setSubId(subId).setVerdict(continuous
-                            ? ResumeVerdict.RESUME_VERDICT_CONTINUOUS
-                            : ResumeVerdict.RESUME_VERDICT_GAP).build());
-                    if (continuous) {
-                        toReplay.addAll(resumeBuffer.replay(subId, last));
-                    } else {
-                        gapped.add(subId);
-                    }
-                }
-                // Replay in original send order across streams.
-                toReplay.sort((a, b) -> Long.compare(a.seq(), b.seq()));
-                send(0, MsgType.MSG_TYPE_RESUMED, Resumed.newBuilder().addAllSubs(verdicts).build());
-                for (final SentFrame frame : toReplay) {
-                    writeBytes(frame.bytes());
-                }
-                // `dropSub` re-enters `subsLock` (already held, so not an inversion) and deregisters
-                // the stream before any flush can run.
-                for (final int subId : gapped) {
-                    dropSub(subId);
-                }
-                log.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
-            }
-            });
+            conflation.excludingFlushes(() -> resumeLocked(lastSeqBySub, controlSeq));
             // Re-assert source health after the replay, with `sendLock` released (each frame takes it
             // again). A status is never retained, so a session that was detached heard nothing while
             // it was gone — and the source may have recovered in that time. This is the frame that
             // makes what the client holds current, rather than whatever it last heard.
             resendTableStatuses();
+        }
+    }
+
+    /** {@link #resume}'s critical section: the caller holds `subsLock` and the conflation flush lock. */
+    private void resumeLocked(final Map<Integer, Long> lastSeqBySub, final long controlSeq) {
+        synchronized (sendLock) {
+            final List<SubResume> verdicts = new ArrayList<>();
+            // Control scope (sub 0) is never gapped — RESUMED itself re-establishes it.
+            verdicts.add(SubResume.newBuilder().setSubId(0)
+                    .setVerdict(ResumeVerdict.RESUME_VERDICT_CONTINUOUS).build());
+            final List<Integer> gapped = new ArrayList<>();
+            final List<SentFrame> toReplay = new ArrayList<>();
+            for (final int subId : new ArrayList<>(views.keySet())) {
+                final long last = lastSeqBySub.getOrDefault(subId, 0L);
+                final boolean continuous = resumeBuffer.covers(subId, last);
+                verdicts.add(SubResume.newBuilder().setSubId(subId).setVerdict(continuous
+                        ? ResumeVerdict.RESUME_VERDICT_CONTINUOUS
+                        : ResumeVerdict.RESUME_VERDICT_GAP).build());
+                if (continuous) {
+                    toReplay.addAll(resumeBuffer.replay(subId, last));
+                } else {
+                    gapped.add(subId);
+                }
+            }
+            // Dropped BEFORE anything is written: a write that fails below would otherwise leave a sub
+            // registered that RESUMED has already told the client is gapped. `dropSub` re-enters
+            // `subsLock` (already held, so not an inversion) and sends nothing.
+            for (final int subId : gapped) {
+                dropSub(subId);
+            }
+            // Replay in original send order across streams.
+            toReplay.sort((a, b) -> Long.compare(a.seq(), b.seq()));
+            send(0, MsgType.MSG_TYPE_RESUMED, Resumed.newBuilder().addAllSubs(verdicts).build());
+            for (final SentFrame frame : toReplay) {
+                writeBytes(frame.bytes());
+            }
+            log.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
         }
     }
 

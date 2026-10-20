@@ -51,7 +51,7 @@ import com.soliscode.webui.view.ViewDeltaSink;
  * </ul>
  * The sink is called holding {@code flushLock} only, so the order seen from outside is
  * <em>caller's locks &rarr; flushLock &rarr; sink's locks</em>, and a state lock never appears in it.
-  */
+ */
 public final class ConflationScheduler implements AutoCloseable {
 
     private static final Logger LOG = System.getLogger(ConflationScheduler.class.getName());

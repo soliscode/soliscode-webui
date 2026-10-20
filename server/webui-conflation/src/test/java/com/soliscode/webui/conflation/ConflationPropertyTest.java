@@ -1,5 +1,6 @@
 package com.soliscode.webui.conflation;
 
+import java.util.Iterator;
 import java.util.List;
 
 import net.jqwik.api.Arbitraries;
@@ -96,8 +97,8 @@ class ConflationPropertyTest {
         table.createView(filter, sort, viewport, direct);
 
         final WindowModel conflated = new WindowModel();
-        final java.util.Iterator<Op> pending = ops.iterator();
-        final java.util.Iterator<Delivery> plan = deliveries.iterator();
+        final Iterator<Op> pending = ops.iterator();
+        final Iterator<Delivery> plan = deliveries.iterator();
         final boolean[] settling = {false};
         final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> {
             final Delivery d = settling[0] || !plan.hasNext() ? new Delivery(0, false) : plan.next();
