@@ -1,4 +1,6 @@
-import { type Page } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
+
+import { type Locator, type Page } from '@playwright/test';
 
 import { expect, test } from './fixtures';
 import { linkPanelTo } from '../e2e/helpers';
@@ -49,6 +51,143 @@ async function boot(page: Page): Promise<void> {
   });
 }
 
+/**
+ * A process of the test's OWN to select: alive for the whole test, and BUSY (#254).
+ *
+ * The specs used to click the top rows of the live CPU% sort. On a machine running a build those
+ * are compiler and bundler workers that live for seconds, so the process clicked could exit before
+ * the detail panel was read — the panel then correctly said "No longer available", and the spec
+ * failed on a missing field. Reproduced beside short-lived multi-threaded CPU burners: the reported
+ * failure exactly, with the panel naming the burner's pid.
+ *
+ * ALIVE, because it is ours and is killed only in `finally`. BUSY (~30% of a core), because an idle
+ * row is a different hazard: picking long-lived idle processes instead (oldest first) failed 1 run in
+ * 6 at ordinary load with a LIVE process reading "No longer available" — an idle row is never
+ * patched, so nothing corrects a wrong empty answer for its scope. That is a defect of its own, #260;
+ * a busy row is patched every sweep, which is what a selected process usually is.
+ */
+function spawnBusy(): ChildProcess {
+  const child = spawn(
+    process.execPath,
+    [
+      '-e',
+      // A third of each 100ms spent spinning, for at most three minutes even if `finally` is skipped.
+      'const end = Date.now() + 180_000; const t = setInterval(() => { const s = Date.now() + 30; ' +
+        'while (Date.now() < s) {} if (Date.now() > end) clearInterval(t); }, 100);',
+    ],
+    { stdio: 'ignore' }
+  );
+  if (child.pid === undefined) {
+    throw new Error('the busy child did not start');
+  }
+  return child;
+}
+
+/**
+ * Narrow Processes to `node` processes, newest first: the test's own children are then the top rows,
+ * found by KEY rather than by position — the CPU% order moves every sample, and a virtualized grid
+ * renders only the rows near the top.
+ */
+async function showNewestNodeProcesses(page: Page): Promise<void> {
+  const toolbar = page.locator('.sc-view-toolbar[data-view-toolbar="panel.processes/processes"]');
+  await toolbar.locator('[data-action="chrome.search"]').click();
+  await page.locator(`${PROCESSES} .sc-search-input`).fill('node');
+  const header = page.locator(`${PROCESSES} .sc-grid-header .sc-cell[data-col="startTime"]`);
+  await header.click(); // ascending
+  await header.click(); // descending: newest first
+}
+
+/** Click the row of `pid` and read back what was SELECTED — the account of what the click did. */
+async function selectProcess(page: Page, pid: number): Promise<{ pid: string; name: string }> {
+  const cell = page.locator(`${PROCESSES} .sc-row[data-key="${String(pid)}"] [data-col="pid"]`);
+  await expect(cell).toHaveCount(1, { timeout: 20_000 });
+  await cell.scrollIntoViewIfNeeded();
+  await cell.click();
+  const selected = page.locator(`${PROCESSES} .sc-row.sc-selected`);
+  await expect(selected).toHaveCount(1);
+  const picked = {
+    pid: ((await selected.locator('[data-col="pid"]').textContent()) ?? '').trim(),
+    name: ((await selected.locator('[data-col="name"]').textContent()) ?? '').trim(),
+  };
+  expect(picked.pid).toBe(String(pid));
+  return picked;
+}
+
+/**
+ * Pick the dropdown's first option until the record is FOUND, retrying only for a process that has
+ * provably EXITED (#254).
+ *
+ * The options are the top 200 by CPU, so the first is the busiest process — under a parallel build, a
+ * worker that lives for seconds and can exit between the pick and the answer. The control has no
+ * steadier order to borrow, and the test cannot put its own process first. So a "No longer
+ * available" is retried only when the OS says the pid it names is gone; a LIVE pid reading
+ * not-found is a defect, not churn, and fails here by name.
+ */
+async function pickAProcessThatStaysAlive(
+  page: Page,
+  combo: Locator,
+  record: Locator
+): Promise<{ pid: string; name: string }> {
+  for (let attempt = 1; ; attempt += 1) {
+    await combo.click();
+    const firstOption = page
+      .locator('.ant-select-dropdown:visible .ant-select-item-option')
+      .first();
+    await expect(firstOption).toBeVisible({ timeout: 20_000 });
+    await firstOption.click();
+    // Polled to an OUTCOME, not to the first state seen: a live process's record can pass through a
+    // brief `not-found` before its first patch corrects it (seen for a busy pid with no churn at
+    // all, #260). So a live pid is waited out; only a pid the OS says is gone ends the wait early,
+    // as "exited".
+    //
+    // The fields are read IN the poll that sees `found`, not after it: a short-lived process can be
+    // found and gone a moment later, and a read after the wait then waits for fields that no longer
+    // render (measured under churn). Found-and-read is one outcome; anything less polls on.
+    let outcome = '';
+    let picked = { pid: '', name: '' };
+    await expect
+      .poll(
+        async () => {
+          const state = await record.getAttribute('data-state');
+          if (state === 'found') {
+            picked = {
+              pid: (await valueOf(page, 'pid')) ?? '',
+              name: (await valueOf(page, 'name')) ?? '',
+            };
+            return (outcome = picked.pid !== '' && picked.name !== '' ? 'found' : 'loading');
+          }
+          if (state !== 'not-found') {
+            return (outcome = state ?? '');
+          }
+          const pid = Number(/pid (\d+)/.exec((await record.textContent()) ?? '')?.[1]);
+          return (outcome = Number.isInteger(pid) && !isAlive(pid) ? 'exited' : 'not-found');
+        },
+        { timeout: 20_000, message: 'a LIVE pid kept reading not-found (not churn: #260)' }
+      )
+      .toMatch(/^(found|exited)$/);
+    if (outcome === 'found') {
+      return picked;
+    }
+    expect(attempt, 'five picked processes all exited before their record arrived').toBeLessThan(5);
+  }
+}
+
+/** One field of the detail panel, or undefined if it is not rendered right now (never waits long). */
+async function valueOf(page: Page, field: string): Promise<string | undefined> {
+  const value = page.locator(`${DETAIL} [data-value="${field}"]`);
+  return (await value.count()) === 0 ? undefined : ((await value.textContent()) ?? '').trim();
+}
+
+/** `kill(pid, 0)` signals nothing; it only asks whether the pid exists (EPERM: it does, not ours). */
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /** Open the detail panel from the catalog — it is not in the first-run layout. */
 async function openDetail(page: Page): Promise<void> {
   await page.getByRole('button', { name: /add panel/i }).click();
@@ -75,6 +214,21 @@ test('a record view starts UNSET, and says so rather than showing an arbitrary r
 });
 
 test('linking it to Processes and clicking a row shows THAT process', async ({ page }) => {
+  const ownFirst = spawnBusy();
+  const ownSecond = spawnBusy();
+  try {
+    await clickedRowShowsThatProcess(page, ownFirst, ownSecond);
+  } finally {
+    ownFirst.kill();
+    ownSecond.kill();
+  }
+});
+
+async function clickedRowShowsThatProcess(
+  page: Page,
+  ownFirst: ChildProcess,
+  ownSecond: ChildProcess
+): Promise<void> {
   await boot(page);
   await openDetail(page);
   await linkPanelTo(page, 'panel.process-detail', 'Processes');
@@ -82,45 +236,11 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
   // Bring Processes forward and click a row. The detail panel is keep-alive behind it — it declares
   // linking — so it keeps its subscription while hidden.
   await show(page, 'Processes', PROCESSES);
-  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row[data-key]`);
-  await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(1);
-
-  /**
-   * Click a row and read back WHAT WAS SELECTED, rather than reading a row and trusting it to still
-   * be there when the click lands.
-   *
-   * The processes table is live and sorted by CPU%, so rows reorder between samples: an earlier
-   * version of this spec read `nth(1)`'s pid, clicked `nth(1)`, and compared the detail against a
-   * process that had moved in between — it failed with two real pids, neither of them wrong. The
-   * selection is keyed by row, so reading it after the click is the only account of what happened.
-   */
-  const selectRow = async (index: number): Promise<{ pid: string; name: string }> => {
-    // Scroll it into view first. The grid is virtualized, so a row can be in the DOM (overscan) and
-    // outside the scroll viewport — Playwright reports that as "element is not visible" against a
-    // cell it just resolved, which reads as a broken grid rather than as a row that needs scrolling
-    // to. Row 0 is USUALLY in view — not always: once this panel has been shown and
-    // hidden the grid can be scrolled, which is how the format test below first failed.
-    //
-    // ...and `rows` filters `[data-key]`, which is what makes a row LIVE (#166). Without it the
-    // locator also matched RETIRED POOL rows — `display: none`, bound to nothing — so `nth(index)`
-    // could resolve one and this very call would time out with "element is not visible" against a
-    // cell that is genuinely invisible. `processes.spec.ts` was fixed for exactly this and says so;
-    // this file was not, which is why the failure moved between specs that share this helper.
-    const cell = rows.nth(index).locator('[data-col="pid"]');
-    await cell.scrollIntoViewIfNeeded();
-    await cell.click();
-    const selected = page.locator(`${PROCESSES} .sc-row.sc-selected`);
-    await expect(selected).toHaveCount(1);
-    return {
-      pid: ((await selected.locator('[data-col="pid"]').textContent()) ?? '').trim(),
-      name: ((await selected.locator('[data-col="name"]').textContent()) ?? '').trim(),
-    };
-  };
+  await showNewestNodeProcesses(page);
   const showDetail = async (): Promise<void> => show(page, 'Process Detail', DETAIL);
   const showProcesses = async (): Promise<void> => show(page, 'Processes', PROCESSES);
 
-  const first = await selectRow(0);
-  expect(first.pid).not.toBe('');
+  const first = await selectProcess(page, ownFirst.pid ?? 0);
 
   await showDetail();
   const record = page.locator(`${DETAIL} [data-testid="record-view"]`);
@@ -151,19 +271,14 @@ test('linking it to Processes and clicking a row shows THAT process', async ({ p
 
   // A SECOND selection re-points it — the param is a live scope, not a one-shot seed.
   await showProcesses();
-  let second = await selectRow(1);
-  if (second.pid === first.pid) {
-    // The list reordered under the first click; take the next row rather than asserting a re-point
-    // that is not one.
-    second = await selectRow(2);
-  }
+  const second = await selectProcess(page, ownSecond.pid ?? 0);
   expect(second.pid).not.toBe(first.pid);
   await showDetail();
   await expect(page.locator(`${DETAIL} [data-value="pid"]`)).toHaveText(second.pid, {
     timeout: 20_000,
   });
   await expect(page.locator(`${DETAIL} [data-value="name"]`)).toHaveText(second.name);
-});
+}
 
 test('the dropdown sets the process, and a LINK moves the dropdown', async ({ page }) => {
   // The claim ADR-0033 is built around, and the only place it can be checked: one slot, written by a
@@ -177,39 +292,39 @@ test('the dropdown sets the process, and a LINK moves the dropdown', async ({ pa
   await expect(combo).toBeVisible({ timeout: 20_000 });
 
   // Pick from the list: the control writes the param, which scopes the subscription.
-  await combo.click();
-  const dropdown = page.locator('.ant-select-dropdown:visible');
-  const firstOption = dropdown.locator('.ant-select-item-option').first();
-  await expect(firstOption).toBeVisible({ timeout: 20_000 });
-  const pickedLabel = ((await firstOption.textContent()) ?? '').trim();
-  await firstOption.click();
-
   const record = page.locator(`${DETAIL} [data-testid="record-view"]`);
-  await expect(record).toHaveAttribute('data-state', 'found', { timeout: 20_000 });
-  await expect(page.locator(`${DETAIL} [data-value="name"]`)).toHaveText(pickedLabel);
-  const pickedPid = (
-    (await page.locator(`${DETAIL} [data-value="pid"]`).textContent()) ?? ''
-  ).trim();
+  const { pid: pickedPid, name: pickedName } = await pickAProcessThatStaysAlive(
+    page,
+    combo,
+    record
+  );
+  // The record and the CONTROL agree — read back after the pick, never the label read before the
+  // click: the options are live, sorted by CPU, and one read-then-click picked `javac` under a label
+  // that said `node` (#254). Either rendering of the control, as at the end of this test.
+  await expect(page.locator(`${DETAIL} [data-param-control="Process"]`)).toContainText(
+    new RegExp(`${escapeForRegExp(pickedName)}|${escapeForRegExp(pickedPid)}`)
+  );
 
   // Now drive the SAME slot from a link, and assert the CONTROL moved — not merely the record.
   await linkPanelTo(page, 'panel.process-detail', 'Processes');
   await show(page, 'Processes', PROCESSES);
-  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row[data-key]`);
-  await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(3);
-  let linked = { pid: '', name: '' };
-  for (const index of [0, 1, 2, 3]) {
-    await rows.nth(index).locator('[data-col="pid"]').click();
-    const selected = page.locator(`${PROCESSES} .sc-row.sc-selected`);
-    const pid = ((await selected.locator('[data-col="pid"]').textContent()) ?? '').trim();
-    if (pid !== pickedPid) {
-      linked = {
-        pid,
-        name: ((await selected.locator('[data-col="name"]').textContent()) ?? '').trim(),
-      };
-      break;
-    }
+  await showNewestNodeProcesses(page);
+  // Our own process, which the dropdown cannot have picked: it is spawned only now, after the pick.
+  const own = spawnBusy();
+  try {
+    await linkTheDropdownToOwnProcess(page, own, pickedPid);
+  } finally {
+    own.kill();
   }
-  expect(linked.pid).not.toBe('');
+});
+
+async function linkTheDropdownToOwnProcess(
+  page: Page,
+  own: ChildProcess,
+  pickedPid: string
+): Promise<void> {
+  const linked = await selectProcess(page, own.pid ?? 0);
+  expect(linked.pid).not.toBe(pickedPid);
 
   await show(page, 'Process Detail', DETAIL);
   await expect(page.locator(`${DETAIL} [data-value="pid"]`)).toHaveText(linked.pid, {
@@ -232,26 +347,24 @@ test('the dropdown sets the process, and a LINK moves the dropdown', async ({ pa
   await expect(page.locator(`${DETAIL} [data-param-control="Process"]`)).toContainText(
     new RegExp(`${escapeForRegExp(linked.name)}|${escapeForRegExp(linked.pid)}`)
   );
-});
+}
 
 test('the detail panel renders its declared formats too (ADR-0034, #182)', async ({ page }) => {
+  const own = spawnBusy();
+  try {
+    await detailRendersFormats(page, own);
+  } finally {
+    own.kill();
+  }
+});
+
+async function detailRendersFormats(page: Page, own: ChildProcess): Promise<void> {
   await boot(page);
   await openDetail(page);
   await linkPanelTo(page, 'panel.process-detail', 'Processes');
   await show(page, 'Processes', PROCESSES);
-
-  const rows = page.locator(`${PROCESSES} .sc-grid-body .sc-row[data-key]`);
-  await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(1);
-
-  // `scrollIntoViewIfNeeded` before the click, as the spec above already does: the grid is
-  // virtualized, so a row can be in the DOM (overscan) and outside the scroll viewport, and
-  // Playwright reports that as "element is not visible" against a cell it has just resolved. The
-  // comment above says row 0 is always in view; it is not, once this panel has been shown and
-  // hidden, and the first version of this test failed on exactly that.
-  const cell = rows.first().locator('[data-col="pid"]');
-  await cell.scrollIntoViewIfNeeded();
-  await cell.click();
-  await expect(page.locator(`${PROCESSES} .sc-row.sc-selected`)).toHaveCount(1);
+  await showNewestNodeProcesses(page);
+  await selectProcess(page, own.pid ?? 0);
 
   await show(page, 'Process Detail', DETAIL);
   // Wait for the record to arrive before reading fields, rather than racing the subscription.
@@ -274,4 +387,4 @@ test('the detail panel renders its declared formats too (ADR-0034, #182)', async
   await expect(page.locator(`${DETAIL} [data-value="virtualBytes"]`)).toHaveText(
     /^[\d,]+(\.\d)? GB$/
   );
-});
+}
