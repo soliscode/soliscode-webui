@@ -388,10 +388,10 @@ final class ResumableSession {
             // atomic with the rebind".
             final Set<String> movedClaims = newClaims.changedFrom(this.claims);
             this.claims = newClaims;
-            // UNCONDITIONAL since #233. `changed ? ... : List.of()` WAS the hole: a session that detaches,
-            // misses an activation and resumes with the SAME token was never re-authorized, and `resume()`
-            // then replays every sub id still in `views` — including one whose table now reads a source
-            // this session may not read.
+            // UNCONDITIONAL since #233: `changed ? ... : List.of()` let a same-token resume replay a sub
+            // whose table now reads what this session may not. The ONLY observer on the policy edge
+            // (reauthorizeNow skips the detached) — pinned. On a re-point the queued fence usually got
+            // here first; a RESUME beating that pooled fence is UNCOVERED, not passing (#258).
             dropped = dropForbiddenSubscriptions();
             // The minor is per-binding and must be visible BEFORE the session re-attaches: a
             // version-gated push (NOTIFICATION_GAP, #51) racing the rebind must never gate on the
