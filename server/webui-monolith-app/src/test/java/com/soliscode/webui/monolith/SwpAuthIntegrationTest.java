@@ -157,9 +157,11 @@ class SwpAuthIntegrationTest {
      *
      * <p>{@link #DERIVED_VIEW} reads {@code viewInput} — the SOURCE in the baseline, and
      * {@link #GATED_VIEW} in the re-pointed variant. {@code GATED_VIEW} is a {@code filter} too, so the
-     * output schema is identical either way: schema reuse then suppresses the schema fence, and since
-     * neither table declares params their contracts compare EQUAL, so the contract fence stays silent
-     * as well. That is the whole point — in that document only a re-authorization can notice (#233).
+     * output schema is identical either way, and since neither table declares params their contracts
+     * compare EQUAL: no fence driven by SHAPE notices the re-point. One driven by INPUTS does, since #233
+     * — a table whose input set moved gets a fresh output, and its subscribers are fenced STALE, detached
+     * ones included. So the re-point has two observers, that fence and the re-authorization; only the
+     * POLICY edge ({@code gateTheSource}) leaves the re-authorization alone (#258).
      *
      * @param gateTheSource adds a DOCUMENT requirement to the source itself, which changes the POLICY
      *                      while leaving every contract untouched — the other activation edge
@@ -679,10 +681,57 @@ class SwpAuthIntegrationTest {
      * set CHANGED, so a session that detached, missed the activation and resumed with the same token was
      * never re-checked — and {@code resume()} replays every sub id still in {@code views}, which would
      * have delivered rows produced after the answer changed.
+     *
+     * <p>The POLICY edge, because it is the one where the resume sweep is the ONLY observer (#258). Gating
+     * the source changes no contract and re-points nothing, so no fence fires (structurally: neither a
+     * compiled table nor a scope contract carries roles). The activation's re-authorization is pooled and
+     * skips a session still detached when it RUNS ({@code reauthorizeNow}: bound only) — submitted before
+     * {@code republish} returns, so it normally runs while this session is detached. Under THAT ordering
+     * the UNAUTHORIZED comes from {@code rebindAndReauthorize} alone, and emptying its
+     * {@code dropForbiddenSubscriptions()} turns this test red (no reject; the sub is replayed). A pooled
+     * run delayed past the rebind would deny it too: the same ordering the next test's STALE rests on, an
+     * assumption rather than an enforced order. The first version used the RE-POINT edge and stayed green
+     * under that mutation — there the fence gets there first. That case is the next test.
      */
     @Test
     void aDetachedSessionIsReauthorizedOnResumeWithAnIdenticalToken() throws Exception {
         final int subId = 23;
+        final SwpFrame reject = resumeAfterRepublish(subId, document(MarketDataBackend.TABLE_REF, true));
+        assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                ((SubscribeReject) reject.payload()).getCode(),
+                "only the resume sweep can have dropped it: a denial, not a re-subscribe hint");
+    }
+
+    /**
+     * ...and a detached session's RE-POINTED subscription is fenced, queued, and not replayed (#233, #258).
+     *
+     * <p>A different observer from the test above, and this one says which. A re-point replaces the
+     * table, and the fresh table fences EVERY subscriber of the old one with the empty schema — detached
+     * ones included: their STALE is queued in {@code pendingStaleRejects} and flushed by the rebind, which
+     * is why it arrives AHEAD of RESUMED. The resume sweep then finds nothing left to drop.
+     *
+     * <p>STALE, not "either code": the fence is submitted on the activation thread, and this test resumes
+     * only after {@code republish} has returned, so in every run so far the pooled fence has landed first.
+     * The window where the RESUME beats it — the sweep then denies, UNAUTHORIZED — is real and is guarded
+     * by the sweep, but this suite cannot place it (it would need the broadcast pool held): UNCOVERED here,
+     * said at {@code rebindAndReauthorize}. If this assertion ever flakes to UNAUTHORIZED, that window was
+     * hit, and the subscription was still dropped — widen the assertion, do not delete it.
+     */
+    @Test
+    void aDetachedSessionsRePointedSubscriptionIsFencedAndNotReplayed() throws Exception {
+        final int subId = 24;
+        final SwpFrame reject = resumeAfterRepublish(subId, document(GATED_VIEW, false));
+        assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE,
+                ((SubscribeReject) reject.payload()).getCode(),
+                "the fence's queued reject, flushed at the rebind");
+    }
+
+    /**
+     * Subscribe {@code subId} to {@link #DERIVED_VIEW}, detach, publish {@code republished} while detached,
+     * then resume with the SAME token: asserts the sub is rejected, the resume completes, and not one DELTA
+     * for it arrives across the whole resume. Returns the reject for the caller to check its code.
+     */
+    private SwpFrame resumeAfterRepublish(final int subId, final String republished) throws Exception {
         final String resumeToken;
         final String sameToken = token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(10)));
         final Client first = new Client();
@@ -703,7 +752,7 @@ class SwpAuthIntegrationTest {
         final Client second = new Client();
         final Session secondSocket = connect(second);
         try {
-            republish(document(GATED_VIEW, false));
+            republish(republished);
             send(secondSocket, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder()
                     .setToken(sameToken)
                     .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2))
@@ -713,25 +762,20 @@ class SwpAuthIntegrationTest {
             final SwpFrame reject = await(second, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
             assertNotNull(reject, "the same token must NOT mean the same answer");
             assertEquals(subId, reject.subId());
-            // Either code here too, for the same reason as the bound case — and a resume can even beat
-            // the queued stale reject and do the dropping itself. What this pins is that the
-            // subscription does not come BACK: the resume neither continues nor replays it.
-            final SubscribeRejectCode code = ((SubscribeReject) reject.payload()).getCode();
-            assertTrue(code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE
-                            || code == SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
-                    "terminal, by whichever observer got there first; was " + code);
             assertNotNull(await(second, MsgType.MSG_TYPE_RESUMED, 5_000), "resume still completes");
             // The replay is written AFTER RESUMED, so a snapshot taken on RESUMED cannot see it — and the
             // replay is exactly the "not replayed" half of this claim. A PING is handled on this socket's
             // message thread after the HELLO (and so the whole resume) has returned, so its PONG follows
-            // every replayed frame: snapshot after it. Correct by that ordering, but NOT yet shown by a
-            // mutation: in this test the activation's fence drops the sub before the RESUME arrives (the
-            // reject is STALE, ahead of RESUMED), so no replay is ever attempted — #258.
+            // every replayed frame: snapshot after it. Both halves shown by mutation (#258), on the policy
+            // edge with the resume sweep emptied and the reject wait removed: this check goes RED (the sub
+            // is replayed, a DELTA lands before the PONG), and with the PING removed too it stays GREEN,
+            // 3 of 3 — the replayed DELTA arrives after RESUMED, so the sentinel is what lets it be seen.
             send(secondSocket, SwpFrame.of(2, MsgType.MSG_TYPE_PING, Ping.newBuilder().setTs(1L).build()));
             assertNotNull(await(second, MsgType.MSG_TYPE_PONG, 5_000), "no PONG after the resume");
             assertTrue(second.seenSnapshot().stream().noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA
                             && f.subId() == subId),
                     "and not one DELTA for it across the whole resume — not replayed, not continued");
+            return reject;
         } finally {
             republish(document(MarketDataBackend.TABLE_REF, false));
             secondSocket.close();
