@@ -819,8 +819,21 @@ class SwpAuthIntegrationTest {
                     ((SubscribeReject) reject.payload()).getCode());
             // The resume still completes (RESUMED), and the forbidden sub is NOT replayed as a stream.
             assertNotNull(await(second, MsgType.MSG_TYPE_RESUMED, 5_000), "resume should still complete");
-            assertNull(await(second, MsgType.MSG_TYPE_DELTA, 500),
+            // TWO claims, two instruments (#259). NOT REPLAYED: over the recorded frames up to a PONG, as
+            // `resumeAfterRepublish` does — the replay is written after RESUMED, and a PING answered on this
+            // socket's message thread after the HELLO returned puts its PONG behind every replayed frame.
+            // ORDERED, not timed. Measured, not assumed: with the resume sweep emptied (and the reject wait
+            // removed) this goes red, and so does the 500ms check below ON ITS OWN — the replay lands well
+            // inside 500ms and the sub keeps streaming. So the timed check alone was not blind to that
+            // mutation; this one makes the replay half independent of timing and of the feed ticking.
+            send(secondSocket, SwpFrame.of(2, MsgType.MSG_TYPE_PING, Ping.newBuilder().setTs(1L).build()));
+            assertNotNull(await(second, MsgType.MSG_TYPE_PONG, 5_000), "no PONG after the resume");
+            assertTrue(second.seenSnapshot().stream().noneMatch(f -> f.type() == MsgType.MSG_TYPE_DELTA
+                            && f.subId() == subId),
                     "the forbidden sub must not be replayed from the resume buffer");
+            // NOT CONTINUED: a live stream sends later, on the flush timer, so this one needs TIME past the
+            // PONG rather than a sentinel. 500ms, any sub id — this session has no other subscription.
+            assertNull(await(second, MsgType.MSG_TYPE_DELTA, 500), "nor continued after the resume");
         } finally {
             secondSocket.close();
         }
