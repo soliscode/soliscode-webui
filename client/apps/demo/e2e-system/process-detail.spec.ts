@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { basename } from 'node:path';
 
 import { type Locator, type Page } from '@playwright/test';
 
@@ -25,6 +26,12 @@ const DETAIL = '[data-sc-panel="panel.process-detail"]';
 /** Process names contain `+`, `.` and parentheses; a raw name in a RegExp would match the wrong thing. */
 const escapeForRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const PROCESSES = '[data-sc-panel="panel.processes"]';
+
+/** The process name the test's own children report: `node` usually, `nodejs` on some distributions. */
+const OWN_NAME = basename(process.execPath);
+
+/** Names that could be confused in a substring check — either contains the other. */
+const overlaps = (a: string, b: string): boolean => a.includes(b) || b.includes(a);
 
 /**
  * Bring a panel forward and WAIT for it, rather than clicking its tab and assuming.
@@ -135,9 +142,10 @@ async function selectProcess(page: Page, own: OwnProcess): Promise<{ pid: string
  * one of its own. A "No longer available" is therefore retried only when the OS says the pid it names
  * is gone.
  *
- * `avoidName` is skipped, and a pick that lands on it anyway (the list re-sorts under the click) is
- * retried: the link later moves the control to a process with that name, and two processes with one
- * name would let "the control followed the link" pass without the control moving (review).
+ * Names overlapping `avoidName` are skipped, and a pick that lands on one anyway (the list re-sorts
+ * under the click) is retried: the link later moves the control to a process with that name, and the
+ * final check is a SUBSTRING match, so `nodemon` would let "the control followed the link" pass
+ * without the control moving (review).
  */
 async function pickUntilFound(
   page: Page,
@@ -149,7 +157,7 @@ async function pickUntilFound(
     await combo.click();
     const option = page
       .locator('.ant-select-dropdown:visible .ant-select-item-option')
-      .filter({ hasNotText: new RegExp(`^${escapeForRegExp(avoidName)}$`) })
+      .filter({ hasNotText: avoidName })
       .first();
     await expect(option).toBeVisible({ timeout: 5_000 });
     await option.click();
@@ -174,7 +182,7 @@ async function pickUntilFound(
             if (picked.pid === '' || picked.name === '') {
               return (outcome = 'loading');
             }
-            return (outcome = picked.name === avoidName ? 'collided' : 'found');
+            return (outcome = overlaps(picked.name, avoidName) ? 'collided' : 'found');
           }
           if (state !== 'not-found') {
             return (outcome = state ?? '');
@@ -183,7 +191,7 @@ async function pickUntilFound(
           return (outcome = Number.isInteger(pid) && !isAlive(pid) ? 'exited' : 'not-found');
         },
         {
-          timeout: 10_000,
+          timeout: 15_000,
           message: 'the pick reached neither found nor an OS-confirmed exit (see received)',
         }
       )
@@ -317,7 +325,7 @@ async function clickedRowShowsThatProcess(
 }
 
 test('the dropdown sets the process, and a LINK moves the dropdown', async ({ page }) => {
-  // Up to five picks of at most 15s each can be needed under churn, before the link half runs.
+  // Up to five picks of at most 20s each can be needed under churn, before the link half runs.
   test.setTimeout(150_000);
   // The claim ADR-0033 is built around, and the only place it can be checked: one slot, written by a
   // control and by a `parameter` reaction, and RENDERED by that control. If the two were ever kept in
@@ -332,8 +340,8 @@ test('the dropdown sets the process, and a LINK moves the dropdown', async ({ pa
   // Pick from the list: the control writes the param, which scopes the subscription.
   const record = page.locator(`${DETAIL} [data-testid="record-view"]`);
   // Never a `node`: the link below moves the control to the test's own `node`, and the final check
-  // can only tell the two apart if their names differ.
-  const { pid: pickedPid, name: pickedName } = await pickUntilFound(page, combo, record, 'node');
+  // can only tell the two apart if neither name contains the other.
+  const { pid: pickedPid, name: pickedName } = await pickUntilFound(page, combo, record, OWN_NAME);
   // The record and the CONTROL agree — read back after the pick, never the label read before the
   // click: the options are live, sorted by CPU, and one read-then-click picked `javac` under a label
   // that said `node` (#254). Either rendering of the control, as at the end of this test.
@@ -362,7 +370,7 @@ async function linkTheDropdownToOwnProcess(
   const linked = await selectProcess(page, own);
   expect(linked.pid).not.toBe(pickedPid);
   // Otherwise the name branch of the final check passes on the control's OLD label.
-  expect(linked.name).not.toBe(pickedName);
+  expect(overlaps(linked.name, pickedName), `${linked.name} vs ${pickedName}`).toBe(false);
 
   await show(page, 'Process Detail', DETAIL);
   await expect(page.locator(`${DETAIL} [data-value="pid"]`)).toHaveText(linked.pid, {
@@ -384,6 +392,10 @@ async function linkTheDropdownToOwnProcess(
   // this assertion did first.
   await expect(page.locator(`${DETAIL} [data-param-control="Process"]`)).toContainText(
     new RegExp(`${escapeForRegExp(linked.name)}|${escapeForRegExp(linked.pid)}`)
+  );
+  // ...and the OLD label is gone, so the check above cannot be satisfied by what was there before.
+  await expect(page.locator(`${DETAIL} [data-param-control="Process"]`)).not.toContainText(
+    pickedName
   );
 }
 
