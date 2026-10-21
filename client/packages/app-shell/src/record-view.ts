@@ -157,6 +157,13 @@ export function mountRecordView(
   const storeFrame = frames.member();
   const store = new PanelStore(storeFrame.raf);
   let state: RecordState = 'unset';
+  /**
+   * Whether the store has run a frame since the last re-point (#260). The re-point CLEAR rides the
+   * store's next frame like everything else, so until that frame the store still holds the PREVIOUS
+   * scope's row — and the new echo can already have said `found`. Rendering the store then shows one
+   * process under another's pid. Cleared where the re-point is queued, set by the frame that runs it.
+   */
+  let storeCurrent = false;
   let refusal = '';
   let schemaIds: string[] = [];
   /**
@@ -223,7 +230,7 @@ export function mountRecordView(
       );
       return;
     }
-    const row = store.rows()[0];
+    const row = storeCurrent ? store.rows()[0] : undefined;
     if (row === undefined) {
       // `found` means the snapshot said one row; the row itself can still be a frame behind.
       body.replaceChildren(message('Loading…', ''));
@@ -313,6 +320,7 @@ export function mountRecordView(
     // added for exactly this — the atomic clear of a re-snapshot, without entering gap recovery,
     // because a re-scope is healthy rather than a loss.
     store.repoint();
+    storeCurrent = false;
     if (scope === undefined) {
       state = 'unset';
       render();
@@ -383,6 +391,14 @@ export function mountRecordView(
       }
     };
     let dataState: SubscriptionState['data'] = { kind: 'unknown' };
+    // The SERVER's row count for this subscription, as of the latest frame it sent — the number every
+    // decision below is taken from (#260). Not `store.total()`: the store applies on its NEXT frame
+    // (`applyDelta` only queues; about once a second while this panel is hidden behind the list it is
+    // linked to), so read right after a delta it is the total from BEFORE that delta. Deciding from it
+    // said `not-found` for a row the server had just sent, and nothing revisited the answer unless
+    // another delta came — which, for an idle process, none does. SUBSCRIBED and every DELTA carry
+    // the total, so the protocol already says what the store will say one frame later.
+    let serverTotal = 0;
     offs.push(
       opened.onSubscribed((info) => {
         if (mine !== generation) {
@@ -391,7 +407,8 @@ export function mountRecordView(
         settleColdPaint();
         schemaIds = info.schema.map((column) => column.id);
         formatters = resolveViewFormatters(info.schema, view);
-        state = resolve(info.totalRows);
+        serverTotal = info.totalRows;
+        state = resolve(serverTotal);
         render();
       }),
       opened.onResnapshot(() => {
@@ -414,7 +431,7 @@ export function mountRecordView(
         dataState = next.data;
         // Re-decide: the authority to call zero rows final is exactly what may have just arrived.
         if (state === 'loading' || state === 'not-found') {
-          state = resolve(store.total());
+          state = resolve(serverTotal);
           render();
         }
       }),
@@ -443,18 +460,25 @@ export function mountRecordView(
           return;
         }
         store.applyDelta(delta);
+        serverTotal = delta.totalRows;
         // The echo's `totalRows` is the answer at subscribe time; a row can arrive or vanish after
         // it, and a record view that never revisited the question would keep saying "no longer
         // available" about a process that has just appeared.
         if (state !== 'unset') {
-          state = resolve(store.total());
-          // Re-render HERE and not only through `store.onChange`: that listener fires during the
-          // store's flush, which is inside `applyDelta` above — so it paints the state as it was a
-          // line earlier. The row would land in the DOM behind a "no longer available" message.
+          state = resolve(serverTotal);
+          // Re-render now for the STATE; the row itself renders when the store's frame applies it
+          // (`store.onChange` below). Until then `found` with no row shows "Loading…" — and never the
+          // previous scope's row, which `storeCurrent` withholds until the clear's frame has run. An
+          // earlier comment here said the store flushed inside `applyDelta`; it does not (#260).
           render();
         }
       }),
-      store.onChange(render)
+      store.onChange(() => {
+        // The first frame after a re-point runs its clear BEFORE any delta queued behind it, so from
+        // here on the store holds only this generation's rows.
+        storeCurrent = true;
+        render();
+      })
     );
   };
 
