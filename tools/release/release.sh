@@ -31,6 +31,8 @@ VERSION=""
 DIR=""
 CREATED=0
 LOCK=""
+TAKEOVER=""   # set only while THIS run holds $RHOME/.lock.takeover (#255)
+STALE=""      # the stale lock this run moved aside, until it is removed
 M2="${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}"
 # Guarded HERE as well as at parse time: this runs from the EXIT trap, so it must never see a string
 # that failed validation (`--resume ../../x` would otherwise reach outside ~/.m2).
@@ -38,6 +40,11 @@ purge_m2() { [[ "$VERSION" =~ ^0\.1\.[1-9][0-9]*$ ]] && rm -rf "$M2"/com/solisco
 published() { [[ -n "$DIR" && -f "$DIR/state" ]] && grep -qx 'step=publishing' "$DIR/state"; }
 on_exit() {
   local code=$?
+  # BEFORE the LOCK early return (#255): a crash inside the takeover has no LOCK yet, and a stranded
+  # .lock.takeover would make the next genuinely stale lock read as "another run is taking over".
+  # Both are set only for paths this run created, so this never removes another run's.
+  [[ -n "$STALE" ]] && rm -rf "$STALE" || true
+  [[ -n "$TAKEOVER" ]] && rmdir "$TAKEOVER" 2>/dev/null || true
   # A run that never took the lock touches nothing: another run may be live, using ~/.m2 and $DIR.
   [[ -n "$LOCK" ]] || return 0
   purge_m2
@@ -105,7 +112,19 @@ if [[ $mode != new ]]; then valid_version "$arg_version"; VERSION="$arg_version"
 mkdir -p "$RHOME"
 take_lock() { mkdir "$RHOME/.lock" 2>/dev/null || return 1; echo $$ > "$RHOME/.lock/pid.$$"; mv "$RHOME/.lock/pid.$$" "$RHOME/.lock/pid"; }
 # A holder is live only if its pid runs THIS script; a pid reused by an unrelated process is stale.
-holder_live() { [[ -n "$1" ]] && ps -p "$1" -o command= 2>/dev/null | grep -q "release\.sh"; }
+# Stale needs EVIDENCE (#255): no such process (`kill -0` fails; another user's pid cannot be a run of
+# ours either), or `ps` describes it as something else. A pid that exists but `ps` cannot describe (a
+# stripped PATH, a sandbox) is LIVE — taking over a live lock is the unsafe direction.
+holder_live() {
+  [[ -n "$1" ]] || return 1
+  kill -0 "$1" 2>/dev/null || return 1
+  local cmd
+  cmd="$(ps -p "$1" -o command= 2>/dev/null)" || return 0
+  [[ "$cmd" == *release.sh* ]]
+}
+# Clear the variable BEFORE the rmdir: a crash between the two then strands our own directory (named
+# in the next run's message), rather than letting on_exit remove one another run has since created.
+end_takeover() { local t="$TAKEOVER"; TAKEOVER=""; rmdir "$t"; }
 if ! take_lock; then
   holder="$(cat "$RHOME/.lock/pid" 2>/dev/null || true)"
   [[ -n "$holder" ]] || die "$RHOME/.lock is held (no pid yet, or a run is starting); if no release is running, remove it by hand"
@@ -114,15 +133,24 @@ if ! take_lock; then
   # and without this a run that took over in between would have its LIVE lock renamed away by us.
   mkdir "$RHOME/.lock.takeover" 2>/dev/null \
     || die "another run is taking over $RHOME/.lock (if none is, remove $RHOME/.lock.takeover by hand)"
+  TAKEOVER="$RHOME/.lock.takeover"                                 # from here on_exit releases it
   holder="$(cat "$RHOME/.lock/pid" 2>/dev/null || true)"           # re-read under the takeover
-  if [[ -z "$holder" ]] || holder_live "$holder"; then rmdir "$RHOME/.lock.takeover"; die "$RHOME/.lock is held"; fi
-  mv "$RHOME/.lock" "$RHOME/.lock.stale.$$" 2>/dev/null || { rmdir "$RHOME/.lock.takeover"; die "could not move the stale $RHOME/.lock"; }
-  # Belt and braces: what we moved must be the lock we judged stale.
-  [[ "$(cat "$RHOME/.lock.stale.$$/pid" 2>/dev/null)" == "$holder" ]] \
-    || { mv "$RHOME/.lock.stale.$$" "$RHOME/.lock" 2>/dev/null; rmdir "$RHOME/.lock.takeover"; die "the lock changed hands during takeover"; }
-  rm -rf "$RHOME/.lock.stale.$$"
-  take_lock || { rmdir "$RHOME/.lock.takeover"; die "lost the race to take $RHOME/.lock"; }
-  rmdir "$RHOME/.lock.takeover"
+  if [[ -z "$holder" ]] || holder_live "$holder"; then end_takeover; die "$RHOME/.lock is held"; fi
+  mv "$RHOME/.lock" "$RHOME/.lock.stale.$$" 2>/dev/null || { end_takeover; die "could not move the stale $RHOME/.lock"; }
+  # Belt and braces: what we moved must be the lock we judged stale. Reachable only if holder_live
+  # misjudged a live run (which could then exit, and a new run take .lock, before our mv). Put a live
+  # lock back only where nothing has replaced it: `mv` onto an existing .lock would NEST it inside.
+  if [[ "$(cat "$RHOME/.lock.stale.$$/pid" 2>/dev/null)" != "$holder" ]]; then
+    [[ -e "$RHOME/.lock" ]] || mv "$RHOME/.lock.stale.$$" "$RHOME/.lock" 2>/dev/null || true
+    end_takeover
+    [[ -e "$RHOME/.lock.stale.$$" ]] && die "the lock changed hands during takeover; a live run's lock was left at $RHOME/.lock.stale.$$"
+    die "the lock changed hands during takeover"
+  fi
+  STALE="$RHOME/.lock.stale.$$"
+  rm -rf "$STALE"
+  STALE=""
+  take_lock || { end_takeover; die "lost the race to take $RHOME/.lock"; }
+  end_takeover
 fi
 LOCK="$RHOME/.lock"
 
