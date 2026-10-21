@@ -389,9 +389,9 @@ final class ResumableSession {
             final Set<String> movedClaims = newClaims.changedFrom(this.claims);
             this.claims = newClaims;
             // UNCONDITIONAL since #233: `changed ? ... : List.of()` let a same-token resume replay a sub
-            // whose table now reads what this session may not. The ONLY observer on the policy edge
-            // (reauthorizeNow skips the detached) — pinned. On a re-point the queued fence usually got
-            // here first; a RESUME beating that pooled fence is UNCOVERED, not passing (#258).
+            // whose table now reads what this session may not. Pinned on the policy edge, where it is the
+            // only observer IF the pooled reauthorizeNow ran while still detached (ordering, not structure).
+            // On a re-point the queued fence got here first; a RESUME beating it is UNCOVERED (#258).
             dropped = dropForbiddenSubscriptions();
             // The minor is per-binding and must be visible BEFORE the session re-attaches: a
             // version-gated push (NOTIFICATION_GAP, #51) racing the rebind must never gate on the

@@ -683,12 +683,15 @@ class SwpAuthIntegrationTest {
      * have delivered rows produced after the answer changed.
      *
      * <p>The POLICY edge, because it is the one where the resume sweep is the ONLY observer (#258). Gating
-     * the source changes no contract and re-points nothing, so no fence fires; and the activation's
-     * re-authorization skips a detached session by design ({@code reauthorizeNow}: bound only). So the
-     * UNAUTHORIZED here can come from {@code rebindAndReauthorize} and nowhere else — replacing its
-     * {@code dropForbiddenSubscriptions()} with an empty result turns this test red (no reject, and the
-     * subscription is replayed). The first version of this test used the RE-POINT edge, and stayed green
-     * under that mutation: there the fence gets there first. That case is the next test.
+     * the source changes no contract and re-points nothing, so no fence fires (structurally: neither a
+     * compiled table nor a scope contract carries roles). The activation's re-authorization is pooled and
+     * skips a session still detached when it RUNS ({@code reauthorizeNow}: bound only) — submitted before
+     * {@code republish} returns, so it normally runs while this session is detached. Under THAT ordering
+     * the UNAUTHORIZED comes from {@code rebindAndReauthorize} alone, and emptying its
+     * {@code dropForbiddenSubscriptions()} turns this test red (no reject; the sub is replayed). A pooled
+     * run delayed past the rebind would deny it too: the same ordering the next test's STALE rests on, an
+     * assumption rather than an enforced order. The first version used the RE-POINT edge and stayed green
+     * under that mutation — there the fence gets there first. That case is the next test.
      */
     @Test
     void aDetachedSessionIsReauthorizedOnResumeWithAnIdenticalToken() throws Exception {
