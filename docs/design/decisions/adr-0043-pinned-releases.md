@@ -150,6 +150,7 @@ The required set, in `gates.list`:
 | server | `mvn clean verify`; `mvn -P license-check clean verify`; `tools/plugin-template/verify.sh`; `tools/enforcer-selftest/selftest.sh` |
 | client | `typecheck` `lint` `test` `build` `format:check` `arch` `knip` |
 | security | `lint:selftest` `sast` `sast:test` `csp:test` |
+| release tooling | `release_lib.py selftest`; `tools/release/lock_selftest.sh` (#255); `client-version:test` (#251) |
 | e2e | dev-harness `e2e`, demo `e2e`, demo `e2e:system` |
 
 Left out: `dependency-audit` (needs an NVD key) and `audit:client` (driven by advisories, not by the

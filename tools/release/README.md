@@ -56,8 +56,12 @@ Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/con
 - Every publish step is idempotent **for this release**: on resume, what already reached a registry is
   accepted only if it is byte-identical to staging (npm: the same `dist.shasum`), so an interrupt
   anywhere, mid-file included, resumes. Anything else is a different release and is refused.
-- One run at a time: `~/.soliscode/release/.lock`. A lock whose pid is gone is taken over; one with no
-  pid is treated as held, so remove it by hand only if no release is running.
+- One run at a time: `~/.soliscode/release/.lock`. A lock whose pid is gone, or runs something other
+  than `release.sh`, is taken over; one whose pid exists but `ps` cannot describe is held. One with no
+  pid is treated as held, so remove it by hand only if no release is running. The takeover is
+  serialised by `.lock.takeover`, which an interrupted run releases on exit — except a `kill -9`, or a
+  signal in the instant around its `mkdir` (the refusal names the path either way).
+  `tools/release/lock_selftest.sh` (a release gate) runs all of this.
 
 ## What is checked before publishing, and for whom
 
