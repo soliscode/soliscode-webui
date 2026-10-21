@@ -392,9 +392,9 @@ export function mountRecordView(
     };
     let dataState: SubscriptionState['data'] = { kind: 'unknown' };
     // The SERVER's row count for this subscription, as of the latest frame it sent — the number every
-    // decision below is taken from (#260). Not `store.total()`: the store applies on its NEXT frame
-    // (`applyDelta` only queues; about once a second while this panel is hidden behind the list it is
-    // linked to), so read right after a delta it is the total from BEFORE that delta. Deciding from it
+    // decision below is taken from (#260). Not `store.total()`: `applyDelta` only queues, and the store
+    // applies on its next scheduler frame (rAF, or the 250ms fallback) — always after this code runs —
+    // so read right after a delta it is the total from BEFORE that delta. Deciding from it
     // said `not-found` for a row the server had just sent, and nothing revisited the answer unless
     // another delta came — which, for an idle process, none does. SUBSCRIBED and every DELTA carry
     // the total, so the protocol already says what the store will say one frame later.

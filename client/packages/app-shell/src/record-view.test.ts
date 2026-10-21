@@ -764,8 +764,8 @@ describe('cold paint: zero rows is not an answer until something has looked (ADR
 describe('the answer comes from the SERVER total, not from a store whose frame has not run (#260)', () => {
   // The store APPLIES on its next frame — `applyDelta` only queues. Everywhere else in this file the
   // frame clock is synchronous, which made that invisible: a delta was applied by the time the view
-  // read the store's total. In a browser the frame comes later (about once a second while the panel
-  // is hidden behind the list it is linked to), so the view decided from the total BEFORE the delta,
+  // read the store's total. In a browser the frame always comes later (the next rAF, or the 250ms
+  // fallback), so the view decided from the total BEFORE the delta,
   // said `not-found` for a row the server had just sent, and never revisited it unless another delta
   // came — which, for an idle process, none does.
   const deferredFrames = (): {
