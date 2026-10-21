@@ -110,17 +110,24 @@ if [[ $mode != new ]]; then valid_version "$arg_version"; VERSION="$arg_version"
 # mkdir is atomic. The pid is written into a temp file and renamed in, so a reader sees no pid only in
 # the instant between mkdir and rename — which is treated as HELD, never as stale.
 mkdir -p "$RHOME"
-take_lock() { mkdir "$RHOME/.lock" 2>/dev/null || return 1; echo $$ > "$RHOME/.lock/pid.$$"; mv "$RHOME/.lock/pid.$$" "$RHOME/.lock/pid"; }
+# LOCK is armed the moment the mkdir succeeds (#255): armed after the pid was renamed in, a signal in
+# between left a pid-less .lock that every later run reads as held, until removed by hand.
+take_lock() {
+  mkdir "$RHOME/.lock" 2>/dev/null || return 1
+  LOCK="$RHOME/.lock"
+  echo $$ > "$RHOME/.lock/pid.$$"
+  mv "$RHOME/.lock/pid.$$" "$RHOME/.lock/pid"
+}
 # A holder is live only if its pid runs THIS script; a pid reused by an unrelated process is stale.
-# Stale needs EVIDENCE (#255): no such process (`kill -0` fails; another user's pid cannot be a run of
-# ours either), or `ps` describes it as something else. A pid that exists but `ps` cannot describe (a
-# stripped PATH, a sandbox) is LIVE — taking over a live lock is the unsafe direction.
+# Stale needs EVIDENCE (#255). `ps` is asked FIRST: it describes another user's process too, where
+# `kill -0` answers EPERM. Only when `ps` cannot answer (a stripped PATH, a sandbox, or the pid is gone)
+# does `kill -0` decide, and then a pid that exists is LIVE — taking over a live lock is the unsafe
+# direction.
 holder_live() {
   [[ -n "$1" ]] || return 1
-  kill -0 "$1" 2>/dev/null || return 1
   local cmd
-  cmd="$(ps -p "$1" -o command= 2>/dev/null)" || return 0
-  [[ "$cmd" == *release.sh* ]]
+  if cmd="$(ps -p "$1" -o command= 2>/dev/null)"; then [[ "$cmd" == *release.sh* ]]; return; fi
+  kill -0 "$1" 2>/dev/null
 }
 # Clear the variable BEFORE the rmdir: a crash between the two then strands our own directory (named
 # in the next run's message), rather than letting on_exit remove one another run has since created.
@@ -152,7 +159,6 @@ if ! take_lock; then
   take_lock || { end_takeover; die "lost the race to take $RHOME/.lock"; }
   end_takeover
 fi
-LOCK="$RHOME/.lock"
 
 if [[ $mode == abandon ]]; then
   DIR="$RHOME/$VERSION"

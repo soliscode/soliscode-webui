@@ -13,7 +13,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 release="$here/release.sh"
 tmp="$(mktemp -d)"
 live_pids=()
-cleanup() { for p in "${live_pids[@]}"; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done; rm -rf "$tmp"; }
+cleanup() { for p in ${live_pids[@]+"${live_pids[@]}"}; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done; rm -rf "$tmp"; }
 trap cleanup EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
@@ -27,10 +27,20 @@ mkdir -p "$tmp/park" "$tmp/badps" "$tmp/swap"
 cat > "$tmp/park/cat" <<'EOF'
 #!/bin/bash
 for a in "$@"; do r="$(dirname "$(dirname "$a")")"
-  if [[ "$a" == */.lock/pid && -d "$r/.lock.takeover" ]]; then touch "$r/parked"; sleep 3; fi
+  if [[ "$a" == */.lock/pid && -d "$r/.lock.takeover" ]]; then touch "$r/parked"; sleep 30; fi
 done
 exec /bin/cat "$@"
 EOF
+# Parks take_lock between its mkdir and the rename of the pid in (the window #255 armed LOCK for).
+mkdir -p "$tmp/parkmv"
+cat > "$tmp/parkmv/mv" <<'EOF'
+#!/bin/bash
+for a in "$@"; do
+  if [[ "$a" == */.lock/pid.* ]]; then r="$(dirname "$(dirname "$a")")"; touch "$r/parked"; sleep 30; fi
+done
+exec /bin/mv "$@"
+EOF
+chmod +x "$tmp/parkmv/mv"
 printf '#!/bin/bash\nexit 1\n' > "$tmp/badps/ps"
 # The lock changes hands mid-takeover: the re-read sees the stale pid, then a run that holder_live
 # misjudged hands it on (88888), and a third run has created a fresh .lock by the time the moved one is
@@ -48,7 +58,11 @@ chmod +x "$tmp"/park/cat "$tmp"/badps/ps "$tmp"/swap/cat
 # ---- harness -----------------------------------------------------------------------------------------
 H="$tmp/home"
 R="$H/release"
-fresh() { rm -rf "$H" "$tmp/m2"; mkdir -p "$R/.lock" "$tmp/m2"; echo "$1" > "$R/.lock/pid"; }
+# fresh <pid> : a release home holding a lock with that pid; fresh "" : one with no lock at all.
+fresh() {
+  rm -rf "$H" "$tmp/m2"; mkdir -p "$R" "$tmp/m2"
+  [[ -z "$1" ]] || { mkdir "$R/.lock"; echo "$1" > "$R/.lock/pid"; }
+}
 # run <extra PATH or ""> : runs release.sh to completion, output in $tmp/out
 run() {
   PATH="$1$PATH" WEBUI_RELEASE_HOME="$H" MAVEN_REPO_LOCAL="$tmp/m2" \
@@ -56,26 +70,46 @@ run() {
 }
 # parked <signal> : runs release.sh in its own process group, parks it inside the takeover, signals the
 # GROUP (as a terminal's Ctrl-C does; a background job would otherwise start with SIGINT ignored).
+# parked <signal> [shim dir] : $? is the run's exit status, or 255 if it never parked.
 parked() {
-  PATH="$tmp/park:$PATH" WEBUI_RELEASE_HOME="$H" MAVEN_REPO_LOCAL="$tmp/m2" \
+  PATH="${2:-$tmp/park}:$PATH" WEBUI_RELEASE_HOME="$H" MAVEN_REPO_LOCAL="$tmp/m2" \
     perl -e '$SIG{INT}="DEFAULT"; setpgrp(0,0); exec @ARGV' bash "$release" --abandon 0.1.99 \
     > "$tmp/out" 2>&1 &
   local pid=$! i
   for i in $(seq 1 100); do [[ -e "$R/parked" ]] && break; perl -e 'select undef,undef,undef,0.1'; done
-  [[ -e "$R/parked" ]] || { kill -KILL -- "-$pid" 2>/dev/null; wait "$pid"; return 1; }
+  [[ -e "$R/parked" ]] || { kill -KILL -- "-$pid" 2>/dev/null; { wait "$pid"; } 2>/dev/null; return 255; }
   kill "-$1" -- "-$pid"
   { wait "$pid"; } 2>/dev/null
-  return 0
 }
+signum() { case "$1" in TERM) echo 15 ;; INT) echo 2 ;; esac; }
 got_past() { grep -q "no release 0.1.99 in progress" "$tmp/out"; }
 
 # ---- cases -------------------------------------------------------------------------------------------
+# Each signal case first proves the signal LANDED inside the takeover — the exit status is the signal's,
+# the run never got past the lock, and the stale lock it was taking over is untouched — because "no
+# .lock.takeover" alone also holds for a run that ignored the signal and finished (#255 review).
 for sig in TERM INT; do
-  fresh "$(dead_pid)"
-  if ! parked "$sig"; then fail "SIG$sig: the run never reached the takeover"; continue; fi
-  [[ -e "$R/.lock.takeover" ]] && fail "SIG$sig inside the takeover stranded .lock.takeover" \
-    || pass "SIG$sig inside the takeover leaves no .lock.takeover"
+  dead="$(dead_pid)"
+  fresh "$dead"
+  parked "$sig"; code=$?
+  if [[ $code -eq 255 ]]; then fail "SIG$sig: the run never reached the takeover"; continue; fi
+  if [[ $code -ne $((128 + $(signum "$sig"))) ]] || got_past \
+      || [[ "$(/bin/cat "$R/.lock/pid" 2>/dev/null)" != "$dead" ]]; then
+    fail "SIG$sig did not interrupt the takeover (exit $code): $(head -1 "$tmp/out")"
+  elif [[ -e "$R/.lock.takeover" ]]; then
+    fail "SIG$sig inside the takeover stranded .lock.takeover"
+  else
+    pass "SIG$sig inside the takeover leaves no .lock.takeover, and the stale lock as it was"
+  fi
 done
+
+fresh ""
+parked TERM "$tmp/parkmv"; code=$?
+if [[ $code -eq 255 ]]; then fail "SIGTERM: the run never reached take_lock's rename"
+elif [[ $code -ne 143 ]] || got_past; then fail "SIGTERM did not interrupt take_lock (exit $code)"
+elif [[ -e "$R/.lock" ]]; then fail "SIGTERM between take_lock's mkdir and its pid stranded a pid-less .lock"
+else pass "SIGTERM inside take_lock leaves no pid-less .lock"
+fi
 
 fresh "$(dead_pid)"
 run ""

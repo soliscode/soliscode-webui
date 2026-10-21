@@ -59,8 +59,8 @@ Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/con
 - One run at a time: `~/.soliscode/release/.lock`. A lock whose pid is gone, or runs something other
   than `release.sh`, is taken over; one whose pid exists but `ps` cannot describe is held. One with no
   pid is treated as held, so remove it by hand only if no release is running. The takeover is
-  serialised by `.lock.takeover`, which an interrupted run releases on exit (a `kill -9` still strands
-  it; the refusal names it). `tools/release/lock_selftest.sh` (a release gate) runs all of this.
+  serialised by `.lock.takeover`, which an interrupted run releases on exit — except a `kill -9`, or a
+  signal in the instant around its `mkdir` (the refusal names the path either way). `tools/release/lock_selftest.sh` (a release gate) runs all of this.
 
 ## What is checked before publishing, and for whom
 
