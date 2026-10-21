@@ -760,3 +760,128 @@ describe('cold paint: zero rows is not an answer until something has looked (ADR
     mounted.dispose();
   });
 });
+
+describe('the answer comes from the SERVER total, not from a store whose frame has not run (#260)', () => {
+  // The store APPLIES on its next frame — `applyDelta` only queues. Everywhere else in this file the
+  // frame clock is synchronous, which made that invisible: a delta was applied by the time the view
+  // read the store's total. In a browser the frame always comes later (the next rAF, or the 250ms
+  // fallback), so the view decided from the total BEFORE the delta,
+  // said `not-found` for a row the server had just sent, and never revisited it unless another delta
+  // came — which, for an idle process, none does.
+  const deferredFrames = (): {
+    frames: ReturnType<typeof createFrameScheduler>;
+    run: () => void;
+  } => {
+    const queued: (() => void)[] = [];
+    return {
+      frames: createFrameScheduler({
+        raf: (cb: () => void) => {
+          queued.push(cb);
+          return 0;
+        },
+      }),
+      run: () => {
+        for (const cb of queued.splice(0)) {
+          cb();
+        }
+      },
+    };
+  };
+  const known: SubscriptionState = {
+    health: 'live',
+    incomplete: false,
+    data: { kind: 'known', incomplete: false, pending: false },
+  };
+
+  it('a first selection whose only delta arrives before the frame is FOUND', () => {
+    const clock = deferredFrames();
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, clock.frames);
+    mounted.params.set({ pid: '4821' });
+    clock.run();
+    h.emitSubscribed(subscribed(1));
+    h.emitState(known);
+    h.emitDelta(row('4821', 'launchd'));
+    clock.run();
+    expect(state()).toBe('found');
+    expect(valueOf('name')).toBe('launchd');
+    mounted.dispose();
+  });
+
+  it('a RE-POINT to an idle process is FOUND, though the clear ran before its row', () => {
+    const clock = deferredFrames();
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, clock.frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(1));
+    h.emitState(known);
+    h.emitDelta(row('4821', 'java'));
+    clock.run();
+    expect(state()).toBe('found');
+
+    mounted.params.set({ pid: '5150' });
+    clock.run(); // the repoint clear: the store's total is 0 now
+    h.emitSubscribed(subscribed(1));
+    h.emitState(known);
+    h.emitDelta(row('5150', 'idle')); // queued; and no later delta, as for an idle process
+    clock.run();
+    expect(state()).toBe('found');
+    expect(valueOf('name')).toBe('idle');
+    mounted.dispose();
+  });
+
+  it('never shows the PREVIOUS process while the re-point clear is still waiting for its frame', () => {
+    // The clear is a frame away as well. Between the new echo (`found`) and that frame, a render that
+    // read the store would find the OLD row — one process shown under another's pid.
+    const clock = deferredFrames();
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, clock.frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(1));
+    h.emitState(known);
+    h.emitDelta(row('4821', 'java'));
+    clock.run();
+    expect(valueOf('name')).toBe('java');
+
+    mounted.params.set({ pid: '5150' }); // the clear is queued, not run
+    h.emitSubscribed(subscribed(1));
+    h.emitState(known);
+    expect(valueOf('name')).toBeUndefined();
+    h.emitDelta(row('5150', 'idle'));
+    expect(valueOf('name')).toBeUndefined();
+    clock.run();
+    expect(valueOf('name')).toBe('idle');
+    mounted.dispose();
+  });
+
+  it('a RE-POINT to a missing process is NOT-FOUND before the clear has run, not the old FOUND', () => {
+    // The mirror image: the store still counts the PREVIOUS scope's row until its frame, so deciding
+    // from it when the server's authority arrives answered `found` for a pid with nothing behind it.
+    const clock = deferredFrames();
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, clock.frames);
+    mounted.params.set({ pid: '4821' });
+    h.emitSubscribed(subscribed(1));
+    h.emitState(known);
+    h.emitDelta(row('4821', 'java'));
+    clock.run();
+
+    mounted.params.set({ pid: '9999' });
+    h.emitSubscribed(subscribed(0));
+    h.emitState(known);
+    expect(state()).toBe('not-found');
+    mounted.dispose();
+  });
+
+  it('still says NOT-FOUND when the server says zero', () => {
+    const clock = deferredFrames();
+    const h = harness();
+    const mounted = mountRecordView(container, recordView(), h.connection, clock.frames);
+    mounted.params.set({ pid: '9999' });
+    h.emitSubscribed(subscribed(0));
+    h.emitState(known);
+    clock.run();
+    expect(state()).toBe('not-found');
+    mounted.dispose();
+  });
+});

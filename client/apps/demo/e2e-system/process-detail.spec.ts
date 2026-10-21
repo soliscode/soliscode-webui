@@ -77,11 +77,12 @@ let spawnedCount = 0;
  * failed on a missing field. Reproduced beside short-lived multi-threaded CPU burners: the reported
  * failure exactly, with the panel naming the burner's pid.
  *
- * ALIVE, because it is ours and is killed only in `finally`. BUSY (~30% of a core), because idle rows
- * misbehaved when tried instead: picking long-lived idle processes (oldest first) failed 1 run in 6
- * at ordinary load, with a LIVE process reading "No longer available" for 20s. #260 has the evidence
- * and a hypothesis (an idle row is never patched, so nothing corrects a wrong empty first answer);
- * it is not established. A busy row is patched every sweep, and showed nothing of the kind.
+ * ALIVE, because it is ours and is killed only in `finally`. BUSY (~30% of a core) is HISTORICAL, kept
+ * because it is harmless: picking idle processes instead (oldest first) failed 1 run in 6 with a LIVE
+ * process reading "No longer available", because the record view decided from a store total one
+ * frame behind the delta it had just queued, and only a later patch corrected it. That was #260,
+ * fixed in the view (pinned in `record-view.test.ts` with a deferred frame clock); an idle row is now
+ * found as reliably as a busy one.
  */
 function spawnBusy(): OwnProcess {
   spawnedCount += 1;
@@ -161,9 +162,9 @@ async function pickUntilFound(
       .first();
     await expect(option).toBeVisible({ timeout: 5_000 });
     await option.click();
-    // Polled to an OUTCOME, not to the first state seen: a live process's record can pass through a
-    // brief `not-found` before a patch corrects it (seen for a busy pid with no churn at all, #260).
-    // So a live pid is waited out; only a pid the OS says is gone ends the wait early, as "exited".
+    // Polled to an OUTCOME, not to the first state seen. A live process's record could pass through a
+    // brief `not-found` until #260 was fixed; the wait still tolerates one, and only a pid the OS says
+    // is gone ends it early, as "exited".
     //
     // The fields are read IN the poll that sees `found`, not after it: a short-lived process can be
     // found and gone a moment later, and a read after the wait then waits for fields that no longer
