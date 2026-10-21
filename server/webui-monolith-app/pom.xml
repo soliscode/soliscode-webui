@@ -168,11 +168,6 @@
     </dependency>
 
     <dependency>
-      <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-test</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
       <!-- The server's SLF4J PROVIDER, declared at compile scope — and NEVER `test` (#261). It is also
            used directly by MetadataSourceReconcilerTest's ListAppender, which is why it is declared at
            all rather than left to spring-boot-starter-logging. A `test` scope here once WON Maven's
@@ -182,6 +177,12 @@
            packaged jar carries exactly one provider. Version managed by spring-boot-dependencies. -->
       <groupId>ch.qos.logback</groupId>
       <artifactId>logback-classic</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
@@ -227,6 +228,13 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <!-- Failsafe puts the PACKAGED artifact on the IT classpath, and here that is the Boot jar,
+               whose classes sit under BOOT-INF/classes where no class loader looks. Point it at the
+               compiled classes, as spring-boot-starter-parent would, so an IT that loads a main class
+               gets one (this module does not inherit that parent). -->
+          <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+        </configuration>
       </plugin>
       <!-- Generated protobuf carries no jacoco/coverage obligation here; the app's own
            skeleton code is small. Keep the default gate (line >= 0.80) lenient via the

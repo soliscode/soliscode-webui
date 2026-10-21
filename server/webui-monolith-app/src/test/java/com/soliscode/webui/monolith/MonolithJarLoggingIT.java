@@ -21,11 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  *
  * <p>From 2026-09-24 until #261 the boot jar carried none: a direct {@code logback-classic} declaration
  * at {@code test} scope won Maven's mediation over the compile-scope copy {@code spring-boot-starter-logging}
- * brings, so logback left the jar and the server's 21 SLF4J loggers wrote to the no-op logger:
+ * brings, so logback left the jar and the monolith's 20 SLF4J loggers wrote to the no-op logger:
  * {@code SwpEndpoint}, {@code SessionManager}, {@code AuthService}, {@code OidcTokenValidator},
  * {@code SubscriptionRejects}' forced drops, and {@code AuditGateway}'s "audit dropped" error — the
  * one signal that an audit record was lost (the records themselves go to SQL, not to a log). Classes
- * on {@code System.Logger} were unaffected. Release 0.1.1 shipped that way.
+ * on {@code System.Logger} were unaffected, and little else was: Spring itself (commons-logging) and
+ * anything on the Log4j API route to SLF4J as well. Started, the released 0.1.1 jar never logs even
+ * Boot's "Started" line — only JUL output (the plugin host, Tomcat) survives. 0.1.1 shipped that way.
  *
  * <p><strong>Why an IT on the jar, and not a unit test.</strong> Nothing on a TEST classpath can see
  * this: the test classpath had logback all along (that is what the {@code test} scope put there), so
