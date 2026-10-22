@@ -27,6 +27,7 @@ import com.soliscode.webui.command.CommandEvent;
 import com.soliscode.webui.command.CommandFrame;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataFilter;
+import com.soliscode.webui.observability.Metrics;
 import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpCodecException;
@@ -124,6 +125,40 @@ public final class SwpEndpoint {
     private String clientApp = "";
     /** Read by onError, which the container may call on another thread; only ever goes false → true. */
     private volatile boolean handshaken;
+    /**
+     * Set by the first refused token refresh (ADR-0044 D3). The socket is closing; any refresh frames
+     * already read are refused without another audit write or count, so one socket is one refresh
+     * failure. One endpoint per connection and {@code @OnMessage} single-threaded, so a plain field.
+     *
+     * <p>UNCOVERED, not passing: with this latch removed, the IT that sends two refusals in flight still
+     * sees one audit row, because Tomcat stopped dispatching the socket's frames once it was closing.
+     * The latch is kept for a container that does deliver them; no socket test here can reach that.
+     */
+    private boolean refreshRejected;
+
+    /**
+     * A refusal before the handshake: its close code, its WIRE reason (byte-identical to the strings
+     * these closes always sent) and its metric tag (ADR-0044 D2). Post-handshake closes keep strings —
+     * they are not refusals of a stranger.
+     */
+    private enum Refusal {
+        SERVICE_UNAVAILABLE(CLOSE_PROTOCOL, "service unavailable", "service_unavailable"),
+        MALFORMED_FRAME(CLOSE_PROTOCOL, "malformed frame", "malformed_frame"),
+        EXPECTED_HELLO(CLOSE_PROTOCOL, "expected HELLO", "expected_hello"),
+        MALFORMED_HELLO(CLOSE_PROTOCOL, "malformed HELLO", "malformed_hello"),
+        UNSUPPORTED_VERSION(CLOSE_PROTOCOL, "unsupported protocol version", "unsupported_version"),
+        UNAUTHENTICATED(CLOSE_UNAUTHORIZED, "unauthenticated", "unauthenticated");
+
+        private final int code;
+        private final String wire;
+        private final String tag;
+
+        Refusal(final int closeCode, final String wireReason, final String metricTag) {
+            this.code = closeCode;
+            this.wire = wireReason;
+            this.tag = metricTag;
+        }
+    }
 
     @OnOpen
     public void onOpen(final Session newSocket) {
@@ -138,7 +173,7 @@ public final class SwpEndpoint {
         this.settings = SettingsService.instance(); // likewise — guarded per handler
         if (backend == null || auth == null || sessions == null || limits == null) {
             // Startup/shutdown window: a required service is not available yet.
-            close(newSocket, CLOSE_PROTOCOL, "service unavailable");
+            refuse(newSocket, Refusal.SERVICE_UNAVAILABLE, null);
             return;
         }
         // Make the SWP frame cap authoritative: cap the container's binary buffer to it (otherwise
@@ -161,13 +196,13 @@ public final class SwpEndpoint {
             try {
                 frame = codec.decodeProto(data);
             } catch (final SwpCodecException malformed) {
-                close(src, CLOSE_PROTOCOL, "malformed frame");
+                refuse(src, Refusal.MALFORMED_FRAME, null);
                 return;
             }
             if (frame.type() == MsgType.MSG_TYPE_HELLO) {
                 onHello(src, frame);
             } else {
-                close(src, CLOSE_PROTOCOL, "expected HELLO");
+                refuse(src, Refusal.EXPECTED_HELLO, null);
             }
             return;
         }
@@ -321,14 +356,14 @@ public final class SwpEndpoint {
 
     private void onHello(final Session src, final SwpFrame frame) {
         if (!(frame.payload() instanceof final Hello hello)) {
-            close(src, CLOSE_PROTOCOL, "malformed HELLO");
+            refuse(src, Refusal.MALFORMED_HELLO, null);
             return;
         }
         // Reject an incompatible protocol major before the handshake (ADR-0015; additive minors ok).
         if (hello.getProto().getMajor() != SwpProtocol.VERSION_MAJOR) {
             sendPreHandshake(MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNSUPPORTED_VERSION,
                     "unsupported protocol version"));
-            close(src, CLOSE_PROTOCOL, "unsupported protocol version");
+            refuse(src, Refusal.UNSUPPORTED_VERSION, null);
             return;
         }
         // The HELLO client app is a NON-AUTHORITATIVE label (which client build connected). It must never
@@ -342,7 +377,11 @@ public final class SwpEndpoint {
             // The validator's reason (expired, wrong audience, …) is what an operator needs, and part
             // of it can be the client's own bytes: a token's `typ` is reported before its signature is
             // checked. Escaped and bounded, on the one budgeted line this refusal costs (#264).
-            close(src, CLOSE_UNAUTHORIZED, "unauthenticated", e.getMessage());
+            final AuthFailureLedger ledger = AuthFailureLedger.instance();
+            if (ledger != null) {
+                ledger.authFailed(Metrics.PHASE_HELLO, e.reason());
+            }
+            refuse(src, Refusal.UNAUTHENTICATED, e.getMessage());
             return;
         }
         // Reconnect path: rejoin the named session if it is still retained and ours.
@@ -385,11 +424,15 @@ public final class SwpEndpoint {
     }
 
     private void onTokenRefresh(final Session src, final SwpFrame frame) {
+        if (refreshRejected) {
+            return;   // this socket is already closing on a refused refresh; one failure per socket
+        }
         final String token = frame.payload() instanceof final TokenRefresh tr ? tr.getToken() : "";
         final AuthPrincipal refreshed;
         try {
             refreshed = auth.authenticate(token);
         } catch (final TokenValidationException e) {
+            refreshRefused(e.reason());
             session.send(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_TOKEN_EXPIRED,
                     "token refresh rejected"));
             close(src, CLOSE_UNAUTHORIZED, "token refresh rejected");
@@ -397,6 +440,7 @@ public final class SwpEndpoint {
         }
         // A refresh must not switch identity on a live session (session fixation / privilege change).
         if (!refreshed.subject().equals(principal.subject())) {
+            refreshRefused(TokenValidationException.Reason.IDENTITY_MISMATCH);
             session.send(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
                     "refresh identity mismatch"));
             close(src, CLOSE_UNAUTHORIZED, "refresh identity mismatch");
@@ -816,6 +860,35 @@ public final class SwpEndpoint {
             // A client that hangs up on its own refusal; budgeted like every pre-handshake line (#264).
             preAuthLine("SWP pre-handshake send failed: " + e.getClass().getSimpleName(), null);
         }
+    }
+
+    /**
+     * A refused token refresh: counted, and audited per event with the identity this session already
+     * has (ADR-0044 D3) — at most once per socket, by the latch.
+     */
+    private void refreshRefused(final TokenValidationException.Reason reason) {
+        refreshRejected = true;
+        final AuthFailureLedger ledger = AuthFailureLedger.instance();
+        if (ledger != null) {
+            ledger.authFailed(Metrics.PHASE_REFRESH, reason);
+        }
+        final AuditGateway gateway = AuditGateway.instance();
+        if (gateway != null) {
+            gateway.recordTokenRefreshRejected(session.sessionId(), principal.subject(), trustedAppId(),
+                    reason.tag());
+        }
+    }
+
+    /**
+     * Refuse a connection before its handshake: counted, never budgeted (ADR-0044 D2), then closed with
+     * the one budgeted log line (#264). Every pre-handshake close goes through here.
+     */
+    private void refuse(final Session src, final Refusal refusal, final String detail) {
+        final AuthFailureLedger ledger = AuthFailureLedger.instance();
+        if (ledger != null) {
+            ledger.refused(refusal.tag);
+        }
+        close(src, refusal.code, refusal.wire, detail);
     }
 
     private void close(final Session src, final int code, final String reason) {

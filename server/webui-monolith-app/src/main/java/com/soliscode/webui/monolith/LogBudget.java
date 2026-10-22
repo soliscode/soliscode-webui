@@ -10,7 +10,9 @@ import java.util.function.LongSupplier;
  * attacker's to choose. The budget is shared by every connection — it bounds the LOG, not a client,
  * since a client can always open another socket. Suppression is never silent: the next admitted line
  * says how many were dropped, so an operator reading a quiet window can still tell it was not empty.
- * A burst that ends is reported when the next refusal arrives, not before.
+ * A burst that ends is reported by {@code AuthFailureLedger}'s tick, which takes the debt with
+ * {@link #takeSuppressed()} within one window (ADR-0044 D4), or by the next admitted line if that comes
+ * first — whichever takes it, takes all of it.
  */
 final class LogBudget {
 
@@ -58,6 +60,13 @@ final class LogBudget {
     synchronized void useClock(final LongSupplier nanoClock) {
         clock = nanoClock;
         reset();
+    }
+
+    /** The lines suppressed since the last report, which this call now reports: the count is reset. */
+    synchronized long takeSuppressed() {
+        final long dropped = suppressed;
+        suppressed = 0;
+        return dropped;
     }
 
     /** Starts a fresh window with nothing owed — for tests sharing the JVM-wide instance. */

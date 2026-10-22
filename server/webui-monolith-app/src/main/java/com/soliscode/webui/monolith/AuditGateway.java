@@ -209,8 +209,18 @@ public final class AuditGateway implements CommandAudit {
 
     private void recordSessionEvent(final String sessionId, final String userId, final String appId,
             final String action, final String detail) {
+        recordSecurityEvent(sessionId, userId, appId, action, AuditSeverity.INFO, detail);
+    }
+
+    /**
+     * A server-originated security event on the sync (durable) path, degrading to async and counted if
+     * the sink fails. {@code audit.session.fallback} counts the degrade for every event written here,
+     * not only session lifecycle (ADR-0044 D3).
+     */
+    private void recordSecurityEvent(final String sessionId, final String userId, final String appId,
+            final String action, final AuditSeverity severity, final String detail) {
         final AuditEvent event = new AuditEvent(UUID.randomUUID(), nowMicros(), nowMicros(), userId,
-                sessionId, truncate(appId, MAX_APP_ID), action, AuditSeverity.INFO, detail);
+                sessionId, truncate(appId, MAX_APP_ID), action, severity, detail);
         try {
             auditSink.writeSync(event);
         } catch (final RuntimeException sync) {
@@ -230,6 +240,39 @@ public final class AuditGateway implements CommandAudit {
                         .increment();
             }
         }
+    }
+
+    // ── Auth failures (ADR-0044 D3) ─────────────────────────────────────────────────────────────────
+
+    /**
+     * A token refresh refused on a live session: per event, sync, with the identity the session already
+     * has. Safe to write per event because only a socket that completed a handshake can send a refresh,
+     * and the endpoint writes this at most once per socket.
+     */
+    public void recordTokenRefreshRejected(final String sessionId, final String userId, final String appId,
+            final String reasonTag) {
+        final ObjectNode detail = mapper.createObjectNode();
+        detail.put("reason", reasonTag);
+        recordSecurityEvent(sessionId, userId, appId, "auth.refresh.rejected", AuditSeverity.WARNING,
+                detail.toString());
+    }
+
+    /**
+     * One window's auth failures, counted by phase and reason: ONE row however many attempts, because a
+     * failed HELLO can be caused by anyone and a row per attempt would be the attacker's to multiply.
+     * No identity: there is none before authentication, and the columns take "" for that (AuditEvent).
+     */
+    public void recordAuthFailureWindow(final long windowStartMicros, final long windowEndMicros,
+            final Map<String, Map<String, Long>> byPhase) {
+        final ObjectNode detail = mapper.createObjectNode();
+        detail.put("windowStartMicros", windowStartMicros);
+        detail.put("windowEndMicros", windowEndMicros);
+        final ObjectNode phases = detail.putObject("byPhase");
+        byPhase.forEach((phase, reasons) -> {
+            final ObjectNode counts = phases.putObject(phase);
+            reasons.forEach(counts::put);
+        });
+        recordSecurityEvent("", "", "", "auth.failure.window", AuditSeverity.WARNING, detail.toString());
     }
 
     // ── CommandAudit bridge (security-critical sync path; preserves the ACK-gating disposition) ────

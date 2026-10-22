@@ -106,12 +106,20 @@ alerted at warning rather than paging like an overflow. Sink write
 failures retry with backoff while the buffer absorbs; sustained failure escalates to the
 overflow policy.
 
-**Synchronous path**: security-critical events — login/logout, auth failures, authorization
+**Synchronous path**: security-critical events — login/logout, auth failures (see below), authorization
 denials, command submissions (params minus `sensitive` fields, redacted at capture per doc 09),
 metadata publishes, rate-limit violations — go through `writeSync` on the caller's virtual
 thread: single-row prepared insert, durable before the caller proceeds (the Command Router
 budgets this inside L4, command-router.md, and falls back to the async path with an alarm if the
 sink degrades past budget — the fallback event itself is audited).
+
+**Auth failures are the exception to "one row per event" (ADR-0044).** A failed HELLO can be caused by
+anyone, so a row per attempt would be the attacker's to multiply. A sync row costs a durable insert per
+connection, and an async one competes for the buffer every other event shares. So failed HELLOs are
+**counted per refusal**, in `swp.handshake.refused` and `auth.failures`, which are never rate-limited.
+They are **audited once per window**: one sync `auth.failure.window` row (default 60 s, per instance)
+holding counts by phase and reason. A refused *token refresh* comes from a session that already has an
+identity, so it is still written per event (`auth.refresh.rejected`, sync), at most once per socket.
 
 **Retention jobs**: scheduled (per service instance, lease-guarded so one runs): drop audit
 partitions past the retention window (policy-configurable; default 90 days per OQ8 — the
