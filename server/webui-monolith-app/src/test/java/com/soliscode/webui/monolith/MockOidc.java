@@ -33,9 +33,14 @@ final class MockOidc implements AutoCloseable {
     private final HttpServer server;
 
     MockOidc(final String issuerUri) throws Exception {
+        this(issuerUri, "mock-key");
+    }
+
+    /** With its own key id — a {@code kid} another issuer's JWKS does not have (ADR-0044 key_not_found). */
+    MockOidc(final String issuerUri, final String keyId) throws Exception {
         this.issuer = issuerUri;
         this.signingKey = new RSAKeyGenerator(2048)
-                .keyID("mock-key")
+                .keyID(keyId)
                 .algorithm(JWSAlgorithm.RS256)
                 .generate();
         final byte[] jwks = new JWKSet(signingKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
@@ -75,6 +80,16 @@ final class MockOidc implements AutoCloseable {
         final SignedJWT jwt = new SignedJWT(
                 new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(signingKey.getKeyID()).build(),
                 builder.build());
+        jwt.sign(new RSASSASigner(signingKey));
+        return jwt.serialize();
+    }
+
+    /** A validly signed token whose header carries {@code typ} — for a disallowed type (ADR-0044). */
+    String mintWithType(final String subject, final String audience, final Instant expiry, final String typ)
+            throws Exception {
+        final SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256)
+                .keyID(signingKey.getKeyID()).type(new com.nimbusds.jose.JOSEObjectType(typ)).build(),
+                claims(subject, audience, expiry).build());
         jwt.sign(new RSASSASigner(signingKey));
         return jwt.serialize();
     }

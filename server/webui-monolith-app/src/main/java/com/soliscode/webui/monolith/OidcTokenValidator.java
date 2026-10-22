@@ -1,6 +1,8 @@
 package com.soliscode.webui.monolith;
 
 import java.net.URL;
+import java.security.Key;
+import java.text.ParseException;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -9,15 +11,22 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.KeySourceException;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.jwk.source.RateLimitReachedException;
+import com.nimbusds.jose.proc.BadJOSEException;
+import com.nimbusds.jose.proc.BadJWSException;
 import com.nimbusds.jose.proc.JWSKeySelector;
 import com.nimbusds.jose.proc.JWSVerificationKeySelector;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.proc.BadJWTException;
 import com.nimbusds.jwt.proc.ConfigurableJWTProcessor;
 import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
+import com.nimbusds.jwt.proc.ExpiredJWTException;
 
 /**
  * Validates an OIDC access token (doc 09 §Authentication): RS256 signature against the issuer's
@@ -44,7 +53,7 @@ public final class OidcTokenValidator {
         // RS256-only key selector: the processor gives no verifier path to HS* tokens (key
         // confusion) and rejects unsigned/plain JWTs (alg:none).
         final JWSKeySelector<SecurityContext> keySelector =
-                new JWSVerificationKeySelector<>(JWSAlgorithm.RS256, jwkSource);
+                new ClassifyingKeySelector(new JWSVerificationKeySelector<>(JWSAlgorithm.RS256, jwkSource));
         final ConfigurableJWTProcessor<SecurityContext> jwtProcessor = new DefaultJWTProcessor<>();
         jwtProcessor.setJWSKeySelector(keySelector);
         // Verify audience (this resource), exact-match the issuer, and require sub + exp + aud
@@ -72,7 +81,7 @@ public final class OidcTokenValidator {
         try {
             claims = processor.process(token, null);
         } catch (final Exception e) {
-            throw new TokenValidationException("token rejected: " + e.getMessage(), e);
+            throw new TokenValidationException("token rejected: " + e.getMessage(), e, reasonOf(e));
         }
         return new AuthPrincipal(claims.getSubject(), username(claims), roles(claims),
                 scopeClaims(claims));
@@ -97,6 +106,66 @@ public final class OidcTokenValidator {
                         + "— ignoring it, so any principal param naming it will be refused",
                         claim, sessionClaims.typeFor(claim).orElse("?"),
                         raw.getClass().getSimpleName()));
+    }
+
+    /**
+     * The fixed reason for a Nimbus failure, by TYPE, most specific first because the types nest
+     * (ADR-0044 D1). Total: anything unforeseen is {@code VALIDATOR_ERROR}.
+     */
+    static TokenValidationException.Reason reasonOf(final Exception e) {
+        if (e instanceof ParseException
+                || e instanceof BadJWTException && e.getCause() instanceof ParseException) {
+            // The second: a payload that is not JSON, which Nimbus wraps BEFORE the signature check —
+            // without this it would read as CLAIMS_REJECTED, which must mean "signed by the IdP".
+            return TokenValidationException.Reason.MALFORMED;
+        }
+        if (e instanceof ExpiredJWTException) {
+            return TokenValidationException.Reason.EXPIRED;
+        }
+        if (e instanceof BadJWTException) {
+            return TokenValidationException.Reason.CLAIMS_REJECTED;
+        }
+        if (e instanceof BadJWSException) {
+            return TokenValidationException.Reason.SIGNATURE_REJECTED;
+        }
+        if (e instanceof BadJOSEException) {
+            return TokenValidationException.Reason.HEADER_REJECTED;
+        }
+        if (e instanceof NoMatchingKeyException || e instanceof RateLimitReachedException) {
+            return TokenValidationException.Reason.KEY_NOT_FOUND;
+        }
+        return TokenValidationException.Reason.VALIDATOR_ERROR;
+    }
+
+    /**
+     * Tells "no key for this {@code kid}" from "algorithm not allowed", which Nimbus reports as the
+     * same {@code BadJOSEException} (ADR-0044 D1). A disallowed algorithm still returns no key, so it
+     * stays a header rejection; an allowed one that finds no key throws {@link NoMatchingKeyException}.
+     * Every token that was refused before is refused now — only the reason is new.
+     */
+    private record ClassifyingKeySelector(JWSVerificationKeySelector<SecurityContext> delegate)
+            implements JWSKeySelector<SecurityContext> {
+        @Override
+        public List<? extends Key> selectJWSKeys(final JWSHeader header, final SecurityContext context)
+                throws KeySourceException {
+            if (!delegate.isAllowed(header.getAlgorithm())) {
+                return List.of();
+            }
+            final List<Key> keys = delegate.selectJWSKeys(header, context);
+            if (keys.isEmpty()) {
+                throw new NoMatchingKeyException();
+            }
+            return keys;
+        }
+    }
+
+    /** No JWKS key matches an allowed token's header — a forged {@code kid}, or keys not yet fetched. */
+    static final class NoMatchingKeyException extends KeySourceException {
+        private static final long serialVersionUID = 1L;
+
+        NoMatchingKeyException() {
+            super("no JWKS key matches the token's header");
+        }
     }
 
     private static String username(final JWTClaimsSet claims) {
