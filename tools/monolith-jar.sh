@@ -23,11 +23,12 @@ if ! command -v unzip >/dev/null 2>&1; then
   exit 1
 fi
 
-# The manifest's Start-Class, with continuation lines (a leading space, after the 72-byte wrap) joined.
+# The MAIN section's Start-Class (it ends at the first blank line), with continuation lines (a leading
+# space, after the 72-byte wrap) joined.
 start_class_of() {
   unzip -p "$1" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r' \
     | awk 'NR > 1 && /^ / { line = line substr($0, 2); next } { if (NR > 1) print line; line = $0 } END { print line }' \
-    | sed -n 's/^Start-Class: //p'
+    | sed -n '/^$/q; s/^Start-Class: //p'
 }
 
 found=()

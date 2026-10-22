@@ -22,7 +22,7 @@ Or run the two halves yourself:
 ```sh
 # 1. the server (serves demo.json + the simulator)
 mvn -pl server/webui-monolith-app -am clean package -DskipTests
-java -jar server/webui-monolith-app/target/webui-monolith-app-*.jar --spring.profiles.active=dev,demo
+java -jar "$(tools/monolith-jar.sh)" --spring.profiles.active=dev,demo   # the runnable jar, by its manifest (#250)
 
 # 2. the client
 pnpm --filter demo dev      # or: pnpm --filter demo build && pnpm --filter demo preview
