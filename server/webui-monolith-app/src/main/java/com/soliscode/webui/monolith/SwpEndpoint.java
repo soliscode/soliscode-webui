@@ -783,6 +783,13 @@ public final class SwpEndpoint {
 
     @OnError
     public void onError(final Session src, final Throwable t) {
+        if (!handshaken) {
+            // Reachable with no frame at all: complete the upgrade, drop the TCP connection, and
+            // Tomcat reports an EOFException here. A WARN with a stack trace per connection is the
+            // most a stranger could cost the log, so it is one budgeted line, no stack (#264).
+            preAuthLine("SWP error before handshake: " + t.getClass().getSimpleName());
+            return;
+        }
         log.warn("SWP error", t);
     }
 
@@ -802,7 +809,8 @@ public final class SwpEndpoint {
         try {
             socket.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
         } catch (final IOException e) {
-            log.warn("SWP pre-handshake send failed", e);
+            // A client that hangs up on its own refusal; budgeted like every pre-handshake line (#264).
+            preAuthLine("SWP pre-handshake send failed: " + e.getClass().getSimpleName());
         }
     }
 
@@ -815,23 +823,37 @@ public final class SwpEndpoint {
      * escaped and bounded. Before the handshake the line is budgeted: anyone can cause it (#264).
      */
     private void close(final Session src, final int code, final String reason, final String detail) {
+        // Quoted, so the client's text is one value however a log parser splits the line: unquoted,
+        // a detail of `x level=ERROR` hands a key=value parser a field the server never wrote.
         final String logged = detail == null ? reason
-                : reason + ": " + UntrustedText.forLog(detail, MAX_LOGGED_DETAIL);
+                : reason + ": \"" + UntrustedText.forLog(detail, MAX_LOGGED_DETAIL) + "\"";
         if (handshaken) {
             log.info("SWP closing ({}): {}", code, logged);
         } else {
-            final long dropped = PRE_AUTH_LOG.admit();
-            if (dropped == 0) {
-                log.info("SWP closing before handshake ({}): {}", code, logged);
-            } else if (dropped > 0) {
-                log.info("SWP closing before handshake ({}): {} ({} similar lines suppressed)", code, logged,
-                        dropped);
-            }
+            preAuthLine("SWP closing before handshake (" + code + "): " + logged);
         }
         try {
             src.close(new CloseReason(() -> code, reason));
         } catch (final IOException e) {
-            log.warn("SWP close failed", e);
+            if (handshaken) {
+                log.warn("SWP close failed", e);
+            } else {
+                preAuthLine("SWP close failed before handshake: " + e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    /**
+     * One line that a connection can cause before it authenticates: INFO, no stack trace, through the
+     * JVM-wide {@link #PRE_AUTH_LOG} budget, carrying the count of any lines the budget dropped. Every
+     * argument must be server-written or already escaped (#264).
+     */
+    private static void preAuthLine(final String line) {
+        final long dropped = PRE_AUTH_LOG.admit();
+        if (dropped == 0) {
+            log.info(line);
+        } else if (dropped > 0) {
+            log.info("{} ({} similar lines suppressed)", line, dropped);
         }
     }
 }

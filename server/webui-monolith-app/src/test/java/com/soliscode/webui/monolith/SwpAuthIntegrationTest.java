@@ -16,6 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.websocket.ClientEndpointConfig;
 import jakarta.websocket.CloseReason;
@@ -361,6 +362,9 @@ class SwpAuthIntegrationTest {
             final String line = captured.awaitLine("FORGED-LINE", 5_000);
             assertNotNull(line, "the rejection must be logged with the validator's reason: " + captured.lines());
             assertTrue(line.contains("\\u000D\\u000AFORGED-LINE"), "CR/LF escaped in place: " + line);
+            // Quoted, so `level=ERROR` stays inside one value for a key=value log parser.
+            assertTrue(line.contains(": \"token rejected: ") && line.endsWith(" not allowed\""),
+                    "the client-influenced detail is one quoted value: " + line);
             assertTrue(line.indexOf('\r') < 0 && line.indexOf('\n') < 0, "one line, not two: " + line);
         }
     }
@@ -396,8 +400,9 @@ class SwpAuthIntegrationTest {
      */
     @Test
     void refusalsBeforeTheHandshakeShareABoundedLogBudget() throws Exception {
+        final AtomicLong clock = new AtomicLong();
         try (CapturedLog captured = CapturedLog.of(SwpEndpoint.class)) {
-            SwpEndpoint.PRE_AUTH_LOG.reset();
+            SwpEndpoint.PRE_AUTH_LOG.useClock(clock::get);
             for (int i = 0; i < 22; i++) {
                 final Client client = new Client();
                 final Session session = connect(client);
@@ -412,8 +417,49 @@ class SwpAuthIntegrationTest {
             // decision was made by the time its client saw the close.
             final long refusals = captured.lines().stream().filter(l -> l.contains("before handshake")).count();
             assertEquals(20, refusals, "22 refusals, 20 lines: " + captured.lines());
+
+            // The window ends; the next line admitted says what the last one dropped.
+            clock.addAndGet(Duration.ofMinutes(1).toNanos());
+            final Client client = new Client();
+            final Session session = connect(client);
+            try {
+                hello(session, "not-a-jwt-after");
+                assertTrue(client.closed.await(5, TimeUnit.SECONDS), "the next refusal should close");
+            } finally {
+                session.close();
+            }
+            final List<String> lines = captured.lines();
+            assertTrue(lines.get(lines.size() - 1).endsWith("(2 similar lines suppressed)"),
+                    "the dropped count rides the next line: " + lines);
         } finally {
+            SwpEndpoint.PRE_AUTH_LOG.useClock(System::nanoTime);
+        }
+    }
+
+    /**
+     * No frame at all: complete the upgrade and drop the TCP connection. Tomcat reports the EOF to
+     * {@code onError}, which logged a WARN with a full stack trace for every such connection — the
+     * largest line a stranger could cost the log, and outside any budget (#264). Asserting the budgeted
+     * line arrived is what keeps the absence of a WARN from passing on a run where nothing was logged.
+     */
+    @Test
+    void aConnectionDroppedBeforeTheHandshakeCostsOneBudgetedLineAndNoStackTrace() throws Exception {
+        try (CapturedLog captured = CapturedLog.of(SwpEndpoint.class)) {
             SwpEndpoint.PRE_AUTH_LOG.reset();
+            try (java.net.Socket raw = new java.net.Socket("localhost", port)) {
+                raw.getOutputStream().write(("GET /swp HTTP/1.1\r\nHost: localhost:" + port
+                        + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                raw.getOutputStream().flush();
+                final byte[] status = raw.getInputStream().readNBytes(12);
+                assertEquals("HTTP/1.1 101", new String(status, StandardCharsets.US_ASCII),
+                        "the upgrade must complete, so the endpoint is really open");
+            } // closed here, with no WebSocket close frame
+            assertNotNull(captured.awaitLine("SWP error before handshake", 5_000),
+                    "the drop is logged once, budgeted: " + captured.lines());
+            assertTrue(captured.lines().stream().noneMatch(l -> l.startsWith("WARN")),
+                    "no WARN, no stack trace, for a stranger's dropped socket: " + captured.lines());
         }
     }
 

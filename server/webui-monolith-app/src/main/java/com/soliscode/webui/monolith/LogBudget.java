@@ -19,7 +19,7 @@ final class LogBudget {
 
     private final int perWindow;
     private final long windowNanos;
-    private final LongSupplier clock;
+    private LongSupplier clock;
     private long windowStart;
     private int used;
     private long suppressed;
@@ -49,6 +49,15 @@ final class LogBudget {
         final long dropped = suppressed;
         suppressed = 0;
         return dropped;
+    }
+
+    /**
+     * Starts a fresh window on {@code nanoClock}, nothing owed — for a test that must END a window on the
+     * JVM-wide instance, which runs on the real clock otherwise. Undo with {@code useClock(System::nanoTime)}.
+     */
+    synchronized void useClock(final LongSupplier nanoClock) {
+        clock = nanoClock;
+        reset();
     }
 
     /** Starts a fresh window with nothing owed — for tests sharing the JVM-wide instance. */

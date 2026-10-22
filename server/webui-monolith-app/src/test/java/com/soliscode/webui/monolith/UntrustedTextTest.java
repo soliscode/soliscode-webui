@@ -23,6 +23,20 @@ class UntrustedTextTest {
     }
 
     @Test
+    void invisibleFormattingAndLoneSurrogatesAreEscapedByCategoryNotByList() {
+        // Zero-width space and joiner, word joiner, BOM, soft hyphen: none splits a line, all disguise one.
+        final String invisible = "a" + cp(0x200B) + cp(0x200D) + cp(0x2060) + cp(0xFEFF) + cp(0x00AD) + "b";
+        assertEquals("a\\u200B\\u200D\\u2060\\uFEFF\\u00ADb", UntrustedText.forLog(invisible, 100));
+        // JSON can carry half a surrogate pair; a JSON log encoder may emit it as invalid UTF-8.
+        assertEquals("x\\uD800y", UntrustedText.forLog("x" + (char) 0xD800 + "y", 100));
+    }
+
+    @Test
+    void aQuoteIsEscapedSoAQuotedDetailCannotBeClosedFromInside() {
+        assertEquals("a\\\"level=ERROR", UntrustedText.forLog("a\"level=ERROR", 100));
+    }
+
+    @Test
     void aBackslashIsDoubledSoAClientCannotTypeAnEscapeOfOurs() {
         // A client typing backslash-u-000A would pass for an escaped newline; doubled, it cannot.
         assertEquals("\\\\u000A", UntrustedText.forLog("\\u000A", 100));
@@ -36,9 +50,9 @@ class UntrustedTextTest {
 
     @Test
     void cutOnACodePointBoundarySayingHowMuchWent() {
-        assertEquals("ab…[+3 chars]", UntrustedText.forLog("abcde", 2));
+        assertEquals("ab…[+3 code points]", UntrustedText.forLog("abcde", 2));
         // The emoji is two chars and one code point: kept whole, never split into a lone surrogate.
-        assertEquals("a😀…[+1 chars]", UntrustedText.forLog("a😀b", 2));
+        assertEquals("a😀…[+1 code points]", UntrustedText.forLog("a😀b", 2));
         assertEquals("abc", UntrustedText.forLog("abc", 3));
     }
 

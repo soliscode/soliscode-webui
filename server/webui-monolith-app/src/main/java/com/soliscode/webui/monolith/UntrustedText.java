@@ -31,11 +31,11 @@ final class UntrustedText {
         while (index < raw.length()) {
             if (kept == maxCodePoints) {
                 final int rest = raw.codePointCount(index, raw.length());
-                return out.append("…[+").append(rest).append(" chars]").toString();
+                return out.append("…[+").append(rest).append(" code points]").toString();
             }
             final int cp = raw.codePointAt(index);
-            if (cp == '\\') {
-                out.append("\\\\");
+            if (cp == '\\' || cp == '"') {
+                out.append('\\').appendCodePoint(cp);
             } else if (mustEscape(cp)) {
                 out.append(String.format("\\u%04X", cp));
             } else {
@@ -47,14 +47,18 @@ final class UntrustedText {
         return out.toString();
     }
 
+    /**
+     * By Unicode CATEGORY, not by a list: a list is exactly what the next unlisted character gets
+     * past. CONTROL is every ISO control (CR, LF, NEL, ESC and so ANSI sequences); FORMAT is every
+     * invisible formatting character — the bidi controls, zero-width spaces and joiners, the BOM, soft
+     * hyphen, tag characters; SURROGATE is a lone half of a pair, which a JSON log encoder may turn
+     * into invalid UTF-8; and the line and paragraph separators split a line in many viewers.
+     */
     private static boolean mustEscape(final int cp) {
-        // Code points as numbers: an escape in a char literal becomes the character itself in the
-        // source, and a bidi control in source is what Error Prone's UnicodeDirectionalityCharacters
-        // forbids.
-        return Character.isISOControl(cp)
-                || cp == 0x2028 || cp == 0x2029
-                || cp == 0x200E || cp == 0x200F || cp == 0x061C
-                || cp >= 0x202A && cp <= 0x202E
-                || cp >= 0x2066 && cp <= 0x2069;
+        return switch (Character.getType(cp)) {
+            case Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.LINE_SEPARATOR,
+                    Character.PARAGRAPH_SEPARATOR -> true;
+            default -> false;
+        };
     }
 }
