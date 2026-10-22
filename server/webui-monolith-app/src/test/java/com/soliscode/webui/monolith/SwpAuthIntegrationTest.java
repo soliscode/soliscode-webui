@@ -402,6 +402,133 @@ class SwpAuthIntegrationTest {
     }
 
     /**
+     * After the handshake a frame that does not decode is answered {@code ERROR{MALFORMED}}, and the
+     * {@code MALFORMED_FRAME_LIMIT}th closes the socket 4400 (gateway.md §Inbound path). Measured before
+     * the change: each one reached {@code onError} as a WARN with a stack trace, the socket left open for
+     * the next (#267). Each ERROR arriving proves the frame before it did not close the socket, so no
+     * wait for an absence is needed.
+     */
+    @Test
+    void malformedFramesAfterTheHandshakeAreAnsweredAndTheLimitClosesWithOneLine() throws Exception {
+        try (CapturedLog captured = CapturedLog.of(SwpEndpoint.class)) {
+            final Client client = new Client();
+            final Session session = connect(client);
+            try {
+                hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+                assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+                final byte[] truncated = {0x0A, 0x05};
+                for (int i = 1; i < SwpEndpoint.MALFORMED_FRAME_LIMIT; i++) {
+                    session.getBasicRemote().sendBinary(ByteBuffer.wrap(truncated));
+                    final SwpFrame err = await(client, MsgType.MSG_TYPE_ERROR, 5_000);
+                    assertNotNull(err, "malformed frame " + i + " is answered, not dropped");
+                    assertEquals(ErrorCode.ERROR_CODE_MALFORMED, ((Error) err.payload()).getCode());
+                    assertEquals(0L, err.correlation(), "a frame that did not decode names no request");
+                }
+                session.getBasicRemote().sendBinary(ByteBuffer.wrap(truncated));
+                assertTrue(client.closed.await(5, TimeUnit.SECONDS), "the limit closes the socket");
+                assertEquals(4400, client.closeReason.getCloseCode().getCode());
+            } finally {
+                session.close();
+            }
+            // The logger is shared by every socket in this context: a budgeted pre-handshake line from an
+            // earlier test's socket may land late, and this authenticated socket cannot write one.
+            assertEquals(List.of("INFO SWP closing (4400): malformed frames"),
+                    captured.lines().stream().filter(l -> !l.contains("before handshake")).toList(),
+                    "one line for the socket, no WARN, no stack trace, nothing per reply");
+        }
+    }
+
+    /**
+     * A well-formed frame of a type this server does not know is NOT malformed: doc 08 §Versioning
+     * answers it {@code ERROR{UNSUPPORTED_TYPE}} with its correlation and keeps the socket open, however
+     * many arrive — a newer minor's client must not be closed for using it (#267 review).
+     */
+    @Test
+    void unknownFrameTypesAreAnsweredAndNeverCountTowardsAClose() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            for (int i = 1; i <= SwpEndpoint.MALFORMED_FRAME_LIMIT + 1; i++) {
+                final byte[] unknown = com.soliscode.webui.protocol.v1.Frame.newBuilder()
+                        .setSeq(i).setTypeValue(9_999).setCorrelation(100 + i).build().toByteArray();
+                session.getBasicRemote().sendBinary(ByteBuffer.wrap(unknown));
+                final SwpFrame err = await(client, MsgType.MSG_TYPE_ERROR, 5_000);
+                assertNotNull(err, "unknown frame " + i + " is answered");
+                assertEquals(ErrorCode.ERROR_CODE_UNSUPPORTED_TYPE, ((Error) err.payload()).getCode());
+                assertEquals(100L + i, err.correlation(), "the reply names the request it answers");
+            }
+            send(session, SwpFrame.of(50, MsgType.MSG_TYPE_PING, Ping.newBuilder().setTs(1).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_PONG, 5_000), "the socket is still open");
+        } finally {
+            session.close();
+        }
+    }
+
+    /**
+     * An authenticated client dropping its TCP connection (no close frame) is Tomcat's EOF to
+     * {@code onError}: one INFO line and no stack trace, as before the handshake. It was a WARN with a
+     * stack per disconnect, for any client or any laptop going to sleep (#267 review).
+     */
+    @Test
+    void anAuthenticatedConnectionDroppedCostsOneLineAndNoStackTrace() throws Exception {
+        try (CapturedLog captured = CapturedLog.of(SwpEndpoint.class)) {
+            try (java.net.Socket raw = new java.net.Socket("localhost", port)) {
+                raw.getOutputStream().write(("GET /swp HTTP/1.1\r\nHost: localhost:" + port
+                        + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                final byte[] hello = codec.encodeProto(SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
+                        Hello.newBuilder().setToken(token(List.of("trader"), Instant.now().plusSeconds(300)))
+                                .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+                raw.getOutputStream().write(maskedBinaryFrame(hello));
+                raw.getOutputStream().flush();
+                final java.io.InputStream in = raw.getInputStream();
+                final String response = readHttpHead(in);
+                assertTrue(response.startsWith("HTTP/1.1 101"), "the upgrade completes: " + response);
+                assertEquals(0x82, in.read(), "a binary frame back — the WELCOME, so the handshake is done");
+            } // closed here, with no WebSocket close frame
+            final String line = captured.awaitLine("SWP error: ", 5_000);   // not "... before handshake"
+            assertNotNull(line, "the drop is logged: " + captured.lines());
+            assertTrue(line.startsWith("INFO SWP error: "), "INFO, no stack: " + line);
+            assertTrue(captured.lines().stream().noneMatch(l -> l.startsWith("WARN")), captured.lines().toString());
+        }
+    }
+
+    /** A client-to-server WebSocket frame: FIN + binary, masked as RFC 6455 requires of a client. */
+    private static byte[] maskedBinaryFrame(final byte[] payload) {
+        final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(0x82);
+        if (payload.length < 126) {
+            out.write(0x80 | payload.length);
+        } else {
+            out.write(0x80 | 126);
+            out.write(payload.length >>> 8);
+            out.write(payload.length & 0xFF);
+        }
+        final byte[] mask = {1, 2, 3, 4};
+        out.writeBytes(mask);
+        for (int i = 0; i < payload.length; i++) {
+            out.write(payload[i] ^ mask[i % 4]);
+        }
+        return out.toByteArray();
+    }
+
+    /** The upgrade response's head, up to and including its blank line. */
+    private static String readHttpHead(final java.io.InputStream in) throws java.io.IOException {
+        final StringBuilder head = new StringBuilder();
+        while (!head.toString().endsWith("\r\n\r\n")) {
+            final int b = in.read();
+            if (b < 0) {
+                break;
+            }
+            head.append((char) b);
+        }
+        return head.toString();
+    }
+
+    /**
      * A refusal before the handshake costs one log line, and the lines share a JVM-wide budget (20 a
      * minute): anyone can open sockets, so without it the log's volume is theirs (#264). Pins the WIRING:
      * drop the budget from {@code close()} and 22 lines arrive here; drop the carried count and the line

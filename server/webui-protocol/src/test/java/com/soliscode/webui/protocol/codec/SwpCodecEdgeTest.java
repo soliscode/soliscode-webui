@@ -7,6 +7,7 @@ import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Error-path and envelope-edge coverage beyond the shared vectors. */
@@ -16,13 +17,28 @@ final class SwpCodecEdgeTest {
 
     @Test
     void protoDecodeRejectsGarbage() {
-        assertThrows(SwpCodecException.class, () -> codec.decodeProto(new byte[] {1, 2, 3, 4}));
+        final SwpCodecException e =
+                assertThrows(SwpCodecException.class, () -> codec.decodeProto(new byte[] {1, 2, 3, 4}));
+        assertFalse(e instanceof SwpUnsupportedTypeException, "garbage is malformed, not an unknown type");
     }
 
     @Test
     void protoDecodeRejectsUnknownType() {
-        final byte[] bytes = Frame.newBuilder().setSeq(1).setTypeValue(99).build().toByteArray();
-        assertThrows(SwpCodecException.class, () -> codec.decodeProto(bytes));
+        // A distinct type, with the envelope's correlation: doc 08 answers it ERROR{UNSUPPORTED_TYPE}
+        // without closing, where a malformed frame counts towards a close (#267).
+        final byte[] bytes =
+                Frame.newBuilder().setSeq(1).setTypeValue(99).setCorrelation(42).build().toByteArray();
+        final SwpUnsupportedTypeException e =
+                assertThrows(SwpUnsupportedTypeException.class, () -> codec.decodeProto(bytes));
+        assertEquals(42L, e.correlation());
+    }
+
+    @Test
+    void anEnvelopeWithNoTypeIsMalformedNotUnsupported() {
+        // Empty bytes parse to the default envelope (type 0): answered as unsupported, it would never count
+        // towards the malformed close (#267 review).
+        final SwpCodecException e = assertThrows(SwpCodecException.class, () -> codec.decodeProto(new byte[0]));
+        assertFalse(e instanceof SwpUnsupportedTypeException, "type 0 is no type, not a newer one");
     }
 
     @Test
@@ -33,7 +49,8 @@ final class SwpCodecEdgeTest {
                 .setPayload(com.google.protobuf.ByteString.copyFrom(new byte[] {(byte) 0xFF, 0x01}))
                 .build()
                 .toByteArray();
-        assertThrows(SwpCodecException.class, () -> codec.decodeProto(bytes));
+        final SwpCodecException e = assertThrows(SwpCodecException.class, () -> codec.decodeProto(bytes));
+        assertFalse(e instanceof SwpUnsupportedTypeException, "a known type with a bad payload is malformed");
     }
 
     @Test

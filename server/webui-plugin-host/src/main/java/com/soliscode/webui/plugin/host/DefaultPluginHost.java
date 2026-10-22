@@ -112,9 +112,6 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      */
     private static final int MAX_CONCURRENT_REFUSAL_ASKS = 64;
 
-    /** How much of a client-supplied scope reaches a log line. */
-    private static final int MAX_LOGGED_PARAMS = 200;
-
     /**
      * The floor between two source-signalled reads of ONE scope (ADR-0035 slice 9).
      *
@@ -913,7 +910,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             }
             final FieldMap params = scope.params();
             if (!refusalPermits.tryAcquire()) {
-                LOG.log(System.Logger.Level.DEBUG, () -> "not asking about " + forLog(scope) + ": "
+                LOG.log(System.Logger.Level.DEBUG, () -> "not asking about " + ScopeText.forLog(scope) + ": "
                         + MAX_CONCURRENT_REFUSAL_ASKS + " scope-refusal asks already outstanding");
                 continue;
             }
@@ -935,7 +932,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 // Both are "no answer", which is already defined.
                 refusalPermits.release();
                 LOG.log(System.Logger.Level.DEBUG,
-                        () -> "could not ask about " + forLog(scope) + "; the subscription is served", rejected);
+                        () -> "could not ask about " + ScopeText.forLog(scope) + "; the subscription is served",
+                        rejected);
             }
         }
         if (asks.isEmpty()) {
@@ -975,59 +973,23 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             final Optional<String> answer =
                     ask.get(Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
             if (answer == null) {
-                LOG.log(System.Logger.Level.WARNING, () -> "refuseScope returned null for " + forLog(scope)
+                LOG.log(System.Logger.Level.WARNING, () -> "refuseScope returned null for " + ScopeText.forLog(scope)
                         + "; read as no answer, and the subscription is served");
                 return Optional.empty();
             }
             return answer;
         } catch (final ExecutionException e) {
-            LOG.log(System.Logger.Level.WARNING, () -> "refuseScope threw for " + forLog(scope)
+            LOG.log(System.Logger.Level.WARNING, () -> "refuseScope threw for " + ScopeText.forLog(scope)
                     + "; contained, and the subscription is served", e.getCause());
         } catch (final TimeoutException e) {
             // DEBUG, not WARNING: this fires once per scope per SUBSCRIBE, so against a wedged mount it
             // is a line per second per session, indefinitely — a log flood is its own outage.
-            LOG.log(System.Logger.Level.DEBUG, () -> "refuseScope for " + forLog(scope)
+            LOG.log(System.Logger.Level.DEBUG, () -> "refuseScope for " + ScopeText.forLog(scope)
                     + " blocked past the deadline; abandoned, and the subscription is served");
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         return Optional.empty();
-    }
-
-    /**
-     * A scope rendered safely for a log line.
-     *
-     * <p>Its params are CLIENT-SUPPLIED and {@code TableScope.toString()} renders them verbatim, so an
-     * unfiltered rendering lets a caller forge log lines — one of these is at WARNING. Stripping CR
-     * and LF is not enough for that: {@code ESC} drives a terminal when an operator reads the file,
-     * {@code \b} erases what precedes it, and NEL/LS/PS start a new line for several shippers and
-     * viewers ({@code Scanner}'s own line pattern includes all three), and the bidi overrides and
-     * isolates visually reorder a line without altering a byte of it. So every ISO control, both
-     * separators and both bidi ranges go, and the cut is on a code-point boundary, not mid-surrogate.
-     *
-     * <p><strong>Partial by construction, and knowingly.</strong> The same client string reaches the
-     * log unfiltered one layer down, because {@code FilesystemPlugin}'s {@code confine} embeds the
-     * requested {@code dir} in the exception it logs. That is a legitimate diagnostic and is left
-     * alone; this note exists so a reader who finds {@code forLog} does not conclude the path is
-     * clean.
-     */
-    private static boolean unsafeInALogLine(final int cp) {
-        return Character.isISOControl(cp)                  // C0, DEL and C1 — CR, LF, TAB, ESC, NUL, BS
-                || cp == 0x2028 || cp == 0x2029            // LS and PS, which several readers split on
-                || (cp >= 0x202A && cp <= 0x202E)          // bidi embedding/override — "Trojan Source"
-                || (cp >= 0x2066 && cp <= 0x2069);         // bidi isolates, same family
-    }
-
-    private static String forLog(final TableScope scope) {
-        final String rendered = scope.params().toString();
-        final StringBuilder safe = new StringBuilder(Math.min(rendered.length(), MAX_LOGGED_PARAMS));
-        rendered.codePoints().forEach(cp -> {
-            if (safe.length() >= MAX_LOGGED_PARAMS) {
-                return;
-            }
-            safe.appendCodePoint(unsafeInALogLine(cp) ? ' ' : cp);
-        });
-        return scope.tableId() + " " + safe + (rendered.length() > safe.length() ? "…" : "");
     }
 
     /** The source serving {@code tableId} whose plugin actually answers refusals, or null. */
@@ -1118,7 +1080,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final TableScope scope = new TableScope(tableId, params);
         if (controller == null) {
             LOG.log(System.Logger.Level.DEBUG,
-                    () -> "invalidate from unknown source " + sourceId + " for " + forLog(scope));
+                    () -> "invalidate from unknown source " + sourceId + " for " + ScopeText.forLog(scope));
             return;
         }
         if (controller.runtime().invalidate(scope, invalidationFloor)) {
@@ -1129,7 +1091,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         // holds — but ALSO a scope whose materialisation is fenced, which is a scope that is restarting
         // rather than one that is absent. Worded for the reader chasing this line, who will otherwise
         // conclude the source asked about something that never existed.
-        LOG.log(System.Logger.Level.DEBUG, () -> "source " + sourceId + " invalidated " + forLog(scope)
+        LOG.log(System.Logger.Level.DEBUG, () -> "source " + sourceId + " invalidated " + ScopeText.forLog(scope)
                 + ", which it does not currently materialise (not served, not open, or restarting)");
     }
 

@@ -374,8 +374,9 @@ public final class AuditGateway implements CommandAudit {
                 // Not a framework action id (a synthetic one, or a forged server-originated id): bucket it
                 // under `action.unknown` — the claimed id is kept in the detail below — so it can't pollute
                 // queries/alerts built on real action names (#85).
-                log.debug("bucketed a non-catalog client ACTION_LOG id '{}' as {}", e.getAction(),
-                        ACTION_UNKNOWN);
+                // The client's text: escaped and quoted, so it is one value on one line (#267).
+                log.debug("bucketed a non-catalog client ACTION_LOG id \"{}\" as {}",
+                        UntrustedText.forLog(e.getAction(), UntrustedText.LOG_LIMIT), ACTION_UNKNOWN);
             }
             // The action id is truncated to the column bound; the detail self-bounds (see actionDetail), so
             // one over-length client event can't make the whole batch insert fail (and lose the good rows).

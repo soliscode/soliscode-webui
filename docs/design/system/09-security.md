@@ -154,6 +154,18 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   - **Malformed frames:** a frame that does not decode before the handshake is refused and the socket
     closed (4400), like any other non-HELLO (gateway.md). Before this, the socket stayed open for the
     next one.
+  - **After the handshake** (#267) the client is authenticated, so there is no budget. The lines that
+    carry its text and were found raw are now made safe: a rejected `WS_PUT`'s id (DEBUG, one log site
+    for every resource) and a bucketed `ACTION_LOG` id (DEBUG) with `UntrustedText`; and a scope,
+    whose params are the client's, everywhere `webui-plugin-host` logs one (`ScopeText`, which
+    REPLACES unsafe characters with a space, since that module cannot see `UntrustedText` — two rules,
+    both keeping a line one line). A table id in a subscribe log line is not escaped: those lines are
+    reached only after the lookup found the table, so the id is one the metadata declared. Not
+    claimed: text a PLUGIN puts in its own exception messages (e.g. a filesystem path), which the host
+    logs with the stack. A malformed frame is answered `ERROR{MALFORMED}` and the third closes the
+    socket `4400` (gateway.md §Inbound path): one INFO line per socket, where it was a WARN with a
+    stack trace per frame on a socket left open. A socket I/O failure (the client dropping its
+    connection) is one INFO line with no stack, before or after the handshake.
   - **What the budget no longer costs** (ADR-0044): spending the budget hides LINES, not failures.
     Every refusal is counted in `swp.handshake.refused{reason}` and every token failure in
     `auth.failures{phase,reason}`. Neither counter is rate-limited, and the reason is fixed, not text.

@@ -20,6 +20,7 @@ import com.soliscode.webui.repository.AuditSink;
 import com.soliscode.webui.repository.sql.DataSources;
 import com.soliscode.webui.repository.sql.FlywayMigrations;
 
+import ch.qos.logback.classic.Level;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -334,6 +335,17 @@ class AuditGatewayTest {
         assertTrue(detail != null && detail.contains("panel.pwned"),
                 "the claimed id is preserved in the detail for forensics: " + detail);
         assertTrue(detail.contains("\"x\":1"), "the original (redacted) detail is retained too");
+    }
+
+    /** The claimed id is the client's text: the DEBUG line carries it escaped and quoted, on one line (#267). */
+    @Test
+    void theBucketingLineCarriesTheClaimedIdEscaped() {
+        try (CapturedLog captured = CapturedLog.of(AuditGateway.class, Level.DEBUG)) {
+            gateway.recordActions("s-1", "u-1", "app", List.of(ActionEvent.newBuilder()
+                    .setAction("x\nFORGED \"q\"").setTsMicros(1).build()));
+            assertEquals(List.of("DEBUG bucketed a non-catalog client ACTION_LOG id "
+                    + "\"x\\u000AFORGED \\\"q\\\"\" as action.unknown"), captured.lines());
+        }
     }
 
     @Test
