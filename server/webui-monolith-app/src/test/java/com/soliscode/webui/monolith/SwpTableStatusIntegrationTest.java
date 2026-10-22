@@ -390,6 +390,15 @@ class SwpTableStatusIntegrationTest {
      */
     @Test
     void aRepeatedStateIsNotFannedOutAgain() throws Exception {
+        // A KNOWN status before subscribing, so the greeting is certain — and then WAITED FOR, before
+        // anything is published (#265). The greeting is written after the SUBSCRIBED echo and reads the
+        // status when it is written, so a client can see the echo, publish ERROR, and only then be
+        // greeted — with ERROR, read at send time. The fan-out sends ERROR too, and the second ERROR
+        // was the frame taken below as "the next transition". It needs an earlier test to have left a
+        // status on the table (no status, no greeting), which is why it failed only in full runs;
+        // a 300 ms pause before the greeting made it fail every time.
+        MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
+                com.soliscode.webui.transport.spi.TableStatus.live());
         final Client client = new Client();
         final Session session = connect(client);
         try {
@@ -398,6 +407,8 @@ class SwpTableStatusIntegrationTest {
             assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
             subscribe(session, 35, MarketDataBackend.TABLE_REF);
             assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, 35, 10_000), "no SUBSCRIBED");
+            assertNotNull(awaitHealth(client, 35, TableHealth.TABLE_HEALTH_LIVE, 10_000),
+                    "the greeting must have arrived before anything is published");
 
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
                     com.soliscode.webui.transport.spi.TableStatus.error("poll failed"));
