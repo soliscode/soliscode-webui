@@ -34,6 +34,14 @@ final class SwpCodecEdgeTest {
     }
 
     @Test
+    void anEnvelopeWithNoTypeIsMalformedNotUnsupported() {
+        // Empty bytes parse to the default envelope (type 0): answered as unsupported, it would never count
+        // towards the malformed close (#267 review).
+        final SwpCodecException e = assertThrows(SwpCodecException.class, () -> codec.decodeProto(new byte[0]));
+        assertFalse(e instanceof SwpUnsupportedTypeException, "type 0 is no type, not a newer one");
+    }
+
+    @Test
     void protoDecodeRejectsPayloadTypeMismatch() {
         final byte[] bytes = Frame.newBuilder()
                 .setSeq(1)

@@ -154,6 +154,11 @@ public final class SwpCodec {
         } catch (InvalidProtocolBufferException e) {
             throw new SwpCodecException("malformed frame", e);
         }
+        // Type 0 is "no type" — what empty bytes, or bytes of only unknown fields, parse to — not a newer
+        // minor's frame: malformed, so it counts towards a close rather than being answered forever.
+        if (envelope.getType() == MsgType.MSG_TYPE_UNSPECIFIED) {
+            throw new SwpCodecException("frame has no type");
+        }
         final Message prototype = PROTOTYPES.get(envelope.getType());
         if (prototype == null) {
             throw new SwpUnsupportedTypeException(envelope.getType(), envelope.getCorrelation());

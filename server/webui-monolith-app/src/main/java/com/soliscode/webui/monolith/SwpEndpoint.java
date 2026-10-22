@@ -222,10 +222,8 @@ public final class SwpEndpoint {
         } catch (final SwpUnsupportedTypeException unknown) {
             // Not malformed: a type this server does not know (a newer minor's). Doc 08 §Versioning
             // answers it without closing, and it does not count towards the malformed limit.
-            if (session.isCurrent(src)) {
-                session.runIfCurrent(src, () -> session.send(0, MsgType.MSG_TYPE_ERROR, unknown.correlation(),
-                        error(ErrorCode.ERROR_CODE_UNSUPPORTED_TYPE, "unsupported message type")));
-            }
+            session.runIfCurrent(src, () -> session.send(0, MsgType.MSG_TYPE_ERROR, unknown.correlation(),
+                    error(ErrorCode.ERROR_CODE_UNSUPPORTED_TYPE, "unsupported message type")));
             return;
         } catch (final SwpCodecException malformed) {
             onMalformed(src);

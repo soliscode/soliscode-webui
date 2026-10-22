@@ -489,7 +489,7 @@ class SwpAuthIntegrationTest {
                 assertTrue(response.startsWith("HTTP/1.1 101"), "the upgrade completes: " + response);
                 assertEquals(0x82, in.read(), "a binary frame back — the WELCOME, so the handshake is done");
             } // closed here, with no WebSocket close frame
-            final String line = captured.awaitLine("SWP error", 5_000);
+            final String line = captured.awaitLine("SWP error: ", 5_000);   // not "... before handshake"
             assertNotNull(line, "the drop is logged: " + captured.lines());
             assertTrue(line.startsWith("INFO SWP error: "), "INFO, no stack: " + line);
             assertTrue(captured.lines().stream().noneMatch(l -> l.startsWith("WARN")), captured.lines().toString());
