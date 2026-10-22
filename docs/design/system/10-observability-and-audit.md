@@ -112,7 +112,8 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
   path. They are deliberately NOT client actions: a client-reported login is recorded *before* a session
   exists (so there is no subject to attribute it to) and rides the lowest-priority telemetry lane, which
   the login redirect — or the tab close that follows a logout — tears down before it can flush.
-- **Auth failures (ADR-0044).** `auth.failure.window` is written once per window when any HELLO failed:
+- **Auth failures (ADR-0044).** `auth.failure.window` is written once per window in which any auth failure (HELLO or
+  refresh) was counted:
   severity WARNING, with no identity (there is none before authentication) and
   `detail: {windowStartMicros, windowEndMicros, byPhase:{hello|refresh:{reason:count}}}`.
   `auth.refresh.rejected` is written per refused token refresh, with the session's identity and

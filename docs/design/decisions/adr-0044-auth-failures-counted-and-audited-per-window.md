@@ -77,9 +77,10 @@ table. Where Nimbus disagrees, the tests win and the table is corrected.
 Names go in `Metrics` and doc 10's catalogue.
 - `swp.handshake.refused{reason}` counts every refusal that goes through `SwpEndpoint.close` before
   the handshake. `reason` is one of `service_unavailable`, `malformed_frame`, `expected_hello`,
-  `malformed_hello`, `unsupported_version` and `unauthenticated`. It is incremented on `close()`'s
-  `!handshaken` branch, the same place #264 put the budgeted line, so the line and the count cannot
-  disagree. The call sites pass a `Refusal` enum instead of a bare string; it carries the code, the
+  `malformed_hello`, `unsupported_version` and `unauthenticated`. Every pre-handshake close goes through
+  `refuse(Refusal, detail)`, which counts and then calls the budgeted `close()` (#264), so the line and
+  the count come from one call. The string overloads of `close()` are post-handshake only (3 sites); a
+  new pre-handshake close must use `refuse()`. The call sites pass a `Refusal` enum instead of a bare string; it carries the code, the
   **wire reason (byte-identical to today's strings, e.g. "unsupported protocol version")** and the
   tag.
   - The enum covers the six pre-handshake refusals only. The three post-handshake closes (`:395`,
@@ -157,9 +158,10 @@ before") changes to match.
   2. `shutdown()` the scheduler, then a bounded `awaitTermination` (5 s), so a tick in flight finishes
      its write and is not interrupted mid-JDBC with its counts already drained;
   3. then one final tick on the caller's thread, so the last partial window is written. If the wait
-     times out, the in-flight tick and the final tick drain at the same time. That is safe:
-     `sumThenReset` gives each increment to exactly one of them. A `record` that read `instance` just
-     before step 1 and increments after the final drain is lost. That is best-effort at shutdown, and
+     times out, the final tick waits for the in-flight one (`tick` is synchronized) and then drains
+     what is left; a JDBC write hanging past the wait delays shutdown by as long as it hangs. A `record` that read `instance` just
+     before step 1 and increments after the final drain is lost. The final tick reports the log
+     budget's debt if this ledger WAS the live one, which the atomic unregister in step 1 remembers. That is best-effort at shutdown, and
      is accepted.
 - The tick catches and logs anything a write throws, because a `ScheduledExecutorService` silently
   cancels a periodic task that throws.
@@ -188,7 +190,9 @@ before") changes to match.
   - drop the final tick;
   - drop the suppressed-count flush;
   - map the unknown-`kid` case to `header_rejected`;
-  - drop the refresh latch;
+  - drop the refresh latch: **UNCOVERED, not passing.** Removed, the IT that sends two refusals in
+    flight still sees one row, because Tomcat stops dispatching a closing socket's frames, and there is
+    no `SwpEndpoint` unit harness. The site says so (`SwpEndpoint.refreshRejected`);
   - an initial delay of 0 (the ledger's unit test pins the delay it schedules with);
   - drop the `instance == this` guard on the drain, with a test of two ledgers sharing a budget in
     which only the live one takes it.

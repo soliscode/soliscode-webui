@@ -6,6 +6,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.LongSupplier;
 
@@ -48,7 +49,7 @@ public final class AuthFailureLedger {
 
     private static final Logger log = LoggerFactory.getLogger(AuthFailureLedger.class);
     private static final TokenValidationException.Reason[] REASONS = TokenValidationException.Reason.values();
-    private static volatile AuthFailureLedger instance;
+    private static final AtomicReference<AuthFailureLedger> INSTANCE = new AtomicReference<>();
 
     private final AuditGateway gateway;
     private final MeterRegistry registry;
@@ -107,18 +108,19 @@ public final class AuthFailureLedger {
      */
     @PostConstruct
     void start() {
-        instance = this;
-        ticking = scheduler.scheduleAtFixedRate(this::safeTick, windowMs, windowMs, TimeUnit.MILLISECONDS);
+        INSTANCE.set(this);
+        ticking = scheduler.scheduleAtFixedRate(() -> safeTick(INSTANCE.get() == this), windowMs, windowMs,
+                TimeUnit.MILLISECONDS);
     }
 
     /** The live ledger, or null before startup and after shutdown. Read it when recording, never cache it. */
     static AuthFailureLedger instance() {
-        return instance;
+        return INSTANCE.get();
     }
 
     /** Make {@code ledger} the live one (or none): for tests that must put back what they displaced. */
     static void registerForTest(final AuthFailureLedger ledger) {
-        instance = ledger;
+        INSTANCE.set(ledger);
     }
 
     /** A connection refused before its handshake, by its fixed refusal tag. Cannot throw. */
@@ -144,7 +146,12 @@ public final class AuthFailureLedger {
      * hold several contexts (a test run's cache); a ledger that is not the live one must not take
      * another context's debt.
      */
-    synchronized void tick() {
+    void tick() {
+        tick(INSTANCE.get() == this);
+    }
+
+    /** @param takeDebt whether this ledger may report the shared log budget's debt (it is the live one) */
+    private synchronized void tick(final boolean takeDebt) {
         final long end = clockMicros.getAsLong();
         final Map<String, Map<String, Long>> byPhase = new LinkedHashMap<>();
         drain(Metrics.PHASE_HELLO, hello, byPhase);
@@ -153,7 +160,7 @@ public final class AuthFailureLedger {
             gateway.recordAuthFailureWindow(windowStartMicros, end, byPhase);
         }
         windowStartMicros = end;
-        if (instance == this) {
+        if (takeDebt) {
             final long suppressed = logBudget.takeSuppressed();
             if (suppressed > 0) {
                 log.info("{} pre-handshake log lines suppressed", suppressed);
@@ -175,10 +182,14 @@ public final class AuthFailureLedger {
         }
     }
 
-    /** A periodic task that throws is silently cancelled by its executor: never let one escape. */
-    private void safeTick() {
+    /**
+     * A periodic task that throws is silently cancelled by its executor: never let an exception escape.
+     * An {@code Error} still does, deliberately — a JVM in that state has worse problems than a lost
+     * schedule, and swallowing it would hide them.
+     */
+    private void safeTick(final boolean takeDebt) {
         try {
-            tick();
+            tick(takeDebt);
         } catch (final RuntimeException e) {
             log.warn("auth failure window not recorded", e);
         }
@@ -190,9 +201,10 @@ public final class AuthFailureLedger {
      */
     @PreDestroy
     void stop() {
-        if (instance == this) {
-            instance = null;
-        }
+        // Atomic: a context starting between a check and a write must not be unregistered. Remember
+        // whether this was live: the final tick must still report the budget's debt — after shutdown
+        // there is no "next admitted line" to carry it.
+        final boolean wasLive = INSTANCE.compareAndSet(this, null);
         scheduler.shutdown();
         try {
             if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
@@ -201,6 +213,6 @@ public final class AuthFailureLedger {
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        safeTick();
+        safeTick(wasLive);
     }
 }

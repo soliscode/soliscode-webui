@@ -498,6 +498,9 @@ class SwpAuthIntegrationTest {
                 "reason", "unauthenticated");
         final double expiredBefore = meter(com.soliscode.webui.observability.Metrics.AUTH_FAILURES,
                 "phase", "hello", "reason", "expired");
+        // Drain first: every failure this class caused earlier sits in the open window, and an expired
+        // REFRESH there once satisfied the old `contains("expired":1)` by itself, in method-hash order.
+        ledger.tick();
         final int windowsBefore = auditRows("auth.failure.window");
         final Client client = new Client();
         final Session session = connect(client);
@@ -516,8 +519,10 @@ class SwpAuthIntegrationTest {
 
         ledger.tick();
         assertEquals(windowsBefore + 1, auditRows("auth.failure.window"));
-        assertTrue(newestDetail("auth.failure.window").contains("\"expired\":1"),
-                "the window says what failed: " + newestDetail("auth.failure.window"));
+        // EXACTLY this test's failure: one expired HELLO, and no refresh phase at all.
+        final com.fasterxml.jackson.databind.JsonNode byPhase = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(newestDetail("auth.failure.window")).path("byPhase");
+        assertEquals("{\"hello\":{\"expired\":1}}", byPhase.toString(), "the window says what failed");
     }
 
     @Test

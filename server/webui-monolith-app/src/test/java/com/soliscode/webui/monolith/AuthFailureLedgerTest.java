@@ -208,6 +208,23 @@ class AuthFailureLedgerTest {
     }
 
     @Test
+    void theLiveLedgersStopReportsTheBudgetsLastDebtAndAStaleOnesDoesNot() {
+        // After shutdown there is no "next admitted line": the final tick is the last chance.
+        budget.admit();
+        budget.admit();   // suppressed: 1
+        final AuthFailureLedger stale = live(600_000L);
+        final AuthFailureLedger current = live(600_000L);
+        try (CapturedLog captured = CapturedLog.of(AuthFailureLedger.class)) {
+            stale.stop();
+            started.remove(stale);
+            assertTrue(captured.lines().isEmpty(), "a ledger that was not live took the debt: " + captured.lines());
+            current.stop();
+            started.remove(current);
+            assertEquals(List.of("INFO 1 pre-handshake log lines suppressed"), captured.lines());
+        }
+    }
+
+    @Test
     void aWindowThatIsNotPositiveRefusesToStartNamingTheProperty() {
         final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
                 () -> new AuthFailureLedger(gateway, registry, budget, 0L,
