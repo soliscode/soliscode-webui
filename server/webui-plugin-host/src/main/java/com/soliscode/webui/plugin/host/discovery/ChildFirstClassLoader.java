@@ -17,6 +17,18 @@ import java.util.List;
  * boundary would fail with the "same name, different classloader" mismatch. JDK packages are always
  * parent-loaded.
  *
+ * <p><strong>SLF4J is shared when the host has it (#263).</strong> A plugin that bundles {@code slf4j-api}
+ * (Kafka for kafka-clients, the system plugin for OSHI) would otherwise load its OWN
+ * {@code LoggerFactory}, whose provider lookup sees only this jar's {@code META-INF/services/} (below)
+ * and finds none — so the library logged to SLF4J's no-op logger, silently, whenever the plugin was
+ * loaded from {@code webui.plugins.dir}. The decision is taken ONCE per loader, for the whole
+ * {@code org.slf4j.} package: if the host can see {@code org.slf4j.LoggerFactory}, every {@code org.slf4j.}
+ * class comes from the host, whose provider is then used; if it cannot, every one comes from the plugin,
+ * which logs nowhere, as before, rather than failing. Never per class: an {@code org.slf4j} split across
+ * two loaders is a {@link LinkageError} waiting for the first call that crosses it. This is not a pin
+ * like the SPI prefixes — a host built on this module alone has no SLF4J, and a hard pin would turn a
+ * plugin's silent logging there into a {@link NoClassDefFoundError}.
+ *
  * <p>This is fault containment, not a security sandbox: plugins are operator-installed, trusted
  * artifacts (plugin-spi.md).
  */
@@ -40,12 +52,19 @@ final class ChildFirstClassLoader extends URLClassLoader {
             "com.soliscode.webui.plugin.spi.",
             "com.soliscode.webui.common.");
 
+    /** The SLF4J API package, shared with the host when the host has it (#263). */
+    private static final String SLF4J = "org.slf4j.";
+
     static {
         registerAsParallelCapable();
     }
 
+    /** Whether {@link #SLF4J} resolves from the host; fixed at construction (class doc). */
+    private final boolean hostHasSlf4j;
+
     ChildFirstClassLoader(final URL[] jarUrls, final ClassLoader hostParent) {
         super(jarUrls, hostParent);
+        this.hostHasSlf4j = hostParent != null && hostParent.getResource("org/slf4j/LoggerFactory.class") != null;
     }
 
     @Override
@@ -53,7 +72,13 @@ final class ChildFirstClassLoader extends URLClassLoader {
         synchronized (getClassLoadingLock(name)) {
             Class<?> loaded = findLoadedClass(name);
             if (loaded == null) {
-                loaded = isParentPinned(name) ? loadFromParent(name) : loadChildFirst(name);
+                if (hostHasSlf4j && name.startsWith(SLF4J)) {
+                    // STRICTLY the host's: plain delegation would fall back to this jar for a class the
+                    // host's SLF4J lacks, splitting the package across two loaders (class doc).
+                    loaded = getParent().loadClass(name);
+                } else {
+                    loaded = isParentPinned(name) ? loadFromParent(name) : loadChildFirst(name);
+                }
             }
             if (resolve) {
                 resolveClass(loaded);

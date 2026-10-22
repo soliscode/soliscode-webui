@@ -17,6 +17,7 @@ import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -46,6 +47,23 @@ class SystemInfoPluginPackagingIT {
         final DataSourcePlugin instance = discovered.asDataSource();
         assertNotNull(instance, "the discovered plugin is instantiable");
         assertEquals(PLUGIN_ID, instance.descriptor().pluginId());
+    }
+
+    /**
+     * The jar bundles {@code slf4j-api} for OSHI, and isolated that copy found no provider: OSHI's
+     * warnings went to SLF4J's no-op logger whenever the plugin came from {@code webui.plugins.dir}
+     * (#263). The host's copy is the one whose provider a deployment configures, so the plugin must get
+     * it. This JVM has the API but no provider, so identity is what can be asserted here; the
+     * provider half is {@code KafkaConsumerPluginPackagingIT}'s.
+     */
+    @Test
+    void theIsolatedPluginUsesTheHostsSlf4j(@TempDir final Path pluginDir) throws Exception {
+        final Path jar = shadedPluginJar();
+        Files.copy(jar, pluginDir.resolve(jar.getFileName()));
+        final ClassLoader pluginLoader =
+                PluginDiscovery.discover(pluginDir).find(PLUGIN_ID).orElseThrow().pluginClass().getClassLoader();
+        assertSame(org.slf4j.LoggerFactory.class, Class.forName("org.slf4j.LoggerFactory", false, pluginLoader),
+                "the plugin's org.slf4j must be the host's, not the copy shaded into its jar");
     }
 
     /** The single {@code *-plugin.jar} maven-shade produced in this module's {@code target} dir. */
