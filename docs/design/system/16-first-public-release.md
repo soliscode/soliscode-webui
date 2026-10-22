@@ -1,0 +1,134 @@
+# 16 — First public release
+
+**Issue**: [#270](https://gitlab.com/soliscode/soliscode-webui/-/issues/270) · **Milestone**: M8
+([14-implementation-plan.md](14-implementation-plan.md)) · **Panel packs**:
+[ADR-0045](../decisions/adr-0045-panel-packs-and-metadata-only-panels.md)
+
+## Decisions taken (2026-10-22)
+
+| Question | Decision |
+|---|---|
+| What does "public" mean? | **Both**: the source is open, and the packages are published to **npmjs** and **Maven Central**. |
+| Where does candlestick live? | It moves out of core into the **finance** panel pack. |
+| How are packs loaded? | **At client startup only.** Hot loading stays ADR-0021 Phase 3, gated on OQ11. |
+| Which packs ship? | **Finance only.** |
+| How do applications use a panel? | **From metadata alone.** An application names the panel type, the data subscription, the mapping of the data to the panel, and its default settings. It writes no client code. This holds for core and pack panels alike. |
+
+## Goals
+
+- **G1. Core panel set.** The panel types in the catalog below marked *core* ship in the framework,
+  each usable from metadata alone (G2).
+- **G2. Panels from metadata alone.** For every panel type, core or pack, an application declares:
+  - the type;
+  - the subscription: the bound table, plus view params where the type supports them (`table`,
+    `record`) and linking for re-scoping (charts and pack types);
+  - the mapping of columns to the panel's data slots;
+  - its configuration;
+  - its setting defaults.
+
+  Publish rejects a declaration that cannot work:
+  - a missing column;
+  - a column of the wrong type;
+  - an unknown option;
+  - a setting default outside its declaration.
+
+  It does so for source **and** virtual tables. A mismatch only the running data can show is reported
+  *in* the panel, naming the slot and column, never as a blank panel
+  ([ADR-0045](../decisions/adr-0045-panel-packs-and-metadata-only-panels.md) D5–D8).
+- **G3. A published panel contract.** A versioned, documented contract for writing a panel type, in
+  its own package. It comes with a pack template and a verification kit, the client counterpart of
+  the data-source SPI, TCK and `tools/plugin-template`.
+- **G4. One first-party pack, built on the public contract.** The finance pack, starting with the
+  candlestick moved out of core, and the new core view types (KPI tile, Markdown panel) are written
+  against the public contract **only**. If they cannot be, the contract is not ready. The existing core
+  views use an internal superset of it and prove nothing about it (ADR-0045 D4).
+- **G5. An example application from metadata alone.** The M7 market app (plan task 25), built only
+  from metadata and the finance pack, served by the **stock** shell entry. Today two things a served
+  app needs are app code, and both move into metadata as release work:
+  - the first-run layout (`DEFAULT_PANELS_BY_APP`, `apps/demo/src/shell.tsx:35`; doc 07 already
+    names `defaultWorkspace`);
+  - enabling the event log (the `builtinEventLog` prop, `apps/demo/src/shell.tsx:185`). ADR-0032 §5
+    made this an app-code gate on purpose, so moving it is an amendment of ADR-0032, designed with
+    that work.
+- **G6. Public distribution.** All of the following:
+  - a license;
+  - the packages on npmjs and Maven Central;
+  - a getting-started guide;
+  - contributor and security-reporting files.
+
+  See *Publishing* below.
+- **G7. Release-blocking defects closed.** See *Blockers* below.
+
+## Panel catalog
+
+Status as of 2026-10-22, established from `app-shell.tsx` `mountViewContent` (the view dispatch) and
+`interpreter.ts` `CHART_TYPES`.
+
+| Panel type | Where | Status | Release work |
+|---|---|---|---|
+| Data grid (`table`): sort, filter, search, column chooser, column groups, tree rows (`hierarchy`), row actions, inline edit | core | **have** | publish-time column checks (G2) |
+| Record view (`record`): one row as label/value pairs | core | **have** | none |
+| Form (`form`): command parameters as fields, validated, with the command lifecycle | core | **have**, partial | see *Forms* |
+| Line, area and bar charts (`chart`) | core | **have** | stacked series; a second y-axis; publish-time column checks (today only gauge and pie check columns) |
+| Pie or donut chart (`chart`) | core | **have** | none |
+| Gauge (`chart`) | core | **have** | none |
+| KPI or stat tile: one value, its change, a trend line | core | **gap** | new view type, on the public contract (G4) |
+| Scatter chart | core | **gap** | new chart type |
+| Histogram | core | **gap** | new chart type |
+| Text or Markdown panel | core | **gap** | new view type, on the public contract (G4). The Markdown is rendered without raw HTML, images follow the asset-ref rule (ADR-0026), and links are limited to `https:` and same-origin paths. |
+| Event log (`sc-event-log`) | core | **have** | enable from metadata, not an app-code prop (G5) |
+| Notification centre | core | **have** | none |
+| Candlestick with volume | **finance pack** | **have**, in core | move to the pack (ADR-0045 D9) |
+| Order book or depth ladder; depth chart; time and sales | finance pack | gap | after the move proves the contract; how many ship is decided in the finance pack's issue |
+| Code or text editor (`editor`, Monaco) | — | not built | **out of scope** (Phase 2/3). Publish accepts `editor` today and no client renders it, so it is removed from the accepted set (ADR-0045 D2). |
+| Geographic, scientific and operations packs | future packs | — | out of scope for this release |
+
+### Forms
+
+The forms spec ([features/forms.md](../features/forms.md)) describes more than is built. What the
+release needs, against what exists today (`grep` of `client/packages/*/src`):
+
+| Feature (forms.md) | Status | Release |
+|---|---|---|
+| Field types T1, param-driven config T2, validation T4/T5, command lifecycle T7–T11 | built | keep |
+| `onSuccess: reset \| close \| keep` (T8) | in `CommandForm`, not read from metadata | wire it |
+| Sections and columns (T12) | not built | **in** |
+| Cross-field rules (T6) | `visibleWhen` / `enabledWhen` built for **actions** only (`interpreter.ts:697-699`); `requiredWhen` not built anywhere; none for form fields | **in** |
+| Edit an existing row: load a row's values into the form, then submit a command | not specified | **in**, specified in the forms issue; the row comes through the record view's params (ADR-0033) |
+| `persistDraft` (T14) | not built | out |
+| Multi-step wizards, file upload | out of scope in forms.md | out |
+
+## Publishing
+
+Established by reconnaissance on 2026-10-22. What exists and what is missing:
+
+| Item | Today | Needed |
+|---|---|---|
+| License | No LICENSE file anywhere. The root `pom.xml` declares Apache-2.0, `webui-bom` declares none, and no `package.json` has a `license` field. | A LICENSE file (Apache-2.0, as the POM already declares; confirm before release), and the license declared in every published artifact. |
+| Client dependency license check | None: "pnpm-side enforcement … is added when the first runtime dependency lands" (`tools/license-check/README.md:16-18`) | One, since React, antd and ECharts are runtime dependencies of published packages. |
+| Maven Central | Sources and javadoc jars exist (`consumer-artifacts` profile). No signing, no `<url>`/`<developers>`/`<scm>`, no publishing plugin, no verified namespace. | All of those. The `com.soliscode` namespace needs verifying on Central. |
+| npmjs | Nine `@soliscode/*` packages, not private, published only to the local Verdaccio (ADR-0043). No `repository`/`homepage`/`license`. The ADR-0043 registry design assumes a closed scope. | Claim the `@soliscode` org on npmjs; package metadata; revisit ADR-0043's closed-scope assumption for a public registry (a new ADR that amends it). |
+| Release tooling | `tools/release/` publishes to `file://` Maven and Verdaccio only (`release.sh:107`). | A public publishing path, run from the same gates. |
+| Outside-user docs | `README.md` (27 lines); `docs/consuming/README.md` is written against the local registries and lists "no JSON schema for the application definition" as a known gap. | Getting-started guide; application-author guide (plan task 29); the application-definition JSON Schema doc 07 already claims exists; CONTRIBUTING, SECURITY. |
+
+## Blockers
+
+Open issues proposed as release blockers (to be confirmed). Each stays its own issue; this list is the gate.
+
+- **#268**: audit events carry no source IP, though doc 09 says they do.
+- **#269**: forged key ids can spend the JWKS refetch budget so valid tokens are refused.
+- **#237**: two concurrent resumes can interleave replayed frames.
+- **#194**: a hung plugin snapshot is unbounded, while the table reports LIVE.
+- **#200**: the REST plugin takes a decimal's scale straight from remote JSON.
+- **#253**: the license allowlist admits a non-OSI BSD variant.
+
+The MVP acceptance gate (doc 02 §MVP acceptance gate) and the M8 hardening task (plan task 28) still
+apply as written.
+
+## Out of scope
+
+- Hot loading of packs, or of any client code (ADR-0021 Phase 3, OQ11).
+- Packs other than finance.
+- The `editor` view type.
+- Pack-supplied server code. A pack is a client bundle and a manifest; a domain that needs server-side
+  computation ships a data-source plugin (ADR-0009) or, later, a `TRANSFORM` (ADR-0021).

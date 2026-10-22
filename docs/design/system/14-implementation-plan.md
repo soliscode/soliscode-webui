@@ -145,6 +145,10 @@ fallback these supersede.
 
 ## M8 — Release 1.0
 
+The scope of the first public release (goals, panel catalog, panel packs, publishing, blockers)
+is [16-first-public-release.md](16-first-public-release.md) and ADR-0045; its slices are GitLab
+issues under #270.
+
 28. Hardening: fuzzing pass, ZAP baseline, dependency/license audit clean, soak run.
 29. Docs: operator guide, plugin-author guide, application-author (metadata) guide.
 30. Release pipeline: images, charts, artifacts, tagged v1.0.0. **AC**: MVP acceptance gate

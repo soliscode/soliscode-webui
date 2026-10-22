@@ -1,0 +1,677 @@
+# ADR-0045: panel packs, and every panel usable from metadata alone
+
+**Status**: Accepted (design gate: 6 rounds, stand-in reviewer; Codex review owed)
+**Issue**: [#270](https://gitlab.com/soliscode/soliscode-webui/-/issues/270)
+**Release scope**: [16-first-public-release.md](../system/16-first-public-release.md)
+
+**Amends**
+- [ADR-0015](adr-0015-versioning-and-compatibility.md): breaking metadata changes need a major bump
+  with dual-version support. This ADR makes two breaking changes inside major 1:
+  - it withdraws `custom` and `editor` (D2);
+  - it refuses `chartType: "candlestick"` (D9).
+
+  This is a stated **pre-1.0 exception**, under the #72/#73 precedent of un-gated tightening. It
+  rests on a checked absence of consumers (see *Facts*), and it ends at the first public release:
+  after that, ADR-0015 applies without exception.
+- [ADR-0021](adr-0021-dynamic-loadability-hot-deployment.md) Surface 1 P2: P2 stays the Phase 3
+  target for hot loading. This ADR adds a **startup** tier that ships first. The `custom` +
+  `bundle` naming is replaced by pack-qualified view types (D2). The OQ11 gate, hot reload and the
+  registry re-point are unchanged.
+- [ADR-0028](adr-0028-panel-settings-menu.md): adds a per-view **declared default** layer beneath the
+  cascade (D7). The menu's applicability rule is unchanged, but it becomes data the server can also
+  read.
+
+## Context
+
+The first public release (#270) needs three things decided here:
+
+1. **Panel packs.** Loadable sets of panel types for specialised domains, starting with finance.
+2. **Candlestick moves into the finance pack**, so the first pack is built on the public contract and
+   proves it.
+3. **Panels from metadata alone.** For every panel type, core or pack, an application declares:
+   - the type;
+   - the subscription;
+   - the mapping of the data to the panel;
+   - its configuration;
+   - its default settings.
+
+   It does this without client code, and gets a publish-time refusal for anything that cannot work.
+
+### Facts the design rests on
+
+| Fact | Established by |
+|---|---|
+| The client dispatches view types with a hard-coded if-chain: `table`, `form`, `chart`, `record`, and the event log (`sc-event-log`, enabled by the app-code prop `builtinEventLog`). Any other type renders *"uses type X, which is not yet supported"*. | `app-shell.tsx:391, 995-1243, 1239`; `apps/demo/src/shell.tsx:187` |
+| There is no view registry in code. `customPanels` and `PanelHostProps` exist only in docs. The code's `PanelHost` and `MountedView` (`app-shell/src/panel-host.ts`) are not exported. They reference app-shell-only types (`ViewModel`, `PanelSelection`, `PanelLinkOverlay`, :9-13), and `MountedView` carries `refresh`, `openSearch` and `openColumns` (:36-60). | `components/frontend/app-shell.md:84`; `components/frontend/layout-manager.md:30-40`; `panel-host.ts` |
+| The core mounters take far more than a pack would: editing services, row menus and row-inline actions, a remount scope, refresh/search/columns registration (table); a `CommandTracker`, `getCommand`, `mountPortal` (form); `toolbarHost`, `mountPortal` (record). | `app-shell.tsx:1097-1203` |
+| Package directions: `@soliscode/settings` depends on `@soliscode/components` (`settings-dialog.tsx:2`). No package may import `app-shell`. Type-only imports count for `no-circular` (`tsPreCompilationDeps: true`). | `settings/package.json`; `.dependency-cruiser.cjs:45-49, 62` |
+| A view reads data through `ConnectionClient.subscribe` → `SubscriptionChannel` → `PanelStore`. Decoded values are untyped: decimal → string, timestamp → epoch-micros number. The column type is known only from `SubscribedInfo.schema`. | `connection/src/client.ts:140-223, 353`; `panel-store.ts:72`; `status.ts:77`; `worker-core.ts:2174-2190` |
+| The chart stream fans out by `seriesKey`, downsamples with LTTB, and for candlestick uses **update-mode** buffers that upsert by x and skip LTTB. Candlestick is **never** backfilled. | `chart-stream.ts:105-160`; `interpreter.ts:3534, 3546` |
+| View `params` are refused on every view type except `record` and `table` ("only a record or table view may declare params"). Charts are re-scoped by **linking** (`consumes … reaction: "resubscribe"`). | `ViewParams.java:255-257`; doc 07 §Panel linking |
+| The server validates views in one place, `MetadataValidator` (module `webui-metadata`; `VIEW_TYPES = {table, chart, form, editor, custom, record}`; 1968 of 2000 Checkstyle lines). An unknown type is a publish error. `editor` and `custom` are accepted, and no client renders either. | `MetadataValidator.java:50-51, 818-832` |
+| Chart column checks exist only for gauge and pie, and only on source tables. Cartesian columns are unchecked (T9, deferred). | `MetadataValidator.java:1086-1099, 1144-1147, 1161-1165, 1202-1226` |
+| Virtual-table output schemas are computed at publish, by `VirtualTableSpecParser.parse` → `VirtualTableCatalog(schemas, …)`, in `MetadataService` (`webui-monolith-app`). They are then **discarded**. `webui-metadata` depends only on `webui-common` and `webui-expr`. | `MetadataService.java:255-282`; `VirtualTableCatalog.java:30-37`; `webui-metadata/pom.xml` |
+| Publish has two production callers, both in `MetadataService`: boot (`@PostConstruct publishBundled`, :86) and republish (:169). `MetadataRepository` builds its own validator (:22), and `MetadataService` builds the repository inline (:57). About 20 test and vector classes call `new MetadataValidator().validate(json)` directly (e.g. `ChartsVectorTest`, `BundledDocumentsTest`, `BundledMetadataValidityTest`). The SessionClaims comment (`MetadataService.java:58-67`) records why a boot-time input must be constructor-injected. | file:line as given |
+| Only the UI server validates metadata: `webui-adapter-app` has no `MetadataValidator` or `MetadataRepository` use. | `grep -rln MetadataValidator server/webui-adapter-app/src/main` (none) |
+| `mvn verify` does not build the client. | root `pom.xml:768-771` |
+| Chart backfill (`historySource`) is **derived** client-side, not a doc 07 field: the series key must be the aggregate's single group-by, and x and every y must be `last` outputs. A `seriesKey` bound to a missing column still renders (falls back to the row key), and a `string` y column renders through `Number(raw)`. | `interpreter.ts:64, 1844, 3528-3550`; `chart-stream.ts:436-447` |
+| The consumer documents (`market-admin-dev/prod.json`, `simulator-admin.json`, metadataVersion 1.18) declare no charts and no settings. | design gate round 2 |
+| `custom` is the placeholder view type in shared vectors: 26 uses in `panels.json`, 38 in `actions-framework/actions.json`, 2 in `pins.json`. It is also used in about 45 Java tests and some client tests. No bundled document uses `custom` or `editor`. | `grep -c` over `metadata/vectors`, `server/*/src/test` |
+| `metadata/vectors/charts/charts.json:210` pins "candlestick accepted". Candlestick's only document use is `dev-harness.json:670-694`, and the consumer projects (`~/aidev/market`, `~/aidev/simulator`) do not use it. Its volume pane is woven into `chart-options.ts:258-425`, `chart-stream.ts:106-211, 248-320, 513-527` and `solis-chart.tsx:545-570`. Its colours are `echarts-theme.ts:33, 59, 136`. | file:line as given; `grep -rl candlestick ~/aidev/market ~/aidev/simulator` (none) |
+| Settings cascade (`effective(id, ctx)` ends at `decl.default`, `settings-service.ts:371-390`; the panel header binds `{appId, panelId}` with no `viewId`, `panel-header-bar.tsx:127`): `view → panel → app → global → declaration.default`. Reserved setting prefixes: `chrome.`, `theme.`, `dialog.`, `sound.` (`action:` is a pin-id prefix, `ChromePins.java:29`, and cannot collide with `<packId>.*`). The server does not check a declaration's `default` against its type or bounds. Which settings a view type consumes is the client-only map `CONSUMED_BY_VIEW_TYPE`. | `settings/src/types.ts:1-14`; `MetadataValidator.java:143-144`; `MetadataValidator.java:1378-1404`; `view-settings.ts:37` |
+| The CSP test asserts `script-src` is exactly `['self']`. An inline import map would need a hash, and browsers do not load an import map from `src`. In dev and e2e the shell (:5173/:4173) and the UI server (:8080) are different origins with no proxy. In production a reverse proxy fronts both (doc 11). | `csp.test.mjs:100-122`; `client/apps/*/vite.config.ts`; `csp.mjs:10, 83-84` |
+
+## Decision
+
+### D1. A pack is a declaration, a bundle, and an operator's choice to install it
+
+A **panel pack** has two parts that come from different builds.
+
+- **`pack.json`, the declaration.**
+  - Checked into the pack's source.
+  - Holds: id, version, contract major, view types, slots, options, settings (D3).
+  - Has no content hash. It is the only input publish validates against. The server reads
+    `pack-index.json` only to serve the bundle (D10).
+- **The bundle.** The content-hashed ES module and its assets, produced by the client build. The
+  build also writes `pack-index.json`, which names the bundle file and the version it was built
+  from.
+
+**Two delivery models, one per kind of pack.** A pack's declaration always reaches the client by the
+**same channel as its code**, so the two cannot come from different builds.
+
+- **First-party packs (finance) are compiled into `AppShell`**, permanently.
+  - **Registration.** The seam imports each first-party pack's small `pack.json` **eagerly**, so
+    `interpret()` and the D8 check have the declaration synchronously. Only the pack's **mount code**
+    is a lazy `import()` chunk. The chunk loads only when the active metadata uses one of the pack's
+    types, so a shell that never names `finance.*` pays nothing for the code.
+  - **A chunk that fails to load** (for example, a hashed chunk answering 404 after a redeploy) leaves
+    that pack's types in the problem state, exactly as a failed operator bundle does (D10).
+  - **Server-side declaration.** The server reads the same checked-in file from the monolith's
+    classpath: the Maven build copies `client/packs/<id>/pack.json` into resources, so the server
+    boots without a client build.
+  - **Version agreement is checked, not assumed.** A consumer builds its shell from npm and runs the
+    server from Maven at versions it pins, and ADR-0015's N±1 allows mixed versions mid-rollout. So
+    `/packs/index.json` also lists each first-party pack's id and declaration version, with no bundle
+    path. The shell compares them with its compiled-in copies.
+    - **The index disagrees:** that pack's types switch to the problem state, naming both versions,
+      because the server validated against one declaration and the client would render against
+      another. Panels already mounted switch when the index arrives; that is stated, not avoided,
+      because first-party panels do not wait for the index.
+    - **The index fails or is not routed:** this is the normal state for a deployment with no
+      operator packs whose proxy never gained `/packs`. The check is **skipped and logged once**, and
+      first-party panels keep rendering. A compiled-in pack must not depend on an optional route.
+      Only a **successful** index that disagrees produces the problem state.
+  - **The registration seam is new code.** `customPanels` exists only in docs today; the seam is
+    built in S3.
+  - **Listed in `/packs/index.json` for the version check only.** The loader never imports a bundle
+    for an id already registered.
+- **Operator-installed packs are loaded at startup** from `webui.packs.dir` (D10). The server parses
+  each declaration at boot. `/packs/index.json` carries that **parsed declaration in full**, the same
+  object publish validated against, beside the bundle path. The client's D8 check, option defaults,
+  settings registration and feed all read it.
+
+An operator pack whose id equals a first-party pack's, or another operator pack's, is a boot failure
+naming both. A missing operator bundle is a client-side problem state (D10), never a boot failure.
+
+**What proves what.** For the finance pack, the public-contract proof is the **import restriction**
+(D9). The **loaded** path is proven by the S5 probe pack and its browser spec (D10). The S6 template
+proves that an out-of-repo pack builds and passes the kit.
+
+**Trust.** It is the same as a server plugin's: operator-vetted placement (doc 09, ADR-0009). **A
+pack is not a sandbox**: it is code in the page. The contract's limits (D4) are API discipline, not
+a security boundary.
+
+**No server code.** A domain that needs server computation ships a data-source plugin, or later a
+`TRANSFORM`.
+
+### D2. Naming
+
+**Core view types** are unqualified.
+
+**Pack view types** are `<packId>.<name>`.
+- Both parts match `[a-z][a-z0-9-]*`.
+- A pack id may not be:
+  - a core view type;
+  - a reserved setting prefix (`chrome`, `theme`, `dialog`, `sound`);
+  - another installed pack's id.
+- Settings a pack declares are named `<packId>.*`.
+- An app's `settings[]` may not declare an id under an installed pack's prefix.
+
+All of these are boot or publish errors.
+
+**`custom` and `editor` are withdrawn** from the server's accepted types. Publish must not accept a
+type no client renders. `custom` returns as a pack-qualified type with a runtime `bundle` source
+when ADR-0021 Phase 3 builds hot loading.
+
+The ~66 vector uses and ~45 test uses of `custom` as a placeholder type are migrated in the same
+change, **S3**, to a minimal `table` view over a fixture table. `table` is a core type at every
+version, so no vector's `metadataVersion` moves and no client vector test needs pack support. Each
+migrated vector's expectation is re-verified, not assumed, because a `table` view brings table-view
+rules a `custom` one did not.
+
+### D3. The declaration says everything publish needs; the server never runs pack code
+
+```json
+{
+  "id": "finance",
+  "version": "1.0.0",
+  "contract": 1,
+  "viewTypes": [
+    {
+      "name": "candlestick",
+      "title": "Candlestick",
+      "data": {
+        "mode": "series",
+        "x": "time",
+        "seriesKey": "series",
+        "upsert": "byX",
+        "downsample": "none"
+      },
+      "slots": {
+        "time":   { "types": ["timestamp", "int64"], "required": true },
+        "open":   { "types": ["int64", "float64", "decimal"], "required": true },
+        "high":   { "types": ["int64", "float64", "decimal"], "required": true },
+        "low":    { "types": ["int64", "float64", "decimal"], "required": true },
+        "close":  { "types": ["int64", "float64", "decimal"], "required": true },
+        "volume": { "types": ["int64", "float64", "decimal"], "required": false },
+        "series": { "types": ["string"], "required": false }
+      },
+      "options": [
+        { "id": "historyDepth", "type": "integer", "default": 500, "minimum": 1, "maximum": 10000 },
+        { "id": "volumePane",   "type": "boolean", "default": true }
+      ],
+      "settings": [
+        { "id": "finance.candlestick.upColor",   "type": "color", "scopes": ["global", "app", "panel"] },
+        { "id": "finance.candlestick.downColor", "type": "color", "scopes": ["global", "app", "panel"] }
+      ]
+    }
+  ]
+}
+```
+
+**Slots** are the data a panel needs.
+- A slot lists the column types it accepts and whether it is required.
+- The application maps columns to slots (D5).
+- The pack reads slots, **never column names**: the shell applies the mapping.
+
+**Options** are configuration. They use the setting-declaration vocabulary (`string`, `integer`,
+`number`, `boolean`, `enum` with `values`, `color`), flat, with no nesting in contract 1. That is one
+vocabulary, with one shared fixture (D6), and no schema engine on the publish path.
+
+**Settings** are user-adjustable values the type consumes. The shell lists them in the panel's
+settings menu (ADR-0028).
+
+**`data`** tells the shell which feed to build. The shell owns the subscription and the feed. The
+pack only reads.
+
+- **`mode: "rows"`** is a keyed window over the bound table, the table and record shape. Its
+  **declaration** fields (fixed by the pack, not app options) are `window` (row cap, default 1000)
+  and an optional `sort` naming a slot, ascending or descending.
+- **`mode: "series"`** is a history buffer per series, the chart shape.
+  - `x` names the slot that orders points. It must be `timestamp` or numeric.
+  - `seriesKey`, optional, names the slot that fans rows out into series.
+  - `upsert` is `"append"` (each row is a new point) or `"byX"` (a row with an existing x replaces
+    that point, as candlestick bars do).
+  - `downsample` is `"lttb"` or `"none"`. `byX` requires `"none"`, matching today's update-mode
+    buffers.
+  - Depth is the `historyDepth` option when declared.
+  - **Backfill** is not declared by the pack. The shell backfills under today's derived rule
+    (`interpreter.ts:3528-3550`), applied to slots:
+    - the bound table is a `last(by:)` aggregate;
+    - the `seriesKey` slot is bound to its single group-by column;
+    - the `x` slot and every numeric slot are bound to `last` outputs;
+    - `upsert` is `append`.
+
+    Anything else is not backfilled. That includes a series with no `seriesKey` slot, and every
+    `byX` series, which is today's candlestick behaviour, stated rather than inherited.
+
+### D4. The contract package and the registry
+
+**`@soliscode/panel-sdk`** sits **above** `components`, `settings` and `theme`, and **below**
+`app-shell`. Nothing under it imports it, so no cycle is possible. It exports:
+
+```ts
+export interface PanelContext {
+  readonly data: RowsData | SeriesData;        // by D3 mode; read BY SLOT NAME
+  readonly options: Readonly<Record<string, OptionValue>>;  // validated, defaults applied
+  readonly settings: SettingsAccessor;         // re-exported from @soliscode/settings
+  readonly theme: PanelTheme;                  // tokens incl. up/down colours; onChange
+  readonly visibility: { visible: boolean; onChange(cb: (v: boolean) => void): Unsubscribe };
+  readonly regionLabel: RegionLabelAccessor;
+  readonly selection: { report(row: SlotRow | null): void };  // linking is wired by the shell
+  render(node: ReactNode): void;                // into the shell's ONE React tree (portal seam, #49)
+  reportProblem(p: PanelProblem): void;
+}
+export interface RowsData {
+  rows(): readonly SlotRow[]; total(): number; onChange(cb: () => void): Unsubscribe;
+}
+export interface SeriesData {
+  series(): ReadonlyMap<string, SeriesPoints>; onChange(cb: () => void): Unsubscribe;
+}
+export interface SlotRow {
+  get(slot: string): SlotValue | undefined;
+  num(slot: string): number | undefined;        // decimal string → number, for display only
+  time(slot: string): Date | undefined;         // epoch micros → Date
+}
+export type MountPanel = (element: HTMLElement, ctx: PanelContext) => PanelInstance;
+export interface PanelInstance { dispose(): void; readopt?(ctx: PanelContext): 'adopted' | 'needs-reload'; }
+export function definePack(p: { id: string; version: string; contract: 1; views: Record<string, MountPanel> }): PackModule;
+```
+
+**Imperative mounts.** The existing views are already imperative, and a mount function has no
+props/reconciler coupling to version.
+
+**React UI goes through `ctx.render`, never a pack-owned `createRoot`.** React context does not cross
+a separate root, even with one React instance. A pack's own root would therefore see none of the
+shell's providers: its antd components would ignore the shell's `ConfigProvider` (theme, density,
+locale) and look wrong beside core panels. `ctx.render` is backed by the existing `MountPortal` seam
+(`app-shell/src/portal-mount.ts`, #49), which `createPortal`s the node into a host inside `element`,
+within the shell's tree. That is how the core form and notification views render today. A pack that
+draws without React, such as a raw ECharts canvas, uses `element` directly. The kit (D11) fails a
+pack that calls `createRoot`.
+
+**Containment.** `ctx.render` puts pack code inside the shell's **single** React tree. Every portal
+entry renders from one place (`app-shell.tsx:6436`), and the client has **no error boundary
+anywhere**. In React 19, an uncaught render error unmounts the root, so one throwing pack would blank
+every panel and the chrome. The same is already true today for the core form and notification views.
+So:
+
+- **Render throws.** The shell wraps **every** portal entry, core and pack, in its own error
+  boundary. A caught error becomes **that** panel's problem state, naming the pack (if any) and the
+  view. This also closes the existing exposure of the form and notification views.
+  - **Recovery.** Each boundary is keyed per mount instance. A panel reload (O8 `requestReload`, the
+    reload badge) remounts with a fresh boundary, so an error state does not survive until a page
+    reload.
+  - **Its own test, in S3.** A component test has the compiled-in test pack throw on render, and the
+    boundary's mutation (remove it, and the test goes red) runs in S3. The boundary is then guarded
+    before the S5 browser spec exists.
+- **Mount throws.** A throw from the imperative `MountPanel` call itself is caught by the registry
+  and becomes the same problem state.
+- **What boundaries do not catch:** errors in event handlers, effects after commit, or async
+  callbacks. Those reach the panel only through `ctx.reportProblem`. The SDK documents this, and the
+  kit's fake context records `reportProblem` calls.
+
+**What the contract is versioned against.** It is *not* "independent of React": D10 shares the
+shell's React, react-dom, antd and ECharts instances. **The shared-module set and its majors are
+part of contract 1.** A React, antd or ECharts major bump in the shell is a contract major.
+
+**One registry; two levels of context.** `mountViewContent`'s if-chain becomes a registry keyed by
+view type.
+- Pack types receive **only** `PanelContext`.
+- The existing core types (`table`, `form`, `record`, `chart`) register with an **internal**
+  `CoreContext extends PanelContext`, which carries what their mounters take today (editing, row
+  menus, portals, tracker, toolbar host, refresh/search/columns). `CoreContext` is not exported and
+  not contract.
+- So the existing core views do **not** prove the public contract, and this ADR does not claim they
+  do.
+- The proof comes from the code that may use **only** `PanelContext`:
+  - the finance pack (D9);
+  - the **new core view types** this release adds (KPI tile, Markdown panel). They are written on the
+    public contract as a rule.
+
+**`PanelHost` and `MountedView` stay in `app-shell`** as the internal types behind `CoreContext`. The
+public types are new and smaller, so no app-shell-only type leaks into the SDK.
+
+**Version.** `contract` is a major. A pack built for another major is not mounted (D10).
+
+### D5. A pack view's metadata
+
+```json
+{
+  "id": "panel.bars",
+  "title": "Bars",
+  "view": {
+    "type": "finance.candlestick",
+    "table": "ohlc-bars",
+    "bind": { "time": "barStart", "open": "o", "high": "h", "low": "l", "close": "c", "volume": "v", "series": "symbol" },
+    "config": { "historyDepth": 1000 },
+    "settingDefaults": { "finance.candlestick.upColor": "#1a9850" },
+    "linking": { "consumes": [ { "type": "fdc3.instrument", "reaction": "resubscribe", "fields": { "symbol": "id.ticker" } } ] }
+  }
+}
+```
+
+**The subscription** is `table`, plus linking for re-scoping, exactly as for `chart` today. **Pack
+views may not declare `params` in this release.** Today only `table` and `record` may
+(`ViewParams.java:255-257`). Extending params to series views would need ADR-0035 §4's re-scope
+semantics for a history buffer, which is its own amendment.
+
+**The rest of the view:**
+- `bind` maps slot → column.
+- `config` sets options.
+- `settingDefaults` sets defaults (D7).
+
+**Core view types keep their existing config shape** (`xAxis.column`, `series[].column`,
+`gauge.column`, `pie.category`, …). Their slots and accepted types are enumerated in the shared
+fixture (D6) in those terms. *Alternative rejected below.*
+
+### D6. One validation rule, one place, with its inputs passed in, and one fixture for both languages
+
+`MetadataValidator` stays the only server gate. It gains a **`ValidationInputs`**, made of:
+- the **`ViewTypeCatalog`**: core types plus every installed pack's declaration;
+- the **virtual-table output schemas**: the `VirtualTableCatalog` that `MetadataService` already
+  builds, now kept instead of discarded.
+
+**How the inputs arrive.** They arrive at two different times, by two different routes.
+
+- **The view-type catalog is per boot, constructor-injected.**
+  - It is a bean built from the core types, the classpath declarations and `webui.packs.dir`.
+  - `MetadataService`'s constructor takes it, beside `SessionClaims`. That is the
+    `MetadataService.java:58-67` precedent: an `@PostConstruct` publish cannot depend on accessor
+    order.
+  - `MetadataService` passes it to the `MetadataRepository` it constructs. That construction moves
+    from a field initializer into the constructor.
+  - The direct constructions to update are `MetadataServiceVirtualTableGateTest` (×5),
+    `PrincipalParamGateTest` (×2), `MetadataRepositoryTest:19` and `SearchableColumnsTest:43`.
+- **The virtual schemas are per publish, passed per call.** `MetadataRepository.publish(json,
+  virtualSchemas)` **requires** them. It has no single-argument overload, so no production caller
+  can skip them.
+- **Tests that call the validator directly** call `validate(json, ValidationInputs.SOURCE_ONLY)`.
+  - `SOURCE_ONLY` skips the virtual-table checks.
+  - Its catalog is the core types plus every **checked-in** declaration, loaded by path from
+    `client/packs/*/pack.json` through a test helper. `webui-metadata` cannot see the monolith's
+    classpath copy, and `BundledDocumentsTest` must still pass once `dev-harness.json` names
+    `finance.candlestick`.
+  - It is **test-only**: no main-source caller, asserted by a test that scans for one (the #215
+    shape).
+
+**What publish refuses.** One `MetadataError` per problem, naming the slot or option and the column.
+
+1. A view type that is neither core nor installed.
+2. For a pack type:
+   - a required slot unbound;
+   - a `bind` key that is not a slot;
+   - a bound column the table does not have;
+   - a column type the slot does not accept;
+   - an unknown `config` key, or a value outside its option;
+   - a `settingDefaults` entry the type does not consume, or whose value fails its declaration (D7).
+3. For the core chart types, column existence and type per the enumerated core slots, on source
+   **and virtual** tables. This closes T9 and gauge/pie's virtual-table skip.
+
+   This **does** refuse some documents that render today: a `seriesKey` bound to a missing column
+   (it falls back to one series per row), and a `string` y column holding numeric text. Both
+   are refused **un-gated**. The justification is that no known document uses either. The check
+   covered every chart in `demo.json`, `dev-harness.json` and `demo-system.json` (design gate round
+   1) and the consumer documents, which have no charts (round 2).
+
+The new rules live in a helper class (`ViewBindings`), as `ViewParams` and `ChromePins` do, because
+the validator is at its Checkstyle file-length cap.
+
+**Shared fixtures.** CLAUDE.md §Cross-language drift fixtures applies: each rule exists once per
+language, pinned by one fixture both sides run.
+- **`metadata/vectors/packs/`** holds pack declarations (valid and invalid) and views against them.
+  It records the server publish expectation and the client's runtime check expectation (D8), and the
+  Java and TS manifest parsers both run it.
+- **`metadata/vectors/setting-values/`** holds declaration × value → valid or invalid. It covers
+  `color`, bounds and `values`, run by Java (D7) and by `settings-service.ts`.
+- **`metadata/vectors/view-types/`** holds the core types' enumerated slots and accepted types, and
+  the settings each core view type consumes (today's `CONSUMED_BY_VIEW_TYPE`).
+- The charts vector format gains a **`virtualSchemas`** field, so the virtual-table chart rules are
+  pinned in `webui-metadata`, which cannot compute those schemas itself.
+
+**Placement checklist.**
+- **Inputs:** all present (above).
+- **Failure:** a publish refusal.
+- **Consumers:**
+  - boot: the server does not start, as for a broken virtual table today;
+  - republish: refused, and the previous version stays active;
+  - tests: through `SOURCE_ONLY` or full inputs.
+- **Boot path:** yes, deliberately. A bundled application naming an uninstalled pack is a
+  deployment error. It needs only the declaration, never a client build (D1).
+- **Frequency:** every publish.
+- **Not a second gate:** nothing is duplicated in `MetadataService`. The client interpreter stays
+  lenient (ADR-0015), and D8 is the runtime check, pinned by the same fixture.
+
+**Version.** Pack types, `bind` and `settingDefaults` require **metadataVersion 1.22**. The
+core-chart tightening (3) and the withdrawals (D2, D9) are un-gated, under the amendment of ADR-0015
+above.
+
+### D7. Setting values are checked against their declaration, everywhere
+
+A declaration comes from:
+- an app's `settings[]`;
+- the framework, for core view types (`metadata/vectors/view-types/`);
+- a pack's declaration.
+
+Its `default`, and every `settingDefaults` value, are checked at publish by the `setting-values`
+rules. That closes the existing gap that `settings[].default` is not checked. The check ships **in
+the same slice** as `settingDefaults` (S3), never after it inside the same minor.
+
+**Precedence.** The cascade becomes:
+
+`view → panel → app → global → view's settingDefaults → declaration.default`
+
+A view's declared default sits **beneath every user-set scope**: a default is the author's starting
+point, not an override of the user. The shell resolves it per leaf view, as the cascade already does
+for the view scope.
+
+**Two views in one panel** that declare different `settingDefaults` for the same id are refused at
+publish. The declared default is therefore keyed by **panel**, so both resolving contexts find it:
+- the view context (`{appId, panelId, viewId}`);
+- the panel header and settings menu (`{appId, panelId}`, `panel-header-bar.tsx:127`).
+
+It joins `effective()` just above `decl.default` (`settings-service.ts:371-390`). Watchers re-fire
+when a republish changes it.
+
+**Because the default is keyed by panel, it applies to every view in that panel that consumes the
+setting**, including a sibling view that declares none. That is intended: the panel settings menu
+shows one value per setting for the whole panel (ADR-0028), so one default per panel is the only
+behaviour the menu can display truthfully.
+
+### D8. What only runtime can see is reported in the panel
+
+On **every** `SUBSCRIBED`, the shell checks the bound columns against `SubscribedInfo.schema`. That
+covers:
+- the first subscribe;
+- a linking re-subscribe;
+- a schema change, which takes the #45 `requestReload` path.
+
+The check uses the `packs` fixture rules. A mismatch, a pack that failed to load (D10), and any
+`reportProblem` from a pack all render the framework's **panel problem state**. It names the slot,
+the column and what was expected, and is never a blank or broken panel. It also replaces today's
+"not yet supported" text.
+
+The kit's (D11) "missing slot is reported, not thrown" case is **defence in depth**: the pre-check
+means a pack should never see it.
+
+### D9. Candlestick moves to the finance pack
+
+**What changes.**
+- `finance.candlestick` replaces `chart` with `chartType: "candlestick"`.
+- Core removes, on both sides:
+  - the `CHART_TYPES` entries;
+  - the `ohlc`/`volume` series binding;
+  - the volume pane;
+  - the OHLC stream feed;
+  - the theme's candlestick colours, which become pack settings (D3) with token defaults.
+- Publish refuses `chartType: "candlestick"` at every version, with *"moved to the finance pack: use
+  type finance.candlestick"*, under the ADR-0015 amendment above.
+- The `charts.json` vector flips to server-invalid / client `unsupportedChartType`.
+- An older client meeting a new document is not a case: the old client has no pack type and shows
+  its "not yet supported" text, ADR-0015's lenient path.
+
+**The rule that makes it a proof.** The pack may import only `@soliscode/panel-sdk` and the shared
+modules (D10), enforced by a new dependency-cruiser rule. A chart building block the pack needs that
+is not SDK API is a **contract gap**, fixed by making it SDK API, never by a private import. The
+volume pane is the expected first gap.
+
+**Docs updated in the same change:**
+- doc 02 (MVP chart list);
+- `features/charts.md` and `features/charts/candlestick.md` (which moves under the pack);
+- `components/frontend/charts.md`;
+- plan task 22;
+- doc 07.
+
+### D10. Loading at startup, same-origin, the CSP unchanged
+
+**Serving.**
+- The UI server serves `GET /packs/index.json`. For each **operator-installed** pack (D1) it gives:
+  - the **full parsed declaration**;
+  - the bundle path from the pack's `pack-index.json`.
+
+  First-party packs are compiled in and are not listed.
+- It serves the files under `/packs/<id>/`:
+  - with normalised paths that cannot leave the pack directory;
+  - with `Content-Type: text/javascript` for modules;
+  - with `X-Content-Type-Options: nosniff`.
+- The shell reaches them same-origin:
+  - in production through the reverse proxy (doc 11 gains the route);
+  - in dev and e2e through a Vite `server.proxy` / `preview.proxy` entry for `/packs`, which does not
+    exist today.
+- `script-src 'self'` and its test are unchanged.
+
+**Loading.** The loader lives **inside `AppShell`**, not in app entries, and runs on **every window
+boot**: main, popped-out, and `#swpDialog`.
+- **What waits.** Core panels mount immediately. So do first-party panels, once their lazy chunk
+  resolves. Only **operator-pack-typed** panels, and the first-party version check, wait for the
+  index. The loader fetches it with a timeout (default 5 s) and `import()`s each operator pack whose
+  contract it implements. A window whose panels use no operator pack never waits on it.
+- **What counts as a failed index.** A non-200 response, a timeout, or a response whose
+  `Content-Type` is not JSON or that does not parse as the index shape. That last case covers a
+  static host answering an unknown path with `index.html` and a 200.
+- **What a failure does.** It leaves every operator-pack-typed panel in the problem state naming the
+  cause, for example "pack index unavailable (check the /packs route)". The shell never hangs.
+- A bundle can fail to import. Or its `definePack` can report an `id`, `version` or `contract` that
+  differs from the index entry, which is version skew across a rolling deploy. Either way, that
+  pack's types stay in the problem state until reload. Other packs and core panels are unaffected.
+- There is no pack reload without a page reload. That is the boundary with ADR-0021 Phase 3.
+
+**Shared modules.** A pack must use the shell's single React, react-dom, antd, ECharts and SDK
+instances. There is no import map (facts).
+
+- **Primary approach.** The shell's build emits each shared module as a stable-URL ES entry
+  (`/sc-shared/<name>.js`) with **explicit named re-exports**, since React ships no ESM build. The
+  shell's own code imports the same entries. The pack template's build preset rewrites bare imports
+  to those URLs.
+- **Fallback.** Before any `import()`, the shell fills a registry on `globalThis` with the module
+  namespaces. The template's preset rewrites bare imports to a pack-local shim that reads the
+  registry at evaluation time. This works because the registry exists before the pack's
+  module-scope code runs, unlike anything passed in at mount.
+- **The loader slice starts with a prototype**, and it must measure two things:
+  1. one instance: a node a pack renders through `ctx.render` reads the shell's context and runs its
+     hooks on the shell's React;
+  2. the shell's bundle-size change, because shared antd and ECharts entries lose tree-shaking.
+
+**The loaded path has an in-repo consumer and a browser test.** Under D1 every first-party pack is
+compiled in, so nothing first-party exercises the following through `/packs`:
+- the loader;
+- shared modules;
+- the proxy route;
+- the content type, `nosniff` and CSP;
+- the failure policy.
+
+S5 therefore ships a **fixture operator pack**:
+- **Where it lives:** `client/fixtures/packs/probe`, a **workspace package**. `client/fixtures/*` joins
+  the workspace glob, so the probe builds against the **working-tree** SDK and loader, unlike the
+  template, which builds against a release.
+- **How it is built:** by the root `pnpm build`, which the e2e `webServer` already runs (#164), with
+  the **one shared build preset** exported by `@soliscode/panel-sdk` (`@soliscode/panel-sdk/vite`).
+  The template uses the same preset, so the probe exercises what third parties use.
+- **How it is installed:** `tools/e2e-monolith.sh` installs it into `webui.packs.dir` from that fresh
+  build output, never from a stale `dist/`.
+- **What it uses:** `ctx.render` with an antd component and a hook, plus an ECharts instance on
+  `element`.
+- **A second view type that throws on render.**
+- **`"private": true`.** The probe is never published, because the ADR-0043 tooling publishes the
+  workspace's non-private packages. `client/fixtures` joins the `pnpm arch` and knip scopes.
+
+A Playwright spec in the dev-harness suite asserts:
+- the probe renders through `/packs`;
+- **one React instance**, through the portal: the pack's antd component carries the shell's
+  `ConfigProvider` theme token, and a shell-provided context reads through `useContext` inside the
+  pack's node;
+- the problem state appears for a broken index (an HTML 200), a missing bundle, a contract mismatch,
+  and a version mismatch;
+- **containment**: with the throwing view open beside the probe's working view and a core panel,
+  only the throwing panel shows the problem state, and the other two keep rendering.
+
+**The mutation that proves it:** break the shared-module rewrite in the preset, so the probe bundles
+its own React. The portal render then fails with an invalid-hook/dispatcher error, or the context
+reads `undefined`, and the one-instance assertion goes red. A second mutation proves containment:
+remove the per-portal boundary, the shell blanks, and the containment assertion goes red.
+
+### D11. Template, kit, schema
+
+- **`tools/pack-template/`** is a standalone project outside every workspace, building a one-panel
+  pack against a **release** of `@soliscode/panel-sdk`. It has its own `verify.sh`, run after any
+  SDK change (the #238 lesson).
+  - **What it proves:** an out-of-repo pack **builds** against a released SDK and passes the **kit**.
+  - **What it does not prove:** that a pack loads in a browser. That is the S5 probe's spec (D10). The
+    two together are G3's proof.
+- **`@soliscode/panel-sdk/testing`** is the kit. It checks that:
+  - the pack never calls `createRoot` (React UI goes through `ctx.render`, D4). The kit's test
+    environment spies on `react-dom/client.createRoot` while it mounts each declared view, so this
+    covers only code paths that run during the kit's mount;
+  - the declaration passes the `packs` fixture rules;
+  - every declared type has a mount;
+  - each mounts against a fake context and disposes cleanly;
+  - `reportProblem` works (defence in depth, D8).
+- **The application-definition JSON Schema** is **release-published** and covers the core types and
+  the **first-party** packs. It is generated from the view-type catalog and the setting/option
+  vocabulary. Operator-installed packs ship their own schema fragment, generated by the template's
+  build. This release does not serve a per-deployment schema.
+
+### Slices
+
+Each slice must be **shippable alone and leave nothing worse** (CLAUDE.md §Slices). Order matters
+where stated.
+
+| Slice | Content | Shippable alone because |
+|---|---|---|
+| **S1** Setting values | `setting-values` + `view-types` fixtures; the Java value checker; `settings[].default` checked at publish (un-gated tightening) | it only adds a check that a broken default always deserved |
+| **S2** Chart column gate | `ValidationInputs` with the virtual-schema plumbing; the `virtualSchemas` vector field; T9 and the virtual-table chart checks | it refuses nothing any known document uses (checked: bundled and consumer documents, D6) |
+| **S3** Packs in-tree, metadata 1.22 | `panel-sdk` (public contract + internal `CoreContext`); the registry; the **new** compiled-in, lazy first-party registration seam (D1); the server's view-type catalog bean (classpath + dir) and its constructor injection; `bind`/`config`/`settingDefaults` validation **with** S1's value checks; the **client interpreter** for 1.22 and the cascade's default layer; D8's problem state; the per-portal error boundaries (D4 §Containment); a test pack; the withdrawal of `custom`/`editor` with the fixture migration to `table` (D2) | 1.22 opens only with the slice that renders it, so nothing publishes clean and renders nothing (#148) |
+| **S4** Finance pack | `client/packs/finance` on the SDK only; candlestick removed from core; doc updates; the vector flip. `client/packs/*` joins the pnpm workspace glob, the `pnpm arch` paths, knip and Turbo, without which the depcruise rule checks nothing. The rule's mutation is a private import from the pack into `@soliscode/components`, which must turn `pnpm arch` red. `@soliscode/pack-finance` is **published**, as a dependency of the published `app-shell` | needs S3; the pack renders compiled-in |
+| **S5** Startup loader | the shared-module prototype first; `/packs` serving + index (including first-party versions); dev/preview proxy; the loader in `AppShell` for every window boot; failure policy; the shared build preset; the **probe** workspace fixture pack and its Playwright spec (D10) | needs S3; it ships with its own in-repo consumer and browser test, and until it lands packs are compiled-in (S3), which is complete for first-party use |
+| **S6** Template and kit | `tools/pack-template`, `verify.sh`, `panel-sdk/testing` | needs S5 (an out-of-tree pack is only loadable through it) |
+| **S7** JSON Schema | generation and release publication | needs S3's catalog |
+
+New core view types (KPI tile, Markdown panel) need S3. The release doc lists the other release
+work, such as forms and publishing.
+
+## Alternatives considered
+
+- **Runtime loading from a URL in metadata (ADR-0021 P2 as written).** Rejected for this release:
+  it is hot code deploy, gated on OQ11. Startup loading of operator-installed packs keeps the trust
+  model server plugins already have.
+- **A React-component contract.** Rejected. Shared React means a React major is a contract major
+  either way (D4), so independence is not the reason. The reasons are these: the existing views are
+  imperative mounts, a mount function versions only its argument, and a React contract would also
+  version props and reconciliation semantics.
+- **Packs talk to `ConnectionClient` directly.** Rejected. The pack would have to reimplement
+  linking, backfill, fan-out and re-snapshot. The shell owning the feed is what makes the mapping
+  metadata.
+- **Core views use only the public `PanelContext`.** Rejected. It would make editing, portals, the
+  command tracker and toolbar hosting contract-1 API, which is far more surface than any pack needs.
+  The public contract is proven by the finance pack and the new core types instead.
+- **Move the core types to `bind` now.** Rejected for this release. It migrates every document and
+  the client parser for no capability, and D6 gives core types the same checks. It can be revisited
+  at a metadata major.
+- **A JSON Schema per pack for `config`.** Rejected. It needs a schema engine and a parser of
+  operator-supplied schemas at boot. The typed option vocabulary covers what is needed, and a JSON
+  Schema is generated from it.
+- **Validate pack views in `MetadataService`, where virtual schemas exist.** Rejected as a second
+  gate (D6).
+- **Keep candlestick in core as well.** Rejected. Two implementations drift, and the move is the
+  proof (G4).
+- **Allow `params` on pack views now.** Deferred (D5). Linking already re-scopes series views, and
+  params on a history buffer need their own design.
+
+## Consequences
+
+- **Positive.**
+  - Every panel is declared, mapped, configured and defaulted in metadata, and refused at publish
+    when it cannot work.
+  - Each rule that exists in both languages is pinned by one fixture.
+  - T9, the virtual-table skip, and the unchecked setting `default` are closed.
+- **Negative.**
+  - `PanelContext`, the shared-module set and its majors become public API.
+  - A new boot-time failure: a bundled application naming an uninstalled pack.
+  - Breaking metadata changes inside major 1 (withdrawals, candlestick), under a stated pre-1.0
+    exception.
+  - Shared antd and ECharts entries may grow the shell bundle (measured in S5).
+- **Obligations.**
+  - Slices S1–S7, filed under #270.
+  - Docs updated in the slices that change them: doc 07, doc 11 (`/packs` route), doc 02,
+    `dynamic-loading.md` P2, `components/frontend/app-shell.md`, `components/frontend/layout-manager.md`,
+    and the chart docs.
