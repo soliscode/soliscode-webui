@@ -394,9 +394,9 @@ class SwpAuthIntegrationTest {
 
     /**
      * A refusal before the handshake costs one log line, and the lines share a JVM-wide budget (20 a
-     * minute): anyone can open sockets, so without it the log's volume is theirs (#264). The carried
-     * count of suppressed lines needs a window to end, which is {@code LogBudgetTest}'s; this pins the
-     * WIRING — drop the budget from {@code close()} and 22 lines arrive here.
+     * minute): anyone can open sockets, so without it the log's volume is theirs (#264). Pins the WIRING:
+     * drop the budget from {@code close()} and 22 lines arrive here; drop the carried count and the line
+     * after the window ends (moved on by {@code useClock}) does not say "2 similar lines suppressed".
      */
     @Test
     void refusalsBeforeTheHandshakeShareABoundedLogBudget() throws Exception {

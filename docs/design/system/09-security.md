@@ -144,8 +144,9 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
     surrogates and line/paragraph separators become `\uXXXX`. Backslash and `"` are escaped too, and
     the detail is logged as one quoted value, cut to 200 code points. This is live, not theoretical:
     the token validator reports a token's `typ` header verbatim, before checking its signature.
-  - **Volume:** everything a connection can cause before its handshake is one INFO line with no stack
-    trace, and those lines share a JVM-wide budget of 20 a minute (`LogBudget`). That covers refusals,
+  - **Volume:** at INFO and above, every line a connection can cause before its handshake goes through
+    one JVM-wide budget of 20 a minute (`LogBudget`), with no stack trace unless the cause is a server
+    fault rather than a container IOException. That covers refusals,
     an undecodable frame, a dropped socket (Tomcat's EOF to `onError`, which was a WARN with a stack
     trace per connection), and failed pre-handshake sends and closes. The next admitted line states how
     many were suppressed.

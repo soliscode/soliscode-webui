@@ -122,7 +122,8 @@ public final class SwpEndpoint {
     private AuthPrincipal principal;
     private ResumableSession session;
     private String clientApp = "";
-    private boolean handshaken;
+    /** Read by onError, which the container may call on another thread; only ever goes false → true. */
+    private volatile boolean handshaken;
 
     @OnOpen
     public void onOpen(final Session newSocket) {
@@ -787,7 +788,10 @@ public final class SwpEndpoint {
             // Reachable with no frame at all: complete the upgrade, drop the TCP connection, and
             // Tomcat reports an EOFException here. A WARN with a stack trace per connection is the
             // most a stranger could cost the log, so it is one budgeted line, no stack (#264).
-            preAuthLine("SWP error before handshake: " + t.getClass().getSimpleName());
+            // A container IOException (EOF, bad framing) is the stranger's doing and gets no stack. Anything
+            // else here is a server fault and keeps its stack — still budgeted, so volume stays bounded.
+            preAuthLine("SWP error before handshake: " + t.getClass().getSimpleName(),
+                    t instanceof IOException ? null : t);
             return;
         }
         log.warn("SWP error", t);
@@ -810,7 +814,7 @@ public final class SwpEndpoint {
             socket.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
         } catch (final IOException e) {
             // A client that hangs up on its own refusal; budgeted like every pre-handshake line (#264).
-            preAuthLine("SWP pre-handshake send failed: " + e.getClass().getSimpleName());
+            preAuthLine("SWP pre-handshake send failed: " + e.getClass().getSimpleName(), null);
         }
     }
 
@@ -830,7 +834,7 @@ public final class SwpEndpoint {
         if (handshaken) {
             log.info("SWP closing ({}): {}", code, logged);
         } else {
-            preAuthLine("SWP closing before handshake (" + code + "): " + logged);
+            preAuthLine("SWP closing before handshake (" + code + "): " + logged, null);
         }
         try {
             src.close(new CloseReason(() -> code, reason));
@@ -838,22 +842,27 @@ public final class SwpEndpoint {
             if (handshaken) {
                 log.warn("SWP close failed", e);
             } else {
-                preAuthLine("SWP close failed before handshake: " + e.getClass().getSimpleName());
+                preAuthLine("SWP close failed before handshake: " + e.getClass().getSimpleName(), null);
             }
         }
     }
 
     /**
-     * One line that a connection can cause before it authenticates: INFO, no stack trace, through the
-     * JVM-wide {@link #PRE_AUTH_LOG} budget, carrying the count of any lines the budget dropped. Every
-     * argument must be server-written or already escaped (#264).
+     * One line that a connection can cause before it authenticates: INFO, through the JVM-wide
+     * {@link #PRE_AUTH_LOG} budget, carrying the count of any lines the budget dropped. {@code line} must
+     * be server-written or already escaped; {@code fault}, if given, is a server-side failure whose stack
+     * is worth its place in the budget (#264).
      */
-    private static void preAuthLine(final String line) {
+    private static void preAuthLine(final String line, final Throwable fault) {
         final long dropped = PRE_AUTH_LOG.admit();
-        if (dropped == 0) {
-            log.info(line);
-        } else if (dropped > 0) {
-            log.info("{} ({} similar lines suppressed)", line, dropped);
+        if (dropped == LogBudget.SUPPRESSED) {
+            return;
+        }
+        final String text = dropped == 0 ? line : line + " (" + dropped + " similar lines suppressed)";
+        if (fault == null) {
+            log.info("{}", text);
+        } else {
+            log.info("{}", text, fault);
         }
     }
 }
