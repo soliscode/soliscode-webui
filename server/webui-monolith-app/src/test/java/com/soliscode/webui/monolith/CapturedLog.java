@@ -14,8 +14,8 @@ import ch.qos.logback.core.AppenderBase;
  * What one logger wrote while this is open, as {@code "LEVEL message"} lines with arguments filled in —
  * the text a log file would hold for it, minus the pattern's prefix (#264).
  *
- * <p>Appended from the server's threads, so the list is read under its own lock. INFO and up only:
- * the level is lowered to INFO for the capture, if it was higher, and restored on close.
+ * <p>Appended from the server's threads, so the list is read under its own lock. INFO and up unless
+ * asked for lower: the level is lowered for the capture, if it was higher, and restored on close.
  */
 final class CapturedLog extends AppenderBase<ILoggingEvent> implements AutoCloseable {
 
@@ -23,18 +23,23 @@ final class CapturedLog extends AppenderBase<ILoggingEvent> implements AutoClose
     private final Level previous;
     private final List<String> lines = new ArrayList<>();
 
-    private CapturedLog(final Logger target) {
+    private CapturedLog(final Logger target, final Level floor) {
         this.logger = target;
         this.previous = target.getLevel();
-        if (!target.isInfoEnabled()) {
-            target.setLevel(Level.INFO);
+        if (!target.isEnabledFor(floor)) {
+            target.setLevel(floor);
         }
         start();
         target.addAppender(this);
     }
 
     static CapturedLog of(final Class<?> source) {
-        return new CapturedLog((Logger) LoggerFactory.getLogger(source));
+        return of(source, Level.INFO);
+    }
+
+    /** As {@link #of(Class)}, capturing from {@code floor} up: DEBUG for the lines #267 escaped there. */
+    static CapturedLog of(final Class<?> source, final Level floor) {
+        return new CapturedLog((Logger) LoggerFactory.getLogger(source), floor);
     }
 
     @Override

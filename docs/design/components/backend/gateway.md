@@ -57,6 +57,11 @@ Manager; `SUBSCRIBE*`/`VIEWPORT`/`QUERY*` → Subscription Manager; `COMMAND` �
 `ACTION_LOG`/`CLIENT_METRICS` → audit/telemetry intake. Payload decode is deferred to the target
 component (it knows the schema), keeping the gateway codec-thin. Decode errors produce
 `ERROR{MALFORMED}` and a per-session error counter; repeated errors close `4400`.
+**Implemented** (#267) in `SwpEndpoint.onMalformed`: per socket, the first two malformed frames after the
+handshake are answered `ERROR{MALFORMED}` (correlation 0, so the client routes it to no request), and the
+third (`MALFORMED_FRAME_LIMIT`) closes `4400`, which the client treats like any drop: reconnect and
+resume. One INFO line per socket, the close's; no stack trace. Before the handshake the first one closes
+(doc 09 §Logs before authentication).
 
 **Per-connection writer.** One virtual thread per connection parks on a multi-lane structure:
 four bounded ArrayDeque-backed queues guarded by a single lock + condition (contention is

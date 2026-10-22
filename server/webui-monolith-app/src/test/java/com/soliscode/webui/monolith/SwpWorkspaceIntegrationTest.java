@@ -1,5 +1,7 @@
 package com.soliscode.webui.monolith;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -10,6 +12,8 @@ import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.WsEntry;
 import com.soliscode.webui.protocol.v1.WsResult;
+
+import ch.qos.logback.classic.Level;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -81,6 +85,38 @@ class SwpWorkspaceIntegrationTest {
             assertEquals(0, afterDelete.getEntriesCount(), "workspace is gone");
         } finally {
             client.close();
+        }
+    }
+
+    /**
+     * A rejected PUT logs the client's id escaped and quoted, on one line, for every resource that can
+     * carry one (#267). Settings ids must be a scope path, so a hostile one never reaches its store; the
+     * three share one log site, so none of them can be the one left logging the id raw.
+     */
+    @Test
+    void aRejectedPutLogsTheClientsIdEscapedOnOneLine() throws Exception {
+        final String hostile = "x\r\nFORGED level=ERROR \"q\"";
+        final String oversizedName = "n".repeat(257);   // every store's name cap is 256 bytes
+        try (CapturedLog captured = CapturedLog.of(SwpEndpoint.class, Level.DEBUG)) {
+            final ResumeTestClient client = ResumeTestClient.connect(port);
+            try {
+                client.hello(null);
+                assertNotNull(client.await(MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+                int correlation = 0;
+                for (final String resource : List.of("workspace", "theme")) {
+                    client.wsPut(resource, hostile, oversizedName, "{}", ++correlation);
+                    final WsResult put = (WsResult) client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000).payload();
+                    assertEquals(0, put.getEntriesCount(), resource + ": the oversized name is rejected");
+                }
+            } finally {
+                client.close();
+            }
+            final List<String> rejected = captured.lines().stream().filter(l -> l.contains("WS_PUT")).toList();
+            final String escaped = "\"x\\u000D\\u000AFORGED level=ERROR \\\"q\\\"\"";
+            assertEquals(List.of(
+                    "DEBUG WS_PUT workspace rejected (resource limit) for id " + escaped,
+                    "DEBUG WS_PUT theme rejected (resource limit) for id " + escaped),
+                    rejected);
         }
     }
 }

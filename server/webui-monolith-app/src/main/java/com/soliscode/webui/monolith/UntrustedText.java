@@ -17,6 +17,9 @@ package com.soliscode.webui.monolith;
  */
 final class UntrustedText {
 
+    /** How much of a client-influenced value a log line carries, unless the site has a reason for other. */
+    static final int LOG_LIMIT = 200;
+
     private UntrustedText() {
     }
 

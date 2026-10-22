@@ -1605,7 +1605,10 @@ final class ResumableSession {
                     return;
                 }
                 if (error != null) {
-                    log.warn("refresh of {} failed for session {}", scope, sessionId, error);
+                    // Escaped: the scope carries the client's param values (#267). UNCOVERED, not passing:
+                    // no test here makes a source fail a refresh.
+                    log.warn("refresh of \"{}\" failed for session {}",
+                            UntrustedText.forLog(String.valueOf(scope), UntrustedText.LOG_LIMIT), sessionId, error);
                     replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_SOURCE_FAILED);
                     return;
                 }

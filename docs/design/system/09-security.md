@@ -154,6 +154,14 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   - **Malformed frames:** a frame that does not decode before the handshake is refused and the socket
     closed (4400), like any other non-HELLO (gateway.md). Before this, the socket stayed open for the
     next one.
+  - **After the handshake** (#267) the client is authenticated, so there is no budget, but content is
+    escaped the same way wherever a line carries the client's text: a rejected `WS_PUT`'s id (DEBUG,
+    one log site for every resource), a bucketed `ACTION_LOG` id (DEBUG) and a failed refresh's scope,
+    whose params are the client's (WARN). A table id in a subscribe log line is not escaped: those
+    lines are reached only after the lookup found the table, so the id is one the metadata declared. A
+    malformed frame is answered `ERROR{MALFORMED}` and the third closes the socket `4400`
+    (gateway.md §Inbound path): one INFO line per socket, where it was a WARN with a stack trace per
+    frame on a socket left open.
   - **What the budget no longer costs** (ADR-0044): spending the budget hides LINES, not failures.
     Every refusal is counted in `swp.handshake.refused{reason}` and every token failure in
     `auth.failures{phase,reason}`. Neither counter is rate-limited, and the reason is fixed, not text.

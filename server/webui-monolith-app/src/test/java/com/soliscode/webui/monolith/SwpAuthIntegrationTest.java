@@ -402,6 +402,40 @@ class SwpAuthIntegrationTest {
     }
 
     /**
+     * After the handshake a frame that does not decode is answered {@code ERROR{MALFORMED}}, and the
+     * {@code MALFORMED_FRAME_LIMIT}th closes the socket 4400 (gateway.md §Inbound path). Measured before
+     * the change: each one reached {@code onError} as a WARN with a stack trace, the socket left open for
+     * the next (#267). Each ERROR arriving proves the frame before it did not close the socket, so no
+     * wait for an absence is needed.
+     */
+    @Test
+    void malformedFramesAfterTheHandshakeAreAnsweredAndTheLimitClosesWithOneLine() throws Exception {
+        try (CapturedLog captured = CapturedLog.of(SwpEndpoint.class)) {
+            final Client client = new Client();
+            final Session session = connect(client);
+            try {
+                hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+                assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+                final byte[] truncated = {0x0A, 0x05};
+                for (int i = 1; i < SwpEndpoint.MALFORMED_FRAME_LIMIT; i++) {
+                    session.getBasicRemote().sendBinary(ByteBuffer.wrap(truncated));
+                    final SwpFrame err = await(client, MsgType.MSG_TYPE_ERROR, 5_000);
+                    assertNotNull(err, "malformed frame " + i + " is answered, not dropped");
+                    assertEquals(ErrorCode.ERROR_CODE_MALFORMED,
+                            ((Error) err.payload()).getCode());
+                }
+                session.getBasicRemote().sendBinary(ByteBuffer.wrap(truncated));
+                assertTrue(client.closed.await(5, TimeUnit.SECONDS), "the limit closes the socket");
+                assertEquals(4400, client.closeReason.getCloseCode().getCode());
+            } finally {
+                session.close();
+            }
+            assertEquals(List.of("INFO SWP closing (4400): malformed frames"), captured.lines(),
+                    "one line for the socket, no WARN, no stack trace, nothing per reply");
+        }
+    }
+
+    /**
      * A refusal before the handshake costs one log line, and the lines share a JVM-wide budget (20 a
      * minute): anyone can open sockets, so without it the log's volume is theirs (#264). Pins the WIRING:
      * drop the budget from {@code close()} and 22 lines arrive here; drop the carried count and the line
