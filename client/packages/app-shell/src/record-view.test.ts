@@ -919,6 +919,7 @@ describe('a gap re-snapshot swaps the epoch, so a key that left during the gap g
     clock: ReturnType<typeof queuedFrames>;
     h: ReturnType<typeof harness>;
     dispose: () => void;
+    paramsOf: { set: (next: Readonly<Record<string, string>>) => void };
   } => {
     const clock = queuedFrames();
     const h = harness();
@@ -929,7 +930,7 @@ describe('a gap re-snapshot swaps the epoch, so a key that left during the gap g
     h.emitDelta(javaAt('4821'));
     clock.run();
     expect(valueOf('pid')).toBe('4821');
-    return { clock, h, dispose: mounted.dispose };
+    return { clock, h, dispose: mounted.dispose, paramsOf: mounted.params };
   };
 
   it('shows the row the NEW epoch holds, not the one that left during the gap', () => {
@@ -959,13 +960,58 @@ describe('a gap re-snapshot swaps the epoch, so a key that left during the gap g
     dispose();
   });
 
-  it('keeps the held row until the commit, and drops the pre-gap deltas still queued', () => {
+  it('drops the pre-gap deltas still queued when the gap is signalled', () => {
     const { clock, h, dispose } = mountShowing4821();
     h.emitDelta(javaAt('4821', 'java-pre-gap')); // queued, frame not run: stale epoch
     h.emitResnapshot();
     clock.run();
     expect(state()).toBe('found');
-    expect(valueOf('name')).toBe('java'); // still rendered, and the queued delta is gone
+    expect(valueOf('name')).toBe('java'); // the queued delta never applied
     dispose();
+  });
+
+  it('an arm left by a generation the user re-pointed away from does not touch the next one', () => {
+    // The arm and the re-point share one store: generation 2's first echo commits generation 1's
+    // arm, a second clear that lands before generation 2's first rows.
+    const { clock, h, dispose, paramsOf } = mountShowing4821();
+    h.emitResnapshot(); // armed, never committed in this generation
+    h.emitDelta(javaAt('4821', 'java-pre-gap')); // stale epoch, dropped by the re-point
+    paramsOf.set({ name: 'node' });
+    h.emitSubscribed(subscribed(1));
+    h.emitState(known);
+    h.emitDelta(javaAt('7000', 'node'));
+    clock.run();
+    expect(state()).toBe('found');
+    expect(valueOf('pid')).toBe('7000');
+    h.emitDelta(rows([['7000', 'node-patched']])); // the swap is spent: later frames apply normally
+    clock.run();
+    expect(valueOf('name')).toBe('node-patched');
+    dispose();
+  });
+});
+
+describe('the choice feed swaps its epoch on a gap re-snapshot too (#262)', () => {
+  it('an option that left during the gap leaves the dropdown', () => {
+    const h = harness();
+    const spy = portalSpy();
+    const mounted = mountRecordView(container, controlledView(2), h.connection, frames, undefined, {
+      toolbarHost: document.createElement('div'),
+      mountPortal: spy.mountPortal,
+    });
+    // No param set: the feed is the only subscription, so the harness's signals are its own.
+    h.emitDelta(
+      rows([
+        ['10', 'java'],
+        ['11', 'node'],
+      ])
+    );
+    h.emitSubscribed(subscribed(2));
+    expect(choicesOf(spy.rendered()).map((c) => c.value)).toEqual(['10', '11']);
+
+    h.emitResnapshot();
+    h.emitSubscribed(subscribed(1));
+    h.emitDelta(rows([['11', 'node']])); // 10 exited during the gap: the new epoch never names it
+    expect(choicesOf(spy.rendered()).map((c) => c.value)).toEqual(['11']);
+    mounted.dispose();
   });
 });

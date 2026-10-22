@@ -183,7 +183,8 @@ export function mountRecordView(
    * it after `repoint()` renders under the NEW scope — one record labelled as another, which is the
    * failure this view type exists to prevent. The guard makes that a property of this file rather
    * than an inference about another module's listener bookkeeping. Verified by test: without it, a
-   * delta from the previous generation puts the old record back on screen.
+   * delta from the previous generation puts the old record back on screen. It guards the store's
+   * re-snapshot ARM too (#262): a stale arm would drop this generation's queued deltas.
    */
   let generation = 0;
   /**
@@ -654,7 +655,14 @@ export function mountRecordView(
       });
       onChange();
     };
+    // Gap recovery, as for the record's own store above (#262): without it an option that left the
+    // table or the top-N window during a resume gap gets no delete and stays in the dropdown — and
+    // picking it re-scopes the record to something that is gone.
+    const offResnapshot = channelOfFeed.onResnapshot(() => {
+      feedStore.beginResnapshot();
+    });
     const offSubscribed = channelOfFeed.onSubscribed((info) => {
+      feedStore.commitResnapshot();
       feedFormatters = new Map(
         info.schema.map((column) => [column.id, resolveFormatter(column.type)])
       );
@@ -689,6 +697,7 @@ export function mountRecordView(
     });
     const offChange = feedStore.onChange(apply);
     return () => {
+      offResnapshot();
       offSubscribed();
       offReject();
       offDelta();
