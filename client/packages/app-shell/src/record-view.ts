@@ -404,6 +404,10 @@ export function mountRecordView(
         if (mine !== generation) {
           return;
         }
+        // Commit an armed gap re-snapshot (below): this echo opens the new epoch, so the next frame
+        // drops every pre-gap row before applying the new ones — even when there are none. A no-op
+        // unless one is armed, so a generation's first echo is unaffected (#262).
+        store.commitResnapshot();
         settleColdPaint();
         schemaIds = info.schema.map((column) => column.id);
         formatters = resolveViewFormatters(info.schema, view);
@@ -421,6 +425,11 @@ export function mountRecordView(
         // subscription's empty echo before its greeting arrives, which is the cold paint this
         // machine exists to prevent, one reconnect later.
         dataState = { kind: 'unknown' };
+        // ARM the store's swap, as every other PanelStore consumer does: drop queued pre-gap deltas,
+        // keep the held row rendered until the re-SUBSCRIBED echo commits. Without it nothing ever
+        // removed a key that left the scope during the gap — the new epoch never mentions it, so no
+        // delete arrives — and `rows()[0]` could go on showing it (#262).
+        store.beginResnapshot();
         settleColdPaint();
       }),
       opened.onState((next) => {

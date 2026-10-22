@@ -885,3 +885,87 @@ describe('the answer comes from the SERVER total, not from a store whose frame h
     mounted.dispose();
   });
 });
+
+describe('a gap re-snapshot swaps the epoch, so a key that left during the gap goes (#262)', () => {
+  // The worker signals `resnapshot` and re-SUBSCRIBES on the same channel. The new epoch only ever
+  // mentions rows that exist NOW, so a key that left during the gap gets no delete: only the store's
+  // armed swap removes it. A view keyed by a non-unique column shows it — a restarted process comes
+  // back under a new pid, and `rows()[0]` kept the old one.
+  const queuedFrames = (): { frames: ReturnType<typeof createFrameScheduler>; run: () => void } => {
+    const queued: (() => void)[] = [];
+    return {
+      frames: createFrameScheduler({
+        raf: (cb: () => void) => {
+          queued.push(cb);
+          return 0;
+        },
+      }),
+      run: () => {
+        for (const cb of queued.splice(0)) {
+          cb();
+        }
+      },
+    };
+  };
+  const known: SubscriptionState = {
+    health: 'live',
+    incomplete: false,
+    data: { kind: 'known', incomplete: false, pending: false },
+  };
+  const byName = (): ViewModel => recordView({ params: { name: { scopes: 'name' } } });
+  const javaAt = (pid: string, name = 'java'): DecodedDelta => row(pid, name);
+
+  const mountShowing4821 = (): {
+    clock: ReturnType<typeof queuedFrames>;
+    h: ReturnType<typeof harness>;
+    dispose: () => void;
+  } => {
+    const clock = queuedFrames();
+    const h = harness();
+    const mounted = mountRecordView(container, byName(), h.connection, clock.frames);
+    mounted.params.set({ name: 'java' });
+    h.emitSubscribed(subscribed(1));
+    h.emitState(known);
+    h.emitDelta(javaAt('4821'));
+    clock.run();
+    expect(valueOf('pid')).toBe('4821');
+    return { clock, h, dispose: mounted.dispose };
+  };
+
+  it('shows the row the NEW epoch holds, not the one that left during the gap', () => {
+    const { clock, h, dispose } = mountShowing4821();
+    h.emitResnapshot();
+    h.emitSubscribed(subscribed(1));
+    h.emitState(known);
+    h.emitDelta(javaAt('5150')); // the same scope, a different key; 4821 is never deleted
+    clock.run();
+    expect(state()).toBe('found');
+    expect(valueOf('pid')).toBe('5150');
+    dispose();
+  });
+
+  it('an EMPTY re-snapshot still drops the pre-gap row, so a later arrival is shown alone', () => {
+    // Zero rows says `not-found`, which masks the stale row; the next arrival unmasks it.
+    const { clock, h, dispose } = mountShowing4821();
+    h.emitResnapshot();
+    h.emitSubscribed(subscribed(0));
+    h.emitState(known);
+    clock.run();
+    expect(state()).toBe('not-found');
+    h.emitDelta(javaAt('5150'));
+    clock.run();
+    expect(state()).toBe('found');
+    expect(valueOf('pid')).toBe('5150');
+    dispose();
+  });
+
+  it('keeps the held row until the commit, and drops the pre-gap deltas still queued', () => {
+    const { clock, h, dispose } = mountShowing4821();
+    h.emitDelta(javaAt('4821', 'java-pre-gap')); // queued, frame not run: stale epoch
+    h.emitResnapshot();
+    clock.run();
+    expect(state()).toBe('found');
+    expect(valueOf('name')).toBe('java'); // still rendered, and the queued delta is gone
+    dispose();
+  });
+});
