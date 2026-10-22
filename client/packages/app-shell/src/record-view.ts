@@ -183,7 +183,8 @@ export function mountRecordView(
    * it after `repoint()` renders under the NEW scope — one record labelled as another, which is the
    * failure this view type exists to prevent. The guard makes that a property of this file rather
    * than an inference about another module's listener bookkeeping. Verified by test: without it, a
-   * delta from the previous generation puts the old record back on screen.
+   * delta from the previous generation puts the old record back on screen. It guards the store's
+   * re-snapshot ARM too (#262): a stale arm would drop this generation's queued deltas.
    */
   let generation = 0;
   /**
@@ -404,6 +405,10 @@ export function mountRecordView(
         if (mine !== generation) {
           return;
         }
+        // Commit an armed gap re-snapshot (below): this echo opens the new epoch, so the next frame
+        // drops every pre-gap row before applying the new ones — even when there are none. A no-op
+        // unless one is armed, so a generation's first echo is unaffected (#262).
+        store.commitResnapshot();
         settleColdPaint();
         schemaIds = info.schema.map((column) => column.id);
         formatters = resolveViewFormatters(info.schema, view);
@@ -421,6 +426,11 @@ export function mountRecordView(
         // subscription's empty echo before its greeting arrives, which is the cold paint this
         // machine exists to prevent, one reconnect later.
         dataState = { kind: 'unknown' };
+        // ARM the store's swap, as every other PanelStore consumer does: drop queued pre-gap deltas,
+        // keep the held row rendered until the re-SUBSCRIBED echo commits. Without it nothing ever
+        // removed a key that left the scope during the gap — the new epoch never mentions it, so no
+        // delete arrives — and `rows()[0]` could go on showing it (#262).
+        store.beginResnapshot();
         settleColdPaint();
       }),
       opened.onState((next) => {
@@ -645,7 +655,14 @@ export function mountRecordView(
       });
       onChange();
     };
+    // Gap recovery, as for the record's own store above (#262): without it an option that left the
+    // table or the top-N window during a resume gap gets no delete and stays in the dropdown — and
+    // picking it re-scopes the record to something that is gone.
+    const offResnapshot = channelOfFeed.onResnapshot(() => {
+      feedStore.beginResnapshot();
+    });
     const offSubscribed = channelOfFeed.onSubscribed((info) => {
+      feedStore.commitResnapshot();
       feedFormatters = new Map(
         info.schema.map((column) => [column.id, resolveFormatter(column.type)])
       );
@@ -680,6 +697,7 @@ export function mountRecordView(
     });
     const offChange = feedStore.onChange(apply);
     return () => {
+      offResnapshot();
       offSubscribed();
       offReject();
       offDelta();
