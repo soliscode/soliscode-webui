@@ -45,10 +45,12 @@ shared; an unpinned copy of `ActionPlugin` bundled by a badly shaded jar would m
 **SLF4J is the host's when the host has it (#263).** A plugin's `META-INF/services/` lookups see only its
 own jar, so a plugin bundling `slf4j-api` (Kafka for kafka-clients, the system plugin for OSHI) used its
 own `LoggerFactory`, found no provider, and logged to the no-op logger whenever it was loaded from the
-plugin directory. Each loader therefore decides ONCE, for the whole `org.slf4j.` package: if the host can
-see `org.slf4j.LoggerFactory`, every `org.slf4j.` class comes strictly from the host, provider and
-all; otherwise every one comes from the plugin, as before. Never per class — one package split across two
-loaders fails at link time. It is not a pin: a host built on `webui-plugin-host` alone has no SLF4J, and a
+plugin directory. Each loader therefore decides ONCE, for slf4j-api's four packages together (`org.slf4j`,
+`.event`, `.helpers`, `.spi`; not the `org.slf4j.` prefix, which also names `bridge`, `simple` and other
+artifacts a plugin may bundle): if the host can load `org.slf4j.LoggerFactory`, every class in them comes
+strictly from the host, provider and all; otherwise every one comes from the plugin, as before. Never per
+class — an API split across two loaders fails at link time. `MDC` is then shared too: a value either side
+puts on a thread shows in the other's log lines. It is not a pin: a host built on `webui-plugin-host` alone has no SLF4J, and a
 pin would turn a plugin's silent logging there into `NoClassDefFoundError`. A plugin may keep bundling
 the API; the host's must be the same major (2.x) for its calls to link.
 

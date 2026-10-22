@@ -25,12 +25,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * SLF4J is shared with the host when the host has it, and the decision covers the whole package (#263).
+ * SLF4J's API is shared with the host when the host has it, decided once for all its packages (#263).
  *
  * <p>The jars hold stand-ins named {@code org.slf4j.*}, compiled here: this module has no SLF4J on any
  * classpath, which is the point of the second case — a host built on it alone must still load a plugin
  * that bundles the API. The real thing, a shaded plugin logging through the host's provider, is
- * {@code KafkaConsumerPluginIsolatedIT}.
+ * {@code KafkaConsumerPluginPackagingIT}.
  */
 class ChildFirstClassLoaderTest {
 
@@ -89,6 +89,20 @@ class ChildFirstClassLoaderTest {
                         new URL[] {plugin.toUri().toURL()}, hostLoader)) {
             assertSame(loader, loader.loadClass(lib).getClassLoader(),
                     "sharing SLF4J must not widen into sharing everything the host also has");
+        }
+    }
+
+    @Test
+    void anSlf4jArtifactOutsideTheApiStaysThePlugins(@TempDir final Path dir) throws Exception {
+        // `org.slf4j.bridge` is jul-to-slf4j, not slf4j-api: a plugin may bundle it on a host without it.
+        // Matching on the `org.slf4j.` PREFIX would send it strictly to the host and fail.
+        final String bridge = "org.slf4j.bridge.Bridge";
+        final Path host = jar(dir, "host", Map.of(FACTORY, factory("host")));
+        final Path plugin = jar(dir, "plugin", Map.of(bridge, "package org.slf4j.bridge; public class Bridge {}"));
+        try (URLClassLoader hostLoader = new URLClassLoader(new URL[] {host.toUri().toURL()}, null);
+                ChildFirstClassLoader loader = new ChildFirstClassLoader(
+                        new URL[] {plugin.toUri().toURL()}, hostLoader)) {
+            assertSame(loader, loader.loadClass(bridge).getClassLoader());
         }
     }
 
