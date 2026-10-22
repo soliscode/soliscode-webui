@@ -136,6 +136,18 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   concurrency, `ACTION_LOG` batch size/rate, max subscriptions, max subscribed rows (C3 cap).
   Violations get typed rejects; repeated violations close the session.
 - **Resource limits**: max frame size, max filter length, max viewport size, max query page size.
+- **Logs before authentication** (#264): anyone can open a socket, so what an unauthenticated client
+  can put in the log is bounded in both content and volume.
+  - **Content:** client-influenced text is escaped (`UntrustedText`): CR/LF and every other control,
+    the Unicode line separators and the bidi controls become `\uXXXX`, the backslash is doubled, and
+    the text is cut to 200 code points. This is live, not theoretical: the token validator reports a
+    token's `typ` header before checking its signature, verbatim.
+  - **Volume:** a refusal before the handshake costs one log line, and those lines share a
+    JVM-wide budget of 20 a minute (`LogBudget`). The next admitted line states how many were
+    suppressed.
+  - **Malformed frames:** a frame that does not decode before the handshake is refused and the socket
+    closed (4400), like any other non-HELLO. Before this, each such frame was a WARN with a stack
+    trace, and the socket stayed open for the next one.
 - **Tenancy of state**: workspaces, settings, and user-owned themes (ADR-0017) are keyed by stable
   subject id (`sub` claim); a user may read/modify only their own (server-side ownership check on
   every access), never by id guessing. Cross-user access is only through the explicit future

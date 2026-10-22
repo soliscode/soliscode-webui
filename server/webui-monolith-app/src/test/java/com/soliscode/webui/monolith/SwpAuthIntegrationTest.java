@@ -222,6 +222,7 @@ class SwpAuthIntegrationTest {
     private final class Client extends Endpoint {
         private final BlockingQueue<SwpFrame> inbox = new LinkedBlockingQueue<>();
         private final CountDownLatch closed = new CountDownLatch(1);
+        private volatile CloseReason closeReason;
 
         /**
          * Every frame, in arrival order, kept ALONGSIDE the queue.
@@ -258,6 +259,7 @@ class SwpAuthIntegrationTest {
 
         @Override
         public void onClose(final Session session, final CloseReason reason) {
+            closeReason = reason;
             closed.countDown();
         }
     }
@@ -333,6 +335,91 @@ class SwpAuthIntegrationTest {
         } finally {
             session.close();
         }
+    }
+
+    /**
+     * A token's {@code typ} is reported by the validator BEFORE its signature is checked, so this text is
+     * the client's — CR/LF included, since the header is JSON and JSON escapes them (#264). The line must
+     * carry it escaped, as one line; asserting the marker arrived keeps the test from passing on a line
+     * that simply never mentioned it.
+     */
+    @Test
+    void aRejectedHelloLogsTheClientsTextEscapedOnOneLine() throws Exception {
+        final String header = "{\"alg\":\"RS256\",\"typ\":\"x\\r\\nFORGED-LINE level=ERROR\"}";
+        final String forged = b64(header) + "." + b64("{\"sub\":\"u-1\"}") + "." + b64("sig");
+        try (CapturedLog captured = CapturedLog.of(SwpEndpoint.class)) {
+            SwpEndpoint.PRE_AUTH_LOG.reset();
+            final Client client = new Client();
+            final Session session = connect(client);
+            try {
+                hello(session, forged);
+                assertNotNull(await(client, MsgType.MSG_TYPE_ERROR, 5_000), "expected ERROR");
+                assertTrue(client.closed.await(5, TimeUnit.SECONDS), "connection should close");
+            } finally {
+                session.close();
+            }
+            final String line = captured.awaitLine("FORGED-LINE", 5_000);
+            assertNotNull(line, "the rejection must be logged with the validator's reason: " + captured.lines());
+            assertTrue(line.contains("\\u000D\\u000AFORGED-LINE"), "CR/LF escaped in place: " + line);
+            assertTrue(line.indexOf('\r') < 0 && line.indexOf('\n') < 0, "one line, not two: " + line);
+        }
+    }
+
+    /**
+     * Before the handshake a frame that does not decode is refused and closed, like any other non-HELLO.
+     * It used to be thrown into {@code onError}: a WARN with a stack trace per frame, and the socket left
+     * open for the next one (#264).
+     */
+    @Test
+    void anUndecodableFrameBeforeTheHandshakeClosesTheSocketWithoutAWarning() throws Exception {
+        try (CapturedLog captured = CapturedLog.of(SwpEndpoint.class)) {
+            final Client client = new Client();
+            final Session session = connect(client);
+            try {
+                // Field 1, length-delimited, claiming 5 bytes and carrying none: a truncated message.
+                session.getBasicRemote().sendBinary(ByteBuffer.wrap(new byte[] {0x0A, 0x05}));
+                assertTrue(client.closed.await(5, TimeUnit.SECONDS), "a malformed pre-handshake frame closes");
+                assertEquals(4400, client.closeReason.getCloseCode().getCode());
+            } finally {
+                session.close();
+            }
+            assertTrue(captured.lines().stream().noneMatch(l -> l.startsWith("WARN")),
+                    "no WARN for a client's garbage: " + captured.lines());
+        }
+    }
+
+    /**
+     * A refusal before the handshake costs one log line, and the lines share a JVM-wide budget (20 a
+     * minute): anyone can open sockets, so without it the log's volume is theirs (#264). The carried
+     * count of suppressed lines needs a window to end, which is {@code LogBudgetTest}'s; this pins the
+     * WIRING — drop the budget from {@code close()} and 22 lines arrive here.
+     */
+    @Test
+    void refusalsBeforeTheHandshakeShareABoundedLogBudget() throws Exception {
+        try (CapturedLog captured = CapturedLog.of(SwpEndpoint.class)) {
+            SwpEndpoint.PRE_AUTH_LOG.reset();
+            for (int i = 0; i < 22; i++) {
+                final Client client = new Client();
+                final Session session = connect(client);
+                try {
+                    hello(session, "not-a-jwt-" + i);
+                    assertTrue(client.closed.await(5, TimeUnit.SECONDS), "refusal " + i + " should close");
+                } finally {
+                    session.close();
+                }
+            }
+            // No wait needed: the server logs inside close() BEFORE closing the socket, so every refusal's
+            // decision was made by the time its client saw the close.
+            final long refusals = captured.lines().stream().filter(l -> l.contains("before handshake")).count();
+            assertEquals(20, refusals, "22 refusals, 20 lines: " + captured.lines());
+        } finally {
+            SwpEndpoint.PRE_AUTH_LOG.reset();
+        }
+    }
+
+    private static String b64(final String json) {
+        return java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(json.getBytes(StandardCharsets.UTF_8));
     }
 
     @Test
