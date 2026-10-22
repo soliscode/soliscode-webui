@@ -52,6 +52,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0041](adr-0041-ui-font-is-a-standard-property.md) | The UI font is a standard property, not a theme token | Accepted |
 | [ADR-0042](adr-0042-column-chooser.md) | The column chooser lists declared columns, and a column may be declared off (amends ADR-0028) | Accepted |
 | [ADR-0043](adr-0043-pinned-releases.md) | Pinned releases (0.1.N) to a local registry, with a tested path to GitLab | Accepted |
+| [ADR-0044](adr-0044-auth-failures-counted-and-audited-per-window.md) | Auth failures counted per refusal and audited per window, not written per attempt | Accepted |
 
 ## Format
 

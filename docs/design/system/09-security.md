@@ -148,14 +148,16 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
     one JVM-wide budget of 20 a minute (`LogBudget`), with no stack trace unless the cause is a server
     fault rather than a container IOException. That covers refusals,
     an undecodable frame, a dropped socket (Tomcat's EOF to `onError`, which was a WARN with a stack
-    trace per connection), and failed pre-handshake sends and closes. The next admitted line states how
-    many were suppressed.
+    trace per connection), and failed pre-handshake sends and closes. The suppressed count is reported
+    by the next admitted line or by `AuthFailureLedger`'s tick, whichever comes first, so a burst that
+    ends is still reported within one window (ADR-0044 D4).
   - **Malformed frames:** a frame that does not decode before the handshake is refused and the socket
     closed (4400), like any other non-HELLO (gateway.md). Before this, the socket stayed open for the
     next one.
-  - **What the budget costs:** an attacker can spend it and hide a real auth failure for the rest of
-    the minute; only the suppressed count shows. Auth failures are not in the audit sink either,
-    despite §Audit below. Both are #266.
+  - **What the budget no longer costs** (ADR-0044): spending the budget hides LINES, not failures.
+    Every refusal is counted in `swp.handshake.refused{reason}` and every token failure in
+    `auth.failures{phase,reason}`. Neither counter is rate-limited, and the reason is fixed, not text.
+    Auth failures are audited once per window (§Audit).
 - **Tenancy of state**: workspaces, settings, and user-owned themes (ADR-0017) are keyed by stable
   subject id (`sub` claim); a user may read/modify only their own (server-side ownership check on
   every access), never by id guessing. Cross-user access is only through the explicit future
@@ -299,8 +301,10 @@ Dynamic analysis (ZAP baseline, fuzzing) remains M8 (#28).
 
 Security-relevant events — login/logout, auth failures, authorization denials, command
 submissions (with params, minus fields marked `sensitive` in metadata), metadata publishes,
-rate-limit violations — flow to the audit sink with user, session, source IP, and server
-timestamps. Detail in doc 10.
+rate-limit violations — flow to the audit sink with user, session and server timestamps. **Source IP
+is not recorded yet** ([#268](https://gitlab.com/soliscode/soliscode-webui/-/issues/268)). Failed
+HELLOs are audited **per window**, not per attempt: anyone can cause one, so a row per attempt would be
+the attacker's to multiply. Refused token refreshes are audited per event (ADR-0044). Detail in doc 10.
 
 ## Electron/OpenFin
 

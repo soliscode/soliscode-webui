@@ -28,7 +28,20 @@ class AuthServiceTest {
     @Test
     void defaultConfigurationIsFailClosed() {
         final AuthService auth = service(new MockEnvironment());
-        assertThrows(TokenValidationException.class, () -> auth.authenticate("anything"));
+        assertEquals(TokenValidationException.Reason.NOT_CONFIGURED,
+                assertThrows(TokenValidationException.class, () -> auth.authenticate("anything")).reason());
+    }
+
+    /** A validating deployment refuses a blank token as MISSING before anything is fetched (ADR-0044 D1). */
+    @Test
+    void aBlankTokenIsMissing() {
+        final MockEnvironment env = new MockEnvironment();
+        env.setProperty("webui.oidc.issuer", "https://idp.test/realms/webui");
+        env.setProperty("webui.oidc.audience", "webui-api");
+        env.setProperty("webui.oidc.jwks-uri", "http://127.0.0.1:1/jwks");
+        final AuthService auth = service(env);
+        assertEquals(TokenValidationException.Reason.MISSING,
+                assertThrows(TokenValidationException.class, () -> auth.authenticate(" ")).reason());
     }
 
     /** dev-mode without the 'dev' profile (e.g. a stray env var on a staging box) refuses to start. */

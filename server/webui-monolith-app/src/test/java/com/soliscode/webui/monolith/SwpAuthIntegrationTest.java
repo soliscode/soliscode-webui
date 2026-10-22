@@ -112,6 +112,15 @@ class SwpAuthIntegrationTest {
     @Autowired
     private MetadataService metadata;
 
+    @Autowired
+    private io.micrometer.core.instrument.MeterRegistry meters;
+
+    @Autowired
+    private AuthFailureLedger ledger;
+
+    @Autowired
+    private javax.sql.DataSource dataSource;
+
     private final SwpCodec codec = new SwpCodec();
 
     private static MockOidc createIdp() {
@@ -461,6 +470,111 @@ class SwpAuthIntegrationTest {
             assertTrue(captured.lines().stream().noneMatch(l -> l.startsWith("WARN")),
                     "no WARN, no stack trace, for a stranger's dropped socket: " + captured.lines());
         }
+    }
+
+    // ── ADR-0044: failures are counted at once and audited per window (HELLO) or per event (refresh) ──
+    // This class owns its context (its own webui.metadata.bundled), so `ledger` IS the live ledger and
+    // these meters are the endpoint's — ADR-0044 D5's rule for any IT that asserts them.
+
+    private double meter(final String name, final String... tags) {
+        final io.micrometer.core.instrument.Counter counter = meters.find(name).tags(tags).counter();
+        return counter == null ? 0.0 : counter.count();
+    }
+
+    private int auditRows(final String action) {
+        return new org.springframework.jdbc.core.JdbcTemplate(dataSource)
+                .queryForObject("SELECT COUNT(*) FROM audit_event WHERE action = ?", Integer.class, action);
+    }
+
+    private String newestDetail(final String action) {
+        return new org.springframework.jdbc.core.JdbcTemplate(dataSource).queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = ? ORDER BY server_ts DESC LIMIT 1",
+                String.class, action);
+    }
+
+    @Test
+    void aFailedHelloIsCountedAtOnceWithItsReasonAndAuditedInTheWindow() throws Exception {
+        final double refusedBefore = meter(com.soliscode.webui.observability.Metrics.SWP_HANDSHAKE_REFUSED,
+                "reason", "unauthenticated");
+        final double expiredBefore = meter(com.soliscode.webui.observability.Metrics.AUTH_FAILURES,
+                "phase", "hello", "reason", "expired");
+        // Drain first: every failure this class caused earlier sits in the open window, and an expired
+        // REFRESH there once satisfied the old `contains("expired":1)` by itself, in method-hash order.
+        ledger.tick();
+        final int windowsBefore = auditRows("auth.failure.window");
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session, token(List.of("trader"), Instant.now().minus(Duration.ofMinutes(1))));
+            assertTrue(client.closed.await(5, TimeUnit.SECONDS), "an expired token is refused");
+        } finally {
+            session.close();
+        }
+        // Counted before the close: the client's close proves the server already decided and counted.
+        assertEquals(refusedBefore + 1, meter(com.soliscode.webui.observability.Metrics.SWP_HANDSHAKE_REFUSED,
+                "reason", "unauthenticated"));
+        assertEquals(expiredBefore + 1, meter(com.soliscode.webui.observability.Metrics.AUTH_FAILURES,
+                "phase", "hello", "reason", "expired"));
+        assertEquals(windowsBefore, auditRows("auth.failure.window"), "audited at the tick, not per attempt");
+
+        ledger.tick();
+        assertEquals(windowsBefore + 1, auditRows("auth.failure.window"));
+        // EXACTLY this test's failure: one expired HELLO, and no refresh phase at all.
+        final com.fasterxml.jackson.databind.JsonNode byPhase = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(newestDetail("auth.failure.window")).path("byPhase");
+        assertEquals("{\"hello\":{\"expired\":1}}", byPhase.toString(), "the window says what failed");
+    }
+
+    @Test
+    void aRefusedRefreshIsAuditedOncePerSocketWithTheSessionsIdentity() throws Exception {
+        final int before = auditRows("auth.refresh.rejected");
+        final double countedBefore = meter(com.soliscode.webui.observability.Metrics.AUTH_FAILURES,
+                "phase", "refresh", "reason", "expired");
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            final String expired = token(List.of("trader"), Instant.now().minus(Duration.ofMinutes(1)));
+            // Two refusals in flight on one socket, and one audit row. This pins the PROPERTY; it does not
+            // pin the endpoint's latch, which is UNCOVERED (mutation: removed, still one row — Tomcat
+            // stops dispatching a closing socket's frames, so the second never reaches the endpoint).
+            for (int i = 0; i < 2; i++) {
+                send(session, new SwpFrame(2 + i, MsgType.MSG_TYPE_TOKEN_REFRESH, 0, 0,
+                        TokenRefresh.newBuilder().setToken(expired).build()));
+            }
+            assertTrue(client.closed.await(5, TimeUnit.SECONDS), "a refused refresh closes the socket");
+        } finally {
+            session.close();
+        }
+        assertEquals(before + 1, auditRows("auth.refresh.rejected"), "one socket, one refresh failure");
+        assertEquals(countedBefore + 1, meter(com.soliscode.webui.observability.Metrics.AUTH_FAILURES,
+                "phase", "refresh", "reason", "expired"));
+        final String user = new org.springframework.jdbc.core.JdbcTemplate(dataSource).queryForObject(
+                "SELECT user_id FROM audit_event WHERE action = 'auth.refresh.rejected' ORDER BY server_ts DESC"
+                        + " LIMIT 1", String.class);
+        assertEquals("u-1", user, "a refresh failure carries the identity the session already has");
+    }
+
+    @Test
+    void aRefreshForAnotherSubjectIsAuditedAsAnIdentityMismatch() throws Exception {
+        final int before = auditRows("auth.refresh.rejected");
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_TOKEN_REFRESH, 0, 0, TokenRefresh.newBuilder()
+                    .setToken(IDP.mint("u-2", "other", List.of("trader"), AUDIENCE,
+                            Instant.now().plus(Duration.ofMinutes(5))))
+                    .build()));
+            assertTrue(client.closed.await(5, TimeUnit.SECONDS), "a refresh for another subject closes");
+        } finally {
+            session.close();
+        }
+        assertEquals(before + 1, auditRows("auth.refresh.rejected"));
+        assertTrue(newestDetail("auth.refresh.rejected").contains("identity_mismatch"),
+                newestDetail("auth.refresh.rejected"));
     }
 
     private static String b64(final String json) {

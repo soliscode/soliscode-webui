@@ -96,6 +96,93 @@ class OidcTokenValidatorTest {
                 () -> validator.validate(idp.mintHs256("u-1", AUDIENCE, soon(), secret)));
     }
 
+    // ── ADR-0044 D1: every refusal has a fixed reason, pinned here by REAL tokens, not by the table ──
+
+    private TokenValidationException.Reason reasonFor(final String token) {
+        return assertThrows(TokenValidationException.class, () -> validator.validate(token)).reason();
+    }
+
+    private static String b64(final String json) {
+        return java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void notAJwtIsMalformed() {
+        assertEquals(TokenValidationException.Reason.MALFORMED, reasonFor("not-a-jwt"));
+    }
+
+    @Test
+    void aPayloadThatIsNotJsonIsMalformedNotClaimsRejected() {
+        // Nimbus wraps this ParseException in a BadJWTException BEFORE the signature is checked, so a
+        // type-only mapping would call it CLAIMS_REJECTED — which must mean "signed by the IdP".
+        final String token = b64("{\"alg\":\"RS256\",\"kid\":\"mock-key\"}") + "." + b64("not json") + "." + b64("sig");
+        assertEquals(TokenValidationException.Reason.MALFORMED, reasonFor(token));
+    }
+
+    @Test
+    void unsignedSymmetricAndDisallowedTypeAreHeaderRejections() throws Exception {
+        assertEquals(TokenValidationException.Reason.HEADER_REJECTED,
+                reasonFor(idp.mintUnsigned("u-1", AUDIENCE, soon())));
+        final byte[] secret = "01234567890123456789012345678901".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(TokenValidationException.Reason.HEADER_REJECTED,
+                reasonFor(idp.mintHs256("u-1", AUDIENCE, soon(), secret)));
+        assertEquals(TokenValidationException.Reason.HEADER_REJECTED,
+                reasonFor(idp.mintWithType("u-1", AUDIENCE, soon(), "x-not-a-jwt")));
+    }
+
+    @Test
+    void aKidTheJwksDoesNotHaveIsKeyNotFoundEvenWhenTheRefetchIsRateLimited() throws Exception {
+        // A running server's JWKS cache is warm, so warm it. Then each miss forces a refetch, Nimbus
+        // allows two per 30 s, and from the second forged attempt the refetch is refused with
+        // RateLimitReachedException (measured: attempts 1..n). Both outcomes are the same fact — no key —
+        // and must not read as VALIDATOR_ERROR, the IdP's signal, which an attacker must not raise.
+        validator.validate(idp.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon()));
+        boolean rateLimited = false;
+        try (MockOidc forger = new MockOidc(ISSUER, "forged-kid")) {
+            for (int i = 0; i < 4; i++) {
+                final TokenValidationException refused = assertThrows(TokenValidationException.class,
+                        () -> validator.validate(forger.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon())));
+                assertEquals(TokenValidationException.Reason.KEY_NOT_FOUND, refused.reason(), "attempt " + i);
+                rateLimited |= refused.getCause() instanceof com.nimbusds.jose.jwk.source.RateLimitReachedException;
+            }
+        }
+        // Without this the loop could pass on the no-key path alone and never test the rate-limited one.
+        assertTrue(rateLimited, "no attempt reached the rate limiter; the second half of this mapping is untested");
+    }
+
+    @Test
+    void aKnownKidWithABadSignatureIsSignatureRejected() throws Exception {
+        try (MockOidc forger = new MockOidc(ISSUER)) {   // same kid "mock-key", a different key
+            assertEquals(TokenValidationException.Reason.SIGNATURE_REJECTED,
+                    reasonFor(forger.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon())));
+        }
+    }
+
+    @Test
+    void genuinelySignedFailuresAreExpiredOrClaimsRejected() throws Exception {
+        assertEquals(TokenValidationException.Reason.EXPIRED, reasonFor(
+                idp.mint("u-1", "trader", List.of("trader"), AUDIENCE, Instant.now().minus(Duration.ofMinutes(1)))));
+        assertEquals(TokenValidationException.Reason.CLAIMS_REJECTED,
+                reasonFor(idp.mint("u-1", "trader", List.of("trader"), "some-other-api", soon())));
+    }
+
+    @Test
+    void anUnreachableJwksIsAValidatorError() throws Exception {
+        final MockOidc gone = new MockOidc(ISSUER);
+        final OidcTokenValidator stranded = new OidcTokenValidator(ISSUER, AUDIENCE, gone.jwksUri(), subjectOnly());
+        final String token = gone.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon());
+        gone.close();
+        assertEquals(TokenValidationException.Reason.VALIDATOR_ERROR,
+                assertThrows(TokenValidationException.class, () -> stranded.validate(token)).reason());
+    }
+
+    @Test
+    void anythingUnforeseenIsAValidatorErrorSoTheMappingIsTotal() {
+        assertEquals(TokenValidationException.Reason.VALIDATOR_ERROR,
+                OidcTokenValidator.reasonOf(new IllegalStateException("surprise")));
+    }
+
     @Test
     void toleratesATokenWithNoRoles() throws Exception {
         final String token = idp.mint("u-2", "viewer", List.of(), AUDIENCE, soon());

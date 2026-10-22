@@ -26,6 +26,8 @@ SLO IDs reference doc 03. All timers publish p50/p95/p99 histograms.
 | `swp.subscriptions.active`, `swp.subscriptions.rows` | gauge | C3 |
 | `swp.session.row_updates` (per-session rate, summarized) | counter | C5 |
 | `swp.frames.out{lane=command\|control\|snapshot\|data}` | counter | D1 |
+| `swp.handshake.refused{reason}`: every refusal before the handshake, never rate-limited (ADR-0044) | counter | — |
+| `auth.failures{phase=hello\|refresh, reason}`: token failures by fixed reason; `validator_error` = the IdP unreachable when asked (ADR-0044) | counter | — |
 | `swp.writer.queue_depth{lane}` | gauge | D3 |
 | `swp.conflation.cadence_achieved` | histogram | L6 |
 | `swp.conflation.coalesce_ratio` | gauge | — |
@@ -110,6 +112,12 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
   path. They are deliberately NOT client actions: a client-reported login is recorded *before* a session
   exists (so there is no subject to attribute it to) and rides the lowest-priority telemetry lane, which
   the login redirect — or the tab close that follows a logout — tears down before it can flush.
+- **Auth failures (ADR-0044).** `auth.failure.window` is written once per window in which any auth failure (HELLO or
+  refresh) was counted:
+  severity WARNING, with no identity (there is none before authentication) and
+  `detail: {windowStartMicros, windowEndMicros, byPhase:{hello|refresh:{reason:count}}}`.
+  `auth.refresh.rejected` is written per refused token refresh, with the session's identity and
+  `detail: {reason}`. Both go on the sync path; `audit.session.fallback` counts a degrade of either.
 - **`ACTION_LOG` action ids are allow-listed** (the audit twin of the `CLIENT_METRICS` catalog): a client
   event whose `action` is not a known framework action — a synthetic id, or a **forged** server-originated
   one (`session.start`/`command.submit`/…) — is recorded under `action.unknown`, its claimed id preserved

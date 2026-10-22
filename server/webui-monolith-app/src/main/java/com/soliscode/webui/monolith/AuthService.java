@@ -167,14 +167,16 @@ public final class AuthService {
     public AuthPrincipal authenticate(final String token) throws TokenValidationException {
         return switch (mode) {
             case DEV -> new AuthPrincipal(DEV_SUBJECT, DEV_SUBJECT, devRoles, devClaimValues);
-            case DENY -> throw new TokenValidationException("authentication not configured", null);
+            case DENY -> throw new TokenValidationException("authentication not configured", null,
+                    TokenValidationException.Reason.NOT_CONFIGURED);
             case VALIDATE -> validateToken(token);
         };
     }
 
     private AuthPrincipal validateToken(final String token) throws TokenValidationException {
         if (token == null || token.isBlank()) {
-            throw new TokenValidationException("missing access token", null);
+            throw new TokenValidationException("missing access token", null,
+                    TokenValidationException.Reason.MISSING);
         }
         return validator.validate(token);
     }

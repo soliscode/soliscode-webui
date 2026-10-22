@@ -26,6 +26,20 @@ public final class Metrics {
     public static final String SWP_SUBSCRIPTIONS_ROWS = "swp.subscriptions.rows";
     /** Frames written to clients, tagged by {@link #TAG_LANE} (counter; SLO D1). */
     public static final String SWP_FRAMES_OUT = "swp.frames.out";
+    /**
+     * Connections refused before their handshake, tagged by {@link #TAG_REASON} (counter; ADR-0044 D2).
+     * Never rate-limited, unlike the log line the same refusal writes.
+     */
+    public static final String SWP_HANDSHAKE_REFUSED = "swp.handshake.refused";
+    /**
+     * Token failures, tagged by {@link #TAG_PHASE} and {@link #TAG_REASON} (counter; ADR-0044 D2): the
+     * operator's IdP signal. {@code reason=validator_error} is the IdP unreachable when asked.
+     */
+    public static final String AUTH_FAILURES = "auth.failures";
+    /** Where a token failed (tag on {@link #AUTH_FAILURES}): {@link #PHASE_HELLO} or {@link #PHASE_REFRESH}. */
+    public static final String TAG_PHASE = "phase";
+    public static final String PHASE_HELLO = "hello";
+    public static final String PHASE_REFRESH = "refresh";
 
     // ── Frame-lane tag values (doc 08 writer lanes) ─────────────────────────────────────────────
     public static final String LANE_COMMAND = "command";
@@ -66,7 +80,9 @@ public final class Metrics {
     public static final String TAG_DISPOSITION = "disposition";
     public static final String DISPOSITION_DEGRADED = "degraded";
     /**
-     * Session-lifecycle audit ({@code session.start}/{@code session.end}) fell back from the sync
+     * A server-originated security audit event fell back from the sync (durable) path: session lifecycle
+     * ({@code session.start}/{@code session.end}), {@code subscription.revoked}, and since ADR-0044
+     * {@code auth.refresh.rejected} and {@code auth.failure.window}. It fell back from the sync
      * (durable) path, tagged by {@link #TAG_DISPOSITION}. Mirrors {@link #AUDIT_COMMAND_FALLBACK}: these
      * events are specified as durable-before-proceeding, so a silent degrade to the async path must still
      * be visible in Prometheus and not only in a log line.
