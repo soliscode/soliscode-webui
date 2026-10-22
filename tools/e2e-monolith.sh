@@ -75,10 +75,10 @@ else
   fi
 fi
 
-# `|| true`: under `set -o pipefail` a no-match `ls` fails the whole pipeline, and the assignment
-# would exit the script with its status — printing nothing, which is how the message below came to be
-# unreachable in the first place.
-JAR="$(ls server/webui-monolith-app/target/webui-monolith-app-*.jar 2>/dev/null | grep -v sources | head -1 || true)"
+# The RUNNABLE jar, by its manifest, not by name (#250): a `-javadoc.jar` from a consumer-artifacts
+# install sorts first and was the one a name pattern picked. `|| true` so the message below is
+# reachable: the helper says what it found on stderr, and this says what to do about it.
+JAR="$(tools/monolith-jar.sh || true)"
 if [ -z "${JAR}" ]; then
   echo "no monolith jar in server/webui-monolith-app/target — run this script without" >&2
   echo "SC_E2E_SKIP_BUILD (a previous build may have failed and removed it)." >&2

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarInputStream;
+import java.util.jar.Manifest;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class MonolithJarLoggingIT {
 
+    private static final String START_CLASS = WebuiMonolithApplication.class.getName();
     private static final String PROVIDER_SERVICE = "META-INF/services/org.slf4j.spi.SLF4JServiceProvider";
 
     @Test
@@ -71,18 +73,29 @@ class MonolithJarLoggingIT {
         return false;
     }
 
-    /** The repackaged boot jar: exactly one, so a stale second jar fails loudly rather than being read. */
+    /**
+     * The repackaged boot jar, chosen by its manifest's {@code Start-Class} — what it IS, not which
+     * classifiers its name lacks (#250, the same rule as {@code tools/monolith-jar.sh}). Exactly one, so
+     * a stale second jar fails loudly rather than being read.
+     */
     private static Path bootJar() throws IOException {
-        final List<Path> jars;
+        final List<Path> jars = new ArrayList<>();
         try (Stream<Path> files = Files.list(Path.of("target"))) {
-            jars = files.filter(p -> {
-                final String name = p.getFileName().toString();
-                return name.startsWith("webui-monolith-app-") && name.endsWith(".jar")
-                        && !name.endsWith("-sources.jar") && !name.endsWith("-javadoc.jar");
-            }).toList();
+            for (final Path candidate : files.filter(p -> p.getFileName().toString().endsWith(".jar")).toList()) {
+                if (START_CLASS.equals(startClassOf(candidate))) {
+                    jars.add(candidate);
+                }
+            }
         }
         assertEquals(1, jars.size(),
-                "expected exactly one packaged monolith jar in target/ (stale jar? run mvn clean): " + jars);
+                "expected exactly one runnable monolith jar in target/ (stale jar? run mvn clean): " + jars);
         return jars.get(0);
+    }
+
+    private static String startClassOf(final Path jar) throws IOException {
+        try (JarFile file = new JarFile(jar.toFile())) {
+            final Manifest manifest = file.getManifest();
+            return manifest == null ? null : manifest.getMainAttributes().getValue("Start-Class");
+        }
     }
 }
