@@ -16,7 +16,8 @@ cd "$(dirname "$0")/.."
 # predates the demo profile / active-app server fixes.
 echo "› building the monolith jar…"
 mvn -q -pl server/webui-monolith-app -am clean package -DskipTests
-JAR="$(ls server/webui-monolith-app/target/webui-monolith-app-*.jar | grep -v sources | head -1)"
+# The runnable jar by its manifest, not by name: a `-javadoc.jar` sorts first (#250).
+JAR="$(tools/monolith-jar.sh)"
 
 echo "› starting the monolith (profiles: dev,demo) on :${SWP_PORT}…"
 java -jar "$JAR" --server.port="${SWP_PORT}" --spring.profiles.active=dev,demo &

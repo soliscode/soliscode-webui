@@ -151,7 +151,7 @@ The required set, in `gates.list`:
 | client | `typecheck` `lint` `test` `build` `format:check` `arch` `knip` |
 | security | `lint:selftest` `sast` `sast:test` `csp:test` |
 | release tooling | `release_lib.py selftest`; `tools/release/lock_selftest.sh` (#255); `client-version:test` (#251) |
-| e2e | dev-harness `e2e`, demo `e2e`, demo `e2e:system` |
+| e2e | dev-harness `e2e`, demo `e2e`, demo `e2e:system`; `tools/monolith-jar-selftest.sh` (#250: the jar every e2e suite starts is chosen by its manifest) |
 
 Left out: `dependency-audit` (needs an NVD key) and `audit:client` (driven by advisories, not by the
 tree). Evidence is recorded **per gate**, so a known load flake (#224, #235) can be re-run alone.
