@@ -656,7 +656,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
             fenceOpen(bridge, null);
             LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start materialisation for "
-                    + scope, t);
+                    + ScopeText.forLog(scope), t);
         }
     }
 
@@ -700,12 +700,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                     PluginCall.run(dataSource, () -> dataSource.scopeReleased(table.spec, scope.params()));
                 } catch (final Throwable t) {
                     LOG.log(Level.WARNING, () -> "source " + sourceId
-                            + " scopeReleased threw for " + scope + "; contained", t);
+                            + " scopeReleased threw for " + ScopeText.forLog(scope) + "; contained", t);
                 }
             });
         } catch (final Throwable t) {
             LOG.log(Level.WARNING, () -> "source " + sourceId
-                    + " could not schedule a release signal for " + scope, t);
+                    + " could not schedule a release signal for " + ScopeText.forLog(scope), t);
         }
     }
 
@@ -817,7 +817,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                         trailing = scheduler.schedule(this::trailingRead, Duration.ofNanos(delay));
                     } catch (final Throwable t) {
                         LOG.log(Level.WARNING, () -> "source " + sourceId
-                                + " could not schedule a trailing read for " + scope, t);
+                                + " could not schedule a trailing read for " + ScopeText.forLog(scope), t);
                     }
                 }
             }
@@ -889,7 +889,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 scheduler.execute(() -> finishRead(runRead()));
             } catch (final Throwable t) {
                 LOG.log(Level.WARNING,
-                        () -> "source " + sourceId + " could not schedule a read for " + scope, t);
+                        () -> "source " + sourceId + " could not schedule a read for " + ScopeText.forLog(scope), t);
                 // Answered, but NOT fenced: a scheduler that would not take this task has not ended
                 // the materialisation, and fencing here would kill a scope for one rejected dispatch.
                 answerWaiters(RefreshOutcome.CANCELLED, false);
@@ -911,7 +911,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             try {
                 return readAndApply(generation.incrementAndGet());
             } catch (final Throwable t) {
-                LOG.log(Level.WARNING, () -> "source " + sourceId + " refresh failed for " + scope, t);
+                LOG.log(Level.WARNING,
+                        () -> "source " + sourceId + " refresh failed for " + ScopeText.forLog(scope), t);
                 return RefreshOutcome.SOURCE_FAILED;
             }
         }
@@ -1045,7 +1046,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                     new SnapshotRequest(scope.params(), Optional.empty(), SubscriptionRequest.UNBOUNDED))) {
                 if (result == null) {
                     LOG.log(Level.WARNING,
-                            () -> "source " + sourceId + " returned no snapshot for " + scope);
+                            () -> "source " + sourceId + " returned no snapshot for " + ScopeText.forLog(scope));
                     return null;
                 }
                 final Iterator<Map.Entry<RecordKey, FieldMap>> rows = result.rows();
@@ -1059,7 +1060,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 // rows in place, which is what §4 means by a refresh that FAILED being the case
                 // `STALE` was always for. Emitting deletes because a source threw would turn a
                 // transient error into data loss.
-                LOG.log(Level.WARNING, () -> "source " + sourceId + " snapshot failed for " + scope, t);
+                LOG.log(Level.WARNING,
+                        () -> "source " + sourceId + " snapshot failed for " + ScopeText.forLog(scope), t);
                 return null;
             }
         }
@@ -1071,7 +1073,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             // showing a state the source has already moved past — with nothing to correct it until
             // the next tick.
             if (mine != generation.get()) {
-                LOG.log(Level.DEBUG, () -> "discarding a superseded snapshot for " + scope);
+                LOG.log(Level.DEBUG, () -> "discarding a superseded snapshot for " + ScopeText.forLog(scope));
                 return;
             }
             // Only the winning generation's truncation counts. A superseded answer returned above,
@@ -1126,7 +1128,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         }
         if (evicted > 0) {
             LOG.log(Level.DEBUG, () -> "source " + sourceId + " evicted " + evicted
-                    + " row(s) for released scope " + scope);
+                    + " row(s) for released scope " + ScopeText.forLog(scope));
         }
     }
 

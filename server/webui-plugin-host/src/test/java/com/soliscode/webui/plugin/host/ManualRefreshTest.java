@@ -7,10 +7,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -156,6 +160,52 @@ final class ManualRefreshTest {
         // that never resolves.
         assertEquals(RefreshOutcome.SOURCE_FAILED,
                 runtime.refresh(HOME).orElseThrow().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    }
+
+    /**
+     * A scope's params are the client's, and a source failing the read a refresh asked for produces
+     * one WARNING, "snapshot failed for" the scope (#267): the params reach it on one line, with no
+     * control character. Every SourceRuntime site used to log {@code scope} raw.
+     */
+    @Test
+    void aFailedRefreshLogsTheClientsScopeOnOneLine() throws Exception {
+        final TableScope hostile = new TableScope("files",
+                FieldMap.builder().put("dir", "/x\r\nFORGED level=SEVERE" + Character.toString(27) + "[31m").build());
+        final List<String> warnings = new CopyOnWriteArrayList<>();
+        final Handler capture = new Handler() {
+            @Override
+            public void publish(final LogRecord record) {
+                if (record.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue()) {
+                    warnings.add(record.getMessage());
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        final Logger logger = Logger.getLogger(SourceRuntime.class.getName());
+        logger.addHandler(capture);
+        try {
+            final BlockingPlugin plugin = start(Duration.ZERO);
+            runtime.demandScopes(Set.of(hostile));
+            assertTrue(plugin.awaitCalls(1), "the opening read never happened");
+            plugin.releaseAll();
+            plugin.fail.set(true);
+            assertEquals(RefreshOutcome.SOURCE_FAILED,
+                    runtime.refresh(hostile).orElseThrow().toCompletableFuture().get(5, TimeUnit.SECONDS));
+        } finally {
+            logger.removeHandler(capture);
+        }
+        final List<String> failed = warnings.stream().filter(m -> m.contains("snapshot failed for files")).toList();
+        assertEquals(1, failed.size(), "the failure is logged: " + warnings);
+        final String line = failed.get(0);
+        assertTrue(line.contains("FORGED"), "the params are still there to diagnose with: " + line);
+        assertTrue(line.codePoints().noneMatch(Character::isISOControl), "one line, no ESC: " + line);
     }
 
     @Test

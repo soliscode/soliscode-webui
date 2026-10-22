@@ -1,6 +1,7 @@
 package com.soliscode.webui.monolith;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -32,6 +33,7 @@ import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpCodecException;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.codec.SwpUnsupportedTypeException;
 import com.soliscode.webui.protocol.v1.ActionLog;
 import com.soliscode.webui.protocol.v1.ActionParamsGet;
 import com.soliscode.webui.protocol.v1.Bye;
@@ -98,8 +100,6 @@ public final class SwpEndpoint {
     static final int MALFORMED_FRAME_LIMIT = 3;
 
     private static final Logger log = LoggerFactory.getLogger(SwpEndpoint.class);
-    /** How much of a client-influenced detail reaches a log line (#264). */
-    private static final int MAX_LOGGED_DETAIL = 200;
     // WebSocket close codes (gateway.md): 1000 normal, 4400 protocol violation, 4401 unauthorized.
     private static final int CLOSE_NORMAL = 1000;
     private static final int CLOSE_PROTOCOL = 4400;
@@ -202,6 +202,9 @@ public final class SwpEndpoint {
             final SwpFrame frame;
             try {
                 frame = codec.decodeProto(data);
+            } catch (final SwpUnsupportedTypeException unknown) {
+                refuse(src, Refusal.EXPECTED_HELLO, null);   // well-formed, and still not a HELLO
+                return;
             } catch (final SwpCodecException malformed) {
                 refuse(src, Refusal.MALFORMED_FRAME, null);
                 return;
@@ -216,6 +219,14 @@ public final class SwpEndpoint {
         final SwpFrame frame;
         try {
             frame = codec.decodeProto(data);
+        } catch (final SwpUnsupportedTypeException unknown) {
+            // Not malformed: a type this server does not know (a newer minor's). Doc 08 §Versioning
+            // answers it without closing, and it does not count towards the malformed limit.
+            if (session.isCurrent(src)) {
+                session.runIfCurrent(src, () -> session.send(0, MsgType.MSG_TYPE_ERROR, unknown.correlation(),
+                        error(ErrorCode.ERROR_CODE_UNSUPPORTED_TYPE, "unsupported message type")));
+            }
+            return;
         } catch (final SwpCodecException malformed) {
             onMalformed(src);
             return;
@@ -312,7 +323,12 @@ public final class SwpEndpoint {
             return;
         }
         malformedFrames++;
-        if (malformedFrames >= MALFORMED_FRAME_LIMIT) {
+        if (malformedFrames > MALFORMED_FRAME_LIMIT) {
+            // Already closing: a frame the container still delivers costs no second line. UNCOVERED, not
+            // passing: removed, every test stays green — Tomcat stops dispatching once the close is sent.
+            return;
+        }
+        if (malformedFrames == MALFORMED_FRAME_LIMIT) {
             close(src, CLOSE_PROTOCOL, "malformed frames");
             return;
         }
@@ -453,7 +469,7 @@ public final class SwpEndpoint {
         // The client label is diagnostic only (which client build connected) — server-side state is scoped
         // by trustedAppId(), never by this. Logged so the distinction is visible when they disagree.
         log.debug("SWP handshake complete: clientLabel={} trustedApp={}",
-                UntrustedText.forLog(clientApp, MAX_LOGGED_DETAIL), trustedAppId());
+                UntrustedText.forLog(clientApp, UntrustedText.LOG_LIMIT), trustedAppId());
         // BEFORE the WELCOME, because the capability is advertised from it (ADR-0029 §7). Bound
         // later, an already-connected client would keep believing the deployment has no such feature
         // — and keep believing it, because it never asks again.
@@ -718,8 +734,9 @@ public final class SwpEndpoint {
         final WsPut put = frame.payload() instanceof final WsPut p ? p : WsPut.getDefaultInstance();
         final WsResult.Builder reply = WsResult.newBuilder().setResource(put.getResource());
         // Empty result ⇒ rejected (oversized or at the per-user cap, doc 09); the client treats a
-        // PUT that returns no entry as "not saved". A resource this server does not serve stays null.
-        Optional<WsEntry> stored = null;
+        // PUT that returns no entry as "not saved". A resource this server does not serve logs nothing.
+        boolean served = true;
+        Optional<WsEntry> stored = Optional.empty();
         if (workspaces != null && WORKSPACE_RESOURCE.equals(put.getResource())
                 && !put.getId().isBlank()) {
             stored = workspaces.put(session.subject(), put.getId(), put.getName(), put.getDocument())
@@ -739,13 +756,15 @@ public final class SwpEndpoint {
             stored = settings.put(session.subject(),
                             new SettingDoc(put.getId(), put.getName(), put.getDocument(), 0L, 0L))
                     .map(d -> entry(d, true));
+        } else {
+            served = false;
         }
-        if (stored != null) {
+        if (served) {
             // ONE line for all three, so no resource can be the one left logging the id raw (#267). The
             // resource is one of the three constants here; the id is the client's.
             stored.ifPresentOrElse(reply::addEntries, () -> log.debug(
                     "WS_PUT {} rejected (resource limit) for id \"{}\"", put.getResource(),
-                    UntrustedText.forLog(put.getId(), MAX_LOGGED_DETAIL)));
+                    UntrustedText.forLog(put.getId(), UntrustedText.LOG_LIMIT)));
         }
         session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
     }
@@ -877,10 +896,21 @@ public final class SwpEndpoint {
             // A container IOException (EOF, bad framing) is the stranger's doing and gets no stack. Anything
             // else here is a server fault and keeps its stack — still budgeted, so volume stays bounded.
             preAuthLine("SWP error before handshake: " + t.getClass().getSimpleName(),
-                    t instanceof IOException ? null : t);
+                    isContainerIo(t) ? null : t);
             return;
         }
-        log.warn("SWP error", t);
+        // After it, the same split (#267): an authenticated client dropping its TCP connection — or a
+        // laptop going to sleep — is Tomcat's EOF here, once per disconnect, and is not a server fault.
+        if (isContainerIo(t)) {
+            log.info("SWP error: {}", t.getClass().getSimpleName());
+        } else {
+            log.warn("SWP error", t);
+        }
+    }
+
+    /** An I/O failure of the socket itself: the peer's doing, not the server's, so no stack trace. */
+    private static boolean isContainerIo(final Throwable t) {
+        return t instanceof IOException || t instanceof UncheckedIOException;
     }
 
     private static Pong pong(final SwpFrame ping) {
@@ -945,7 +975,7 @@ public final class SwpEndpoint {
         // Quoted, so the client's text is one value however a log parser splits the line: unquoted,
         // a detail of `x level=ERROR` hands a key=value parser a field the server never wrote.
         final String logged = detail == null ? reason
-                : reason + ": \"" + UntrustedText.forLog(detail, MAX_LOGGED_DETAIL) + "\"";
+                : reason + ": \"" + UntrustedText.forLog(detail, UntrustedText.LOG_LIMIT) + "\"";
         if (handshaken) {
             log.info("SWP closing ({}): {}", code, logged);
         } else {

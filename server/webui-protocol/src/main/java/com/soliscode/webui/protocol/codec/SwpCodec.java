@@ -154,7 +154,10 @@ public final class SwpCodec {
         } catch (InvalidProtocolBufferException e) {
             throw new SwpCodecException("malformed frame", e);
         }
-        final Message prototype = requirePrototype(envelope.getType());
+        final Message prototype = PROTOTYPES.get(envelope.getType());
+        if (prototype == null) {
+            throw new SwpUnsupportedTypeException(envelope.getType(), envelope.getCorrelation());
+        }
         final Message payload;
         try {
             payload = prototype.getParserForType().parseFrom(envelope.getPayload());
