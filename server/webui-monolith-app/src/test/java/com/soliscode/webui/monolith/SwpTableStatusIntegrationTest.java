@@ -390,13 +390,14 @@ class SwpTableStatusIntegrationTest {
      */
     @Test
     void aRepeatedStateIsNotFannedOutAgain() throws Exception {
-        // A KNOWN status before subscribing, so the greeting is certain — and then WAITED FOR, before
-        // anything is published (#265). The greeting is written after the SUBSCRIBED echo and reads the
-        // status when it is written, so a client can see the echo, publish ERROR, and only then be
-        // greeted — with ERROR, read at send time. The fan-out sends ERROR too, and the second ERROR
-        // was the frame taken below as "the next transition". It needs an earlier test to have left a
-        // status on the table (no status, no greeting), which is why it failed only in full runs;
-        // a 300 ms pause before the greeting made it fail every time.
+        // A KNOWN status before subscribing, and the greeting it produces WAITED FOR, before anything is
+        // published (#265). The SUBSCRIBED echo goes out before the subscription is registered and
+        // greeted (one `subsLock` block), and the greeting reads the status when it is written. So a
+        // client can see the echo and publish ERROR before the greeting reads: the greeting carries
+        // ERROR, and the fan-out task that publish queued gets `subsLock` after the block, finds the
+        // sub, and sends ERROR again — the second ERROR was taken below as "the next transition".
+        // Pure timing: a warm JVM hit it, a cold single run rarely did, and a 300 ms pause before the
+        // greeting made the class fail every time. Both frames are right; the client holds the latest.
         MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
                 com.soliscode.webui.transport.spi.TableStatus.live());
         final Client client = new Client();
@@ -407,8 +408,13 @@ class SwpTableStatusIntegrationTest {
             assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 10_000), "no WELCOME");
             subscribe(session, 35, MarketDataBackend.TABLE_REF);
             assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, 35, 10_000), "no SUBSCRIBED");
-            assertNotNull(awaitHealth(client, 35, TableHealth.TABLE_HEALTH_LIVE, 10_000),
-                    "the greeting must have arrived before anything is published");
+            // The FIRST status frame, not merely a LIVE one: if the greeting ever stops being first, this
+            // fails here, naming the premise, rather than ten seconds later with a misleading message.
+            final SwpFrame greeting = await(client, MsgType.MSG_TYPE_TABLE_STATUS, 35, 10_000);
+            assertNotNull(greeting, "the greeting must have arrived before anything is published");
+            assertEquals(TableHealth.TABLE_HEALTH_LIVE,
+                    ((com.soliscode.webui.protocol.v1.TableStatus) greeting.payload()).getHealth(),
+                    "the greeting carries the status seeded before subscribing");
 
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
                     com.soliscode.webui.transport.spi.TableStatus.error("poll failed"));
