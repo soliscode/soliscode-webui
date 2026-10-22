@@ -136,6 +136,26 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   concurrency, `ACTION_LOG` batch size/rate, max subscriptions, max subscribed rows (C3 cap).
   Violations get typed rejects; repeated violations close the session.
 - **Resource limits**: max frame size, max filter length, max viewport size, max query page size.
+- **Logs before authentication** (#264): anyone can open a socket, so what an unauthenticated client
+  can make **`SwpEndpoint`** log is bounded in content and volume. The container's and Spring's own
+  logging is outside this.
+  - **Content:** client-influenced text is escaped by Unicode category (`UntrustedText`): controls
+    (so CR/LF and ANSI), format characters (bidi controls, zero-width characters, BOM), lone
+    surrogates and line/paragraph separators become `\uXXXX`. Backslash and `"` are escaped too, and
+    the detail is logged as one quoted value, cut to 200 code points. This is live, not theoretical:
+    the token validator reports a token's `typ` header verbatim, before checking its signature.
+  - **Volume:** at INFO and above, every line a connection can cause before its handshake goes through
+    one JVM-wide budget of 20 a minute (`LogBudget`), with no stack trace unless the cause is a server
+    fault rather than a container IOException. That covers refusals,
+    an undecodable frame, a dropped socket (Tomcat's EOF to `onError`, which was a WARN with a stack
+    trace per connection), and failed pre-handshake sends and closes. The next admitted line states how
+    many were suppressed.
+  - **Malformed frames:** a frame that does not decode before the handshake is refused and the socket
+    closed (4400), like any other non-HELLO (gateway.md). Before this, the socket stayed open for the
+    next one.
+  - **What the budget costs:** an attacker can spend it and hide a real auth failure for the rest of
+    the minute; only the suppressed count shows. Auth failures are not in the audit sink either,
+    despite §Audit below. Both are #266.
 - **Tenancy of state**: workspaces, settings, and user-owned themes (ADR-0017) are keyed by stable
   subject id (`sub` claim); a user may read/modify only their own (server-side ownership check on
   every access), never by id guessing. Cross-user access is only through the explicit future

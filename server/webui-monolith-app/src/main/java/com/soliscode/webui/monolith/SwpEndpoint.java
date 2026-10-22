@@ -29,6 +29,7 @@ import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataFilter;
 import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
+import com.soliscode.webui.protocol.codec.SwpCodecException;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.ActionLog;
 import com.soliscode.webui.protocol.v1.ActionParamsGet;
@@ -84,7 +85,15 @@ import com.soliscode.webui.workspace.Workspace;
 @ServerEndpoint("/swp")
 public final class SwpEndpoint {
 
+    /**
+     * Lines a connection can cause BEFORE it authenticates, JVM-wide (#264): 20 a minute, the rest
+     * counted into the next. Anyone can open a socket, so without this the log's volume is theirs.
+     */
+    static final LogBudget PRE_AUTH_LOG = new LogBudget(20, 60_000_000_000L, System::nanoTime);
+
     private static final Logger log = LoggerFactory.getLogger(SwpEndpoint.class);
+    /** How much of a client-influenced detail reaches a log line (#264). */
+    private static final int MAX_LOGGED_DETAIL = 200;
     // WebSocket close codes (gateway.md): 1000 normal, 4400 protocol violation, 4401 unauthorized.
     private static final int CLOSE_NORMAL = 1000;
     private static final int CLOSE_PROTOCOL = 4400;
@@ -113,7 +122,8 @@ public final class SwpEndpoint {
     private AuthPrincipal principal;
     private ResumableSession session;
     private String clientApp = "";
-    private boolean handshaken;
+    /** Read by onError, which the container may call on another thread; only ever goes false → true. */
+    private volatile boolean handshaken;
 
     @OnOpen
     public void onOpen(final Session newSocket) {
@@ -143,8 +153,17 @@ public final class SwpEndpoint {
         // @OnMessage is single-threaded per session (Jakarta WebSocket contract). The frame-size
         // resource limit (doc 09) is enforced by the container's binary buffer cap set in onOpen,
         // which rejects an oversized frame (close 1009) before it is fully buffered or reaches here.
-        final SwpFrame frame = codec.decodeProto(data);
         if (!handshaken) {
+            // Before the handshake a frame that does not decode is refused like any other non-HELLO,
+            // rather than thrown into onError's WARN and stack trace — once per frame, with the socket
+            // left open for the next one (#264).
+            final SwpFrame frame;
+            try {
+                frame = codec.decodeProto(data);
+            } catch (final SwpCodecException malformed) {
+                close(src, CLOSE_PROTOCOL, "malformed frame");
+                return;
+            }
             if (frame.type() == MsgType.MSG_TYPE_HELLO) {
                 onHello(src, frame);
             } else {
@@ -152,6 +171,7 @@ public final class SwpEndpoint {
             }
             return;
         }
+        final SwpFrame frame = codec.decodeProto(data);
         // If a reconnect has already rebound the session to a newer socket, this (older) socket is
         // defunct: ignore its late frames. State-mutating ops are additionally guarded atomically
         // inside the session (runIfCurrent/endIfCurrent) to close the check-then-act race.
@@ -317,10 +337,12 @@ public final class SwpEndpoint {
         try {
             this.principal = auth.authenticate(hello.getToken());
         } catch (final TokenValidationException e) {
-            log.info("SWP auth rejected: {}", e.getMessage());
             sendPreHandshake(MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
                     "authentication failed"));
-            close(src, CLOSE_UNAUTHORIZED, "unauthenticated");
+            // The validator's reason (expired, wrong audience, …) is what an operator needs, and part
+            // of it can be the client's own bytes: a token's `typ` is reported before its signature is
+            // checked. Escaped and bounded, on the one budgeted line this refusal costs (#264).
+            close(src, CLOSE_UNAUTHORIZED, "unauthenticated", e.getMessage());
             return;
         }
         // Reconnect path: rejoin the named session if it is still retained and ours.
@@ -353,7 +375,8 @@ public final class SwpEndpoint {
         }
         // The client label is diagnostic only (which client build connected) — server-side state is scoped
         // by trustedAppId(), never by this. Logged so the distinction is visible when they disagree.
-        log.debug("SWP handshake complete: clientLabel={} trustedApp={}", clientApp, trustedAppId());
+        log.debug("SWP handshake complete: clientLabel={} trustedApp={}",
+                UntrustedText.forLog(clientApp, MAX_LOGGED_DETAIL), trustedAppId());
         // BEFORE the WELCOME, because the capability is advertised from it (ADR-0029 §7). Bound
         // later, an already-connected client would keep believing the deployment has no such feature
         // — and keep believing it, because it never asks again.
@@ -761,6 +784,16 @@ public final class SwpEndpoint {
 
     @OnError
     public void onError(final Session src, final Throwable t) {
+        if (!handshaken) {
+            // Reachable with no frame at all: complete the upgrade, drop the TCP connection, and
+            // Tomcat reports an EOFException here. A WARN with a stack trace per connection is the
+            // most a stranger could cost the log, so it is one budgeted line, no stack (#264).
+            // A container IOException (EOF, bad framing) is the stranger's doing and gets no stack. Anything
+            // else here is a server fault and keeps its stack — still budgeted, so volume stays bounded.
+            preAuthLine("SWP error before handshake: " + t.getClass().getSimpleName(),
+                    t instanceof IOException ? null : t);
+            return;
+        }
         log.warn("SWP error", t);
     }
 
@@ -780,16 +813,56 @@ public final class SwpEndpoint {
         try {
             socket.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
         } catch (final IOException e) {
-            log.warn("SWP pre-handshake send failed", e);
+            // A client that hangs up on its own refusal; budgeted like every pre-handshake line (#264).
+            preAuthLine("SWP pre-handshake send failed: " + e.getClass().getSimpleName(), null);
         }
     }
 
     private void close(final Session src, final int code, final String reason) {
-        log.info("SWP closing ({}): {}", code, reason);
+        close(src, code, reason, null);
+    }
+
+    /**
+     * Closes with a FIXED {@code reason} (it goes on the wire); {@code detail}, if any, is logged only,
+     * escaped and bounded. Before the handshake the line is budgeted: anyone can cause it (#264).
+     */
+    private void close(final Session src, final int code, final String reason, final String detail) {
+        // Quoted, so the client's text is one value however a log parser splits the line: unquoted,
+        // a detail of `x level=ERROR` hands a key=value parser a field the server never wrote.
+        final String logged = detail == null ? reason
+                : reason + ": \"" + UntrustedText.forLog(detail, MAX_LOGGED_DETAIL) + "\"";
+        if (handshaken) {
+            log.info("SWP closing ({}): {}", code, logged);
+        } else {
+            preAuthLine("SWP closing before handshake (" + code + "): " + logged, null);
+        }
         try {
             src.close(new CloseReason(() -> code, reason));
         } catch (final IOException e) {
-            log.warn("SWP close failed", e);
+            if (handshaken) {
+                log.warn("SWP close failed", e);
+            } else {
+                preAuthLine("SWP close failed before handshake: " + e.getClass().getSimpleName(), null);
+            }
+        }
+    }
+
+    /**
+     * One line that a connection can cause before it authenticates: INFO, through the JVM-wide
+     * {@link #PRE_AUTH_LOG} budget, carrying the count of any lines the budget dropped. {@code line} must
+     * be server-written or already escaped; {@code fault}, if given, is a server-side failure whose stack
+     * is worth its place in the budget (#264).
+     */
+    private static void preAuthLine(final String line, final Throwable fault) {
+        final long dropped = PRE_AUTH_LOG.admit();
+        if (dropped == LogBudget.SUPPRESSED) {
+            return;
+        }
+        final String text = dropped == 0 ? line : line + " (" + dropped + " similar lines suppressed)";
+        if (fault == null) {
+            log.info("{}", text);
+        } else {
+            log.info("{}", text, fault);
         }
     }
 }
