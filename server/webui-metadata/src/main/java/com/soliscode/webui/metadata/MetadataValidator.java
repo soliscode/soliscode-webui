@@ -35,11 +35,9 @@ public final class MetadataValidator {
     // Package-private (so it precedes the private fields) so AssetRef can hold a sounds event class to
     // the SAME grammar rather than restating it: an event class becomes a setting id (ADR-0027).
     static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-    // Upper bound on any declared id. Matches the narrowest persisted column an id can reach
-    // (audit_event.app_id VARCHAR(128)), so a document that publishes can always be audited.
-    private static final Set<String> COLUMN_TYPES =
+    static final Set<String> COLUMN_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     // A command param's element scalar types (also the valid `items` types of a `list` param, #67).
     private static final Set<String> LIST_ITEM_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");

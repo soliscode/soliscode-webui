@@ -31,9 +31,6 @@ final class ChartColumns {
 
     static final Set<String> NUMERIC = Set.of("int64", "float64", "decimal");
     static final Set<String> X_TYPES = Set.of("int64", "float64", "decimal", "timestamp");
-    /** doc 07's column types; anything else is refused where the column is declared. */
-    static final Set<String> KNOWN_TYPES =
-            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
     static final Set<String> SERIES_KEY_TYPES =
             Set.of("string", "enum", "int64", "float64", "decimal", "bool", "timestamp");
 
@@ -82,7 +79,7 @@ final class ChartColumns {
         final String type = columns.get(column);
         if (type == null) {
             err.accept(path, "unknown column: " + column);
-        } else if (KNOWN_TYPES.contains(type) && !accepted.contains(type)) {
+        } else if (MetadataValidator.COLUMN_TYPES.contains(type) && !accepted.contains(type)) {
             err.accept(path, role + " column '" + column + "' must be one of " + new TreeSet<>(accepted)
                     + ", is: " + type);
         }
