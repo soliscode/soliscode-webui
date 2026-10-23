@@ -1,0 +1,130 @@
+package com.soliscode.webui.monolith;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * The operator-installed panel packs in {@code webui.packs.dir} (ADR-0045 D1/D10, #275).
+ *
+ * <p>Each subdirectory {@code <dir>/<id>/} holds the pack's {@code pack.json} (the declaration publish
+ * validates against) and the bundle its build produced, named by {@code pack-index.json}. The declaration
+ * is read at boot and a bad one fails the boot, as a first-party one does: the boot publish could not
+ * validate a document using its types anyway. The BUNDLE is never a boot failure (D1): a missing or
+ * mismatched one is reported in {@code /packs/index.json}, and the client shows it in the pack's panels.
+ *
+ * <p>Blank or unset {@code webui.packs.dir} means no operator packs, which is the default.
+ */
+public final class OperatorPacks {
+
+    /** A file name a pack may serve: one path segment, no leading dot. */
+    static final Pattern FILE_NAME = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9._-]*");
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final Map<String, Pack> packs;
+
+    private OperatorPacks(final Map<String, Pack> byId) {
+        this.packs = Collections.unmodifiableMap(byId);
+    }
+
+    /**
+     * One installed pack.
+     *
+     * @param id          the directory name, which must equal the declaration's id
+     * @param root        the pack directory's REAL path (files are served only from under it)
+     * @param origin      where the declaration came from, for error messages
+     * @param declaration the raw declaration, as the catalog parsed it
+     * @param bundle      the bundle file name, or null when it cannot be served
+     * @param problem     why the bundle cannot be served, or null
+     */
+    public record Pack(String id, Path root, String origin, JsonNode declaration, String bundle, String problem) {
+    }
+
+    /** No operator packs. */
+    static OperatorPacks none() {
+        return new OperatorPacks(Map.of());
+    }
+
+    /** The packs under {@code dir}; blank means none. A declaration that cannot be read fails the boot. */
+    static OperatorPacks read(final String dir) {
+        if (dir == null || dir.isBlank()) {
+            return none();
+        }
+        final Path base = Path.of(dir);
+        if (!Files.isDirectory(base)) {
+            throw new IllegalStateException("webui.packs.dir is not a directory: " + base.toAbsolutePath());
+        }
+        final Map<String, Pack> byId = new LinkedHashMap<>();
+        final List<Path> dirs = new ArrayList<>();
+        try (Stream<Path> children = Files.list(base)) {
+            // Dot directories (.git, an editor's scratch) are not packs.
+            children.filter(Files::isDirectory)
+                    .filter(d -> !d.getFileName().toString().startsWith("."))
+                    .sorted()
+                    .forEach(dirs::add);
+        } catch (final IOException e) {
+            throw new UncheckedIOException("cannot list webui.packs.dir " + base, e);
+        }
+        for (final Path packDir : dirs) {
+            final Pack pack = readPack(packDir);
+            byId.put(pack.id(), pack);
+        }
+        return new OperatorPacks(byId);
+    }
+
+    private static Pack readPack(final Path packDir) {
+        final Path declarationFile = packDir.resolve("pack.json");
+        final String origin = declarationFile.toString();
+        final JsonNode declaration;
+        final Path root;
+        try {
+            declaration = MAPPER.readTree(declarationFile.toFile());
+            root = packDir.toRealPath();
+        } catch (final IOException e) {
+            throw new IllegalStateException("cannot read the panel pack declaration " + origin, e);
+        }
+        final String id = packDir.getFileName().toString();
+        final String declared = declaration.path("id").asText("");
+        if (!id.equals(declared)) {
+            throw new IllegalStateException("the panel pack in " + packDir + " declares the id '" + declared
+                    + "': an operator pack's directory must be named by its id");
+        }
+        final String version = declaration.path("version").asText("");
+        String bundle = null;
+        String problem;
+        final Path index = packDir.resolve("pack-index.json");
+        try {
+            final JsonNode built = MAPPER.readTree(index.toFile());
+            final String file = built.path("bundle").asText("");
+            final String builtFrom = built.path("version").asText("");
+            if (!FILE_NAME.matcher(file).matches() || !Files.isRegularFile(packDir.resolve(file))) {
+                problem = "pack-index.json names no bundle file in the pack directory: '" + file + "'";
+            } else if (!builtFrom.equals(version)) {
+                problem = "the bundle was built from version " + builtFrom + ", the declaration is " + version;
+            } else {
+                bundle = file;
+                problem = null;
+            }
+        } catch (final IOException e) {
+            problem = "the pack has no readable pack-index.json (was it built with @soliscode/panel-sdk/vite?)";
+        }
+        return new Pack(id, root, origin, declaration, bundle, problem);
+    }
+
+    /** The installed packs by id, in directory order. */
+    public Map<String, Pack> packs() {
+        return packs;
+    }
+}

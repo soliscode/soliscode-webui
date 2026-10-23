@@ -549,7 +549,7 @@ volume column cases were dropped, because their rules now live in the pack's slo
   - the **full parsed declaration**;
   - the bundle path from the pack's `pack-index.json`.
 
-  First-party packs are compiled in and are not listed.
+  First-party packs are compiled in and are listed by id and version only *(S5 below; D1)*.
 - It serves the files under `/packs/<id>/`:
   - with normalised paths that cannot leave the pack directory;
   - with `Content-Type: text/javascript` for modules;
@@ -564,7 +564,7 @@ volume column cases were dropped, because their rules now live in the pack's slo
 boot**: main, popped-out, and `#swpDialog`.
 - **What waits.** Core panels mount immediately. So do first-party panels, once their lazy chunk
   resolves. Only **operator-pack-typed** panels, and the first-party version check, wait for the
-  index. The loader fetches it with a timeout (default 5 s) and `import()`s each operator pack whose
+  index. The loader fetches it with a timeout (default 5 s) and *(per S5 below: on a type's first mount, not at settle)* `import()`s each operator pack whose
   contract it implements. A window whose panels use no operator pack never waits on it.
 - **What counts as a failed index.** A non-200 response, a timeout, or a response whose
   `Content-Type` is not JSON or that does not parse as the index shape. That last case covers a
@@ -579,7 +579,7 @@ boot**: main, popped-out, and `#swpDialog`.
 **Shared modules.** A pack must use the shell's single React, react-dom, antd, ECharts and SDK
 instances. There is no import map (facts).
 
-- **Primary approach.** The shell's build emits each shared module as a stable-URL ES entry
+- *(Superseded by S5 below: the registry, loaded lazily, is chosen.)* **Primary approach.** The shell's build emits each shared module as a stable-URL ES entry
   (`/sc-shared/<name>.js`) with **explicit named re-exports**, since React ships no ESM build. The
   shell's own code imports the same entries. The pack template's build preset rewrites bare imports
   to those URLs.
@@ -604,10 +604,10 @@ S5 therefore ships a **fixture operator pack**:
 - **Where it lives:** `client/fixtures/packs/probe`, a **workspace package**. `client/fixtures/*` joins
   the workspace glob, so the probe builds against the **working-tree** SDK and loader, unlike the
   template, which builds against a release.
-- **How it is built:** by the root `pnpm build`, which the e2e `webServer` already runs (#164), with
+- **How it is built:** *(superseded by S5 below: `tools/e2e-monolith.sh` builds it, because the monolith starts first)* by the root `pnpm build`, which the e2e `webServer` already runs (#164), with
   the **one shared build preset** exported by `@soliscode/panel-sdk` (`@soliscode/panel-sdk/vite`).
   The template uses the same preset, so the probe exercises what third parties use.
-- **How it is installed:** `tools/e2e-monolith.sh` installs it into `webui.packs.dir` from that fresh
+- **How it is installed:** *(superseded by S5 below, including the SKIP_BUILD/CI trade)* `tools/e2e-monolith.sh` installs it into `webui.packs.dir` from that fresh
   build output, never from a stale `dist/`.
 - **What it uses:** `ctx.render` with an antd component and a hook, plus an ECharts instance on
   `element`.
@@ -615,9 +615,10 @@ S5 therefore ships a **fixture operator pack**:
 - **`"private": true`.** The probe is never published, because the ADR-0043 tooling publishes the
   workspace's non-private packages. `client/fixtures` joins the `pnpm arch` and knip scopes.
 
-A Playwright spec in the dev-harness suite asserts:
+*(The spec and mutations below are superseded by S5's list, which adds the antd discriminator, the
+held-index orderings and a third mutation.)* A Playwright spec in the dev-harness suite asserts:
 - the probe renders through `/packs`;
-- **one React instance**, through the portal: the pack's antd component carries the shell's
+- *(Sharpened by S5 below: the font family, which antd's default cannot produce.)* **one React instance**, through the portal: the pack's antd component carries the shell's
   `ConfigProvider` theme token, and a shell-provided context reads through `useContext` inside the
   pack's node;
 - the problem state appears for a broken index (an HTML 200), a missing bundle, a contract mismatch,
@@ -629,6 +630,204 @@ A Playwright spec in the dev-harness suite asserts:
 its own React. The portal render then fails with an invalid-hook/dispatcher error, or the context
 reads `undefined`, and the one-instance assertion goes red. A second mutation proves containment:
 remove the per-portal boundary, the shell blanks, and the containment assertion goes red.
+
+#### S5 as designed (#275), after the prototype
+
+This section supersedes the D10 paragraphs it contradicts, which are marked. Design gate: two rounds
+(round 1: four Majors, all addressed below; round 2: all clear, its Minors folded in).
+
+**Prototype result: the registry approach (the "fallback" above) is chosen, loaded lazily.** Measured on
+`demo` (all JS, gzipped; baseline 1,209 KB):
+
+| Variant | Total | Main load |
+|---|---|---|
+| Baseline | 1,209 KB | unchanged |
+| Eager registry (every shared namespace imported by the shell) | 1,549 KB (+28%) | +340 KB |
+| …without the antd namespace | 1,362 KB | — |
+| …without `echarts/charts` + `echarts/components` | 1,411 KB | — |
+| **Lazy registry** (`import('./shared-modules.js')`) | 1,561 KB | **unchanged**; a separate 342 KB chunk |
+
+The cost is the full antd and ECharts namespaces: a pack may use any export, so none can be
+tree-shaken. Loaded lazily, Rollup keeps what the shell already uses in the shared chunk and puts the
+rest in the registry chunk. That chunk is fetched **only when an operator pack's panel first
+mounts**, so a deployment without operator packs (or a window that shows none) pays nothing. Within
+one build each module has one instance, so the lazy registry hands out the shell's own React, antd and
+ECharts. The browser spec proves this with a check a duplicate cannot pass (below).
+
+The stable-URL entries (`/sc-shared/*`) are rejected. Every consuming app's build would have to
+rewrite its own React/antd imports to those URLs, which puts the requirement on every application
+rather than inside `AppShell`.
+
+**The shared set (contract 1):**
+- `react`, `react/jsx-runtime`, `react-dom`;
+- `antd`;
+- `echarts/core`, `echarts/charts`, `echarts/components`, `echarts/renderers`;
+- `@soliscode/panel-sdk`.
+
+**Registry:** `globalThis.__SC_SHARED_MODULES__`, a frozen map from module id to namespace, set by the
+lazy chunk before any operator bundle is imported.
+
+**The preset, `@soliscode/panel-sdk/vite`.**
+- **Shipping.** A plain `vite.mjs` in the package: `exports["./vite"]`, listed in `files`, with `vite`
+  as an optional peer dependency.
+- **Shims.** It rewrites every shared id to a virtual shim. The shim reads the registry at evaluation
+  time and re-exports `default` plus the named exports. A missing registry is a clear thrown error,
+  which surfaces as a load problem.
+- **Export names.** Computed at build time, by resolving the id through Vite from the pack's root and
+  importing it in Node. A CJS module's `default` keys count too.
+- **Fails the build on** any import of a shared package that is not in the set. That covers
+  `react-dom/client` (a pack must not `createRoot`, D4), `react/jsx-dev-runtime`, `antd/es/…`,
+  `antd/lib/…`, a bare `echarts`, and any other `echarts/…` path. Any of them would bundle a second
+  copy unseen.
+- **Output.** A lib-mode ES bundle named `<id>-[hash].js`. It inlines dynamic imports and fails the
+  build on emitted CSS or assets, so the output is one flat bundle the server can serve.
+- **Writes** `pack-index.json` (`{ "bundle": "<file>", "version": "<declaration version>" }`) and copies
+  `pack.json` into the output.
+
+**Server (monolith, the UI server):**
+- **Reading the directory.** `webui.packs.dir` (blank means none) is read once at boot, in a `@Bean`
+  (`OperatorPacks`), and merged with the classpath first-party declarations by
+  `ViewTypeConfiguration`. Each non-dot subdirectory `<dir>/<id>/` holds `pack.json`.
+- **Boot failures.** These fail the boot:
+  - a configured path that is not a directory;
+  - a pack subdirectory with no readable `pack.json`;
+  - a declaration that does not parse;
+  - a directory name that is not the declaration's id;
+  - an id that equals a first-party one, or another operator pack's (naming both origins).
+- **Reported, never a boot failure** (in the index entry's `problem`, with `bundle: null`):
+  - a missing or unreadable `pack-index.json`;
+  - a bundle name that is not one plain file in the directory;
+  - a `version` that differs from the declaration's.
+- **`PacksController` (all profiles):**
+  - `GET /packs/index.json` returns
+    `{ "firstParty": [{id, version}], "operator": [{ declaration, bundle, problem }] }`, served
+    `no-cache` with `nosniff`. It is written with the module's Jackson 2 mapper: Boot 4's web layer
+    would serialise the `JsonNode`s as beans.
+  - `GET /packs/{id}/{file}` looks `{id}` up in the operator map. It is never resolved on the
+    filesystem, so first-party and unknown ids 404. Then:
+    - `{file}` must match `[A-Za-z0-9_][A-Za-z0-9._-]*`: one segment, no leading dot, no `/`, `\`
+      or `..`;
+    - the extension must be `.js`/`.mjs` (`text/javascript`) or `.json`/`.map`
+      (`application/json`), else 404;
+    - the file's REAL path must stay under the pack directory's real path, so a symlink cannot
+      escape.
+
+    Every response carries `nosniff`.
+- **Server tests, each check with a mutation:**
+  - `OperatorPacksTest` covers every boot failure and every reported problem above.
+  - `PacksHttpIntegrationTest` uses real HTTP through Tomcat. It covers the index shape and headers,
+    and the module type with `nosniff`. Every one of these is refused: a symlink escape, an encoded
+    `..%2F`, an encoded `%2e%2e/`, a dot file, an unserved extension, a missing file, a first-party
+    id, an unknown id.
+  - Mutations: removing the real-path check turns the symlink case red; removing the name pattern
+    turns the dot-file case red; removing the extension map turns the `.txt` case red.
+- **The index shape is pinned by a shared fixture,** `metadata/vectors/packs/index.json`. The Java
+  controller test asserts it emits that shape, and the TS index parser reads it.
+- **Reachability.** In dev and e2e, the Vite dev and preview servers of **both** apps (`dev-harness`,
+  `demo`) proxy `/packs` to the UI server, at `SC_E2E_SWP_PORT` or 8080. In production the reverse
+  proxy routes it (doc 11). CSP is unchanged: `script-src 'self'`, and the `connect-src 'self'` that
+  already exists.
+
+**Client.** One pack registry per window: a module singleton that can GROW and that emits a change.
+
+- **The loader.** It is started by the first `AppShell` mount (every window kind renders `AppShell`:
+  main, popped-out, `#swpDialog`). It fetches `/packs/index.json` with a 5 s timeout.
+  - The fetch is injectable. AppShell takes an optional `packIndex` prop: a URL, or `false` for none.
+    The registry has a test-only `reset`, so component tests neither fetch nor leak the singleton.
+  - **A failed index** is any of: a non-200 response; a timeout or network error; a non-JSON
+    `Content-Type`; a body that does not parse to the index shape. It is logged once, and the registry
+    settles as "index unavailable".
+- **On success, declarations only.** No module is loaded at settle; operator bundles load on first
+  mount, through the registry's existing per-pack `loads`.
+  - **First-party skew.** Any of these puts the compiled-in pack's types into a problem naming both
+    versions (or "not installed on the server"):
+    - a listed first-party pack whose version differs;
+    - a compiled-in pack the index does not list;
+    - an operator entry whose id equals a compiled-in pack (an older server that lacks it).
+
+    Under ADR-0015 N±1, each means the server validated against a different declaration, or none.
+  - **Operator packs.** Each declaration is parsed with the shared parser, and its types are
+    registered. An entry with a `problem` registers its types with that problem as their load
+    result.
+- **Loading an operator pack** (first mount of one of its types):
+  1. await the lazy shared-module chunk;
+  2. `import(/* @vite-ignore */ bundle)`;
+  3. `checkModule` against the declaration: contract, id, version.
+
+  A failed import is a problem.
+- **What waits, and the mechanism.** A pack view shows a "Loading panel pack…" placeholder until its
+  pack mounts (never a blank panel, D8): while its type is unknown, while its module loads, and before
+  its first SUBSCRIBED. It waits for the registry to settle,
+  then mounts or shows its problem. With the index unavailable, the problem says "pack index
+  unavailable (check the /packs route)". Core and first-party panels never wait.
+- **Already-mounted panels.** A mounted pack view subscribes to registry changes. When its type gains
+  a problem (first-party skew arriving after mount), it unmounts the pack and renders the problem.
+  This is the ONE switch path: a view mounting after settle reads the problem before mounting.
+- **Settings registered late.** An operator pack's settings reach every settings service the window
+  built, through a registry listener. The listener is installed in an EFFECT with cleanup, never in
+  the `useState` initializer the service is built in: StrictMode runs that initializer twice, and the
+  discarded copy's subscription would leak (the `connectExternalSync` hazard in
+  `settings-service.ts`). On subscribe it re-applies the registry's current set, so growth between
+  construction and the effect is not lost. `SettingsService.registerAll`
+  gains the semantics `setMetadataDeclarations` already has:
+  1. register;
+  2. revalidate stored values (a stored value for a newly declared id that fails it is dropped);
+  3. notify.
+
+  A service built after settle gets the grown set at construction. The panel header and settings
+  menu read applicability from the window's (grown) registry, not a static one, and `AppShell`
+  re-renders on registry growth. Unit test: a stored invalid value for a late-registered id is
+  discarded, and watchers fire.
+
+**Probe and spec:**
+- **Workspace.** `client/fixtures/packs/probe` is a private workspace package. `client/fixtures/**`
+  joins the workspace glob, `pnpm arch` and knip.
+- **Build.** It is built with the preset. It has two types:
+  - `probe.widget` renders, through `ctx.render`, an antd `Button` and a node that reports
+    `theme.useToken().token.fontFamily`, plus an ECharts instance on `element`;
+  - `probe.boom` throws on render.
+- **Install.** `tools/e2e-monolith.sh` installs it when the profiles are `dev` alone (the dev-harness
+  suite; the demo suites get no packs directory). It builds the probe with Turbo before the JVM
+  starts, into a fresh temporary `webui.packs.dir`.
+  - Playwright starts its web servers one at a time, each awaited (`createPluginSetupTasks`), so this
+    build never overlaps the preview's root build.
+  - `SC_E2E_SKIP_BUILD` and CI skip it the way they skip the jar. The install then uses the probe's
+    existing `dist`, and refuses to start if there is none. That is the same stated trade as the jar.
+    When CI returns, the `integration:monolith` job needs the probe `dist` as an artifact beside the
+    jar.
+  - The monolith web server's timeout grows to cover the probe build.
+- **Publishing.** The probe panels reach a document through a dev-only endpoint,
+  `POST /dev/metadata/extend` with `{ panels: [...], menu: [...] }`. It publishes the baseline plus
+  those panels at 1.22, through the normal validated path. A refusal is a 422 carrying the errors,
+  not a 500. `/dev/metadata/reset` restores the baseline, and the spec calls it in a `finally`. The
+  bundled `dev-harness.json` never names probe types, so a boot without the packs directory still
+  validates.
+- **The spec asserts (real `/packs` unless stated):**
+  - **It renders through `/packs`.**
+  - **One React AND one antd.** The `useToken` node reports the shell's `UI_FONT_FAMILY`, and the
+    probe `Button`'s computed `font-family` equals a core antd control's. antd's default font stack
+    differs, so a duplicated antd fails this, as does a duplicated React (invalid hook).
+  - **Containment.** `probe.boom` beside `probe.widget` and a core table shows only its own problem.
+  - **Deterministic orderings** (`page.route` HOLDS the index until released):
+    - an operator panel shows "Loading panel pack…" while held, and mounts on release;
+    - a mounted finance panel switches to the skew problem when a skewed index is released after it
+      rendered;
+    - a finance panel opened after a skewed index settles mounts straight into the problem.
+  - **Problem states:**
+    - the server's own reported problem: a second, distinct checked-in fixture pack
+      (`client/fixtures/packs/probe-stale`, its own id and types) whose `pack-index.json` states a
+      version its declaration does not, so the SERVER emits `bundle: null, problem`;
+    - an HTML 200 index (`page.route`);
+    - a 404 bundle (`page.route`);
+    - a contract mismatch and a version mismatch, served by a test-only bundle variant via
+      `page.route`.
+- **Client unit tests** cover the index parser (on the shared fixture), the failure classes, skew,
+  late registration, and the switch path. They do this with a fake fetch, independent of the browser.
+- **The three named mutations:**
+  - breaking the preset's shim makes the probe bundle its own React, and the one-instance assertion
+    goes red;
+  - un-sharing antd alone makes the font-family assertion go red;
+  - removing the per-portal boundary blanks the shell, and the containment assertion goes red.
 
 ### D11. Template, kit, schema
 
