@@ -73,7 +73,10 @@ allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
 
 - T9. Series→column binding is declared in view config: each series names `x` and `y` column
   refs (per-type bindings in the type docs — e.g. candlestick's OHLC quad, T17), display name,
-  and style hints. Bindings are validated against the table schema at metadata publish time.
+  and style hints. Bindings are validated against the table schema at metadata publish time, on
+  source tables and on virtual tables through their compiled output schema (#272, ADR-0045 D6): every
+  bound column must exist; x must be numeric or a timestamp; y, OHLC and volume numeric; a `seriesKey`
+  any type but `bytes` (`ChartColumns`, pinned by `metadata/vectors/charts`).
 - T10. Optional `seriesKey` column splits one table into N series dynamically (one series per
   distinct key value), with a configurable series cap.
 

@@ -15,6 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class HiddenColumnsTest {
 
+    private static final ValidationInputs NONE = ValidationInputs.SOURCE_ONLY;
+
     private static final String APP = """
             {
               "metadataVersion": "%s",
@@ -57,14 +59,14 @@ class HiddenColumnsTest {
     @Test
     void oneHiddenColumnAmongVisibleOnesIsAccepted() {
         assertDoesNotThrow(() -> new MetadataRepository().publish(doc("1.20",
-                "{ \"ref\": \"sym\" }, { \"ref\": \"qty\", \"hidden\": true }")));
+                "{ \"ref\": \"sym\" }, { \"ref\": \"qty\", \"hidden\": true }"), NONE));
     }
 
     @Test
     void everyColumnHiddenIsRefusedAndSaysWhy() {
         final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
                 () -> new MetadataRepository().publish(doc("1.20",
-                        "{ \"ref\": \"sym\", \"hidden\": true }, { \"ref\": \"qty\", \"hidden\": true }")));
+                        "{ \"ref\": \"sym\", \"hidden\": true }, { \"ref\": \"qty\", \"hidden\": true }"), NONE));
         final String message = refused.getMessage();
         assertTrue(message.contains("render no header"), message);
         assertTrue(message.contains("Leave at least one column visible"),
@@ -76,7 +78,7 @@ class HiddenColumnsTest {
     void theOnlyColumnHiddenIsRefused() {
         assertTrue(assertThrows(MetadataValidationException.class,
                 () -> new MetadataRepository().publish(doc("1.20",
-                        "{ \"ref\": \"sym\", \"hidden\": true }")))
+                        "{ \"ref\": \"sym\", \"hidden\": true }"), NONE))
                 .getMessage().contains("render no header"));
     }
 
@@ -96,7 +98,7 @@ class HiddenColumnsTest {
                   "panels": [ { "id": "panel.x", "title": "X",
                     "view": { "id": "grid", "type": "table", "table": "t", "config": {} } } ]
                 }
-                """));
+                """, NONE));
     }
 
     /**
@@ -110,7 +112,7 @@ class HiddenColumnsTest {
     void aRefTheTableNoLongerHasDoesNotCountAsTheSurvivor() {
         assertTrue(assertThrows(MetadataValidationException.class,
                 () -> new MetadataRepository().publish(doc("1.20",
-                        "{ \"ref\": \"sym\", \"hidden\": true }, { \"ref\": \"wasDropped\" }")))
+                        "{ \"ref\": \"sym\", \"hidden\": true }, { \"ref\": \"wasDropped\" }"), NONE))
                 .getMessage().contains("render no header"));
     }
 
@@ -124,7 +126,7 @@ class HiddenColumnsTest {
     @Test
     void aColumnListThatHasGoneENTIRELYStaleIsNotRefused() {
         assertDoesNotThrow(() -> new MetadataRepository().publish(doc("1.20",
-                "{ \"ref\": \"goneA\", \"hidden\": true }, { \"ref\": \"goneB\", \"hidden\": true }")));
+                "{ \"ref\": \"goneA\", \"hidden\": true }, { \"ref\": \"goneB\", \"hidden\": true }"), NONE));
     }
 
     /**
@@ -134,7 +136,7 @@ class HiddenColumnsTest {
      */
     @Test
     void aVirtualTableIsLeftAlone() {
-        assertDoesNotThrow(() -> new MetadataRepository().publish(VIRTUAL));
+        assertDoesNotThrow(() -> new MetadataRepository().publish(VIRTUAL, NONE));
     }
 
     /**
@@ -146,6 +148,6 @@ class HiddenColumnsTest {
     @Test
     void theSameDocumentPublishesBelowTheFence() {
         assertDoesNotThrow(() -> new MetadataRepository().publish(doc("1.19",
-                "{ \"ref\": \"sym\", \"hidden\": true }, { \"ref\": \"qty\", \"hidden\": true }")));
+                "{ \"ref\": \"sym\", \"hidden\": true }, { \"ref\": \"qty\", \"hidden\": true }"), NONE));
     }
 }

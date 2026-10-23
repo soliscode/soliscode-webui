@@ -7,7 +7,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Matcher;
@@ -26,11 +28,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.soliscode.webui.command.CommandCatalog;
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataChangeListener;
 import com.soliscode.webui.metadata.MetadataError;
 import com.soliscode.webui.metadata.MetadataRepository;
 import com.soliscode.webui.metadata.MetadataValidationException;
+import com.soliscode.webui.metadata.ValidationInputs;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
 
@@ -81,9 +85,9 @@ public final class MetadataService {
     @PostConstruct
     synchronized void publishBundled() {
         final String json = read(bundledPath);
-        validateVirtualTables(json); // fail-fast at startup on a type-broken virtual table
+        final ValidationInputs inputs = validateVirtualTables(json); // fail-fast on a broken virtual table
         validateSourceParams(json);  // ...and on a principal param the session cannot supply
-        final AppDefinition published = repository.publish(json);
+        final AppDefinition published = repository.publish(json, inputs);
         // Set the active app id BEFORE publishing `instance`: audit and theme scoping now derive their
         // app id from activeAppId(), and a caller that saw a non-null instance with a still-blank id would
         // silently fall back to an untrusted/blank scope. Publish the fully-initialized object or nothing.
@@ -164,9 +168,9 @@ public final class MetadataService {
         // Semantic-check the virtual tables BEFORE repository.publish activates the version, so a type-broken
         // pipeline is rejected and the previously active version stays in force (repository.publish is the
         // atomic activation point — never reached on a bad definition).
-        validateVirtualTables(json);
+        final ValidationInputs inputs = validateVirtualTables(json);
         validateSourceParams(json);
-        final AppDefinition published = repository.publish(json);
+        final AppDefinition published = repository.publish(json, inputs);
         // Keep the active id in step with what was just published. Audit rows and per-app theme/settings
         // scoping are derived from activeAppId(), so a republish under a different app id would otherwise
         // leave every subsequent write attributed to the PREVIOUS app. Set before notifying, so a listener
@@ -252,12 +256,19 @@ public final class MetadataService {
         }
     }
 
-    private static void validateVirtualTables(final String json) {
+    /**
+     * Refuse a document with a virtual table that does not compile, and return what the compile learned
+     * that the validator needs: every virtual table's output schema (ADR-0045 D6, #272). Kept rather
+     * than discarded, so a chart bound to a virtual table is checked by the one validator.
+     */
+    static ValidationInputs validateVirtualTables(final String json) {
         final JsonNode root;
         try {
             root = MAPPER.readTree(json);
         } catch (final JsonProcessingException e) {
-            return; // not parseable as JSON — repository.publish's structural validator surfaces it
+            // Not parseable as JSON: repository.publish's structural validator surfaces it, and refuses
+            // before any check could use the (empty, but authoritative) schemas.
+            return ValidationInputs.ofVirtualSchemas(Map.of());
         }
         final VirtualTableCatalog catalog;
         try {
@@ -279,6 +290,9 @@ public final class MetadataService {
                     .map(reason -> new MetadataError("/tables", "virtual table: " + reason))
                     .toList());
         }
+        final Map<String, Map<String, FieldType>> schemas = new LinkedHashMap<>();
+        catalog.virtualTables().forEach((id, compiled) -> schemas.put(id, compiled.outputSchema()));
+        return ValidationInputs.ofVirtualSchemas(schemas);
     }
 
     /**

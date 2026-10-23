@@ -15,6 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SearchableColumnsTest {
 
+    private static final ValidationInputs NONE = ValidationInputs.SOURCE_ONLY;
+
     private static final String VALIDATOR_APP = """
             {
               "metadataVersion": "%s",
@@ -40,21 +42,21 @@ class SearchableColumnsTest {
 
     private static String publish(final String version, final String columns) {
         final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
-                () -> new MetadataRepository().publish(doc(version, columns)));
+                () -> new MetadataRepository().publish(doc(version, columns), NONE));
         return refused.getMessage();
     }
 
     @Test
     void aStringColumnIsAccepted() {
         assertDoesNotThrow(() -> new MetadataRepository()
-                .publish(doc("1.19", "{ \"ref\": \"sym\", \"searchable\": true }")));
+                .publish(doc("1.19", "{ \"ref\": \"sym\", \"searchable\": true }"), NONE));
     }
 
     /** `enum` is text too — it is half the pair, and asserting only `string` would miss a narrowing. */
     @Test
     void anEnumColumnIsAccepted() {
         assertDoesNotThrow(() -> new MetadataRepository()
-                .publish(doc("1.19", "{ \"ref\": \"side\", \"searchable\": true }")));
+                .publish(doc("1.19", "{ \"ref\": \"side\", \"searchable\": true }"), NONE));
     }
 
     @Test
@@ -72,7 +74,7 @@ class SearchableColumnsTest {
     @Test
     void aNumericColumnWithoutTheFlagIsFine() {
         assertDoesNotThrow(() -> new MetadataRepository()
-                .publish(doc("1.19", "{ \"ref\": \"sym\", \"searchable\": true }, { \"ref\": \"qty\" }")));
+                .publish(doc("1.19", "{ \"ref\": \"sym\", \"searchable\": true }, { \"ref\": \"qty\" }"), NONE));
     }
 
     /**
@@ -86,6 +88,6 @@ class SearchableColumnsTest {
     @Test
     void theSameDocumentPublishesBelowTheFence() {
         assertDoesNotThrow(() -> new MetadataRepository()
-                .publish(doc("1.18", "{ \"ref\": \"qty\", \"searchable\": true }")));
+                .publish(doc("1.18", "{ \"ref\": \"qty\", \"searchable\": true }"), NONE));
     }
 }

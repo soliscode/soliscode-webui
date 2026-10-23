@@ -38,7 +38,9 @@ class BundledMetadataValidityTest {
     @ValueSource(strings = {"demo", "demo-system", "dev-harness"})
     void bundledDefinitionValidatesClean(final String name) throws IOException {
         final String json = readResource("/metadata/" + name + ".json");
-        final List<MetadataError> errors = validator.validate(json);
+        // With the compiled virtual-table schemas, exactly as MetadataService publishes it (#272): a
+        // chart bound to a virtual table is checked here, not only at boot.
+        final List<MetadataError> errors = validator.validate(json, MetadataService.validateVirtualTables(json));
         assertTrue(errors.isEmpty(), () -> name + ".json has validation errors: " + errors);
     }
 
@@ -78,7 +80,8 @@ class BundledMetadataValidityTest {
         final String baseline = readResource("/metadata/dev-harness.json");
         final String derived = MetadataService.bundledUpdateJson(baseline);
 
-        final List<MetadataError> errors = validator.validate(derived);
+        final List<MetadataError> errors =
+                validator.validate(derived, MetadataService.validateVirtualTables(derived));
         assertTrue(errors.isEmpty(), () -> "derived v2 has validation errors: " + errors);
 
         final JsonNode root = new ObjectMapper().readTree(derived);
