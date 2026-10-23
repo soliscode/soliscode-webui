@@ -3,8 +3,8 @@
  *
  * FIRST-PARTY packs are compiled in: each entry carries its declaration EAGERLY (so the interpreter's
  * output, the settings menu and the slot checks have it synchronously) and its mount code as a LAZY
- * `import()` chunk, loaded only when a panel of one of its types mounts. The list is empty until the
- * finance pack (#274); operator packs loaded from `/packs` at startup arrive with the loader (#275).
+ * `import()` chunk, loaded only when a panel of one of its types mounts. Operator packs loaded from
+ * `/packs` at startup arrive with the loader (#275).
  *
  * The registry is the one place a pack's module is checked against its declaration: a module whose id,
  * version or contract differs from the declaration it was registered with, or that lacks a mount for a
@@ -19,6 +19,7 @@ import {
   type PanelProblem,
   type ViewTypeDeclaration,
 } from '@soliscode/panel-sdk';
+import financeDeclaration from '@soliscode/pack-finance/pack.json';
 import type { SettingDeclaration, Scope } from '@soliscode/settings';
 
 /** A compiled-in pack: its raw `pack.json` and a lazy loader for its module. */
@@ -41,10 +42,16 @@ export interface PackRegistry {
 }
 
 /**
- * The compiled-in first-party packs. Empty until #274 adds finance. Never an app-supplied list: a pack an
- * application could register in client code would defeat "panels from metadata alone".
+ * The compiled-in first-party packs: every `client/packs/*` (a test pins the two equal, and the server
+ * reads the same `pack.json` files from its classpath). Never an app-supplied list: a pack an application
+ * could register in client code would defeat "panels from metadata alone".
  */
-const FIRST_PARTY_PACKS: readonly PackEntry[] = [];
+export const FIRST_PARTY_PACKS: readonly PackEntry[] = [
+  {
+    declaration: financeDeclaration,
+    load: () => import('@soliscode/pack-finance').then((m) => m.default),
+  },
+];
 
 export function createPackRegistry(entries: readonly PackEntry[]): PackRegistry {
   const packs = new Map<

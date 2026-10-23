@@ -1,0 +1,57 @@
+{
+  "id": "finance",
+  "version": "1.0.0",
+  "contract": 1,
+  "viewTypes": [
+    {
+      "name": "candlestick",
+      "title": "Candlestick",
+      "data": {
+        "mode": "series",
+        "x": "time",
+        "seriesKey": "series",
+        "upsert": "byX",
+        "downsample": "none"
+      },
+      "slots": {
+        "time": { "types": ["timestamp", "int64"], "required": true },
+        "open": { "types": ["int64", "float64", "decimal"], "required": true },
+        "high": { "types": ["int64", "float64", "decimal"], "required": true },
+        "low": { "types": ["int64", "float64", "decimal"], "required": true },
+        "close": { "types": ["int64", "float64", "decimal"], "required": true },
+        "volume": { "types": ["int64", "float64", "decimal"], "required": false },
+        "series": { "types": ["string"], "required": false }
+      },
+      "options": [
+        {
+          "id": "historyDepth",
+          "type": "integer",
+          "title": "Bars kept per series",
+          "default": 500,
+          "minimum": 1,
+          "maximum": 10000
+        },
+        {
+          "id": "volumePane",
+          "type": "boolean",
+          "title": "Volume pane",
+          "default": true
+        }
+      ],
+      "settings": [
+        {
+          "id": "finance.candlestick.upColor",
+          "type": "color",
+          "title": "Rising bar colour",
+          "scopes": ["global", "app", "panel"]
+        },
+        {
+          "id": "finance.candlestick.downColor",
+          "type": "color",
+          "title": "Falling bar colour",
+          "scopes": ["global", "app", "panel"]
+        }
+      ]
+    }
+  ]
+}

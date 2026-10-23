@@ -70,4 +70,4 @@ Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/con
 | every module resolves at `0.1.N` through the BOM (or pinned, for the 13 it does not manage), with no SNAPSHOT anywhere in the graph | every Maven consumer |
 | `webui-plugin-kafka:jar:plugin` declares its SPI version; every `webui-*` jar inside `webui-monolith-app` is `0.1.N` | market, which runs both |
 | `tools/plugin-template/verify.sh --released`, through the `webui-release` profile consumers copy | an out-of-repo plugin (simulator's shape) |
-| a scratch project installs every package (ten since #273 added `@soliscode/panel-sdk`); every `exports` target exists; importing every entry point typechecks | an npm consumer |
+| a scratch project installs every package (eleven: ten libraries under `client/packages` plus the finance pack under `client/packs`, #274); every `exports` target exists; importing every entry point typechecks | an npm consumer |

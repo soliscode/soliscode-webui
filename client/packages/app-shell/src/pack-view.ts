@@ -34,6 +34,7 @@ import {
   type ViewTypeDeclaration,
 } from '@soliscode/panel-sdk';
 import { valueMatchesDeclaration } from '@soliscode/settings';
+import { deriveEChartsTheme } from '@soliscode/theme';
 
 import type { ViewModel } from './interpreter.js';
 import type { PackRegistry } from './packs.js';
@@ -368,12 +369,16 @@ function context(
   store: PanelStore,
   sinks: Pick<PanelContext, 'render' | 'reportProblem'>
 ): PanelContext {
+  const bind = view.bind ?? {};
   return {
     data,
+    bound: (slot) => own(bind, slot) !== undefined,
     options: resolveOptions(viewType, view.options),
     settings: deps.host.settings,
     theme: {
       token: (name) => deps.theme.tokens()[name],
+      // The core charts' own derivation (theme-engine.md §ECharts), so a pack chart cannot drift from them.
+      echarts: () => deriveEChartsTheme(deps.theme.tokens()),
       onChange: (cb) => deps.theme.onChange(cb),
     },
     visibility: deps.visibility ?? { visible: true, onChange: () => () => undefined },

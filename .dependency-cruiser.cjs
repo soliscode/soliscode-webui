@@ -54,6 +54,25 @@ module.exports = {
       to: { path: '^(client/packages/panel-sdk/|@soliscode/panel-sdk$)' },
     },
     {
+      // ADR-0045 D9: a first-party pack is the PROOF that the public contract is enough for a real panel,
+      // so it may import only the contract and the shared modules (D4/D10) — never a private workspace
+      // package. A building block it needs that is not SDK API is a contract gap: close it in the SDK.
+      name: 'packs-use-only-the-public-contract',
+      severity: 'error',
+      // The shipped code: a pack's own tests may use the test runner and node built-ins.
+      from: { path: '^client/packs/([^/]+)/src/', pathNot: '[.]test[.]tsx?$' },
+      to: {
+        pathNot: [
+          '^client/packs/$1/',
+          '^(client/packages/panel-sdk/|@soliscode/panel-sdk$)',
+          // The shared modules: one instance each, provided by the shell (D10)
+          // (a pnpm path ends `node_modules/<name>/`, after its `.pnpm/<name>@<version>/` store segment).
+          '(^|/)node_modules/(react|react-dom|antd|echarts|zrender|tslib)/',
+          '^(react|react-dom|antd|echarts)($|/)',
+        ],
+      },
+    },
+    {
       name: 'only-apps-import-app-shell',
       severity: 'error',
       comment: 'app-shell is the composition root (doc 12): only apps/ entries may import it.',

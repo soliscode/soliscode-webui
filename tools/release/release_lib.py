@@ -321,14 +321,22 @@ def npm_staging_problems(manifests, version):
     return problems
 
 
+# The published npm packages: the libraries and the first-party panel packs (ADR-0045 D9). release.sh
+# stamps and packs the same two globs.
+PACKAGE_DIRS = (("client", "packages"), ("client", "packs"))
+
+
 def source_package_names(src):
     names = set()
-    packages = os.path.join(src, "client", "packages")
-    for d in sorted(os.listdir(packages)):
-        pj = os.path.join(packages, d, "package.json")
-        if os.path.isfile(pj):
-            with open(pj, encoding="utf-8") as f:
-                names.add(json.load(f)["name"])
+    for parts in PACKAGE_DIRS:
+        packages = os.path.join(src, *parts)
+        if not os.path.isdir(packages):
+            continue
+        for d in sorted(os.listdir(packages)):
+            pj = os.path.join(packages, d, "package.json")
+            if os.path.isfile(pj):
+                with open(pj, encoding="utf-8") as f:
+                    names.add(json.load(f)["name"])
     return names
 
 
@@ -340,8 +348,8 @@ def cmd_npm_check_staging(directory, version, src):
     # Every source package must be staged: a pack that failed silently would otherwise publish all but one.
     staged = {m["name"] for m in manifests.values()}
     expected = source_package_names(src)
-    problems += [f"{n}: in client/packages but not staged" for n in sorted(expected - staged)]
-    problems += [f"{n}: staged but not in client/packages" for n in sorted(staged - expected)]
+    problems += [f"{n}: in the source but not staged" for n in sorted(expected - staged)]
+    problems += [f"{n}: staged but not in the source" for n in sorted(staged - expected)]
     for tgz, m in manifests.items():
         if m["name"] == "@soliscode/connection":
             problems += client_version_problems(tarball_dist_js(os.path.join(directory, tgz)), version)
@@ -397,6 +405,8 @@ def cmd_npm_consumer(directory, version, out):
     with open(os.path.join(out, "tsconfig.json"), "w", encoding="utf-8") as f:
         json.dump({"compilerOptions": {"target": "ES2022", "module": "ESNext", "moduleResolution": "bundler",
                                        "jsx": "react-jsx", "strict": True, "noEmit": True, "skipLibCheck": False,
+                                       # a panel pack exports its pack.json declaration (ADR-0045 D1)
+                                       "resolveJsonModule": True,
                                        "types": []}, "files": ["entry.ts"]}, f, indent=2)
     return 0
 

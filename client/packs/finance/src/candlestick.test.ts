@@ -1,0 +1,263 @@
+import type { PanelContext, PanelProblem, SeriesPoint } from '@soliscode/panel-sdk';
+import type { SettingsAccessor } from '@soliscode/settings';
+import * as echarts from 'echarts/core';
+import { SVGRenderer } from 'echarts/renderers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { VOLUME_SERIES_ID } from './candlestick-option.js';
+import { DOWN_COLOR, UP_COLOR, candleColors, candlestickMount } from './candlestick.js';
+
+echarts.use([SVGRenderer]);
+
+/** A manual frame queue: a paint happens only when the test runs the frames. */
+let frames: (() => void)[] = [];
+const runFrames = (): void => {
+  const due = frames;
+  frames = [];
+  for (const f of due) {
+    f();
+  }
+};
+
+beforeEach(() => {
+  frames = [];
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => frames.push(cb));
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    frames[id - 1] = () => undefined;
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const point = (x: number, values: Record<string, number>): SeriesPoint => ({
+  x,
+  get: (slot) => values[slot],
+});
+
+interface Harness {
+  ctx: PanelContext;
+  element: HTMLElement;
+  series: Map<string, SeriesPoint[]>;
+  problems: PanelProblem[];
+  settings: Map<string, unknown>;
+  tokens: Map<string, string>;
+  change(): void;
+  settingChanged(id: string): void;
+  themeChanged(): void;
+  setVisible(v: boolean): void;
+  listeners(): number;
+}
+
+function harness(opts: {
+  bound?: readonly string[];
+  options?: Record<string, string | number | boolean>;
+  visible?: boolean;
+  mode?: 'series' | 'rows';
+}): Harness {
+  const element = document.createElement('div');
+  Object.defineProperty(element, 'clientWidth', { value: 400 });
+  Object.defineProperty(element, 'clientHeight', { value: 300 });
+  document.body.appendChild(element);
+  const series = new Map<string, SeriesPoint[]>();
+  const problems: PanelProblem[] = [];
+  const settings = new Map<string, unknown>();
+  const tokens = new Map<string, string>([
+    ['--sc-chart-up', '#00aa00'],
+    ['--sc-chart-down', '#aa0000'],
+  ]);
+  const dataCbs = new Set<() => void>();
+  const watchCbs = new Map<string, Set<() => void>>();
+  const themeCbs = new Set<() => void>();
+  const visCbs = new Set<(v: boolean) => void>();
+  const add = <T>(set: Set<T>, cb: T): (() => void) => {
+    set.add(cb);
+    return () => {
+      set.delete(cb);
+    };
+  };
+  const bound = new Set(opts.bound ?? ['time', 'open', 'high', 'low', 'close']);
+  const accessor = {
+    get: (id: string) => settings.get(id),
+    watch: (id: string, cb: () => void) => {
+      const set = watchCbs.get(id) ?? new Set();
+      watchCbs.set(id, set);
+      return add(set, cb);
+    },
+  } as unknown as SettingsAccessor;
+  const visibility = {
+    visible: opts.visible ?? true,
+    onChange: (cb: (v: boolean) => void) => add(visCbs, cb),
+  };
+  const ctx: PanelContext = {
+    data:
+      opts.mode === 'rows'
+        ? { mode: 'rows', rows: () => [], total: () => 0, onChange: (cb) => add(dataCbs, cb) }
+        : { mode: 'series', series: () => series, onChange: (cb) => add(dataCbs, cb) },
+    bound: (slot) => bound.has(slot),
+    options: { historyDepth: 500, volumePane: true, ...opts.options },
+    settings: accessor,
+    theme: {
+      token: (name) => tokens.get(name),
+      echarts: () => ({ backgroundColor: 'transparent' }),
+      onChange: (cb) => add(themeCbs, cb),
+    },
+    visibility,
+    regionLabel: { get: () => undefined, onChange: () => () => undefined },
+    selection: { report: () => undefined },
+    render: () => undefined,
+    reportProblem: (p) => problems.push(p),
+  };
+  return {
+    ctx,
+    element,
+    series,
+    problems,
+    settings,
+    tokens,
+    change: () => {
+      for (const cb of dataCbs) cb();
+    },
+    settingChanged: (id) => {
+      for (const cb of watchCbs.get(id) ?? []) cb();
+    },
+    themeChanged: () => {
+      for (const cb of themeCbs) cb();
+    },
+    setVisible: (v) => {
+      visibility.visible = v;
+      for (const cb of visCbs) cb(v);
+    },
+    listeners: () =>
+      dataCbs.size +
+      themeCbs.size +
+      visCbs.size +
+      [...watchCbs.values()].reduce((n, s) => n + s.size, 0),
+  };
+}
+
+type Opt = { series?: { id: string; type: string; data: unknown[]; itemStyle?: object }[] };
+/** The chart's option, or `{}` before its first setOption. */
+const optionOf = (element: HTMLElement): Opt =>
+  (echarts.getInstanceByDom(element)?.getOption() as Opt | undefined) ?? {};
+
+const BAR = { open: 10, high: 12, low: 9, close: 11, volume: 5 };
+
+describe('finance.candlestick mount', () => {
+  it('draws the bars the feed holds, after a frame', () => {
+    const h = harness({});
+    const view = candlestickMount('svg')(h.element, h.ctx);
+    h.series.set('', [point(1000, BAR)]);
+    h.change();
+    expect(optionOf(h.element).series ?? []).toEqual([]); // nothing until the frame runs
+    runFrames();
+    const series = optionOf(h.element).series ?? [];
+    expect(series.map((s) => s.type)).toEqual(['candlestick']);
+    expect(series[0]?.data).toEqual([[1000, 10, 11, 9, 12]]);
+    view.dispose();
+  });
+
+  it('adds the volume pane only when volume is bound and the option is on', () => {
+    const withVolume = harness({ bound: ['time', 'open', 'high', 'low', 'close', 'volume'] });
+    candlestickMount('svg')(withVolume.element, withVolume.ctx);
+    withVolume.series.set('', [point(1000, BAR)]);
+    runFrames();
+    expect(optionOf(withVolume.element).series?.map((s) => s.id)).toEqual(['', VOLUME_SERIES_ID]);
+
+    const optedOut = harness({
+      bound: ['time', 'open', 'high', 'low', 'close', 'volume'],
+      options: { volumePane: false },
+    });
+    candlestickMount('svg')(optedOut.element, optedOut.ctx);
+    optedOut.series.set('', [point(1000, BAR)]);
+    runFrames();
+    expect(optionOf(optedOut.element).series?.map((s) => s.id)).toEqual(['']);
+  });
+
+  it('colours: a setting wins over the theme token, and a setting change repaints', () => {
+    const h = harness({});
+    expect(candleColors(h.ctx)).toEqual({ up: '#00aa00', down: '#aa0000' });
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set('', [point(1000, BAR)]);
+    runFrames();
+    h.settings.set(UP_COLOR, '#123456');
+    h.settings.set(DOWN_COLOR, '#654321');
+    h.settingChanged(UP_COLOR);
+    runFrames();
+    expect(optionOf(h.element).series?.[0]?.itemStyle).toEqual(
+      expect.objectContaining({ color: '#123456', color0: '#654321' })
+    );
+  });
+
+  it('with neither a setting nor a token, fixed fallbacks still draw both directions', () => {
+    const h = harness({});
+    h.tokens.clear();
+    expect(candleColors(h.ctx)).toEqual({ up: '#1ea672', down: '#dc2626' });
+  });
+
+  it('a theme change re-themes the chart and repaints with the new tokens', () => {
+    const h = harness({});
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set('', [point(1000, BAR)]);
+    runFrames();
+    const chart = echarts.getInstanceByDom(h.element);
+    const setTheme = vi.spyOn(chart as echarts.EChartsType, 'setTheme');
+    h.tokens.set('--sc-chart-up', '#0000ff');
+    h.themeChanged();
+    expect(setTheme).toHaveBeenCalledWith({ backgroundColor: 'transparent' });
+    runFrames();
+    expect(optionOf(h.element).series?.[0]?.itemStyle).toEqual(
+      expect.objectContaining({ color: '#0000ff' })
+    );
+  });
+
+  it('a hidden panel does not paint, and catches up when shown', () => {
+    const h = harness({ visible: false });
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set('', [point(1000, BAR)]);
+    h.change();
+    runFrames();
+    expect(h.element.dataset['scPaints']).toBeUndefined();
+    h.setVisible(true);
+    runFrames();
+    expect(h.element.dataset['scPaints']).toBe('1');
+    expect(optionOf(h.element).series?.[0]?.data).toEqual([[1000, 10, 11, 9, 12]]);
+  });
+
+  it('a feed that is not a series is reported in the panel, not thrown', () => {
+    const h = harness({ mode: 'rows' });
+    const view = candlestickMount('svg')(h.element, h.ctx);
+    expect(h.problems).toEqual([{ title: 'A candlestick needs a series feed.' }]);
+    expect(echarts.getInstanceByDom(h.element)).toBeUndefined();
+    view.dispose();
+  });
+
+  it('a paint that throws is reported in the panel', () => {
+    const h = harness({});
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set('', [
+      {
+        x: 1,
+        get: () => {
+          throw new Error('boom');
+        },
+      },
+    ]);
+    runFrames();
+    expect(h.problems).toEqual([
+      { title: 'The candlestick could not draw its data.', detail: 'boom' },
+    ]);
+  });
+
+  it('dispose releases the chart, every listener, and a queued frame', () => {
+    const h = harness({});
+    const view = candlestickMount('svg')(h.element, h.ctx);
+    expect(h.listeners()).toBeGreaterThan(0);
+    h.change(); // a frame is queued
+    view.dispose();
+    expect(h.listeners()).toBe(0);
+    expect(echarts.getInstanceByDom(h.element)).toBeUndefined();
+    runFrames(); // the cancelled frame does nothing
+    expect(h.element.dataset['scPaints']).toBeUndefined();
+  });
+});

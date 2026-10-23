@@ -85,7 +85,7 @@ record() { echo "step=$1" >> "$DIR/state"; python3 -I -c "import os,sys; f=open(
 done_step() { grep -qx "step=$1" "$DIR/state"; }
 state_get() { sed -n "s/^$1=//p" "$DIR/state" | head -1; }
 
-npm_names() { for p in client/packages/*/package.json; do python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["name"])' "$p"; done; }
+npm_names() { for p in client/packages/*/package.json client/packs/*/package.json; do python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["name"])' "$p"; done; }
 npm_has() { [[ -n "$(npm view "$1@$VERSION" version --registry "$WEBUI_NPM_REGISTRY" 2>/dev/null)" ]]; }
 maven_has_any() { ls -d "${WEBUI_MAVEN_REPO#file://}"/com/soliscode/webui/*/"$VERSION" >/dev/null 2>&1; }
 
@@ -239,12 +239,12 @@ if ! done_step built; then
   (
     cd "$DIR/src" || exit 1
     pnpm install --frozen-lockfile --silent || exit 1
-    for p in client/packages/*/package.json; do
+    for p in client/packages/*/package.json client/packs/*/package.json; do
       python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["version"]=sys.argv[2]; open(p,"w").write(json.dumps(d,indent=2)+"\n")' "$p" "$VERSION" || exit 1
     done
     pnpm build > "$DIR/build-client.log" 2>&1 || { tail -30 "$DIR/build-client.log"; exit 1; }
     mkdir -p "$DIR/npm" || exit 1
-    for p in client/packages/*/; do (cd "$p" && pnpm pack --pack-destination "$DIR/npm" >/dev/null) || exit 1; done
+    for p in client/packages/*/ client/packs/*/; do (cd "$p" && pnpm pack --pack-destination "$DIR/npm" >/dev/null) || exit 1; done
     mvn -B -Drevision="$VERSION" -P consumer-artifacts -DskipTests -Djacoco.skip=true deploy \
       -DaltDeploymentRepository="webui-release-staging-$VERSION::file://$DIR/maven" > "$DIR/build-maven.log" 2>&1 \
       || { grep -E '^\[ERROR\]' "$DIR/build-maven.log" | head -20; exit 1; }
