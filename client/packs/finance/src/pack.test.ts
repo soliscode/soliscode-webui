@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { CONTRACT, parsePackDeclaration } from '@soliscode/panel-sdk';
+import { checkPack } from '@soliscode/panel-sdk/testing';
 import { describe, expect, it } from 'vitest';
 
 import pack from './index.js';
@@ -26,5 +27,17 @@ describe('the finance pack module agrees with its declaration', () => {
   it('every declared view type has a mount, and nothing else does', () => {
     const names = [...(parsed.declaration?.viewTypes.values() ?? [])].map((vt) => vt.name);
     expect(Object.keys(pack.views).sort()).toEqual(names.sort());
+  });
+});
+
+describe('the panel pack kit (#276)', () => {
+  it('the SHIPPED module (canvas renderer) passes, every case of every type', async () => {
+    const report = await checkPack(await import('./index.js'), declaration);
+    expect(report.failures).toEqual([]);
+    expect(report.ran.map((line) => line.split(':')[0])).toEqual([
+      'finance.candlestick / every slot bound',
+      'finance.candlestick / only the required slots bound',
+      'finance.candlestick / every value absent',
+    ]);
   });
 });

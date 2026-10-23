@@ -27,6 +27,14 @@ const ROOTS = [
   'packages/app-shell/src/dialog-window-shell.tsx',
 ];
 
+/**
+ * Production files that construct a SettingsService and are deliberately NOT composition roots. The
+ * pack kit's fake panel (`@soliscode/panel-sdk/testing`, #276) runs in a pack's tests, never in a shell,
+ * and a pack cannot declare a soundRef setting (the declaration's setting types exclude it), so it has
+ * nothing for the validator to check.
+ */
+const NOT_ROOTS = ['packages/panel-sdk/src/testing/fake-panel.ts'];
+
 describe('settings composition roots', () => {
   it.each(ROOTS)('%s wires the soundRef validator', (file: string) => {
     // Read the constructor's ARGUMENTS, not the file: whole-file containment would be satisfied by
@@ -78,6 +86,6 @@ describe('settings composition roots', () => {
         found.push(entry);
       }
     }
-    expect(found.sort()).toEqual([...ROOTS].sort());
+    expect(found.sort()).toEqual([...ROOTS, ...NOT_ROOTS].sort());
   });
 });

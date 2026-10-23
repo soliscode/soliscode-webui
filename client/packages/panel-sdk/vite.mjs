@@ -22,7 +22,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** The shared modules of contract 1. The shell's registry holds exactly these. */
 export const SHARED_MODULES = Object.freeze([
@@ -191,6 +191,76 @@ export function panelPack({ root = process.cwd(), entry = 'src/index.ts', outDir
           inlineDynamicImports: true,
         },
       },
+    },
+  };
+}
+
+// ---- The kit's test config (ADR-0045 D11, §S6; #276) ----------------------------------------------
+
+/** The env var that tells the kit its createRoot spy is installed. The kit FAILS without it. */
+export const KIT_GUARD_ENV = 'SC_PANEL_KIT_GUARD';
+/** Where the spy reports: the kit installs a hook here while it mounts a pack. */
+export const KIT_HOOK_GLOBAL = '__SC_PANEL_KIT__';
+const SPY = '\0sc-kit:react-dom:';
+/** Every react-dom entry that exports createRoot/hydrateRoot (verified on react-dom 19.2). */
+const ROOT_MODULES = ['react-dom/client', 'react-dom/profiling'];
+
+/**
+ * The plugin alone: every `react-dom/client` (or `/profiling`) import in the transformed graph becomes a
+ * module that re-exports the real one with `createRoot` and `hydrateRoot` reporting to the kit's hook
+ * first. A dependency vitest EXTERNALIZES is not transformed, so its imports are not seen (the build's
+ * refusal of both modules covers a built pack). The plugin ITSELF sets the kit's guard flag, so a config
+ * that keeps the env and drops the plugin cannot pass the createRoot check silently.
+ */
+export function panelPackTestPlugin() {
+  return {
+    name: 'soliscode-panel-pack-test',
+    enforce: 'pre',
+    config() {
+      return { test: { env: { [KIT_GUARD_ENV]: '1' } } };
+    },
+    resolveId(source, importer) {
+      if (ROOT_MODULES.includes(source) && !(importer ?? '').startsWith(SPY)) {
+        return SPY + source;
+      }
+      return null;
+    },
+    load(id) {
+      if (!id.startsWith(SPY)) {
+        return null;
+      }
+      const real = JSON.stringify(id.slice(SPY.length));
+      const hook = `globalThis[${JSON.stringify(KIT_HOOK_GLOBAL)}]`;
+      return [
+        `import * as real from ${real};`,
+        `export * from ${real};`,
+        'export function createRoot(...args) {',
+        `  ${hook}?.rootCreated?.('createRoot');`,
+        '  return real.createRoot(...args);',
+        '}',
+        'export function hydrateRoot(...args) {',
+        `  ${hook}?.rootCreated?.('hydrateRoot');`,
+        '  return real.hydrateRoot(...args);',
+        '}',
+        'export default { ...real, createRoot, hydrateRoot };',
+        '',
+      ].join('\n');
+    },
+  };
+}
+
+/**
+ * A pack's vitest config: the createRoot spy (which sets the kit's guard flag), a DOM, and the SDK's
+ * test setup — jsdom has no 2D canvas, ResizeObserver or matchMedia, which ECharts and antd use. Merge
+ * your own settings over it with Vite's `mergeConfig`. It must NOT include `panelPackPlugin`: that one
+ * shims the shared modules to a registry only the shell installs.
+ */
+export function panelPackTest({ environment = 'jsdom' } = {}) {
+  return {
+    plugins: [panelPackTestPlugin()],
+    test: {
+      environment,
+      setupFiles: [fileURLToPath(new URL('./test-setup.mjs', import.meta.url))],
     },
   };
 }
