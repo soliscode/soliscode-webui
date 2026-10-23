@@ -8,6 +8,11 @@
  *   import { assertPack } from '@soliscode/panel-sdk/testing';
  *   it('passes the panel pack kit', async () => assertPack(await import('./index'), declaration));
  *
+ * Limits: a throw from a TIMER callback or an unhandled rejection is a Node error under vitest's
+ * jsdom, not a window error event, so the kit does not attribute it (vitest reports it and fails the
+ * run); work deferred past a frame is not seen; and checks share global hooks, so do not run two at
+ * once (`it.concurrent`).
+ *
  * It takes the pack's ENTRY MODULE, not the pack: the shell imports the bundle and reads its DEFAULT
  * export, so a pack exported under any other name passes nothing and loads as a problem.
  */
@@ -20,7 +25,7 @@ import {
 } from '../declaration.js';
 
 import { fakePanel, type FakePanel, type FakePanelOptions } from './fake-panel.js';
-import { guardInstalled, watchRoots } from './hook.js';
+import { guardInstalled, takeUnwatchedRoots, watchRoots } from './hook.js';
 
 export interface PackReport {
   readonly ok: boolean;
@@ -81,6 +86,12 @@ export async function checkPack(entry: unknown, declaration: unknown): Promise<P
         "(vitest.config: `export default panelPackTest()` from '@soliscode/panel-sdk/vite')"
     );
   }
+  for (const kind of takeUnwatchedRoots()) {
+    failures.push(
+      `${kind} was called outside any of the kit's mounts (at the pack's import, or in a test, before ` +
+        'this check): render React UI with ctx.render, never your own root (D4)'
+    );
+  }
   const parsed = parsePackDeclaration(declaration);
   if (parsed.declaration === undefined) {
     for (const e of parsed.errors) {
@@ -91,7 +102,8 @@ export async function checkPack(entry: unknown, declaration: unknown): Promise<P
   const decl = parsed.declaration;
   // The shell's operatorLoad (app-shell packs.ts): the bundle's DEFAULT export, a definePack object.
   const pack = (entry as { default?: unknown } | null | undefined)?.default;
-  if (typeof pack !== 'object' || pack === null || !('views' in pack)) {
+  const views = (pack as { views?: unknown } | null | undefined)?.views;
+  if (typeof pack !== 'object' || pack === null || typeof views !== 'object' || views === null) {
     failures.push(
       'the entry module does not export a pack (definePack) as its default: pass the module, ' +
         "as `checkPack(await import('./index'), declaration)`"
@@ -178,6 +190,7 @@ async function runCase(
   try {
     fake = fakePanel(vt, c.options);
     const panel = fake;
+    const reportNew = errorReporter(panel, fail);
     let instance: PanelInstance | undefined;
     try {
       done.push('mounting');
@@ -234,7 +247,7 @@ async function runCase(
         fail(`threw while ${name}: ${message(error)}`);
       }
       await panel.flush();
-      reportNew(panel, fail);
+      reportNew();
     }
     step = 'disposing';
     done.push('disposing');
@@ -246,7 +259,7 @@ async function runCase(
     panel.retire();
     // Two frames: a frame the pack's last step scheduled may schedule one more before it is done.
     await panel.flush(2);
-    reportNew(panel, fail);
+    reportNew();
     const held = Object.entries(panel.subscriptions());
     if (held.length > 0) {
       // The shell drops every subscription a pack holds when it disposes it, so this is not a problem a
@@ -271,15 +284,18 @@ async function runCase(
   }
 }
 
-/** Listener and render errors not yet reported, as failures. */
-const seen = new WeakMap<FakePanel, { listeners: number; renders: number }>();
-function reportNew(panel: FakePanel, fail: (what: string) => void): void {
-  const at = seen.get(panel) ?? { listeners: 0, renders: 0 };
-  for (const { kind, error } of panel.listenerErrors.slice(at.listeners)) {
-    fail(`its ${kind} listener threw: ${message(error)}`);
-  }
-  for (const error of panel.renderErrors.slice(at.renders)) {
-    fail(`threw while rendering: ${message(error)}`);
-  }
-  seen.set(panel, { listeners: panel.listenerErrors.length, renders: panel.renderErrors.length });
+/** Reports each listener and render error of `panel` once, as a failure, as it appears. */
+function errorReporter(panel: FakePanel, fail: (what: string) => void): () => void {
+  let listeners = 0;
+  let renders = 0;
+  return () => {
+    for (const { kind, error } of panel.listenerErrors.slice(listeners)) {
+      fail(`its ${kind} listener threw: ${message(error)}`);
+    }
+    for (const error of panel.renderErrors.slice(renders)) {
+      fail(`threw while rendering: ${message(error)}`);
+    }
+    listeners = panel.listenerErrors.length;
+    renders = panel.renderErrors.length;
+  };
 }

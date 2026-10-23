@@ -13,14 +13,29 @@ const GUARD_ENV = 'SC_PANEL_KIT_GUARD';
 
 let owned = 0;
 let onRoot: ((kind: string) => void) | undefined;
+/**
+ * Roots made while no check was watching: a pack's MODULE scope runs when the test imports it, before
+ * `checkPack` starts. Held here and reported by the next check (#276 review).
+ */
+const unwatched: string[] = [];
 
 (globalThis as Record<string, unknown>)[HOOK] = {
   rootCreated: (kind: string) => {
-    if (owned === 0) {
-      onRoot?.(kind);
+    if (owned > 0) {
+      return;
+    }
+    if (onRoot === undefined) {
+      unwatched.push(kind);
+    } else {
+      onRoot(kind);
     }
   },
 };
+
+/** The roots created outside any check since the last call, and forget them. */
+export function takeUnwatchedRoots(): string[] {
+  return unwatched.splice(0);
+}
 
 /** Run `fn`; a root it creates is the kit's own, not the pack's. */
 export function kitOwned<T>(fn: () => T): T {

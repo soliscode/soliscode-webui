@@ -40,12 +40,14 @@ set -uo pipefail
 TARBALLS=""
 RELEASED=""
 REGISTRY=""
+usage() { printf 'usage: %s [--tarballs <dir> | --released <version> --registry <url>]\n' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
+    case "$1" in --tarballs|--released|--registry) [ $# -ge 2 ] || usage ;; esac
     case "$1" in
         --tarballs) TARBALLS="$2"; shift 2 ;;
         --released) RELEASED="$2"; shift 2 ;;
         --registry) REGISTRY="$2"; shift 2 ;;
-        *) printf 'usage: %s [--tarballs <dir> | --released <version> --registry <url>]\n' "$0" >&2; exit 2 ;;
+        *) usage ;;
     esac
 done
 if [ -n "$RELEASED" ] && { [ -z "$REGISTRY" ] || [ -n "$TARBALLS" ]; }; then
@@ -55,6 +57,9 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TEMPLATE="$ROOT/tools/pack-template"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sc-pack-template.XXXXXX")"
+# The scratch copy holds a whole node_modules: removed however the script ends (finish copies the logs
+# out first; an interrupt or an abort under set -u still cleans up).
+trap 'rm -rf "$WORK"' EXIT
 PACK="$WORK/pack"
 LOGS="$ROOT/target/pack-template"
 FAILURES=0
@@ -176,9 +181,20 @@ fi
 note "== 4. typecheck and tests"
 (cd "$PACK" && ./node_modules/.bin/tsc --noEmit > "$WORK/tsc.log" 2>&1) && pass "tsc --noEmit" \
     || { fail "tsc --noEmit"; head -20 "$WORK/tsc.log" | sed 's/^/    /'; }
-(cd "$PACK" && ./node_modules/.bin/vitest run src --reporter=json --outputFile="$WORK/vitest.json" > "$WORK/vitest.log" 2>&1)
-(cd "$PACK" && ./node_modules/.bin/vitest run --config verify/no-guard.config.mjs verify --reporter=json \
-    --outputFile="$WORK/vitest-no-guard.json" > "$WORK/vitest-no-guard.log" 2>&1)
+# The EXIT CODE as well as the report: an error thrown outside any test (a timer callback, say) makes
+# vitest exit 1 while its JSON report still says every test passed (measured, vitest 4.1).
+vitest_run() {
+    local name="$1"; shift
+    if (cd "$PACK" && ./node_modules/.bin/vitest run "$@" --reporter=json --outputFile="$WORK/$name.json" \
+            > "$WORK/$name.log" 2>&1); then
+        pass "vitest $* exited 0"
+    else
+        fail "vitest $* exited non-zero (an unhandled error outside any test?)"
+        grep -iE "unhandled|error" "$WORK/$name.log" | head -8 | sed 's/^/    /'
+    fi
+}
+vitest_run vitest src
+vitest_run vitest-no-guard --config verify/no-guard.config.mjs verify
 python3 -I - "$WORK" <<'PY' || FAILURES=$((FAILURES + $?))
 import json, os, sys
 work = sys.argv[1]
@@ -213,6 +229,10 @@ check("vitest.json", [
     SELF + "a throw from a frame callback", SELF + "createRoot", SELF + "hydrateRoot",
     SELF + "a problem reported with valid data", SELF + "a throw on an absent value",
     SELF + "a subscription left after dispose is noted, not failed",
+    SELF + "a pack.json that does not parse",
+    SELF + "a theme listener that throws", SELF + "a visibility listener that throws",
+    SELF + "a region-label listener that throws", SELF + "a settings watcher that throws",
+    SELF + "a createRoot outside any mount (at import, say) is reported by the next check",
 ])
 check("vitest-no-guard.json", ["without panelPackTest() the kit fails, naming it"])
 # EXACT cases and steps: a kit whose loop ran nothing would pass every test above.

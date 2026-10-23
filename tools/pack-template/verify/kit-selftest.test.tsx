@@ -185,6 +185,66 @@ describe('kit selftest (installed kit)', () => {
     ).toContain('(every value absent): mount threw: absent-boom');
   });
 
+  it('a pack.json that does not parse', async () => {
+    expect(
+      await checkPack(await import('./index.js'), { ...declaration, version: 'one' }).then((r) =>
+        r.failures.join('\n')
+      )
+    ).toContain('pack.json /version');
+  });
+
+  const throwing = (
+    subscribe: (ctx: PanelContext, cb: () => void) => () => void,
+    what: string
+  ): MountPanel =>
+    function mount(_el, ctx) {
+      const off = subscribe(ctx, () => {
+        throw new Error(`${what}-boom`);
+      });
+      return { dispose: off };
+    };
+
+  it('a theme listener that throws', async () => {
+    expect(
+      await failures(withList(throwing((ctx, cb) => ctx.theme.onChange(cb), 'theme')))
+    ).toContain('its theme listener threw: theme-boom');
+  });
+
+  it('a visibility listener that throws', async () => {
+    expect(
+      await failures(withList(throwing((ctx, cb) => ctx.visibility.onChange(cb), 'visibility')))
+    ).toContain('its visibility listener threw: visibility-boom');
+  });
+
+  it('a region-label listener that throws', async () => {
+    expect(
+      await failures(withList(throwing((ctx, cb) => ctx.regionLabel.onChange(cb), 'label')))
+    ).toContain('its regionLabel listener threw: label-boom');
+  });
+
+  it('a settings watcher that throws', async () => {
+    // The template declares no setting, so this case declares one for the watcher to hear.
+    const [list] = declaration.viewTypes;
+    const withSetting = {
+      ...declaration,
+      viewTypes: [
+        { ...list, settings: [{ id: 'example.tint', type: 'color', scopes: ['global'] }] },
+      ],
+    };
+    const report = await checkPack(
+      withList(throwing((ctx, cb) => ctx.settings.watch('example.tint', cb), 'watch')),
+      withSetting
+    );
+    expect(report.failures.join('\n')).toContain('its settings.watch listener threw: watch-boom');
+  });
+
+  it('a createRoot outside any mount (at import, say) is reported by the next check', async () => {
+    createRoot(document.createElement('div')).unmount(); // as a module-scope root would, before the check
+    expect(await failures(await import('./index.js'))).toContain(
+      'createRoot was called outside any of the kit'
+    );
+  });
+
   it('a subscription left after dispose is noted, not failed', async () => {
     const report = await checkPack(
       withList((_el, ctx) => {

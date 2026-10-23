@@ -245,7 +245,14 @@ export function fakePanel(viewType: ViewTypeDeclaration, opts: FakePanelOptions 
   const settings: PanelContext['settings'] = {
     ...accessor,
     watch: (id, cb) => {
-      const off = accessor.watch(id, cb);
+      // Guarded as the shell guards it: a throw is the panel's problem, not the settings service's.
+      const off = accessor.watch(id, (value) => {
+        try {
+          cb(value as never);
+        } catch (error) {
+          listenerErrors.push({ kind: 'settings.watch', error });
+        }
+      });
       const tracked = add('settings.watch', () => undefined);
       return () => {
         off();
@@ -348,6 +355,9 @@ export function fakePanel(viewType: ViewTypeDeclaration, opts: FakePanelOptions 
       return out;
     },
     retire: () => {
+      // As the shell's unmountPack: the pack's portal is cleared after its dispose, so a React pack whose
+      // dispose does not render(null) itself still has its tree (and its effects' cleanups) unmounted.
+      react.request(null);
       live = false;
     },
     close: async () => {

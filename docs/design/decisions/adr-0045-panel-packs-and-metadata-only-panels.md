@@ -884,8 +884,10 @@ lazy chunk before any operator bundle is imported.
 
 #### S6 as designed (#276)
 
-This section refines D11; where it narrows a D11 or D8 sentence, it says so. Design gate: one round
-(five Majors and seven Minors, all addressed below, each with its mutation where it has one).
+This section refines D11; where it narrows a D11 or D8 sentence, it says so. Design gate: two rounds
+(round 1: five Majors and six Minors; round 2, against the code: one Major, a false green in the gate,
+and four Minors). The MR review's findings are folded in too. Each is addressed below, with its mutation
+where it has one.
 
 **Facts it rests on** (each established by reading the named line, not recalled):
 
@@ -903,8 +905,8 @@ This section refines D11; where it narrows a D11 or D8 sentence, it says so. Des
   throwing theme listener escaped into the theme switch and skipped every later subscriber, and a
   LEAKED one kept calling into a disposed pack. `context()` now routes every one of them through
   `heldListeners(guard)`: each runs under `guard` (a throw is this panel's problem), and all are dropped
-  when the pack is, as the data feed's already were. Mutation: hand the theme callback over unwrapped
-  and both new `pack-view.test.ts` cases go red.
+  when the pack is, as the data feed's already were. Mutation: hand any ONE of the four callbacks over
+  unwrapped and exactly that kind's two `pack-view.test.ts` cases go red (each run separately).
 - *What the shell hands a pack.* `pack-view.ts` `context()`: `options` from `resolveOptions`; `bound`
   from the view's `bind` (always true for a required slot: the D8 pre-check refuses the view first, and
   `contract.ts` documents it); `theme.echarts()` from `deriveEChartsTheme(tokens)`; `render` and
@@ -946,11 +948,16 @@ bundle), never imported by the shell.
   no default-export pack; contract, id or version mismatch; a declared type with no mount; a mount the
   declaration does not name (*stricter than the shell*, which ignores it: it is almost always a misspelt
   type); `mount` not returning `{ dispose }` (*stricter*: the shell tolerates `undefined`; the type
-  does not); a throw from mount, any listener, or dispose; a React render error; an error event on
-  `window` (a throw from a frame or timer callback); `createRoot` or `hydrateRoot` called by the pack;
-  and a problem reported in case 1, where the data is valid.
+  does not); a throw from mount, any listener (data, theme, visibility, region label, a settings
+  watcher), or dispose; a React render error; an error event on `window` (a throw from a FRAME
+  callback: jsdom's `requestAnimationFrame` reports it there); `createRoot` or `hydrateRoot` called by
+  the pack, during a check or BEFORE it (a pack's module scope runs at import, before `checkPack`
+  watches: such roots are held and reported by the next check); and a problem reported in case 1, where
+  the data is valid.
 - **Notes, not failures:** a problem reported in cases 2 and 3, and a subscription still held after
   dispose (the shell now drops those itself, above, so it is hygiene, not a user-visible problem).
+  After dispose the fake clears the pack's portal, as `unmountPack` does, so a React pack's effect
+  cleanups run whether or not its own dispose renders `null`.
 - **`PackReport.ran`** lists each type × case and the steps that ran, so a caller can assert the kit
   did its work, not just that it returned (the gate does, below).
 - **`reportProblem` works:** the fake records every call. `fakePanel(viewTypeOf(declaration, type))`
@@ -976,14 +983,19 @@ bundle), never imported by the shell.
     is a browser test's job. Mutation: without the setup file, the finance pack's SHIPPED module (canvas
     renderer) fails the kit.
 - **Limits, stated in the SDK:** a dependency vitest externalizes is not transformed, so a `createRoot`
-  inside one is not seen (the build's refusal covers a built pack); work deferred past the flush (a
-  timer longer than a frame) is not seen.
+  inside one is not seen (the build's refusal covers a built pack); work deferred past the flush is not
+  seen; a throw from a TIMER callback, or an unhandled rejection, is a Node error under vitest's jsdom
+  (its `setTimeout` is Node's), never a window error event, so the kit does not attribute it: vitest
+  reports it and exits non-zero, and the gate fails on that exit code (below); and checks share global
+  hooks, so two must not run at once (`it.concurrent`).
 
 **The template, `tools/pack-template/`.** A one-panel pack (`example.list`: rows, a required `label`, an
 optional numeric `value`, an option; rendered with an antd `Table` through `ctx.render`), its
 `pack.json`, `vite.config.mjs` (`panelPack()`), `vitest.config.mjs` (`panelPackTest()`), a test running
 `assertPack` and one driving `fakePanel`, and a README. Its `@soliscode/panel-sdk` is pinned to the
-first release that ships the SDK (0.1.2); the gate rewrites it per mode. Its `react`, `react-dom` and
+first release that ships the SDK (0.1.2), and stays there: it names where an author starts, and the
+README says to set the release they build against. The gate never reads it (it overrides or rewrites it
+per mode), so an old pin cannot make the gate test an old SDK. Its `react`, `react-dom` and
 `antd` ranges must EQUAL the shell's (`app-shell` devDependencies), which the gate checks; a range
 resolves to the newest in range, not the shell's lockfile, and the shared-module shim warns at runtime
 if the shell's copy lacks a name the pack was built against.
@@ -1006,13 +1018,16 @@ It is a release gate (`gates.list`: `pack-template`) and is run after changing t
 - **freshness:** the SDK is installed under the scratch `node_modules`, not linked into the repo, and
   (tarball modes) its `dist/testing.js` is byte-identical to the tarball just packed;
 - **the tests ran:** vitest's JSON report, the EXACT set of test names, all passed (an unexpected test
-  fails too);
+  fails too), AND each vitest run's exit code. Round 2 measured why both: an error thrown outside any
+  test makes vitest exit 1 while its JSON report still says every test passed. Mutation: a template
+  mount that throws from a `setTimeout` was GREEN on the report alone; it is red on the exit code;
 - **the kit ran:** `PackReport.ran` for the template (carried in the test's `meta`) equals EXACTLY
   `example.list` × three cases × every step. Mutation: a kit loop that runs no case left the template's
   own "passes the kit" test GREEN; this check, and every selftest case, went red;
 - **the kit is live in an installed copy:** `verify/kit-selftest.test.tsx` (copied in by the script
-  only) has one deliberately broken pack per failure class and asserts each by name, plus the template
-  passing with no failures and no notes; `verify/no-guard.*` runs the kit WITHOUT `panelPackTest()` and
+  only) has one deliberately broken pack per failure class (23 cases, including a declaration that does
+  not parse, each listener kind throwing, and a root created before the check) and asserts each by name,
+  plus the template passing with no failures and no notes; `verify/no-guard.*` runs the kit WITHOUT `panelPackTest()` and
   expects it to fail. Mutation: a spy plugin that redirects nothing turns exactly the createRoot and
   hydrateRoot cases red;
 - **the build went through the preset:** one bundle plus `pack.json` and a `pack-index.json` naming it
