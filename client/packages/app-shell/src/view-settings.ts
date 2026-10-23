@@ -11,6 +11,7 @@
  * importing `table-view` (and with it the whole grid) into the React chrome.
  */
 import { panelViews, type PanelModel } from './interpreter.js';
+import { firstPartyPacks, type PackRegistry } from './packs.js';
 
 /** Row flash highlight duration, read by the table view (`SolisGrid.flashDurationMs`). */
 export const SETTING_FLASH_DURATION_MS = 'grid.flashDurationMs';
@@ -34,7 +35,7 @@ export function asFlashDuration(value: unknown): number | undefined {
  * Keyed by `ViewModel.type`, which is exactly what `mountViewContent` switches on, so a view type that
  * starts consuming a setting is one entry away — and one that consumes none simply isn't listed.
  */
-const CONSUMED_BY_VIEW_TYPE: ReadonlyMap<string, readonly string[]> = new Map([
+export const CONSUMED_BY_VIEW_TYPE: ReadonlyMap<string, readonly string[]> = new Map([
   ['table', [SETTING_FLASH_DURATION_MS]],
 ]);
 
@@ -57,13 +58,29 @@ export function hostedViewTypes(panel: PanelModel): ReadonlySet<string> {
   return new Set(panelViews(panel).map((view) => view.type));
 }
 
+/**
+ * The setting ids a view of `type` reads: a core type's from {@link CONSUMED_BY_VIEW_TYPE} (pinned to the
+ * server's list by `metadata/vectors/view-types/consumed-settings.json`), a pack type's from its pack's
+ * declaration (ADR-0045 D3, #273).
+ */
+export function consumedSettings(
+  type: string,
+  packs: PackRegistry = firstPartyPacks
+): readonly string[] {
+  return CONSUMED_BY_VIEW_TYPE.get(type) ?? packs.consumedSettings(type);
+}
+
 /** Whether a panel-scoped declaration applies to a panel hosting `types` (see the module comment). */
-export function panelSettingApplies(id: string, types: ReadonlySet<string>): boolean {
+export function panelSettingApplies(
+  id: string,
+  types: ReadonlySet<string>,
+  packs: PackRegistry = firstPartyPacks
+): boolean {
   if (id.startsWith(PANEL_CHROME_PREFIX)) {
     return true;
   }
   for (const type of types) {
-    if (CONSUMED_BY_VIEW_TYPE.get(type)?.includes(id) === true) {
+    if (consumedSettings(type, packs).includes(id)) {
       return true;
     }
   }

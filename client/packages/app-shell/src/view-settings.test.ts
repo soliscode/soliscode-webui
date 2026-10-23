@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import type { LayoutNode, PanelModel, ViewModel } from './interpreter.js';
-import { asFlashDuration, hostedViewTypes, panelSettingApplies } from './view-settings.js';
+import { createPackRegistry } from './packs.js';
+import {
+  CONSUMED_BY_VIEW_TYPE,
+  asFlashDuration,
+  consumedSettings,
+  hostedViewTypes,
+  panelSettingApplies,
+} from './view-settings.js';
 
 const view = (id: string, type: string): ViewModel => ({
   id,
@@ -90,5 +97,54 @@ describe('asFlashDuration', () => {
     expect(asFlashDuration(undefined)).toBeUndefined();
     expect(asFlashDuration(null)).toBeUndefined();
     expect(asFlashDuration(true)).toBeUndefined();
+  });
+});
+
+describe('consumed settings (ADR-0045 D6/D7, #273)', () => {
+  it("the core list is the shared fixture the server's ViewTypeCatalog reads", async () => {
+    const { readFileSync } = await import('node:fs');
+    const { dirname, join } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const file = join(
+      dirname(fileURLToPath(import.meta.url)),
+      '../../../../metadata/vectors/view-types/consumed-settings.json'
+    );
+    const fixture = (
+      JSON.parse(readFileSync(file, 'utf8')) as {
+        consumedSettings: Record<string, string[]>;
+      }
+    ).consumedSettings;
+    for (const [type, ids] of Object.entries(fixture)) {
+      expect(consumedSettings(type)).toEqual(ids);
+    }
+    // ...and the client lists no core type the fixture does not.
+    for (const type of CONSUMED_BY_VIEW_TYPE.keys()) {
+      expect(Object.keys(fixture)).toContain(type);
+    }
+  });
+
+  it("a pack type consumes its declaration's settings, and its panel lists them", () => {
+    const packs = createPackRegistry([
+      {
+        declaration: {
+          id: 'probe',
+          version: '1.0.0',
+          contract: 1,
+          viewTypes: [
+            {
+              name: 'bars',
+              title: 'Bars',
+              data: { mode: 'rows' },
+              slots: { a: { types: ['string'] } },
+              settings: [{ id: 'probe.upColor', type: 'color', scopes: ['panel'] }],
+            },
+          ],
+        },
+        load: () => Promise.reject(new Error('unused')),
+      },
+    ]);
+    expect(consumedSettings('probe.bars', packs)).toEqual(['probe.upColor']);
+    expect(panelSettingApplies('probe.upColor', new Set(['probe.bars']), packs)).toBe(true);
+    expect(panelSettingApplies('probe.upColor', new Set(['table']), packs)).toBe(false);
   });
 });

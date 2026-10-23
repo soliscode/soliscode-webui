@@ -42,16 +42,32 @@ module.exports = {
       to: { dependencyTypes: ['npm'], path: '^(react|react-dom)$' },
     },
     {
+      // ADR-0045 D4: the panel contract sits ABOVE these packages and below app-shell. One of them
+      // importing it (even a type, tsPreCompilationDeps) would close a cycle through the contract.
+      name: 'panel-sdk-sits-above-the-core-packages',
+      severity: 'error',
+      from: {
+        path: '^client/packages/(protocol|connection|data|expr|theme|components|layout|settings)/',
+      },
+      // The workspace path for a resolved import; the bare name for one whose package does not (yet)
+      // declare the dependency, which depcruise records unresolved.
+      to: { path: '^(client/packages/panel-sdk/|@soliscode/panel-sdk$)' },
+    },
+    {
       name: 'only-apps-import-app-shell',
       severity: 'error',
       comment: 'app-shell is the composition root (doc 12): only apps/ entries may import it.',
       from: { path: '^client/packages/(?!app-shell)' },
-      to: { path: '^client/packages/app-shell' },
+      to: { path: '^(client/packages/app-shell|@soliscode/app-shell$)' },
     },
   ],
   options: {
-    doNotFollow: { path: 'node_modules' },
-    exclude: { path: '(^|/)(dist|coverage|src/gen)/' },
+    // A workspace import (`@soliscode/x`) resolves through the pnpm link to `client/packages/x/dist/...`.
+    // Not FOLLOWED (a build output has nothing to check), but kept in the graph, so the cross-package
+    // rules above can see the edge. Excluding `dist` dropped every such edge, and those rules checked
+    // nothing for a package import (#273).
+    doNotFollow: { path: '(node_modules|(^|/)dist/)' },
+    exclude: { path: '(^|/)(coverage|src/gen)/' },
     tsPreCompilationDeps: true,
   },
 };

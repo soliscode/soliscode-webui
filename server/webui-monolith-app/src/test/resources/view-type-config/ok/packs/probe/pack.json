@@ -15,24 +15,15 @@
       },
       "slots": {
         "time": {
-          "types": [
-            "timestamp",
-            "int64"
-          ],
+          "types": ["timestamp", "int64"],
           "required": true
         },
         "value": {
-          "types": [
-            "int64",
-            "float64",
-            "decimal"
-          ],
+          "types": ["int64", "float64", "decimal"],
           "required": true
         },
         "series": {
-          "types": [
-            "string"
-          ]
+          "types": ["string"]
         }
       },
       "options": [
@@ -53,11 +44,7 @@
         {
           "id": "probe.upColor",
           "type": "color",
-          "scopes": [
-            "global",
-            "app",
-            "panel"
-          ]
+          "scopes": ["global", "app", "panel"]
         }
       ]
     }

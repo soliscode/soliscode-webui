@@ -148,6 +148,8 @@ export class SettingsService {
   private readonly baselines = new Map<string, { had: boolean; prev: unknown }>();
   /** Ids currently sourced from app metadata — tracked so a METADATA_UPDATE can drop the removed ones. */
   private readonly metadataIds = new Set<string>();
+  /** Per-panel declared defaults (ADR-0045 D7), set from metadata by {@link setPanelDefaults}. */
+  private panelDefaults: ReadonlyMap<string, ReadonlyMap<string, unknown>> = new Map();
   /** Ids registered from framework/code (via {@link register}) — metadata must never clobber or drop these. */
   private readonly codeIds = new Set<string>();
   private readonly valueValidators: SettingValueValidators;
@@ -398,7 +400,24 @@ export class SettingsService {
         return { value, source: scope };
       }
     }
+    // The author's per-panel default (`settingDefaults`, ADR-0045 D7, #273): beneath every user-set scope,
+    // above the declaration's own. Keyed by PANEL, so the panel header (no viewId) and every view in the
+    // panel resolve the same value. A value its declaration rejects is ignored, as a stored one would be.
+    const panelDefault =
+      ctx.panelId === undefined ? undefined : this.panelDefaults.get(ctx.panelId)?.get(id);
+    if (panelDefault !== undefined && this.valueMatches(decl, panelDefault)) {
+      return { value: panelDefault, source: 'default' };
+    }
     return { value: decl.default, source: 'default' };
+  }
+
+  /**
+   * Replace every panel's declared defaults (ADR-0045 D7): panel id → setting id → value, from the active
+   * metadata. Watchers re-fire, so an open panel follows a republish that changes a default.
+   */
+  setPanelDefaults(next: ReadonlyMap<string, ReadonlyMap<string, unknown>>): void {
+    this.panelDefaults = next;
+    this.notify();
   }
 
   /**

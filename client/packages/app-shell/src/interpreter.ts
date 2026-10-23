@@ -515,6 +515,15 @@ export interface ViewModel {
    * {@link chartHistoryBinding}. Undefined ⇒ the chart accrues points live, exactly as before.
    */
   chartHistory?: ChartHistoryBinding;
+  /**
+   * 1.22 (ADR-0045 D5, #273): a PACK view's slot → column map. Non-string entries are dropped (publish
+   * refuses them). The shell applies it, so the pack reads slots, never columns.
+   */
+  bind?: Readonly<Record<string, string>>;
+  /** 1.22: a PACK view's raw `config` (option id → value); defaults and checks come from its declaration. */
+  options?: Readonly<Record<string, unknown>>;
+  /** 1.22 (D7): the author's defaults for settings this view consumes; resolved per PANEL. */
+  settingDefaults?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -1927,6 +1936,8 @@ interface SchemaGates {
   v116: boolean;
   /** 1.20+: a view column may declare `hidden` — available in the chooser, off by default (#230). */
   v120: boolean;
+  /** 1.22+: pack view types, `bind`, and `settingDefaults` (ADR-0045, #273). */
+  v122: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -2069,6 +2080,7 @@ export function parseAppModel(json: string): AppModel {
     // the key means nothing by it — publish did not validate it then, so reading it would make a
     // column vanish from a view that has rendered it for a year.
     v120: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 20,
+    v122: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 22,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3541,7 +3553,60 @@ function interpretView(
         ? undefined
         : chartHistoryBinding(chartConfig, tables.get(table ?? '')),
     linking: interpretLinking(v['linking']),
+    ...(gates.v122 ? interpretPackKeys(v, type) : {}),
   };
+}
+
+/**
+ * The 1.22 view keys (ADR-0045 D5/D7). Lenient per ADR-0015: a malformed entry is dropped, never thrown —
+ * publish refuses it, and the pack mount reports what is left unbound in the panel (D8). `bind` and the
+ * raw `options` belong to PACK types only (a core type binds through its config); `settingDefaults` to any.
+ */
+function interpretPackKeys(
+  v: Json,
+  type: string
+): Pick<ViewModel, 'bind' | 'options' | 'settingDefaults'> {
+  const isPack = isPackViewType(type);
+  // A plain object only: `obj()` passes an array through, which would read `["t"]` as slot "0".
+  const plain = (x: unknown): Json => (Array.isArray(x) ? {} : obj(x));
+  const bind = Object.fromEntries(
+    Object.entries(plain(v['bind'])).filter((e): e is [string, string] => typeof e[1] === 'string')
+  );
+  const defaults = plain(v['settingDefaults']);
+  return {
+    ...(isPack ? { bind, options: { ...plain(v['config']) } } : {}),
+    ...(Object.keys(defaults).length > 0 ? { settingDefaults: { ...defaults } } : {}),
+  };
+}
+
+/** A pack-qualified view type, `<packId>.<name>` (ADR-0045 D2); core types are unqualified. */
+export function isPackViewType(type: string): boolean {
+  return /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(type);
+}
+
+/**
+ * Every panel's declared setting defaults (ADR-0045 D7): panel id → setting id → value, from its views'
+ * `settingDefaults`. Publish refuses two views in one panel disagreeing; should a document reach the
+ * client anyway, the first view in document order wins, so the panel still has ONE value to show.
+ */
+export function panelSettingDefaults(
+  panels: ReadonlyMap<string, PanelModel>
+): ReadonlyMap<string, ReadonlyMap<string, unknown>> {
+  const out = new Map<string, ReadonlyMap<string, unknown>>();
+  for (const [panelId, panel] of panels) {
+    const defaults = new Map<string, unknown>();
+    for (const view of panelViews(panel)) {
+      for (const [id, value] of Object.entries(view.settingDefaults ?? {})) {
+        if (!defaults.has(id)) {
+          defaults.set(id, value);
+        }
+      }
+    }
+    if (defaults.size > 0) {
+      out.set(panelId, defaults);
+    }
+  }
+  return out;
 }
 
 /**

@@ -12,6 +12,8 @@ import type { MountPortal } from './portal-mount.js';
 export interface PortalEntry {
   host: HTMLElement;
   node: ReactNode;
+  /** The registration that owns the entry: a remount gets a new one (and so a fresh error boundary). */
+  token: number;
 }
 
 export interface PortalRegistry {
@@ -39,7 +41,7 @@ export function createPortalRegistry(): PortalRegistry {
     return {
       render: (node) => {
         owners.set(viewKey, token); // this registration now owns the key
-        commit(new Map(mounts).set(viewKey, { host, node }));
+        commit(new Map(mounts).set(viewKey, { host, node, token }));
       },
       dispose: () => {
         if (owners.get(viewKey) !== token) {
