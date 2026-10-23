@@ -280,6 +280,9 @@ if ! done_step checked; then
   purge_m2
   bash "$DIR/src/tools/plugin-template/verify.sh" --released "$VERSION" --repo "$STAGING_URL" \
     || die "the plugin template does not build against the staged $VERSION"
+  # The panel pack template, against the STAGED npm tarballs, with C's own template and script (#276).
+  bash "$DIR/src/tools/pack-template/verify.sh" --tarballs "$DIR/npm" \
+    || die "the panel pack template does not build and pass its kit against the staged $VERSION"
 
   purge_m2
   nc="$DIR/check-npm"; rm -rf "$nc"

@@ -1,0 +1,26 @@
+{
+  "id": "example",
+  "version": "1.0.0",
+  "contract": 1,
+  "viewTypes": [
+    {
+      "name": "list",
+      "title": "Example list",
+      "data": { "mode": "rows", "window": 200 },
+      "slots": {
+        "label": { "types": ["string"], "required": true },
+        "value": { "types": ["decimal", "float64", "int64"], "required": false }
+      },
+      "options": [
+        {
+          "id": "maxRows",
+          "type": "integer",
+          "title": "Rows shown",
+          "default": 20,
+          "minimum": 1,
+          "maximum": 200
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreBinaries": ["semgrep", "python3"],
+  "ignore": ["tools/pack-template/**"],
   "workspaces": {
     ".": {
       "entry": [],
