@@ -337,7 +337,7 @@ def cmd_npm_check_staging(directory, version, src):
     if not manifests:
         die(f"npm-check-staging: no tarballs in {directory}")
     problems = npm_staging_problems(manifests, version)
-    # Every source package must be staged: a pack that failed silently would otherwise publish 8 of 9.
+    # Every source package must be staged: a pack that failed silently would otherwise publish all but one.
     staged = {m["name"] for m in manifests.values()}
     expected = source_package_names(src)
     problems += [f"{n}: in client/packages but not staged" for n in sorted(expected - staged)]

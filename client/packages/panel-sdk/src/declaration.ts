@@ -1,0 +1,467 @@
+/**
+ * A panel pack's declaration, `pack.json` (ADR-0045 D1/D3, #273): its id, version, contract major and view
+ * types — slots, data feed, options and settings. Everything the shell needs to build a pack panel's feed,
+ * apply its option defaults and check its bindings, and everything the server needs to validate a view of
+ * its types at publish.
+ *
+ * The validity rule is ONE rule in two languages: this parser and the server's `PackDeclaration` both run
+ * `metadata/vectors/packs/declarations.json`. Change it there first. It is strict — an unknown key is an
+ * error at every level — because a typo in a declaration would otherwise drop a slot or an option silently.
+ */
+import { valueMatchesDeclaration, type SettingDeclaration } from '@soliscode/settings';
+
+import { own } from './slots.js';
+
+/** The panel contract majors this shell implements. */
+export const SUPPORTED_CONTRACTS: readonly number[] = [1];
+
+/** doc 07's column types. */
+export const COLUMN_TYPES = [
+  'string',
+  'decimal',
+  'int64',
+  'float64',
+  'bool',
+  'timestamp',
+  'bytes',
+  'enum',
+] as const;
+export type ColumnType = (typeof COLUMN_TYPES)[number];
+
+const NAME = /^[a-z][a-z0-9-]*$/;
+const SLOT = /^[a-zA-Z][a-zA-Z0-9]*$/;
+const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/;
+/**
+ * Ids a pack may not take: the core view types (incl. withdrawn), the reserved setting prefixes, and the
+ * namespaces of the settings core view types consume (`grid.*`, from consumed-settings.json — a pack
+ * owning one would make every app that declares `grid.flashDurationMs` unpublishable).
+ */
+const RESERVED_IDS = new Set([
+  'grid',
+  'table',
+  'chart',
+  'form',
+  'record',
+  'custom',
+  'editor',
+  'chrome',
+  'theme',
+  'dialog',
+  'sound',
+]);
+const OPTION_TYPES = new Set(['string', 'integer', 'number', 'boolean', 'enum', 'color']);
+const SETTING_TYPES = new Set([
+  'string',
+  'integer',
+  'number',
+  'decimal',
+  'boolean',
+  'enum',
+  'color',
+  'duration',
+]);
+const SETTING_SCOPES = new Set(['global', 'app', 'panel', 'view']);
+const X_TYPES = new Set(['timestamp', 'int64', 'float64', 'decimal']);
+const MAX_WINDOW = 10_000;
+
+export interface SlotDeclaration {
+  readonly types: readonly ColumnType[];
+  readonly required: boolean;
+}
+
+export type DataDeclaration =
+  | {
+      readonly mode: 'rows';
+      readonly window: number;
+      readonly sort?: { readonly slot: string; readonly dir: 'asc' | 'desc' };
+    }
+  | {
+      readonly mode: 'series';
+      readonly x: string;
+      readonly seriesKey?: string;
+      readonly upsert: 'append' | 'byX';
+      readonly downsample: 'lttb' | 'none';
+    };
+
+/** An option or a setting: the setting-declaration vocabulary (doc 07). */
+export interface ValueDeclaration {
+  readonly id: string;
+  readonly type: string;
+  readonly default?: unknown;
+  readonly minimum?: number;
+  readonly maximum?: number;
+  readonly values?: readonly unknown[];
+  readonly title?: string;
+  readonly scopes?: readonly string[];
+}
+
+export interface ViewTypeDeclaration {
+  /** The qualified type, `<packId>.<name>`. */
+  readonly type: string;
+  readonly name: string;
+  readonly title: string;
+  readonly data: DataDeclaration;
+  readonly slots: Readonly<Record<string, SlotDeclaration>>;
+  readonly options: readonly ValueDeclaration[];
+  readonly settings: readonly ValueDeclaration[];
+}
+
+export interface PackDeclaration {
+  readonly id: string;
+  readonly version: string;
+  readonly contract: number;
+  /** By qualified type. */
+  readonly viewTypes: ReadonlyMap<string, ViewTypeDeclaration>;
+}
+
+export interface DeclarationError {
+  readonly path: string;
+  readonly message: string;
+}
+
+export type ParsedDeclaration =
+  | { readonly declaration: PackDeclaration; readonly errors: readonly [] }
+  | { readonly declaration: undefined; readonly errors: readonly DeclarationError[] };
+
+type Json = Record<string, unknown>;
+
+function isObject(v: unknown): v is Json {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function text(o: Json, key: string): string {
+  const v = o[key];
+  return typeof v === 'string' ? v : '';
+}
+
+/** Parse and validate a declaration. Never throws on bad input. */
+export function parsePackDeclaration(root: unknown): ParsedDeclaration {
+  const errors: DeclarationError[] = [];
+  const err = (path: string, message: string): void => {
+    errors.push({ path, message });
+  };
+  if (!isObject(root)) {
+    return {
+      declaration: undefined,
+      errors: [{ path: '/', message: 'a pack declaration must be an object' }],
+    };
+  }
+  onlyKeys(root, '', ['id', 'version', 'contract', 'viewTypes'], err);
+  const id = text(root, 'id');
+  if (!NAME.test(id)) {
+    err('/id', `pack id must match [a-z][a-z0-9-]*: '${id}'`);
+  } else if (RESERVED_IDS.has(id)) {
+    err('/id', `pack id '${id}' is reserved (a core view type or a setting namespace)`);
+  }
+  const version = text(root, 'version');
+  if (!VERSION.test(version)) {
+    err('/version', `pack version must be MAJOR.MINOR.PATCH: '${version}'`);
+  }
+  const contractRaw = root['contract'];
+  const contract = Number.isInteger(contractRaw) ? (contractRaw as number) : -1;
+  if (!SUPPORTED_CONTRACTS.includes(contract)) {
+    err('/contract', `unsupported panel contract: ${String(contractRaw)}`);
+  }
+  const viewTypes = new Map<string, ViewTypeDeclaration>();
+  const list = root['viewTypes'];
+  if (!Array.isArray(list) || list.length === 0) {
+    err('/viewTypes', 'a pack declares at least one view type');
+  } else {
+    list.forEach((node: unknown, i) => {
+      const vt = viewType(node, `/viewTypes/${String(i)}`, id, err);
+      if (vt !== undefined) {
+        if (viewTypes.has(vt.type)) {
+          err(`/viewTypes/${String(i)}/name`, `duplicate view type: ${vt.name}`);
+        } else {
+          viewTypes.set(vt.type, vt);
+        }
+      }
+    });
+  }
+  if (errors.length > 0) {
+    return { declaration: undefined, errors };
+  }
+  return { declaration: { id, version, contract, viewTypes }, errors: [] };
+}
+
+type Err = (path: string, message: string) => void;
+
+function viewType(
+  node: unknown,
+  base: string,
+  packId: string,
+  err: Err
+): ViewTypeDeclaration | undefined {
+  if (!isObject(node)) {
+    err(base, 'a view type must be an object');
+    return undefined;
+  }
+  onlyKeys(node, base, ['name', 'title', 'data', 'slots', 'options', 'settings'], err);
+  const name = text(node, 'name');
+  if (!NAME.test(name)) {
+    err(`${base}/name`, `view type name must match [a-z][a-z0-9-]*: '${name}'`);
+  }
+  const title = text(node, 'title');
+  if (title.trim() === '') {
+    err(`${base}/title`, 'a view type needs a non-blank title');
+  }
+  const slots = slotsOf(node['slots'], `${base}/slots`, err);
+  const data = dataOf(node['data'], `${base}/data`, slots, err);
+  const options = declarations(node['options'], `${base}/options`, err, (d, p) => {
+    option(d, p, err);
+  });
+  const settings = declarations(node['settings'], `${base}/settings`, err, (d, p) => {
+    setting(d, p, packId, err);
+  });
+  if (data === undefined) {
+    return undefined;
+  }
+  return { type: `${packId}.${name}`, name, title, data, slots, options, settings };
+}
+
+function slotsOf(node: unknown, base: string, err: Err): Record<string, SlotDeclaration> {
+  // No prototype: a slot named like an Object member must be just a key (#273 review).
+  const slots = Object.create(null) as Record<string, SlotDeclaration>;
+  if (!isObject(node) || Object.keys(node).length === 0) {
+    err(base, 'a view type declares at least one slot');
+    return slots;
+  }
+  for (const [key, slot] of Object.entries(node)) {
+    const path = `${base}/${key}`;
+    if (!SLOT.test(key)) {
+      err(path, `slot name must match [a-zA-Z][a-zA-Z0-9]*: '${key}'`);
+    }
+    if (!isObject(slot)) {
+      err(path, 'a slot must be an object');
+      continue;
+    }
+    onlyKeys(slot, path, ['types', 'required'], err);
+    const types: ColumnType[] = [];
+    const list = slot['types'];
+    if (!Array.isArray(list) || list.length === 0) {
+      err(`${path}/types`, 'a slot accepts at least one column type');
+    } else {
+      for (const t of list) {
+        if (typeof t !== 'string' || !(COLUMN_TYPES as readonly string[]).includes(t)) {
+          err(`${path}/types`, `unknown column type: ${JSON.stringify(t)}`);
+        } else if (types.includes(t as ColumnType)) {
+          err(`${path}/types`, `duplicate column type: ${t}`);
+        } else {
+          types.push(t as ColumnType);
+        }
+      }
+    }
+    const required = slot['required'];
+    if (required !== undefined && typeof required !== 'boolean') {
+      err(`${path}/required`, "'required' must be a boolean");
+    }
+    slots[key] = { types, required: required === true };
+  }
+  return slots;
+}
+
+function dataOf(
+  node: unknown,
+  base: string,
+  slots: Record<string, SlotDeclaration>,
+  err: Err
+): DataDeclaration | undefined {
+  if (!isObject(node)) {
+    err(base, "a view type declares its 'data' feed");
+    return undefined;
+  }
+  const mode = text(node, 'mode');
+  if (mode === 'rows') {
+    onlyKeys(node, base, ['mode', 'window', 'sort'], err);
+    let window = 1000;
+    const w = node['window'];
+    if (w !== undefined) {
+      if (!Number.isInteger(w) || (w as number) < 1 || (w as number) > MAX_WINDOW) {
+        err(`${base}/window`, `window must be an integer in 1..${String(MAX_WINDOW)}`);
+      } else {
+        window = w as number;
+      }
+    }
+    const sortNode = node['sort'];
+    if (sortNode === undefined) {
+      return { mode: 'rows', window };
+    }
+    if (!isObject(sortNode)) {
+      err(`${base}/sort`, "'sort' must be an object");
+      return { mode: 'rows', window };
+    }
+    onlyKeys(sortNode, `${base}/sort`, ['slot', 'dir'], err);
+    const slot = text(sortNode, 'slot');
+    const dir = sortNode['dir'] === undefined ? 'asc' : text(sortNode, 'dir');
+    if (own(slots, slot) === undefined) {
+      err(`${base}/sort/slot`, `sort names no declared slot: '${slot}'`);
+    }
+    if (dir !== 'asc' && dir !== 'desc') {
+      err(`${base}/sort/dir`, "sort dir must be 'asc' or 'desc'");
+      return { mode: 'rows', window };
+    }
+    return { mode: 'rows', window, sort: { slot, dir } };
+  }
+  if (mode === 'series') {
+    onlyKeys(node, base, ['mode', 'x', 'seriesKey', 'upsert', 'downsample'], err);
+    const x = text(node, 'x');
+    const xSlot = own(slots, x);
+    if (xSlot === undefined) {
+      err(`${base}/x`, `x names no declared slot: '${x}'`);
+    } else if (!xSlot.types.every((t) => X_TYPES.has(t))) {
+      err(`${base}/x`, 'the x slot may accept only timestamp/int64/float64/decimal');
+    }
+    let seriesKey: string | undefined;
+    if (node['seriesKey'] !== undefined) {
+      seriesKey = text(node, 'seriesKey');
+      const key = own(slots, seriesKey);
+      if (key === undefined) {
+        err(`${base}/seriesKey`, `seriesKey names no declared slot: '${seriesKey}'`);
+      } else if (key.types.includes('bytes')) {
+        err(`${base}/seriesKey`, 'the seriesKey slot may not accept bytes');
+      }
+    }
+    const upsert = node['upsert'] === undefined ? 'append' : text(node, 'upsert');
+    if (upsert !== 'append' && upsert !== 'byX') {
+      err(`${base}/upsert`, "upsert must be 'append' or 'byX'");
+      return undefined;
+    }
+    const downsample =
+      node['downsample'] === undefined
+        ? upsert === 'byX'
+          ? 'none'
+          : 'lttb'
+        : text(node, 'downsample');
+    if (downsample !== 'lttb' && downsample !== 'none') {
+      err(`${base}/downsample`, "downsample must be 'lttb' or 'none'");
+      return undefined;
+    }
+    if (upsert === 'byX' && downsample === 'lttb') {
+      err(`${base}/downsample`, "an upsert 'byX' series cannot be downsampled (use 'none')");
+    }
+    return {
+      mode: 'series',
+      x,
+      ...(seriesKey !== undefined ? { seriesKey } : {}),
+      upsert,
+      downsample,
+    };
+  }
+  err(`${base}/mode`, `data mode must be 'rows' or 'series': '${mode}'`);
+  return undefined;
+}
+
+function declarations(
+  list: unknown,
+  base: string,
+  err: Err,
+  check: (decl: Json, path: string) => void
+): ValueDeclaration[] {
+  const out: ValueDeclaration[] = [];
+  if (list === undefined) {
+    return out;
+  }
+  if (!Array.isArray(list)) {
+    err(base, 'must be an array');
+    return out;
+  }
+  const seen = new Set<string>();
+  list.forEach((decl: unknown, i) => {
+    const path = `${base}/${String(i)}`;
+    if (!isObject(decl)) {
+      err(path, 'must be an object');
+      return;
+    }
+    check(decl, path);
+    const id = text(decl, 'id');
+    if (seen.has(id)) {
+      err(`${path}/id`, `duplicate id: ${id}`);
+    }
+    seen.add(id);
+    out.push(decl as unknown as ValueDeclaration);
+  });
+  return out;
+}
+
+function option(decl: Json, path: string, err: Err): void {
+  onlyKeys(decl, path, ['id', 'type', 'default', 'minimum', 'maximum', 'values', 'title'], err);
+  const id = text(decl, 'id');
+  if (!SLOT.test(id)) {
+    err(`${path}/id`, `option id must match [a-zA-Z][a-zA-Z0-9]*: '${id}'`);
+  }
+  typedValueRules(decl, path, OPTION_TYPES, err);
+}
+
+function setting(decl: Json, path: string, packId: string, err: Err): void {
+  onlyKeys(
+    decl,
+    path,
+    ['id', 'type', 'default', 'minimum', 'maximum', 'values', 'title', 'scopes'],
+    err
+  );
+  const id = text(decl, 'id');
+  if (!id.startsWith(`${packId}.`) || id.length === packId.length + 1) {
+    err(`${path}/id`, `a pack setting id must be '${packId}.<name>': '${id}'`);
+  }
+  typedValueRules(decl, path, SETTING_TYPES, err);
+  const scopes = decl['scopes'];
+  if (!Array.isArray(scopes) || scopes.length === 0) {
+    err(`${path}/scopes`, 'a setting needs at least one scope');
+  } else {
+    for (const s of scopes) {
+      if (typeof s !== 'string' || !SETTING_SCOPES.has(s)) {
+        err(`${path}/scopes`, `unknown scope: ${JSON.stringify(s)}`);
+      }
+    }
+  }
+}
+
+function typedValueRules(decl: Json, path: string, allowed: ReadonlySet<string>, err: Err): void {
+  const type = text(decl, 'type');
+  if (!allowed.has(type)) {
+    err(`${path}/type`, `type '${type}' is not allowed here`);
+    return;
+  }
+  for (const bound of ['minimum', 'maximum']) {
+    const b = decl[bound];
+    if (b !== undefined && typeof b !== 'number') {
+      err(`${path}/${bound}`, `${bound} must be a number`);
+    }
+  }
+  const min = decl['minimum'];
+  const max = decl['maximum'];
+  if (typeof min === 'number' && typeof max === 'number' && min > max) {
+    err(path, 'minimum is greater than maximum');
+  }
+  const values = decl['values'];
+  if (type === 'enum' && (!Array.isArray(values) || values.length === 0)) {
+    err(`${path}/values`, "an enum needs a non-empty 'values'");
+  }
+  const dflt = decl['default'];
+  if (dflt !== undefined && dflt !== null && !valueMatchesDeclaration(asValueRule(decl), dflt)) {
+    err(`${path}/default`, 'the default is not a valid value for this declaration');
+  }
+}
+
+/** The fields of a raw declaration the value rule reads, narrowed as the interpreter narrows them. */
+export function asValueRule(
+  decl: Json | ValueDeclaration
+): Pick<SettingDeclaration, 'type' | 'values' | 'minimum' | 'maximum'> {
+  const d = decl as Json;
+  const finite = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  return {
+    type: (typeof d['type'] === 'string' ? d['type'] : '') as SettingDeclaration['type'],
+    values: Array.isArray(d['values']) ? (d['values'] as unknown[]) : undefined,
+    minimum: finite(d['minimum']),
+    maximum: finite(d['maximum']),
+  };
+}
+
+function onlyKeys(node: Json, base: string, allowed: readonly string[], err: Err): void {
+  for (const key of Object.keys(node)) {
+    if (!allowed.includes(key)) {
+      err(`${base}/${key}`, `unknown key '${key}'`);
+    }
+  }
+}

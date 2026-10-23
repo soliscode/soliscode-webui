@@ -120,7 +120,7 @@ final class SettingValues {
         return false;
     }
 
-    private static boolean strictEquals(final JsonNode a, final JsonNode b) {
+    static boolean strictEquals(final JsonNode a, final JsonNode b) {
         if (a.isNumber() && b.isNumber()) {
             return a.asDouble() == b.asDouble();
         }

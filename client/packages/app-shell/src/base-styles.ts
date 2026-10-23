@@ -1,5 +1,6 @@
 /**
- * The shell's own base stylesheet: one rule, for the surface the document font cannot reach (#225).
+ * The shell's own base stylesheet: the surface the document font cannot reach (#225), and the panel problem
+ * state (#273).
  *
  * <p>`font-family` is established on the document root by the ThemeEngine, and everything in the DOM
  * inherits it — except form controls. `<button>`, `<input>`, `<select>` and `<textarea>` do not inherit
@@ -29,6 +30,18 @@ input,
 select,
 textarea {
   font-family: inherit;
+}
+/* The panel problem state (ADR-0045 D8, #273): what a panel shows instead of going blank. Shared by the
+   pack mount and every portal's error boundary, so it is a class here rather than inline at each site. */
+.sc-panel-problem {
+  padding: 16px;
+  color: var(--sc-color-text-muted);
+  font-size: 12px;
+}
+.sc-panel-problem__title {
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: var(--sc-color-text);
 }
 `;
 

@@ -35,6 +35,7 @@ import com.soliscode.webui.metadata.MetadataError;
 import com.soliscode.webui.metadata.MetadataRepository;
 import com.soliscode.webui.metadata.MetadataValidationException;
 import com.soliscode.webui.metadata.ValidationInputs;
+import com.soliscode.webui.metadata.ViewTypeCatalog;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
 
@@ -75,17 +76,23 @@ public final class MetadataService {
     // subscriber is immediately reconciled against the active version, so registration order vs the initial
     // publish doesn't matter.
     private final List<MetadataChangeListener> listeners = new CopyOnWriteArrayList<>();
+    /**
+     * The view types this deployment renders (ADR-0045 D6, #273): core plus installed packs. A
+     * constructor input for the {@link #sessionClaims} reason above: the boot publish reads it.
+     */
+    private final ViewTypeCatalog viewTypes;
 
     MetadataService(@Value("${webui.metadata.bundled:" + DEFAULT_BUNDLED + "}") final String bundled,
-            final SessionClaims claims) {
+            final SessionClaims claims, final ViewTypeCatalog catalog) {
         this.bundledPath = bundled;
         this.sessionClaims = claims;
+        this.viewTypes = catalog;
     }
 
     @PostConstruct
     synchronized void publishBundled() {
         final String json = read(bundledPath);
-        final ValidationInputs inputs = validateVirtualTables(json); // fail-fast on a broken virtual table
+        final ValidationInputs inputs = validateVirtualTables(json, viewTypes); // fail-fast on a broken vtable
         validateSourceParams(json);  // ...and on a principal param the session cannot supply
         final AppDefinition published = repository.publish(json, inputs);
         // Set the active app id BEFORE publishing `instance`: audit and theme scoping now derive their
@@ -168,7 +175,7 @@ public final class MetadataService {
         // Semantic-check the virtual tables BEFORE repository.publish activates the version, so a type-broken
         // pipeline is rejected and the previously active version stays in force (repository.publish is the
         // atomic activation point — never reached on a bad definition).
-        final ValidationInputs inputs = validateVirtualTables(json);
+        final ValidationInputs inputs = validateVirtualTables(json, viewTypes);
         validateSourceParams(json);
         final AppDefinition published = repository.publish(json, inputs);
         // Keep the active id in step with what was just published. Audit rows and per-app theme/settings
@@ -260,14 +267,14 @@ public final class MetadataService {
      * schema (ADR-0045 D6, #272), kept rather than discarded, so a chart bound to a virtual table is
      * checked by the one validator.
      */
-    static ValidationInputs validateVirtualTables(final String json) {
+    static ValidationInputs validateVirtualTables(final String json, final ViewTypeCatalog types) {
         final JsonNode root;
         try {
             root = MAPPER.readTree(json);
         } catch (final JsonProcessingException e) {
             // Not parseable as JSON: repository.publish's structural validator surfaces it, and refuses
             // before any check could use the (empty, but authoritative) schemas.
-            return ValidationInputs.ofVirtualSchemas(Map.of());
+            return ValidationInputs.of(Map.of(), types);
         }
         final VirtualTableCatalog catalog;
         try {
@@ -291,7 +298,7 @@ public final class MetadataService {
         }
         final Map<String, Map<String, FieldType>> schemas = new LinkedHashMap<>();
         catalog.virtualTables().forEach((id, compiled) -> schemas.put(id, compiled.outputSchema()));
-        return ValidationInputs.ofVirtualSchemas(schemas);
+        return ValidationInputs.of(schemas, types);
     }
 
     /**

@@ -71,7 +71,6 @@ import {
   useSyncExternalStore,
   type ReactElement,
 } from 'react';
-import { createPortal } from 'react-dom';
 
 import { deriveAntdTheme } from './antd-theme.js';
 import { mountChartView } from './chart-view.js';
@@ -92,6 +91,8 @@ import {
   LINK_PANEL_FROM_LIST_ACTION,
   MOVE_TO_WINDOW_ACTION,
   panelCatalog,
+  isPackViewType,
+  panelSettingDefaults,
   panelViews,
   type ActionModel,
   type ActionTarget,
@@ -202,6 +203,9 @@ import { submitChoice } from './choice-invoke.js';
 import { TogglePendingStore } from './toggle-pending.js';
 
 import { hostedViewTypes } from './view-settings.js';
+import { mountPackView, renderProblem } from './pack-view.js';
+import { PortalOutlet } from './portal-boundary.js';
+import { firstPartyPacks, withPackSettings } from './packs.js';
 import {
   MAIN_WINDOW_KEY,
   parseWorkspace,
@@ -399,7 +403,8 @@ export interface AppShellProps {
 function panelHasChart(panel: PanelModel): boolean {
   const has = (node: LayoutNode): boolean =>
     node.kind === 'view'
-      ? node.view.type === 'chart'
+      ? // A pack view keeps its history buffers the same way a chart does (#273).
+        node.view.type === 'chart' || isPackViewType(node.view.type)
       : node.children.some((child) => has(child.node));
   return has(panel.layout);
 }
@@ -1235,8 +1240,27 @@ function mountViewContent(
       () => {}
     );
   }
-  // editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
-  contentHost.textContent = `View "${view.title ?? view.id}" uses type "${view.type}", which is not yet supported.`;
+  if (isPackViewType(view.type)) {
+    // A panel pack's view type (ADR-0045, #273): mounted from metadata alone, with only the public
+    // contract. An unknown pack, an unbound slot or a pack that fails is a problem shown in the panel.
+    const host = makeHost(viewKey);
+    const mounted = mountPackView(contentHost, view, {
+      registry: firstPartyPacks,
+      connection,
+      frames,
+      theme: { tokens: () => theme.tokens(), onChange: (cb) => theme.onChange(cb) },
+      host,
+      mountPortal,
+      viewKey,
+      ...(visibility !== undefined ? { visibility } : {}),
+      ...(regionLabel !== undefined ? { regionLabel } : {}),
+    });
+    return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
+  }
+  // No client renders this type (publish refuses it since #273); say so in the panel, never blank.
+  renderProblem(contentHost, {
+    title: `View "${view.title ?? view.id}" uses type "${view.type}", which this client cannot render.`,
+  });
   return () => {
     toolbar?.dispose();
   };
@@ -1654,8 +1678,8 @@ function MainShell({
     { panelId: string; source: string; by: string; window: string }[]
   >([]);
   const flushMintedIdsRef = useRef<() => void>(() => {});
-  const [settingsService] = useState(
-    () =>
+  const [settingsService] = useState(() =>
+    withPackSettings(
       new SettingsService({
         // ADR-0028: `panel` scope is served from the workspace's per-window panel state, everything
         // else from the connection resource. The backend reads the live map through refs because
@@ -1669,6 +1693,7 @@ function MainShell({
         // which is loud but still a regression, so this pairing is asserted by a test.
         valueValidators: { soundRef: (v) => typeof v === 'string' && isSafeAssetRef(v) },
       })
+    )
   );
   // Flipped true once settingsService.load() resolves — gates the theme apply-effects so the not-yet-loaded
   // DEFAULT can't clobber the localStorage-seeded engine before the persisted value arrives (#89).
@@ -2074,6 +2099,10 @@ function MainShell({
   useEffect(() => {
     settingsService.setMetadataDeclarations(model.settings);
   }, [settingsService, model.settings]);
+  // Each panel's declared setting defaults (`settingDefaults`, ADR-0045 D7, #273), beneath every user scope.
+  useEffect(() => {
+    settingsService.setPanelDefaults(panelSettingDefaults(model.panels));
+  }, [settingsService, model.panels]);
   // Pull the user's persisted global/app settings once a session is up (mirrors the user-theme load): a
   // load before the socket is up would just time out; retrying on the next 'connected' covers a first-load
   // failure without leaving the dialog showing only defaults.
@@ -6433,7 +6462,7 @@ function MainShell({
             )}
             {/* Form/notification panels render here (issue #49): portalled into their Dockview container's host,
           but their React fibers live under this ConfigProvider, so AntD is themed and there's one root. */}
-            {[...portalMounts].map(([key, { host, node }]) => createPortal(node, host, key))}
+            <PortalOutlet mounts={portalMounts} />
             {/* The row action menu (ADR-0019 B4b): a single fixed-position overlay opened at a grid row right-click. */}
             {rowMenu !== null && (
               <RowActionMenu

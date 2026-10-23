@@ -1,0 +1,699 @@
+/**
+ * The pack mount (ADR-0045 D4/D5/D8, #273): a pack view type mounted from metadata alone, reading by slot,
+ * and every way it can fail shown IN the panel.
+ */
+import { createFrameScheduler } from '@soliscode/connection';
+import type {
+  ConnectionClient,
+  DecodedDelta,
+  SubscribedInfo,
+  SubscribeSpec,
+  SubscriptionChannel,
+} from '@soliscode/connection';
+import {
+  definePack,
+  type MountPanel,
+  type PackModule,
+  type PanelContext,
+} from '@soliscode/panel-sdk';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ViewModel } from './interpreter.js';
+import { mountPackView, resolveOptions } from './pack-view.js';
+import { createPackRegistry, type PackEntry } from './packs.js';
+import type { PanelHost } from './panel-host.js';
+import { createPanelLinkOverlay } from './panel-link-overlay.js';
+import { createPanelSelection } from './panel-selection.js';
+import type { MountPortal } from './portal-mount.js';
+
+const DECLARATION = {
+  id: 'probe',
+  version: '1.0.0',
+  contract: 1,
+  viewTypes: [
+    {
+      name: 'list',
+      title: 'List',
+      data: { mode: 'rows', window: 50, sort: { slot: 'label', dir: 'desc' } },
+      slots: {
+        label: { types: ['string'], required: true },
+        size: { types: ['int64', 'float64'] },
+      },
+      options: [
+        { id: 'limit', type: 'integer', default: 10, minimum: 1, maximum: 100 },
+        { id: 'compact', type: 'boolean', default: false },
+      ],
+    },
+    {
+      name: 'lines',
+      title: 'Lines',
+      data: { mode: 'series', x: 'time', seriesKey: 'sym' },
+      slots: {
+        time: { types: ['timestamp', 'int64'], required: true },
+        value: { types: ['float64'], required: true },
+        sym: { types: ['string'], required: true },
+      },
+    },
+    {
+      name: 'bars',
+      title: 'Bars',
+      data: { mode: 'series', x: 'time', upsert: 'byX' },
+      slots: {
+        time: { types: ['timestamp'], required: true },
+        open: { types: ['float64'], required: true },
+        close: { types: ['float64'], required: true },
+      },
+      options: [{ id: 'historyDepth', type: 'integer', default: 5 }],
+    },
+  ],
+};
+
+/** wire ColumnType codes */
+const STRING = 1;
+const INT64 = 2;
+const FLOAT64 = 3;
+const TIMESTAMP = 6;
+
+interface Harness {
+  connection: ConnectionClient;
+  specs: SubscribeSpec[];
+  updateFilter: ReturnType<typeof vi.fn>;
+  unsubscribe: ReturnType<typeof vi.fn>;
+  subscribed(schema: { id: string; type: number }[]): void;
+  delta(d: Partial<DecodedDelta>): void;
+}
+
+function harness(): Harness {
+  const specs: SubscribeSpec[] = [];
+  const updateFilter = vi.fn();
+  const unsubscribe = vi.fn();
+  let onSubscribed: ((info: SubscribedInfo) => void) | undefined;
+  let onDelta: ((d: DecodedDelta) => void) | undefined;
+  const connection = {
+    subscribe: (spec: SubscribeSpec) => {
+      specs.push(spec);
+      return {
+        onSubscribed: (cb: (info: SubscribedInfo) => void) => {
+          onSubscribed = cb;
+          return () => undefined;
+        },
+        onDelta: (cb: (d: DecodedDelta) => void) => {
+          onDelta = cb;
+          return () => undefined;
+        },
+        onResnapshot: () => () => undefined,
+        onReject: () => () => undefined,
+        updateFilter,
+        unsubscribe,
+      } as unknown as SubscriptionChannel;
+    },
+  } as unknown as ConnectionClient;
+  return {
+    connection,
+    specs,
+    updateFilter,
+    unsubscribe,
+    subscribed: (schema) => {
+      onSubscribed?.({ schema, totalRows: 0 });
+    },
+    delta: (d) => {
+      onDelta?.({
+        upserts: [],
+        patches: [],
+        deletes: [],
+        moves: [],
+        totalRows: 0,
+        ...d,
+      });
+    },
+  };
+}
+
+const frames = createFrameScheduler({
+  raf: (cb: () => void) => {
+    cb();
+    return 0;
+  },
+});
+
+function host(): PanelHost {
+  const settings = {
+    get: () => undefined,
+    watch: () => () => undefined,
+  } as unknown as PanelHost['settings'];
+  return {
+    initialViewState: undefined,
+    setViewState: () => undefined,
+    selection: createPanelSelection(),
+    link: createPanelLinkOverlay(),
+    requestReload: vi.fn(),
+    settings,
+  };
+}
+
+interface PortalSpy {
+  readonly mount: MountPortal;
+  readonly rendered: unknown[];
+  disposed(): number;
+}
+
+function portal(): PortalSpy {
+  const rendered: unknown[] = [];
+  let disposed = 0;
+  return {
+    mount: () => ({
+      render: (node: unknown) => {
+        rendered.push(node);
+      },
+      dispose: () => {
+        disposed += 1;
+      },
+    }),
+    rendered,
+    disposed: () => disposed,
+  };
+}
+
+function registry(
+  views: Record<string, MountPanel>,
+  overrides: Partial<PackModule> = {}
+): PackEntry[] {
+  return [
+    {
+      declaration: DECLARATION,
+      load: () =>
+        Promise.resolve({
+          ...definePack({ id: 'probe', version: '1.0.0', contract: 1, views }),
+          ...overrides,
+        }),
+    },
+  ];
+}
+
+const view = (over: Partial<ViewModel>): ViewModel => ({
+  id: 'v',
+  type: 'probe.list',
+  table: 't',
+  columns: [],
+  defaultSort: [],
+  bind: { label: 'name', size: 'qty' },
+  options: { limit: 20, compact: 'yes' },
+  ...over,
+});
+
+let container: HTMLElement;
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.append(container);
+});
+afterEach(() => {
+  container.remove();
+});
+
+const problem = (): string | undefined =>
+  container.querySelector('.sc-panel-problem__title')?.textContent ?? undefined;
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+function mount(
+  entries: PackEntry[],
+  v: ViewModel,
+  h = harness(),
+  p = portal(),
+  ho = host()
+): { h: Harness; dispose: () => void; p: typeof p; ho: typeof ho } {
+  const mounted = mountPackView(container, v, {
+    registry: createPackRegistry(entries),
+    connection: h.connection,
+    frames,
+    theme: { tokens: () => ({ 'color.up': '#0a0' }), onChange: () => () => undefined },
+    host: ho,
+    mountPortal: p.mount,
+    viewKey: 'p/v',
+  });
+  return {
+    h,
+    dispose: () => {
+      mounted.dispose();
+    },
+    p,
+    ho,
+  };
+}
+
+describe('pack view: declaration-side problems are shown before subscribing', () => {
+  it('an unknown pack view type', () => {
+    const { h } = mount([], view({ type: 'nope.list' }));
+    expect(problem()).toContain("'nope.list'");
+    expect(h.specs).toEqual([]);
+  });
+
+  it('a required slot left unbound', () => {
+    const { h } = mount(registry({}), view({ bind: { size: 'qty' } }));
+    expect(problem()).toContain("'label' slot");
+    expect(h.specs).toEqual([]);
+  });
+
+  it('a bind key that is not a slot', () => {
+    mount(registry({}), view({ bind: { label: 'name', colour: 'c' } }));
+    expect(problem()).toContain("'colour' is not a slot");
+  });
+});
+
+describe('pack view: rows', () => {
+  it('subscribes the declared window, sorted by the bound column of the sort slot', () => {
+    const { h } = mount(registry({}), view({}));
+    expect(h.specs[0]).toMatchObject({
+      tableRef: 't',
+      first: 0,
+      last: 49,
+      sort: [{ column: 'name', dir: 'desc' }],
+    });
+  });
+
+  it('mounts after SUBSCRIBED and reads by slot, with options defaulted and an invalid one replaced', async () => {
+    let ctx: PanelContext | undefined;
+    const { h } = mount(
+      registry({
+        list: (_el, c) => {
+          ctx = c;
+          return { dispose: () => undefined };
+        },
+      }),
+      view({})
+    );
+    h.subscribed([
+      { id: 'name', type: STRING },
+      { id: 'qty', type: INT64 },
+    ]);
+    await settle();
+    h.delta({ upserts: [{ key: 'a', index: 0, fields: { name: 'AAPL', qty: 3 } }], totalRows: 1 });
+    expect(ctx?.options).toEqual({ limit: 20, compact: false });
+    const rows = ctx?.data.mode === 'rows' ? ctx.data.rows() : [];
+    expect(rows.map((r) => [r.get('label'), r.num('size')])).toEqual([['AAPL', 3]]);
+    expect(rows[0]?.get('name')).toBeUndefined(); // never by column name
+    expect(ctx?.theme.token('color.up')).toBe('#0a0');
+  });
+
+  it('a column the live table lacks is a problem, and the pack is never mounted', async () => {
+    const mountFn = vi.fn(() => ({ dispose: () => undefined }));
+    const { h } = mount(registry({ list: mountFn }), view({}));
+    h.subscribed([{ id: 'name', type: STRING }]);
+    await settle();
+    expect(problem()).toContain("bound to 'qty', which the table does not have");
+    expect(mountFn).not.toHaveBeenCalled();
+  });
+
+  it('a live column of a type the slot does not accept is a problem', async () => {
+    const { h } = mount(registry({ list: () => ({ dispose: () => undefined }) }), view({}));
+    h.subscribed([
+      { id: 'name', type: STRING },
+      { id: 'qty', type: STRING },
+    ]);
+    await settle();
+    expect(problem()).toContain("'size' slot needs int64 or float64, but 'qty' is string");
+  });
+
+  it('every SUBSCRIBED re-checks: a schema that moved disposes the mounted pack and shows the problem', async () => {
+    const dispose = vi.fn();
+    const { h } = mount(registry({ list: () => ({ dispose }) }), view({}));
+    h.subscribed([
+      { id: 'name', type: STRING },
+      { id: 'qty', type: INT64 },
+    ]);
+    await settle();
+    h.subscribed([{ id: 'name', type: STRING }]);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(problem()).toContain('which the table does not have');
+  });
+});
+
+describe('pack view: failures of the pack itself are problems, not a broken panel', () => {
+  const ready = async (entries: PackEntry[]): Promise<void> => {
+    const { h } = mount(entries, view({}));
+    h.subscribed([
+      { id: 'name', type: STRING },
+      { id: 'qty', type: INT64 },
+    ]);
+    await settle();
+  };
+
+  it('a mount that throws', async () => {
+    await ready(
+      registry({
+        list: () => {
+          throw new Error('boom');
+        },
+      })
+    );
+    expect(problem()).toBe('List failed to start.');
+    expect(container.textContent).toContain('boom');
+  });
+
+  it('a module that is not the version its declaration says', async () => {
+    await ready(registry({ list: () => ({ dispose: () => undefined }) }, { version: '2.0.0' }));
+    expect(problem()).toContain('does not match its declaration');
+  });
+
+  it('a module built for another contract', async () => {
+    await ready(registry({ list: () => ({ dispose: () => undefined }) }, { contract: 2 }));
+    expect(problem()).toContain('built for contract 2');
+  });
+
+  it('a module with no mount for the type', async () => {
+    await ready(registry({}));
+    expect(problem()).toContain("has no mount for 'list'");
+  });
+
+  it('a module that fails to load', async () => {
+    await ready([{ declaration: DECLARATION, load: () => Promise.reject(new Error('404 chunk')) }]);
+    expect(problem()).toContain("'probe' did not load");
+    expect(container.textContent).toContain('404 chunk');
+  });
+
+  it('the pack reporting its own problem', async () => {
+    await ready(
+      registry({
+        list: (_el, c) => {
+          c.reportProblem({ title: 'No rows to chart.' });
+          return { dispose: () => undefined };
+        },
+      })
+    );
+    expect(problem()).toBe('No rows to chart.');
+  });
+});
+
+describe('pack view: the shell owns rendering, linking and teardown', () => {
+  it("ctx.render goes through the shell's portal, and dispose tears everything down", async () => {
+    const instanceDispose = vi.fn();
+    const p = portal();
+    const { h, dispose } = mount(
+      registry({
+        list: (_el, c) => {
+          c.render('hello');
+          return { dispose: instanceDispose };
+        },
+      }),
+      view({}),
+      harness(),
+      p
+    );
+    h.subscribed([
+      { id: 'name', type: STRING },
+      { id: 'qty', type: INT64 },
+    ]);
+    await settle();
+    expect(p.rendered).toEqual(['hello']);
+    dispose();
+    expect(instanceDispose).toHaveBeenCalledOnce();
+    expect(p.disposed()).toBe(1);
+    expect(h.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it('a link filter re-points the subscription', () => {
+    const ho = host();
+    const { h } = mount(registry({}), view({}), harness(), portal(), ho);
+    ho.link.applyFilter([{ column: 'name', op: 'eq', values: ['AAPL'] }]);
+    expect(h.updateFilter).toHaveBeenCalledOnce();
+  });
+
+  it('a reported selection reaches the panel selection hub by row key', async () => {
+    const ho = host();
+    const reported: unknown[] = [];
+    ho.selection.onReport((sel) => reported.push(sel));
+    const { h } = mount(
+      registry({
+        list: (_el, c) => {
+          const first = c.data.mode === 'rows' ? c.data.rows()[0] : undefined;
+          c.selection.report(first ?? null);
+          return { dispose: () => undefined };
+        },
+      }),
+      view({}),
+      harness(),
+      portal(),
+      ho
+    );
+    h.delta({ upserts: [{ key: 'a', index: 0, fields: { name: 'AAPL', qty: 3 } }], totalRows: 1 });
+    h.subscribed([
+      { id: 'name', type: STRING },
+      { id: 'qty', type: INT64 },
+    ]);
+    await settle();
+    // The full row, not just its key: the link coordinator's emit reads its fields (#273 review).
+    expect(reported).toEqual([
+      { rowKey: 'a', row: { key: 'a', index: 0, fields: { name: 'AAPL', qty: 3 } } },
+    ]);
+  });
+});
+
+describe('pack view: series', () => {
+  it('a byX series updates a point in place and zips every slot by x (micros → millis)', async () => {
+    let ctx: PanelContext | undefined;
+    const { h } = mount(
+      registry({
+        bars: (_el, c) => {
+          ctx = c;
+          return { dispose: () => undefined };
+        },
+      }),
+      view({ type: 'probe.bars', bind: { time: 't', open: 'o', close: 'c' }, options: {} })
+    );
+    expect(h.specs[0]).toMatchObject({ first: 0, last: 0 });
+    h.subscribed([
+      { id: 't', type: TIMESTAMP },
+      { id: 'o', type: FLOAT64 },
+      { id: 'c', type: FLOAT64 },
+    ]);
+    await settle();
+    h.delta({
+      upserts: [{ key: 'k', index: 0, fields: { t: 1_000_000, o: 1, c: 2 } }],
+      totalRows: 1,
+    });
+    h.delta({ patches: [{ key: 'k', index: 0, fields: { c: 3 } }], totalRows: 1 });
+    const points = ctx?.data.mode === 'series' ? ctx.data.series().get('') : undefined;
+    expect(points?.map((p) => [p.x, p.get('open'), p.get('close')])).toEqual([[1000, 1, 3]]);
+  });
+});
+
+describe('resolveOptions', () => {
+  it('keeps a valid value, replaces an invalid one with its default, and ignores unknown keys', () => {
+    const vt = createPackRegistry([
+      { declaration: DECLARATION, load: () => Promise.reject(new Error()) },
+    ]).viewType('probe.list');
+    if (vt === undefined) {
+      throw new Error('no view type');
+    }
+    expect(resolveOptions(vt, { limit: 500, compact: true, other: 1 })).toEqual({
+      limit: 10,
+      compact: true,
+    });
+  });
+});
+
+describe('pack view: review round 1 (#273)', () => {
+  const OK_SCHEMA = [
+    { id: 'name', type: STRING },
+    { id: 'qty', type: INT64 },
+  ];
+
+  it('a SUBSCRIBED that fails the check while the module loads wins: the pack is never mounted', async () => {
+    let release: (m: PackModule) => void = () => undefined;
+    const mountFn = vi.fn(() => ({ dispose: () => undefined }));
+    const { h } = mount(
+      [
+        {
+          declaration: DECLARATION,
+          load: () =>
+            new Promise<PackModule>((resolve) => {
+              release = resolve;
+            }),
+        },
+      ],
+      view({})
+    );
+    h.subscribed(OK_SCHEMA);
+    h.subscribed([{ id: 'name', type: STRING }]); // the column went away before the load resolved
+    release(definePack({ id: 'probe', version: '1.0.0', contract: 1, views: { list: mountFn } }));
+    await settle();
+    expect(mountFn).not.toHaveBeenCalled();
+    expect(problem()).toContain('which the table does not have');
+  });
+
+  it('a later good SUBSCRIBED recovers a panel that showed a schema problem', async () => {
+    const mountFn = vi.fn(() => ({ dispose: () => undefined }));
+    const { h } = mount(registry({ list: mountFn }), view({}));
+    h.subscribed(OK_SCHEMA);
+    await settle();
+    h.subscribed([{ id: 'name', type: STRING }]);
+    expect(problem()).toBeDefined();
+    h.subscribed(OK_SCHEMA);
+    await settle();
+    expect(mountFn).toHaveBeenCalledTimes(2);
+    expect(problem()).toBeUndefined();
+  });
+
+  it("a pack's ctx.render after it was torn down never resurrects its portal entry", async () => {
+    const p = portal();
+    let ctx: PanelContext | undefined;
+    const { h, dispose } = mount(
+      registry({
+        list: (_el, c) => {
+          ctx = c;
+          return {
+            dispose: () => {
+              c.render(null);
+            },
+          };
+        },
+      }),
+      view({}),
+      harness(),
+      p
+    );
+    h.subscribed(OK_SCHEMA);
+    await settle();
+    dispose();
+    const before = p.rendered.length;
+    ctx?.render('late');
+    expect(p.rendered.length).toBe(before);
+    expect(p.disposed()).toBe(1);
+  });
+
+  it("a pack whose dispose throws does not abort the panel's teardown", async () => {
+    const { h, dispose } = mount(
+      registry({
+        list: () => ({
+          dispose: () => {
+            throw new Error('dispose failed');
+          },
+        }),
+      }),
+      view({})
+    );
+    h.subscribed(OK_SCHEMA);
+    await settle();
+    dispose();
+    expect(h.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it('a keyed series is current on EVERY change, one series per row, and a departed row is evicted', async () => {
+    let ctx: PanelContext | undefined;
+    const seen: string[] = [];
+    const { h } = mount(
+      registry({
+        lines: (_el, c) => {
+          ctx = c;
+          c.data.onChange(() => {
+            if (c.data.mode === 'series') {
+              const s = c.data.series();
+              seen.push(JSON.stringify([...s].map(([k, pts]) => [k, pts.map((p) => p.x)])));
+            }
+          });
+          return { dispose: () => undefined };
+        },
+      }),
+      view({ type: 'probe.lines', bind: { time: 't', value: 'v', sym: 's' }, options: {} })
+    );
+    expect(h.specs[0]).toMatchObject({ first: 0, last: 63 });
+    h.subscribed([
+      { id: 't', type: TIMESTAMP },
+      { id: 'v', type: FLOAT64 },
+      { id: 's', type: STRING },
+    ]);
+    await settle();
+    for (const t of [1, 2, 3]) {
+      h.delta({
+        upserts: [{ key: 'r1', index: 0, fields: { t: t * 1_000_000, v: t, s: 'AAPL' } }],
+        totalRows: 1,
+      });
+      await settle();
+    }
+    expect(seen.at(-1)).toBe(JSON.stringify([['AAPL', [1000, 2000, 3000]]]));
+    h.delta({
+      upserts: [{ key: 'r2', index: 1, fields: { t: 4_000_000, v: 4, s: 'AAPL' } }],
+      totalRows: 2,
+    });
+    await settle();
+    const two = ctx?.data.mode === 'series' ? [...ctx.data.series().keys()] : [];
+    expect(two).toEqual(['AAPL', 'AAPL [r2]']); // two rows, one seriesKey value: still two series
+    h.delta({ deletes: [{ index: 0, key: 'r1' }], totalRows: 1 });
+    await settle();
+    const after = ctx?.data.mode === 'series' ? [...ctx.data.series().keys()] : [];
+    expect(after).toEqual(['AAPL']);
+  });
+
+  it('x units follow the LIVE column: an int64 x is plotted raw, a timestamp x as millis', async () => {
+    let ctx: PanelContext | undefined;
+    const { h } = mount(
+      registry({
+        lines: (_el, c) => {
+          ctx = c;
+          return { dispose: () => undefined };
+        },
+      }),
+      view({ type: 'probe.lines', bind: { time: 't', value: 'v', sym: 's' }, options: {} })
+    );
+    h.subscribed([
+      { id: 't', type: INT64 },
+      { id: 'v', type: FLOAT64 },
+      { id: 's', type: STRING },
+    ]);
+    await settle();
+    h.delta({ upserts: [{ key: 'r1', index: 0, fields: { t: 5, v: 1, s: 'X' } }], totalRows: 1 });
+    await settle();
+    const pts = ctx?.data.mode === 'series' ? ctx.data.series().get('X') : undefined;
+    expect(pts?.map((p) => p.x)).toEqual([5]);
+  });
+
+  it('a change queued before teardown never reaches the disposed pack', async () => {
+    const calls: string[] = [];
+    const { h, dispose } = mount(
+      registry({
+        lines: (_el, c) => {
+          c.data.onChange(() => calls.push('change'));
+          return {
+            dispose: () => {
+              calls.push('dispose');
+            },
+          };
+        },
+      }),
+      view({ type: 'probe.lines', bind: { time: 't', value: 'v', sym: 's' }, options: {} })
+    );
+    h.subscribed([
+      { id: 't', type: TIMESTAMP },
+      { id: 'v', type: FLOAT64 },
+      { id: 's', type: STRING },
+    ]);
+    await settle();
+    h.delta({
+      upserts: [{ key: 'r1', index: 0, fields: { t: 1_000_000, v: 1, s: 'A' } }],
+      totalRows: 1,
+    });
+    dispose(); // same task as the flush: its notification is still queued
+    await settle();
+    expect(calls).toEqual(['dispose']);
+  });
+
+  it('a SUBSCRIBED that changes the x column type remounts the series pack', async () => {
+    const mountFn = vi.fn(() => ({ dispose: () => undefined }));
+    const { h } = mount(
+      registry({ lines: mountFn }),
+      view({ type: 'probe.lines', bind: { time: 't', value: 'v', sym: 's' }, options: {} })
+    );
+    const schema = (xType: number) => [
+      { id: 't', type: xType },
+      { id: 'v', type: FLOAT64 },
+      { id: 's', type: STRING },
+    ];
+    h.subscribed(schema(TIMESTAMP));
+    await settle();
+    h.subscribed(schema(TIMESTAMP));
+    await settle();
+    expect(mountFn).toHaveBeenCalledOnce(); // same columns: no remount
+    h.subscribed(schema(INT64));
+    await settle();
+    expect(mountFn).toHaveBeenCalledTimes(2);
+  });
+});

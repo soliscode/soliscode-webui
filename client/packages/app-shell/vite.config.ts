@@ -17,6 +17,9 @@ export default defineConfig({
         '@soliscode/connection',
         '@soliscode/data',
         '@soliscode/layout',
+        // One copy of the panel contract and of the settings it re-exports, shared with every pack (ADR-0045 D10).
+        '@soliscode/panel-sdk',
+        '@soliscode/settings',
         '@soliscode/theme',
       ],
     },

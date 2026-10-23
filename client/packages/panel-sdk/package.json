@@ -1,0 +1,39 @@
+{
+  "name": "@soliscode/panel-sdk",
+  "version": "0.1.0",
+  "description": "The panel contract (ADR-0045): the types a panel pack implements (PanelContext, MountPanel, definePack), slot-typed row and series access, and the pack declaration parser shared with the server's publish check. docs/design/decisions/adr-0045-panel-packs-and-metadata-only-panels.md.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@soliscode/connection": "workspace:*",
+    "@soliscode/settings": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "scripts": {
+    "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
+    "test": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "@types/react": "^19.2.17",
+    "@vitest/coverage-v8": "^4.1.8",
+    "react": "^19.2.7",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.4",
+    "vitest": "^4.1.8"
+  }
+}

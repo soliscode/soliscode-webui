@@ -291,15 +291,17 @@ more **views**; the application controls that arrangement, while the user docks 
 *panels* but cannot rearrange the views *within* a panel. A panel may declare optional `icon`
 (icon-registry token or safe `{asset}` ref — a same-origin relative path, ADR-0026) and
 `description` — shown by the panel-catalog
-dialog (ADR-0022); absent, the catalog shows the title alone. A **view** binds one view type
-(`table | chart | form | editor | custom | record`; `custom` names a registered component) to a
-table/command set with configuration and contributed settings. A **`record`** view (1.11, ADR-0033)
+dialog (ADR-0022); absent, the catalog shows the title alone. A **view** binds one view type to a table/command set with configuration and contributed settings: a
+core type (`table | chart | form | record`), or, from 1.22, a **pack view type** `<packId>.<name>` that an
+installed panel pack declares (ADR-0045; see *Pack view types* below). `custom` and `editor` are withdrawn
+(#273): no client renders either, so publish refuses them. A **`record`** view (1.11, ADR-0033)
 renders ONE row of its bound table as label/value pairs, scoped by its declared `params` — see
 *View parameters* below. A `custom` view names a registered
 component; it may instead carry `bundle: { url, contractVersion, hosting }` (content-hashed `url`;
 `hosting` `self`/`proxied` same-origin by default or `external` opt-in) to load that component at
 runtime by direct dynamic `import()` (ADR-0021, Phase 3) — absent a bundle, `custom` resolves from
-the compiled-in registry.
+the compiled-in registry. *(Superseded by ADR-0045: the `custom`/`bundle` naming is withdrawn and a
+non-core panel is a pack view type; hot loading returns in Phase 3 as a pack type with a runtime source.)*
 
 A single-view panel uses the `view` shorthand:
 
@@ -413,6 +415,37 @@ mirror of `legendPosition`, which gauge and pie validate but ignore (they have n
 numeric `value` column via the server-sorted subscription window (`limit` 1..50, default 10).
 A form view's config (or a top-level `command`) references a command and lays out its
 parameters.
+
+### Pack view types, `bind`, `settingDefaults` (1.22, ADR-0045)
+
+A pack view names its type, its table, a `bind` of slot → column, its `config` (the pack's options) and
+optionally `settingDefaults`. The pack's declaration (its `pack.json`) says which slots exist and which
+column types each accepts, which options exist with their bounds and defaults, and which settings the
+type consumes. Publish checks every one of those against the installed declaration and the bound table
+(source columns, or a virtual table's compiled schema) and refuses, naming the slot, option or setting:
+
+```json
+"view": { "type": "finance.candlestick", "table": "ohlc-bars",
+          "bind": { "time": "barStart", "open": "o", "high": "h", "low": "l", "close": "c" },
+          "config": { "historyDepth": 1000 },
+          "settingDefaults": { "finance.candlestick.upColor": "#1a9850" },
+          "linking": { "consumes": [ { "type": "fdc3.instrument", "reaction": "resubscribe",
+                                       "fields": { "symbol": "id.ticker" } } ] } }
+```
+
+- A pack view may not declare `params` in this release; linking re-scopes it, as it does a chart.
+- `bind` is for pack types only; a core type binds through its own config.
+- `settingDefaults` is allowed on **any** view: each key must be a setting the view type consumes (a
+  core type's from `metadata/vectors/view-types/consumed-settings.json`, declared in `settings[]`; a pack
+  type's from its declaration) and its value must satisfy that declaration. It replaces the declaration's
+  default for that **panel**, beneath every scope a user can set. Two views in one panel giving different
+  defaults for the same setting are refused.
+- An app setting may not be declared in an installed pack's namespace (`<packId>.*`).
+- The client stays lenient (ADR-0015): what cannot work is shown in the panel as a problem naming the
+  slot and column, never a blank panel; the live columns are re-checked on every SUBSCRIBED.
+
+Pinned by `metadata/vectors/packs/` (declarations and views) and `metadata/vectors/view-types/`, run by
+both languages.
 
 ### Panel linking (per view)
 
@@ -1017,7 +1050,7 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.21** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.22** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1029,7 +1062,8 @@ contrast lint (Q5).
   table's `mode`/`refreshMs`, and **1.17** a virtual table's `params` plus a stage's `paramMap` —
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
-  **1.21** a `literal` table param's `value` — ADR-0035 §6, #187 — each extends ADR-0015): the server
+  **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
+  `settingDefaults` — ADR-0045, #273 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

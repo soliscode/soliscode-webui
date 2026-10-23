@@ -640,3 +640,50 @@ describe('injected per-type value validators (ADR-0026 §6, #143)', () => {
     expect(acc.validates('app.unknown', 'whatever')).toBe(true);
   });
 });
+
+describe('SettingsService — per-panel declared defaults (ADR-0045 D7, #273)', () => {
+  const defaults = (
+    panelId: string,
+    value: unknown
+  ): ReadonlyMap<string, ReadonlyMap<string, unknown>> =>
+    new Map([[panelId, new Map([['flash.ms', value]])]]);
+
+  it("replaces the declaration's default for that panel only, in view and panel contexts", () => {
+    const svc = new SettingsService();
+    svc.register(DECL);
+    svc.setPanelDefaults(defaults('panel.prices', 800));
+    expect(svc.accessor(FULL_CTX).get('flash.ms')).toBe(800);
+    expect(svc.accessor({ panelId: 'panel.prices', appId: 'demo' }).get('flash.ms')).toBe(800);
+    expect(
+      svc.accessor({ panelId: 'panel.other', viewId: 'view0', appId: 'demo' }).get('flash.ms')
+    ).toBe(400);
+    expect(svc.accessor({ appId: 'demo' }).get('flash.ms')).toBe(400);
+  });
+
+  it('sits beneath every user-set scope: a global value still wins', async () => {
+    const svc = new SettingsService();
+    svc.register(DECL);
+    svc.setPanelDefaults(defaults('panel.prices', 800));
+    const acc = svc.accessor(FULL_CTX);
+    await acc.set('flash.ms', 100, 'global');
+    expect(acc.get('flash.ms')).toBe(100);
+  });
+
+  it('ignores a declared default its declaration rejects', () => {
+    const svc = new SettingsService();
+    svc.register({ ...DECL, maximum: 2000 });
+    svc.setPanelDefaults(defaults('panel.prices', 5000));
+    expect(svc.accessor(FULL_CTX).get('flash.ms')).toBe(400);
+  });
+
+  it('re-fires watchers when a republish changes the defaults', () => {
+    const svc = new SettingsService();
+    svc.register(DECL);
+    const seen: unknown[] = [];
+    const stop = svc.accessor(FULL_CTX).watch('flash.ms', (v) => seen.push(v));
+    svc.setPanelDefaults(defaults('panel.prices', 800));
+    svc.setPanelDefaults(defaults('panel.prices', 900));
+    stop();
+    expect(seen).toEqual([800, 900]);
+  });
+});

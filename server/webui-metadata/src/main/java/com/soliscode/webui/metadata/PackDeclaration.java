@@ -1,0 +1,373 @@
+package com.soliscode.webui.metadata;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+/**
+ * A panel pack's declaration, {@code pack.json} (ADR-0045 D1/D3, #273): everything publish needs to
+ * validate a view of one of its types, so the server never runs pack code.
+ *
+ * <p>The validity rule is ONE rule in two languages: this parser and the client's
+ * ({@code @soliscode/panel-sdk}) both run {@code metadata/vectors/packs/declarations.json}. It is strict:
+ * an unknown key is an error at every level, because a typo in a declaration would otherwise drop a slot
+ * or an option silently, and the first symptom would be a panel that renders the wrong thing.
+ *
+ * @param id        the pack id; its view types are {@code <id>.<name>}, its settings {@code <id>.*}
+ * @param version   the declaration's version (D10's skew check compares it)
+ * @param contract  the panel contract major it is written against
+ * @param viewTypes its view types, by qualified type ({@code finance.candlestick})
+ */
+public record PackDeclaration(String id, String version, int contract, Map<String, ViewType> viewTypes) {
+
+    /** The contract majors this server can validate for. */
+    public static final Set<Integer> SUPPORTED_CONTRACTS = Set.of(1);
+
+    /** Pack ids and view-type names. */
+    static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
+    /** Slot and option ids, which pack code reads by name. */
+    static final Pattern SLOT = Pattern.compile("[a-zA-Z][a-zA-Z0-9]*");
+    /** Ids a pack may not take: the core view types (incl. withdrawn) and the reserved setting prefixes. */
+    static final Set<String> RESERVED_IDS = reservedIds();
+    static final Set<String> OPTION_TYPES = Set.of("string", "integer", "number", "boolean", "enum", "color");
+    static final Set<String> SETTING_TYPES =
+            Set.of("string", "integer", "number", "decimal", "boolean", "enum", "color", "duration");
+    static final Set<String> SETTING_SCOPES = Set.of("global", "app", "panel", "view");
+    static final Set<String> X_TYPES = Set.of("timestamp", "int64", "float64", "decimal");
+    private static final Pattern VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+");
+    private static final int MAX_WINDOW = 10_000;
+
+    /**
+     * One view type.
+     *
+     * @param name     the unqualified name
+     * @param title    display title (the panel catalog)
+     * @param data     which feed the shell builds
+     * @param slots    slot name → what it accepts
+     * @param options  option id → declaration (the raw node; {@link SettingValues} checks values)
+     * @param settings setting id → declaration (the raw node)
+     */
+    public record ViewType(String name, String title, Data data, Map<String, Slot> slots,
+            Map<String, JsonNode> options, Map<String, JsonNode> settings) { }
+
+    /** A slot: the column types it accepts and whether a view must bind it. */
+    public record Slot(Set<String> types, boolean required) { }
+
+    /**
+     * The feed (D3). {@code rows}: {@code window} and an optional {@code sort} slot. {@code series}:
+     * {@code x}, an optional {@code seriesKey}, {@code upsert} and {@code downsample}.
+     */
+    public record Data(String mode, int window, String sortSlot, String sortDir, String x, String seriesKey,
+            String upsert, String downsample) { }
+
+    /** A parse: the declaration, or why not. Exactly one of the two is present. */
+    public record Parsed(PackDeclaration declaration, List<MetadataError> errors) { }
+
+    /** Parse and validate a declaration. Never throws on bad input. */
+    public static Parsed parse(final JsonNode root) {
+        final List<MetadataError> errors = new ArrayList<>();
+        final BiConsumer<String, String> err = (path, message) -> errors.add(new MetadataError(path, message));
+        if (root == null || !root.isObject()) {
+            err.accept("/", "a pack declaration must be a JSON object");
+            return new Parsed(null, errors);
+        }
+        onlyKeys(root, "", Set.of("id", "version", "contract", "viewTypes"), err);
+        final String id = text(root, "id");
+        if (!NAME.matcher(id).matches()) {
+            err.accept("/id", "pack id must match [a-z][a-z0-9-]*: '" + id + "'");
+        } else if (RESERVED_IDS.contains(id)) {
+            err.accept("/id", "pack id '" + id + "' is reserved (a core view type or a setting namespace)");
+        }
+        final String version = text(root, "version");
+        if (!VERSION.matcher(version).matches()) {
+            err.accept("/version", "pack version must be MAJOR.MINOR.PATCH: '" + version + "'");
+        }
+        final JsonNode contractNode = root.path("contract");
+        final int contract = jsInteger(contractNode, 0, Integer.MAX_VALUE) ? (int) contractNode.asDouble() : -1;
+        if (!SUPPORTED_CONTRACTS.contains(contract)) {
+            err.accept("/contract", "unsupported panel contract: " + contractNode + " (supported: "
+                    + SUPPORTED_CONTRACTS + ")");
+        }
+        final JsonNode types = root.path("viewTypes");
+        final Map<String, ViewType> viewTypes = new LinkedHashMap<>();
+        if (!types.isArray() || types.isEmpty()) {
+            err.accept("/viewTypes", "a pack declares at least one view type");
+        } else {
+            for (int i = 0; i < types.size(); i++) {
+                final ViewType vt = viewType(types.get(i), "/viewTypes/" + i, id, err);
+                if (vt != null && viewTypes.putIfAbsent(id + "." + vt.name(), vt) != null) {
+                    err.accept("/viewTypes/" + i + "/name", "duplicate view type: " + vt.name());
+                }
+            }
+        }
+        return errors.isEmpty()
+                ? new Parsed(new PackDeclaration(id, version, contract, viewTypes), List.of())
+                : new Parsed(null, List.copyOf(errors));
+    }
+
+    private static ViewType viewType(final JsonNode node, final String base, final String packId,
+            final BiConsumer<String, String> err) {
+        if (!node.isObject()) {
+            err.accept(base, "a view type must be an object");
+            return null;
+        }
+        onlyKeys(node, base, Set.of("name", "title", "data", "slots", "options", "settings"), err);
+        final String name = text(node, "name");
+        if (!NAME.matcher(name).matches()) {
+            err.accept(base + "/name", "view type name must match [a-z][a-z0-9-]*: '" + name + "'");
+        }
+        final String title = text(node, "title");
+        if (title.isBlank()) {
+            err.accept(base + "/title", "a view type needs a non-blank title");
+        }
+        final Map<String, Slot> slots = slots(node.path("slots"), base + "/slots", err);
+        final Data data = data(node.path("data"), base + "/data", slots, err);
+        final Map<String, JsonNode> options = declarations(node.path("options"), base + "/options", err,
+                (decl, path) -> option(decl, path, err));
+        final Map<String, JsonNode> settings = declarations(node.path("settings"), base + "/settings", err,
+                (decl, path) -> setting(decl, path, packId, err));
+        return new ViewType(name, title, data, slots, options, settings);
+    }
+
+    private static Map<String, Slot> slots(final JsonNode node, final String base,
+            final BiConsumer<String, String> err) {
+        final Map<String, Slot> slots = new LinkedHashMap<>();
+        if (!node.isObject() || node.isEmpty()) {
+            err.accept(base, "a view type declares at least one slot");
+            return slots;
+        }
+        for (final Map.Entry<String, JsonNode> e : node.properties()) {
+            final String path = base + "/" + e.getKey();
+            if (!SLOT.matcher(e.getKey()).matches()) {
+                err.accept(path, "slot name must match [a-zA-Z][a-zA-Z0-9]*: '" + e.getKey() + "'");
+            }
+            final JsonNode slot = e.getValue();
+            if (!slot.isObject()) {
+                err.accept(path, "a slot must be an object");
+                continue;
+            }
+            onlyKeys(slot, path, Set.of("types", "required"), err);
+            final Set<String> types = new LinkedHashSet<>();
+            final JsonNode list = slot.path("types");
+            if (!list.isArray() || list.isEmpty()) {
+                err.accept(path + "/types", "a slot accepts at least one column type");
+            } else {
+                for (final JsonNode t : list) {
+                    if (!t.isTextual() || !MetadataValidator.COLUMN_TYPES.contains(t.asText())) {
+                        err.accept(path + "/types", "unknown column type: " + t);
+                    } else if (!types.add(t.asText())) {
+                        err.accept(path + "/types", "duplicate column type: " + t.asText());
+                    }
+                }
+            }
+            final JsonNode required = slot.path("required");
+            if (!required.isMissingNode() && !required.isBoolean()) {
+                err.accept(path + "/required", "'required' must be a boolean");
+            }
+            slots.put(e.getKey(), new Slot(Set.copyOf(types), required.asBoolean(false)));
+        }
+        return slots;
+    }
+
+    private static Data data(final JsonNode node, final String base, final Map<String, Slot> slots,
+            final BiConsumer<String, String> err) {
+        if (!node.isObject()) {
+            err.accept(base, "a view type declares its 'data' feed");
+            return null;
+        }
+        final String mode = text(node, "mode");
+        if ("rows".equals(mode)) {
+            onlyKeys(node, base, Set.of("mode", "window", "sort"), err);
+            final JsonNode window = node.path("window");
+            int rows = 1000;
+            if (!window.isMissingNode()) {
+                if (!jsInteger(window, 1, MAX_WINDOW)) {
+                    err.accept(base + "/window", "window must be an integer in 1.." + MAX_WINDOW);
+                } else {
+                    rows = (int) window.asDouble();
+                }
+            }
+            final JsonNode sort = node.path("sort");
+            String sortSlot = null;
+            String dir = null;
+            if (!sort.isMissingNode()) {
+                onlyKeys(sort, base + "/sort", Set.of("slot", "dir"), err);
+                sortSlot = text(sort, "slot");
+                dir = sort.path("dir").isMissingNode() ? "asc" : text(sort, "dir");
+                if (!slots.containsKey(sortSlot)) {
+                    err.accept(base + "/sort/slot", "sort names no declared slot: '" + sortSlot + "'");
+                }
+                if (!"asc".equals(dir) && !"desc".equals(dir)) {
+                    err.accept(base + "/sort/dir", "sort dir must be 'asc' or 'desc'");
+                }
+            }
+            return new Data(mode, rows, sortSlot, dir, null, null, null, null);
+        }
+        if ("series".equals(mode)) {
+            onlyKeys(node, base, Set.of("mode", "x", "seriesKey", "upsert", "downsample"), err);
+            final String x = text(node, "x");
+            final Slot xSlot = slots.get(x);
+            if (xSlot == null) {
+                err.accept(base + "/x", "x names no declared slot: '" + x + "'");
+            } else if (!X_TYPES.containsAll(xSlot.types())) {
+                err.accept(base + "/x", "the x slot may accept only " + X_TYPES + ", accepts " + xSlot.types());
+            }
+            String seriesKey = null;
+            if (!node.path("seriesKey").isMissingNode()) {
+                seriesKey = text(node, "seriesKey");
+                final Slot key = slots.get(seriesKey);
+                if (key == null) {
+                    err.accept(base + "/seriesKey", "seriesKey names no declared slot: '" + seriesKey + "'");
+                } else if (key.types().contains("bytes")) {
+                    err.accept(base + "/seriesKey", "the seriesKey slot may not accept bytes");
+                }
+            }
+            final String upsert = node.path("upsert").isMissingNode() ? "append" : text(node, "upsert");
+            if (!"append".equals(upsert) && !"byX".equals(upsert)) {
+                err.accept(base + "/upsert", "upsert must be 'append' or 'byX'");
+            }
+            final String fallback = "byX".equals(upsert) ? "none" : "lttb";
+            final String downsample = node.path("downsample").isMissingNode() ? fallback : text(node, "downsample");
+            if (!"lttb".equals(downsample) && !"none".equals(downsample)) {
+                err.accept(base + "/downsample", "downsample must be 'lttb' or 'none'");
+            } else if ("byX".equals(upsert) && "lttb".equals(downsample)) {
+                err.accept(base + "/downsample", "an upsert 'byX' series cannot be downsampled (use 'none')");
+            }
+            return new Data(mode, 0, null, null, x, seriesKey, upsert, downsample);
+        }
+        err.accept(base + "/mode", "data mode must be 'rows' or 'series': '" + mode + "'");
+        return null;
+    }
+
+    /** A list of {@code {id, ...}} declarations, as an id-keyed map; an absent list is empty. */
+    private static Map<String, JsonNode> declarations(final JsonNode list, final String base,
+            final BiConsumer<String, String> err, final BiConsumer<JsonNode, String> check) {
+        final Map<String, JsonNode> out = new LinkedHashMap<>();
+        if (list.isMissingNode()) {
+            return out;
+        }
+        if (!list.isArray()) {
+            err.accept(base, "must be an array");
+            return out;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            final JsonNode decl = list.get(i);
+            final String path = base + "/" + i;
+            if (!decl.isObject()) {
+                err.accept(path, "must be an object");
+                continue;
+            }
+            check.accept(decl, path);
+            final String id = text(decl, "id");
+            if (out.putIfAbsent(id, decl) != null) {
+                err.accept(path + "/id", "duplicate id: " + id);
+            }
+        }
+        return out;
+    }
+
+    private static void option(final JsonNode decl, final String path, final BiConsumer<String, String> err) {
+        onlyKeys(decl, path, Set.of("id", "type", "default", "minimum", "maximum", "values", "title"), err);
+        if (!SLOT.matcher(text(decl, "id")).matches()) {
+            err.accept(path + "/id", "option id must match [a-zA-Z][a-zA-Z0-9]*: '" + text(decl, "id") + "'");
+        }
+        typedValueRules(decl, path, OPTION_TYPES, err);
+    }
+
+    private static void setting(final JsonNode decl, final String path, final String packId,
+            final BiConsumer<String, String> err) {
+        onlyKeys(decl, path, Set.of("id", "type", "default", "minimum", "maximum", "values", "title", "scopes"),
+                err);
+        final String id = text(decl, "id");
+        if (!id.startsWith(packId + ".") || id.length() == packId.length() + 1) {
+            err.accept(path + "/id", "a pack setting id must be '" + packId + ".<name>': '" + id + "'");
+        }
+        typedValueRules(decl, path, SETTING_TYPES, err);
+        final JsonNode scopes = decl.path("scopes");
+        if (!scopes.isArray() || scopes.isEmpty()) {
+            err.accept(path + "/scopes", "a setting needs at least one scope");
+        } else {
+            for (final JsonNode s : scopes) {
+                if (!s.isTextual() || !SETTING_SCOPES.contains(s.asText())) {
+                    err.accept(path + "/scopes", "unknown scope: " + s);
+                }
+            }
+        }
+    }
+
+    /** The type, bounds, enum values and default rules shared by options and settings. */
+    private static void typedValueRules(final JsonNode decl, final String path, final Set<String> allowed,
+            final BiConsumer<String, String> err) {
+        final String type = text(decl, "type");
+        if (!allowed.contains(type)) {
+            err.accept(path + "/type", "type must be one of " + new TreeSet<>(allowed) + ": '" + type
+                    + "'");
+            return;
+        }
+        for (final String bound : new String[] {"minimum", "maximum"}) {
+            final JsonNode b = decl.path(bound);
+            if (!b.isMissingNode() && !b.isNumber()) {
+                err.accept(path + "/" + bound, bound + " must be a number");
+            }
+        }
+        if (decl.path("minimum").isNumber() && decl.path("maximum").isNumber()
+                && decl.path("minimum").asDouble() > decl.path("maximum").asDouble()) {
+            err.accept(path, "minimum is greater than maximum");
+        }
+        if ("enum".equals(type) && (!decl.path("values").isArray() || decl.path("values").isEmpty())) {
+            err.accept(path + "/values", "an enum needs a non-empty 'values'");
+        }
+        SettingValues.checkDefault(decl, path, err);
+    }
+
+    /**
+     * JavaScript's {@code Number.isInteger} plus a range, decided on the DOUBLE value as the client's parser
+     * decides it (#273 review): {@code 1.0} is the integer 1 (Jackson reads it as a DoubleNode), and a value
+     * past an int's range is out of range, never truncated by {@code asInt()} into one that looks valid.
+     */
+    static boolean jsInteger(final JsonNode node, final double min, final double max) {
+        if (!node.isNumber()) {
+            return false;
+        }
+        final double d = node.asDouble();
+        return !Double.isInfinite(d) && d == Math.rint(d) && d >= min && d <= max;
+    }
+
+    /**
+     * Ids a pack may not take: the core view types (incl. withdrawn), the reserved setting prefixes, and the
+     * namespaces of the settings core view types consume ({@code grid.*}): a pack owning one would make every
+     * application that declares {@code grid.flashDurationMs} unpublishable (#273 review).
+     */
+    private static Set<String> reservedIds() {
+        final Set<String> ids = new HashSet<>(Set.of("table", "chart", "form", "record", "custom",
+                "editor", "chrome", "theme", "dialog", "sound"));
+        ViewTypeCatalog.CORE_CONSUMED_SETTINGS.values().forEach(settings -> settings.forEach(
+                id -> ids.add(id.substring(0, Math.max(0, id.indexOf('.'))))));
+        ids.remove("");
+        return Set.copyOf(ids);
+    }
+
+    private static void onlyKeys(final JsonNode node, final String base, final Set<String> allowed,
+            final BiConsumer<String, String> err) {
+        for (final Map.Entry<String, JsonNode> field : node.properties()) {
+            final String key = field.getKey();
+            if (!allowed.contains(key)) {
+                err.accept(base + "/" + key, "unknown key '" + key + "'");
+            }
+        }
+    }
+
+    private static String text(final JsonNode node, final String key) {
+        final JsonNode v = node.path(key);
+        return v.isTextual() ? v.asText() : "";
+    }
+}

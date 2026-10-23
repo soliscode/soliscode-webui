@@ -44,9 +44,11 @@ import {
 import {
   DIALOG_PRESENTATIONS,
   dialogTitle,
+  panelSettingDefaults,
   type AppModel,
   type DialogPresentation,
 } from './interpreter.js';
+import { withPackSettings } from './packs.js';
 import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
 
 registerThemeWidgets(); // idempotent — the detached root renders the same theme axis rows
@@ -111,8 +113,8 @@ export function DialogWindowShell({
 
   // Settings: declarations + persisted values + cross-window live sync, so the dialog content
   // (SettingsDialog rows, the theme pickers) behaves identically to its in-page rendition.
-  const [settingsService] = useState(
-    () =>
+  const [settingsService] = useState(() =>
+    withPackSettings(
       new SettingsService({
         store: createConnectionSettingsStore(connection),
         // ADR-0026 §6 (#143): the sound-asset rule lives in @soliscode/components, which the module
@@ -121,11 +123,16 @@ export function DialogWindowShell({
         // which is loud but still a regression, so this pairing is asserted by a test.
         valueValidators: { soundRef: (v) => typeof v === 'string' && isSafeAssetRef(v) },
       })
+    )
   );
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   useEffect(() => {
     settingsService.setMetadataDeclarations(model.settings);
   }, [settingsService, model.settings]);
+  // Each panel's declared setting defaults (`settingDefaults`, ADR-0045 D7, #273), beneath every user scope.
+  useEffect(() => {
+    settingsService.setPanelDefaults(panelSettingDefaults(model.panels));
+  }, [settingsService, model.panels]);
   useEffect(() => {
     let loaded = false;
     const load = (): void => {

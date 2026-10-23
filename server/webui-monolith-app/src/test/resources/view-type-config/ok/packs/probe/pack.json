@@ -1,0 +1,52 @@
+{
+  "id": "probe",
+  "version": "1.0.0",
+  "contract": 1,
+  "viewTypes": [
+    {
+      "name": "bars",
+      "title": "Bars",
+      "data": {
+        "mode": "series",
+        "x": "time",
+        "seriesKey": "series",
+        "upsert": "byX",
+        "downsample": "none"
+      },
+      "slots": {
+        "time": {
+          "types": ["timestamp", "int64"],
+          "required": true
+        },
+        "value": {
+          "types": ["int64", "float64", "decimal"],
+          "required": true
+        },
+        "series": {
+          "types": ["string"]
+        }
+      },
+      "options": [
+        {
+          "id": "depth",
+          "type": "integer",
+          "default": 500,
+          "minimum": 1,
+          "maximum": 10000
+        },
+        {
+          "id": "pane",
+          "type": "boolean",
+          "default": true
+        }
+      ],
+      "settings": [
+        {
+          "id": "probe.upColor",
+          "type": "color",
+          "scopes": ["global", "app", "panel"]
+        }
+      ]
+    }
+  ]
+}

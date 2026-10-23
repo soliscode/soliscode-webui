@@ -44,10 +44,13 @@ class MetadataFilterTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [
-                    { "id": "panel.open", "title": "Open", "view": { "type": "custom" } },
+                    { "id": "panel.open", "title": "Open", "view": { "type": "table", "table": "fixture.t" } },
                     { "id": "panel.gated", "title": "Gated", "requiredRoles": ["trader"],
-                      "view": { "type": "custom" } } ],
+                      "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [
                     { "name": "a-open", "target": { "openPanel": "panel.open" } },
                     { "name": "a-gated-action", "requiredRoles": ["trader"],
@@ -87,8 +90,11 @@ class MetadataFilterTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "panel.chart", "title": "Chart", "requiredRoles": ["trader"],
-                    "intents": ["ViewChart"], "view": { "type": "custom" } } ],
+                    "intents": ["ViewChart"], "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "chart", "target": { "intent": "ViewChart" } } ] }
                 """;
         // No role → the only handler panel is pruned → the intent has no handler → the action is hidden.
@@ -103,7 +109,10 @@ class MetadataFilterTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "panels": [ { "id": "p", "title": "P", "layout": { "view": { "type": "custom",
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "panels": [ { "id": "p", "title": "P", "layout": { "view": { "type": "table", "table": "fixture.t",
                     "actions": [
                       { "name": "gated", "requiredRoles": ["trader"], "target": { "builtin": "settings" } },
                       { "name": "plain", "target": { "builtin": "settings" } } ] } } } ] }
@@ -122,10 +131,13 @@ class MetadataFilterTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [
-                    { "id": "panel.open", "title": "Open", "view": { "type": "custom" } },
+                    { "id": "panel.open", "title": "Open", "view": { "type": "table", "table": "fixture.t" } },
                     { "id": "panel.gated", "title": "Gated", "requiredRoles": ["trader"],
-                      "view": { "type": "custom" } } ],
+                      "view": { "type": "table", "table": "fixture.t" } } ],
                   "menus": [
                     { "id": "m1", "title": "M1", "items": [
                       { "type": "open-panel", "panel": "panel.open" },
@@ -148,7 +160,10 @@ class MetadataFilterTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1", "requiredRoles": ["admin"] },
-                  "panels": [ { "id": "p", "title": "P", "view": { "type": "custom" } } ],
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "panels": [ { "id": "p", "title": "P", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "x", "target": { "builtin": "settings" } } ] }
                 """;
         final JsonNode gated = filter(json, Set.of());
@@ -164,8 +179,11 @@ class MetadataFilterTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "P", "requiredRoles": ["trader"],
-                    "view": { "type": "custom" } } ] }
+                    "view": { "type": "table", "table": "fixture.t" } } ] }
                 """;
         final String noRole = MetadataFilter.filter(json, Set.of());
         final String trader = MetadataFilter.filter(json, Set.of("trader"));

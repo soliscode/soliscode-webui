@@ -54,7 +54,7 @@ The first public release (#270) needs three things decided here:
 | Publish has two production callers, both in `MetadataService`: boot (`@PostConstruct publishBundled`, :86) and republish (:169). `MetadataRepository` builds its own validator (:22), and `MetadataService` builds the repository inline (:57). About 20 test and vector classes call `new MetadataValidator().validate(json)` directly (e.g. `ChartsVectorTest`, `BundledDocumentsTest`, `BundledMetadataValidityTest`). The SessionClaims comment (`MetadataService.java:58-67`) records why a boot-time input must be constructor-injected. | file:line as given |
 | Only the UI server validates metadata: `webui-adapter-app` has no `MetadataValidator` or `MetadataRepository` use. | `grep -rln MetadataValidator server/webui-adapter-app/src/main` (none) |
 | `mvn verify` does not build the client. | root `pom.xml:768-771` |
-| Chart backfill (`historySource`) is **derived** client-side, not a doc 07 field: the series key must be the aggregate's single group-by, and x and every y must be `last` outputs. A `seriesKey` bound to a missing column still renders (falls back to the row key), and a `string` y column renders through `Number(raw)`. | `interpreter.ts:64, 1844, 3528-3550`; `chart-stream.ts:436-447` |
+| Chart backfill (`historySource`) is **derived** client-side, not a doc 07 field: the series key must be the aggregate's single group-by, and x and every y must be `last` outputs. A `seriesKey` bound to a missing column still renders (falls back to the row key), and a `string` y column renders through `Number(raw)`. | `interpreter.ts` `historySourceOf`, `chartHistoryBinding`; `chart-stream.ts:436-447` |
 | The consumer documents (`market-admin-dev/prod.json`, `simulator-admin.json`, metadataVersion 1.18) declare no charts and no settings. | design gate round 2 |
 | `custom` is the placeholder view type in shared vectors: 26 uses in `panels.json`, 38 in `actions-framework/actions.json`, 2 in `pins.json`. It is also used in about 45 Java tests and some client tests. No bundled document uses `custom` or `editor`. | `grep -c` over `metadata/vectors`, `server/*/src/test` |
 | `metadata/vectors/charts/charts.json:210` pins "candlestick accepted". Candlestick's only document use is `dev-harness.json:670-694`, and the consumer projects (`~/aidev/market`, `~/aidev/simulator`) do not use it. Its volume pane is woven into `chart-options.ts:258-425`, `chart-stream.ts:106-211, 248-320, 513-527` and `solis-chart.tsx:545-570`. Its colours are `echarts-theme.ts:33, 59, 136`. | file:line as given; `grep -rl candlestick ~/aidev/market ~/aidev/simulator` (none) |
@@ -216,7 +216,7 @@ pack only reads.
     buffers.
   - Depth is the `historyDepth` option when declared.
   - **Backfill** is not declared by the pack. The shell backfills under today's derived rule
-    (`interpreter.ts:3528-3550`), applied to slots:
+    (`interpreter.ts` `chartHistoryBinding`/`historySourceOf`), applied to slots:
     - the bound table is a `last(by:)` aggregate;
     - the `seriesKey` slot is bound to its single group-by column;
     - the `x` slot and every numeric slot are bound to `last` outputs;
@@ -224,6 +224,10 @@ pack only reads.
 
     Anything else is not backfilled. That includes a series with no `seriesKey` slot, and every
     `byX` series, which is today's candlestick behaviour, stated rather than inherited.
+
+    *(As built in #273: no pack series is backfilled yet. The first pack series, the finance
+    candlestick, is `byX` and never backfills under this rule; the backfill path lands with the first
+    `append` pack type that needs it, and `SeriesData` documents the absence.)*
 
 ### D4. The contract package and the registry
 
@@ -295,8 +299,11 @@ So:
 shell's React, react-dom, antd and ECharts instances. **The shared-module set and its majors are
 part of contract 1.** A React, antd or ECharts major bump in the shell is a contract major.
 
-**One registry; two levels of context.** `mountViewContent`'s if-chain becomes a registry keyed by
-view type.
+**One registry; two levels of context.** *(As built in #273: pack types go through the registry
+(`packs.ts`, `pack-view.ts`) and receive only `PanelContext`; the core types keep their existing
+dispatch in `mountViewContent`. Converting that dispatch would add risk and no capability, since, as
+below, the core views prove nothing about the public contract either way.)* `mountViewContent`'s
+if-chain becomes a registry keyed by view type.
 - Pack types receive **only** `PanelContext`.
 - The existing core types (`table`, `form`, `record`, `chart`) register with an **internal**
   `CoreContext extends PanelContext`, which carries what their mounters take today (editing, row
@@ -332,7 +339,8 @@ public types are new and smaller, so no app-shell-only type leaks into the SDK.
 ```
 
 **The subscription** is `table`, plus linking for re-scoping, exactly as for `chart` today. **Pack
-views may not declare `params` in this release.** Today only `table` and `record` may
+views may not declare `params` in this release**, nor a `highlight` consume (the contract has no
+way to deliver an applied selection to a pack; refused at publish since #273). Today only `table` and `record` may
 (`ViewParams.java:255-257`). Extending params to series views would need ADR-0035 §4's re-scope
 semantics for a history buffer, which is its own amendment.
 
@@ -359,8 +367,8 @@ fixture (D6) in those terms. *Alternative rejected below.*
   - `MetadataService`'s constructor takes it, beside `SessionClaims`. That is the
     `MetadataService.java:58-67` precedent: an `@PostConstruct` publish cannot depend on accessor
     order.
-  - `MetadataService` passes it to the `MetadataRepository` it constructs. That construction moves
-    from a field initializer into the constructor.
+  - *(As built in #273: `MetadataService` carries it into each publish inside `ValidationInputs`, beside
+    the virtual schemas, so the repository needs no constructor change.)*
   - The direct constructions to update are `MetadataServiceVirtualTableGateTest` (×5),
     `PrincipalParamGateTest` (×2), `MetadataRepositoryTest:19` and `SearchableColumnsTest:43`.
 - **The virtual schemas are per publish, passed per call.** `MetadataRepository.publish(json,
@@ -469,8 +477,12 @@ behaviour the menu can display truthfully.
 On **every** `SUBSCRIBED`, the shell checks the bound columns against `SubscribedInfo.schema`. That
 covers:
 - the first subscribe;
-- a linking re-subscribe;
+- a gap re-snapshot;
 - a schema change, which takes the #45 `requestReload` path.
+
+A linking `resubscribe` is a SUBSCRIBE_UPDATE on the same subscription and brings no new SUBSCRIBED
+(`ResumableSession.onSubscribeUpdate`, #273 reconnaissance); it cannot change the schema either, so
+there is nothing for the check to see there.
 
 The check uses the `packs` fixture rules. A mismatch, a pack that failed to load (D10), and any
 `reportProblem` from a pack all render the framework's **panel problem state**. It names the slot,
@@ -626,9 +638,9 @@ where stated.
 |---|---|---|
 | **S1** Setting values | the `setting-values` fixture; the Java value checker; `settings[].default` checked at publish, and the client's mirroring drop of a failing default (un-gated tightening). The `view-types` fixture moved to the slices whose code reads it (S2: core slots; S3: consumed settings), so it never ships with no consumer (#271) | it only adds a check that a broken default always deserved; every known document passes |
 | **S2** Chart column gate | the core chart types' accepted column types, pinned by new `metadata/vectors/charts` cases (the `view-types` fixture moved to S3, where the client's D8 check is its second reader, #272); `ValidationInputs` with the virtual-schema plumbing; the `virtualSchemas` vector field; T9 and the virtual-table chart checks | it refuses nothing any known document uses (checked: bundled and consumer documents, D6) |
-| **S3** Packs in-tree, metadata 1.22 | `panel-sdk` (public contract + internal `CoreContext`); the registry; the **new** compiled-in, lazy first-party registration seam (D1); the server's view-type catalog bean (classpath + dir) and its constructor injection; `bind`/`config`/`settingDefaults` validation **with** S1's value checks; the **client interpreter** for 1.22 and the cascade's default layer; D8's problem state; the per-portal error boundaries (D4 §Containment); a test pack; the withdrawal of `custom`/`editor` with the fixture migration to `table` (D2) | 1.22 opens only with the slice that renders it, so nothing publishes clean and renders nothing (#148) |
+| **S3** Packs in-tree, metadata 1.22 | `panel-sdk` (public contract + internal `CoreContext`); the registry; the **new** compiled-in, lazy first-party registration seam (D1); the server's view-type catalog bean (classpath only: reading `webui.packs.dir` moved to S5, since an operator pack the server accepts before the loader exists would publish clean and render nothing) and its constructor injection; the `view-types` consumed-settings fixture; `bind`/`config`/`settingDefaults` validation **with** S1's value checks; the **client interpreter** for 1.22 and the cascade's default layer; D8's problem state; the per-portal error boundaries (D4 §Containment); a test pack (in the client and server TESTS only, never shipped); the withdrawal of `custom`/`editor` with the fixture migration to `table` (D2) | 1.22 opens only with the slice that renders it, so nothing publishes clean and renders nothing (#148) |
 | **S4** Finance pack | `client/packs/finance` on the SDK only; candlestick removed from core; doc updates; the vector flip. `client/packs/*` joins the pnpm workspace glob, the `pnpm arch` paths, knip and Turbo, without which the depcruise rule checks nothing. The rule's mutation is a private import from the pack into `@soliscode/components`, which must turn `pnpm arch` red. `@soliscode/pack-finance` is **published**, as a dependency of the published `app-shell` | needs S3; the pack renders compiled-in |
-| **S5** Startup loader | the shared-module prototype first; `/packs` serving + index (including first-party versions); dev/preview proxy; the loader in `AppShell` for every window boot; failure policy; the shared build preset; the **probe** workspace fixture pack and its Playwright spec (D10) | needs S3; it ships with its own in-repo consumer and browser test, and until it lands packs are compiled-in (S3), which is complete for first-party use |
+| **S5** Startup loader | the shared-module prototype first; reading `webui.packs.dir` into the server's catalog; `/packs` serving + index (including first-party versions); dev/preview proxy; the loader in `AppShell` for every window boot; failure policy; the shared build preset; the **probe** workspace fixture pack and its Playwright spec (D10) | needs S3; it ships with its own in-repo consumer and browser test, and until it lands packs are compiled-in (S3), which is complete for first-party use |
 | **S6** Template and kit | `tools/pack-template`, `verify.sh`, `panel-sdk/testing` | needs S5 (an out-of-tree pack is only loadable through it) |
 | **S7** JSON Schema | generation and release publication | needs S3's catalog |
 

@@ -1,0 +1,4330 @@
+{
+  "description": "Pack-view and settingDefaults vectors (ADR-0045 D5-D7, #273). Each case lists the pack declarations INSTALLED for it (`packs`, possibly none) and a document. `server` is the publish expectation (Java ViewBindingsVectorTest, with a catalog of exactly those packs); `client` is what the client interpreter makes of the view (TS). The declarations are the ones in declarations.json.",
+  "cases": [
+    {
+      "name": "a pack view with every slot, option and default it may declare",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "required slots only; config and settingDefaults omitted",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v"
+        },
+        "options": {},
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "a pack view type with no pack installed is unknown",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown view type: probe.bars"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a pack view below 1.22 is refused",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires metadataVersion 1.22+"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "a pack view needs a table",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a pack view requires a 'table'"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a pack view on an unknown table",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "nope",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown table: nope"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a required slot left unbound",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["required slot 'value' is not bound"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a bind key that is not a slot",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym",
+                "colour": "label"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'colour' is not a slot of bars"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym",
+          "colour": "label"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a slot bound to an unknown column",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "nope",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "nope",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a slot bound to a column of a type it does not accept",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "label",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["slot 'value' accepts"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "label",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a slot bound to a non-string",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": 3,
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a slot binding must be a column id"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "bind not an object",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": ["t"],
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'bind' must be an object"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {},
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "an unknown config option",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false,
+                "colour": "red"
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'colour' is not an option of bars"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false,
+          "colour": "red"
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a config value outside its option",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 0,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["option 'depth' does not accept 0"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 0,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a config value of the wrong type",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": "no"
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["option 'pane' does not accept"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": "no"
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a settingDefault the pack type does not consume",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850",
+                "grid.flashDurationMs": 100
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["does not consume setting 'grid.flashDurationMs'"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850",
+          "grid.flashDurationMs": 100
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850",
+          "grid.flashDurationMs": 100
+        }
+      }
+    },
+    {
+      "name": "a settingDefault of the wrong type",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": 5
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["setting 'probe.upColor' does not accept 5"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": 5
+        },
+        "panelDefaults": {
+          "probe.upColor": 5
+        }
+      }
+    },
+    {
+      "name": "params on a pack view are refused",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              },
+              "params": {
+                "sym": {
+                  "scopes": "sym"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only a record or table view may declare params"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a core table view may set a default for a setting it consumes",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "bars",
+              "settingDefaults": {
+                "grid.flashDurationMs": 800
+              }
+            }
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.flashDurationMs",
+            "title": "Flash",
+            "type": "integer",
+            "default": 400,
+            "minimum": 0,
+            "maximum": 2000,
+            "scopes": ["global", "panel"]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "table",
+        "settingDefaults": {
+          "grid.flashDurationMs": 800
+        },
+        "panelDefaults": {
+          "grid.flashDurationMs": 800
+        }
+      }
+    },
+    {
+      "name": "a core view default for a setting the app does not declare",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "bars",
+              "settingDefaults": {
+                "grid.flashDurationMs": 800
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["has no declaration"]
+      },
+      "client": {
+        "type": "table",
+        "settingDefaults": {
+          "grid.flashDurationMs": 800
+        },
+        "panelDefaults": {
+          "grid.flashDurationMs": 800
+        }
+      }
+    },
+    {
+      "name": "a core view default outside the app's declaration",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "bars",
+              "settingDefaults": {
+                "grid.flashDurationMs": 5000
+              }
+            }
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.flashDurationMs",
+            "title": "Flash",
+            "type": "integer",
+            "default": 400,
+            "minimum": 0,
+            "maximum": 2000,
+            "scopes": ["global", "panel"]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["does not accept 5000"]
+      },
+      "client": {
+        "type": "table",
+        "settingDefaults": {
+          "grid.flashDurationMs": 5000
+        },
+        "panelDefaults": {
+          "grid.flashDurationMs": 5000
+        }
+      }
+    },
+    {
+      "name": "a core view default for a setting it does not consume",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "chart",
+              "table": "bars",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "v"
+                  }
+                ]
+              },
+              "settingDefaults": {
+                "grid.flashDurationMs": 800
+              }
+            }
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.flashDurationMs",
+            "title": "Flash",
+            "type": "integer",
+            "default": 400,
+            "minimum": 0,
+            "maximum": 2000,
+            "scopes": ["global", "panel"]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["does not consume setting"]
+      },
+      "client": {
+        "type": "chart",
+        "settingDefaults": {
+          "grid.flashDurationMs": 800
+        },
+        "panelDefaults": {
+          "grid.flashDurationMs": 800
+        }
+      }
+    },
+    {
+      "name": "settingDefaults below 1.22 is refused",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "bars",
+              "settingDefaults": {
+                "grid.flashDurationMs": 800
+              }
+            }
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.flashDurationMs",
+            "title": "Flash",
+            "type": "integer",
+            "default": 400,
+            "minimum": 0,
+            "maximum": 2000,
+            "scopes": ["global", "panel"]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'settingDefaults' requires metadataVersion 1.22+"]
+      },
+      "client": {
+        "type": "table",
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "bind on a core view is refused",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "bars",
+              "bind": {
+                "x": "t"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'bind' is for pack view types"]
+      },
+      "client": {
+        "type": "table",
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "two views in one panel agreeing on a default",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "layout": {
+              "children": [
+                {
+                  "size": 1,
+                  "view": {
+                    "type": "table",
+                    "table": "bars",
+                    "id": "a",
+                    "settingDefaults": {
+                      "grid.flashDurationMs": 800
+                    }
+                  }
+                },
+                {
+                  "size": 1,
+                  "view": {
+                    "type": "table",
+                    "table": "bars",
+                    "id": "b",
+                    "settingDefaults": {
+                      "grid.flashDurationMs": 800
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.flashDurationMs",
+            "title": "Flash",
+            "type": "integer",
+            "default": 400,
+            "minimum": 0,
+            "maximum": 2000,
+            "scopes": ["global", "panel"]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "table",
+        "settingDefaults": {
+          "grid.flashDurationMs": 800
+        },
+        "panelDefaults": {
+          "grid.flashDurationMs": 800
+        }
+      }
+    },
+    {
+      "name": "two views in one panel agreeing on a default written as 800 and 800.0",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "layout": {
+              "children": [
+                {
+                  "size": 1,
+                  "view": {
+                    "type": "table",
+                    "table": "bars",
+                    "id": "a",
+                    "settingDefaults": {
+                      "grid.flashDurationMs": 800
+                    }
+                  }
+                },
+                {
+                  "size": 1,
+                  "view": {
+                    "type": "table",
+                    "table": "bars",
+                    "id": "b",
+                    "settingDefaults": {
+                      "grid.flashDurationMs": 800.0
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.flashDurationMs",
+            "title": "Flash",
+            "type": "integer",
+            "default": 400,
+            "minimum": 0,
+            "maximum": 2000,
+            "scopes": ["global", "panel"]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "table",
+        "settingDefaults": {
+          "grid.flashDurationMs": 800
+        },
+        "panelDefaults": {
+          "grid.flashDurationMs": 800
+        }
+      }
+    },
+    {
+      "name": "two views in one panel disagreeing on a default",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "layout": {
+              "children": [
+                {
+                  "size": 1,
+                  "view": {
+                    "type": "table",
+                    "table": "bars",
+                    "id": "a",
+                    "settingDefaults": {
+                      "grid.flashDurationMs": 800
+                    }
+                  }
+                },
+                {
+                  "size": 1,
+                  "view": {
+                    "type": "table",
+                    "table": "bars",
+                    "id": "b",
+                    "settingDefaults": {
+                      "grid.flashDurationMs": 900
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.flashDurationMs",
+            "title": "Flash",
+            "type": "integer",
+            "default": 400,
+            "minimum": 0,
+            "maximum": 2000,
+            "scopes": ["global", "panel"]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "two views in this panel declare different settingDefaults for 'grid.flashDurationMs'"
+        ]
+      },
+      "client": {
+        "type": "table",
+        "settingDefaults": {
+          "grid.flashDurationMs": 800
+        },
+        "panelDefaults": {
+          "grid.flashDurationMs": 800
+        }
+      }
+    },
+    {
+      "name": "an app setting in an installed pack's namespace",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ],
+        "settings": [
+          {
+            "id": "probe.mine",
+            "title": "M",
+            "type": "boolean",
+            "scopes": ["global"]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is in the namespace of the installed pack 'probe'"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "the same app setting with no pack installed is fine",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "bars"
+            }
+          }
+        ],
+        "settings": [
+          {
+            "id": "probe.mine",
+            "title": "M",
+            "type": "boolean",
+            "scopes": ["global"]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "table",
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "on a virtual table whose schema is not given, slot COLUMNS are not checked but slot NAMES still are",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["sym"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "bars",
+                "groupBy": ["sym"],
+                "aggregates": [
+                  {
+                    "id": "t",
+                    "fn": "last",
+                    "of": "t",
+                    "by": "t"
+                  },
+                  {
+                    "id": "v",
+                    "fn": "last",
+                    "of": "v",
+                    "by": "t"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "latest",
+              "bind": {
+                "time": "anything",
+                "value": "v",
+                "colour": "x"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'colour' is not a slot of bars"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "anything",
+          "value": "v",
+          "colour": "x"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "a highlight consume on a pack view is refused (the contract cannot deliver an applied selection)",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "highlight",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["cannot declare a 'highlight' consume"]
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      }
+    }
+  ]
+}
