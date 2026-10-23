@@ -160,7 +160,13 @@ describe('SettingsService — persistence', () => {
     const watcher = vi.fn();
     acc.watch<string>('probe.color', watcher);
     svc.registerAll([
-      { id: 'probe.color', title: 'Colour', type: 'color', default: undefined, scopes: ['global', 'app'] },
+      {
+        id: 'probe.color',
+        title: 'Colour',
+        type: 'color',
+        default: undefined,
+        scopes: ['global', 'app'],
+      },
     ]);
     expect(acc.get('probe.color')).toBe('#123456');
     expect(watcher).toHaveBeenLastCalledWith('#123456');

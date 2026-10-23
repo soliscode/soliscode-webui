@@ -34,7 +34,7 @@ export interface PackEntry {
 type LoadedView = { readonly mount: MountPanel } | { readonly problem: PanelProblem };
 
 /** Where the registry stands on the window's pack index. */
-export type IndexState =
+type IndexState =
   | { readonly state: 'pending' }
   | { readonly state: 'settled' }
   | { readonly state: 'unavailable'; readonly reason: string };

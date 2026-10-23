@@ -84,6 +84,33 @@ if [ -z "${JAR}" ]; then
   echo "SC_E2E_SKIP_BUILD (a previous build may have failed and removed it)." >&2
   exit 1
 fi
+# Operator panel packs (ADR-0045 D10, #275), for the dev-harness suite only (profiles exactly `dev`):
+# the probe, BUILT HERE with the SDK's preset as a third party's pack would be, plus the static fixtures.
+# Built before the JVM starts and before Playwright's next web server (the preview, whose root build
+# would otherwise race this one): Playwright starts web servers one at a time, each awaited.
+# Installed into a FRESH temporary directory, so a pack from an earlier run cannot linger.
+# SC_E2E_SKIP_BUILD / CI use the probe's existing dist, the same stated trade as the jar above, and
+# refuse to start without one. (When CI returns, its integration job needs the probe dist as an artifact.)
+PACKS_ARGS=()
+if [ "${PROFILES}" = "dev" ]; then
+  PROBE=client/fixtures/packs/probe
+  if [ "${SC_E2E_SKIP_BUILD:-0}" != "1" ] && [ -z "${CI:-}" ]; then
+    echo "› building the probe panel pack…"
+    pnpm --silent turbo run build --filter=@soliscode/fixture-pack-probe --output-logs=errors-only
+  fi
+  if [ ! -f "${PROBE}/dist/pack-index.json" ]; then
+    echo "no built probe pack in ${PROBE}/dist — run this script without SC_E2E_SKIP_BUILD." >&2
+    exit 1
+  fi
+  PACKS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/webui-e2e-packs.XXXXXX")"
+  mkdir -p "${PACKS_DIR}/probe"
+  cp "${PROBE}"/dist/* "${PACKS_DIR}/probe/"
+  cp -R client/fixtures/static-packs/stale "${PACKS_DIR}/stale"
+  rm -f "${PACKS_DIR}/stale/README.md"
+  echo "› panel packs → ${PACKS_DIR}"
+  PACKS_ARGS=(--webui.packs.dir="${PACKS_DIR}")
+fi
+
 SWP_PORT="${SC_E2E_SWP_PORT:-8080}"
 echo "› starting the monolith (profiles: ${PROFILES}) on :${SWP_PORT}…"
 # exec, so the JVM inherits this PID: Playwright stops a webServer by signalling the process it
@@ -96,6 +123,7 @@ echo "› starting the monolith (profiles: ${PROFILES}) on :${SWP_PORT}…"
 if [ -n "${SC_E2E_SERVER_LOG:-}" ]; then
   echo "› server log → ${SC_E2E_SERVER_LOG}"
   exec java "$@" -jar "${JAR}" --spring.profiles.active="${PROFILES}" \
-      --server.port="${SWP_PORT}" > "${SC_E2E_SERVER_LOG}" 2>&1
+      --server.port="${SWP_PORT}" ${PACKS_ARGS[@]+"${PACKS_ARGS[@]}"} > "${SC_E2E_SERVER_LOG}" 2>&1
 fi
-exec java "$@" -jar "${JAR}" --spring.profiles.active="${PROFILES}" --server.port="${SWP_PORT}"
+exec java "$@" -jar "${JAR}" --spring.profiles.active="${PROFILES}" --server.port="${SWP_PORT}" \
+  ${PACKS_ARGS[@]+"${PACKS_ARGS[@]}"}

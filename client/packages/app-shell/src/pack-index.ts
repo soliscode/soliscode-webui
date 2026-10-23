@@ -10,7 +10,7 @@
  * The shape is pinned by `metadata/vectors/packs/index.json`, which the Java controller test reads too.
  */
 
-export interface PackIndexEntry {
+interface PackIndexEntry {
   /** The raw declaration the server validated documents against. */
   readonly declaration: unknown;
   /** `/packs/<id>/<file>`, or null when the server cannot serve one. */

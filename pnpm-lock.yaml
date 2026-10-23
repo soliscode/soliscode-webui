@@ -122,6 +122,30 @@ importers:
         specifier: ^8.3.4
         version: 8.3.4(@types/node@25.9.3)(esbuild@0.27.7)(jiti@2.7.0)(yaml@2.9.0)
 
+  client/fixtures/packs/probe:
+    devDependencies:
+      '@soliscode/panel-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/panel-sdk
+      '@types/react':
+        specifier: ^19.2.17
+        version: 19.2.17
+      antd:
+        specifier: ^6.4.4
+        version: 6.4.4(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      echarts:
+        specifier: ^6.1.0
+        version: 6.1.0
+      react:
+        specifier: ^19.2.7
+        version: 19.2.7
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^8.3.4
+        version: 8.3.4(@types/node@25.9.3)(esbuild@0.27.7)(jiti@2.7.0)(yaml@2.9.0)
+
   client/packages/app-shell:
     dependencies:
       '@soliscode/components':

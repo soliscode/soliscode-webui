@@ -32,6 +32,11 @@ webui:
     # set refuses at boot — the bundled one cannot be overridden. Matches `*.jar` non-recursively; the
     # `-plugin` classifier is a build convention, not a load rule.
     dir: ${WEBUI_PLUGINS_DIR:}
+  packs:
+    # Operator-installed panel packs (ADR-0045 D10, doc 11 §Panel packs): one subdirectory per pack, named
+    # by its id, holding the @soliscode/panel-sdk/vite build output. Read at boot; served under /packs.
+    # Blank or unset ⇒ none (first-party packs are compiled into the shell and need nothing here).
+    dir: ${WEBUI_PACKS_DIR:}
   oidc:
     # issuer: https://idp.example/realms/webui
     # audience: webui-api

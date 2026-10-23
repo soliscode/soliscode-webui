@@ -19,6 +19,10 @@
     "client/apps/dev-harness": {
       "entry": ["src/shell.tsx", "src/*.worker.ts", "e2e/**/*.spec.ts"],
       "project": ["src/**/*.{ts,tsx}"]
+    },
+    "client/fixtures/packs/*": {
+      "entry": ["src/index.tsx"],
+      "project": ["src/**/*.{ts,tsx}"]
     }
   }
 }

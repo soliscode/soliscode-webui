@@ -829,6 +829,26 @@ lazy chunk before any operator bundle is imported.
   - un-sharing antd alone makes the font-family assertion go red;
   - removing the per-portal boundary blanks the shell, and the containment assertion goes red.
 
+*(As built in #275, beyond the design above:*
+- *The preset's guard applies to TRANSITIVE imports too. When the antd-unsharing mutation bundled
+  antd, its own `react-dom/client` import failed the build, which is the guard working: a dependency
+  that would ship a second copy is refused, not only the pack's own code. To run that mutation, the
+  guard had to be loosened for that one import as well, and the font assertion then went red,
+  reading antd's default stack.*
+- *The monolith tests found two server defects:*
+  - *path variables need explicit names (the module does not compile with `-parameters`);*
+  - *Boot 4's web layer is Jackson 3, so the index is written with the module's Jackson 2 mapper.*
+- *The lint gate needed per-line, reasoned exceptions:*
+  - *the shell's one runtime `import()` of a bundle, which also refuses anything but a `/packs/`
+    path itself;*
+  - *the preset's build-time Node imports and `pack.json` reads.*
+- *Measured named mutations, all red:*
+  - *preset React unshared: the probe bundled React and never rendered;*
+  - *antd unshared: `useToken` read antd's default font;*
+  - *no per-portal boundary: the shell blanked;*
+  - *the switch path, the waiting, revalidate, notify;*
+  - *each serving rule.)*
+
 ### D11. Template, kit, schema
 
 - **`tools/pack-template/`** is a standalone project outside every workspace, building a one-panel

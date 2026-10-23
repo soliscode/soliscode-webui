@@ -95,7 +95,7 @@ export function renderProblem(container: HTMLElement, problem: PanelProblem): HT
 }
 
 /** The placeholder a pack panel shows until its pack mounts: never a blank region (D8). */
-export function renderLoading(container: HTMLElement): void {
+function renderLoading(container: HTMLElement): void {
   const box = document.createElement('div');
   box.className = 'sc-panel-loading';
   box.setAttribute('role', 'status');

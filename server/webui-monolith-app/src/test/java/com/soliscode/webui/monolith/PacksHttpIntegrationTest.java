@@ -92,6 +92,27 @@ class PacksHttpIntegrationTest {
     }
 
     @Test
+    void theDevExtendEndpointPublishesOperatorPackPanelsAndRefusesBadOnesWithTheErrors() throws Exception {
+        final String ok = "{\"panels\": [{\"id\": \"panel.probe-list\", \"title\": \"Probe\", \"view\": "
+                + "{\"type\": \"probe.list\", \"table\": \"prices\", \"bind\": {\"label\": \"symbol\"}}}]}";
+        final String bad = ok.replace("\"symbol\"", "\"no-such-column\"");
+        try {
+            assertEquals(200, post("/dev/metadata/extend", ok).statusCode());
+            final HttpResponse<String> refused = post("/dev/metadata/extend", bad);
+            assertEquals(422, refused.statusCode());
+            assertTrue(refused.body().contains("no-such-column"), refused.body());
+        } finally {
+            assertEquals(200, post("/dev/metadata/reset", "").statusCode());
+        }
+    }
+
+    private HttpResponse<String> post(final String path, final String body) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
     void nothingOutsideAnOperatorPacksOwnFilesIsServed() throws Exception {
         for (final String path : new String[] {
             "/packs/probe/escape.json",            // a symlink out of the pack directory

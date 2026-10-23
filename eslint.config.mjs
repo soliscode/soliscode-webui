@@ -157,7 +157,14 @@ export default tseslint.config(
   // This must stay LAST. A later flat config wins, and the block above turns `projectService` on for
   // everything, so the same override placed earlier is silently re-enabled.
   {
-    files: ['**/*.config.{ts,mts,js,mjs,cjs}', 'eslint.config.mjs', '**/scripts/*.mjs'],
+    // The panel SDK's build preset (`@soliscode/panel-sdk/vite`, #275) is the same kind of file: plain JS
+    // run by a pack's Vite build under Node, shipped as-is rather than compiled.
+    files: [
+      '**/*.config.{ts,mts,js,mjs,cjs}',
+      'eslint.config.mjs',
+      '**/scripts/*.mjs',
+      'client/packages/panel-sdk/vite.{mjs,d.mts}',
+    ],
     extends: [tseslint.configs.disableTypeChecked],
     // These run under Node, not in the browser environment the rest of the config assumes.
     languageOptions: { globals: { console: 'readonly', process: 'readonly' } },

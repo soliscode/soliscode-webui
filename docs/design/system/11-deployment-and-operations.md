@@ -163,3 +163,34 @@ match the public WebSocket URL clients actually use — not the backend address 
 
 When the `with-client` profile eventually packages the shell into the server (doc 12), the CSP moves
 to whatever serves it and this section shrinks to the proxy-only directives above.
+
+## Panel packs: the `/packs` route (ADR-0045 D10, #275)
+
+Every window of the shell fetches **`/packs/index.json` on its own origin** at startup, and imports
+operator-installed panel pack bundles from `/packs/<id>/<file>`. The proxy that serves the shell
+**routes `/packs/` to the UI server** (the monolith), next to `/swp`:
+
+```nginx
+location /packs/ { proxy_pass http://webui-ui-server:8080; }
+```
+
+Same-origin is the point: the CSP keeps `script-src 'self'` with no exception for pack code.
+
+- **Installing a pack.** Set `webui.packs.dir` (`WEBUI_PACKS_DIR`), blank by default, on the UI
+  server. Each pack is a subdirectory named by its id, holding the build output of
+  `@soliscode/panel-sdk/vite`: `pack.json`, `pack-index.json` and the bundle. The server reads the
+  declarations at boot (publish validates against them), so installing or upgrading a pack is a
+  restart. These fail the boot: a declaration that does not parse, a directory not named by its id,
+  and an id shared with another pack (first-party packs included). A missing or mismatched bundle
+  does NOT fail the boot: the index reports it and the pack's panels show the reason.
+- **Without the route.** First-party packs (finance) are compiled into the shell and keep working.
+  Operator-pack panels say "The panel pack index is unavailable (check the /packs route)", and each
+  window logs it once. A static host that answers `/packs/index.json` with its `index.html` is
+  detected the same way (not JSON).
+- **Caching.** The index is served `no-cache`. Bundles are content-hashed, so a CDN may cache them;
+  the index is what changes when a pack does.
+- **Rolling upgrades.** The index lists each first-party pack's version. A shell whose compiled-in
+  copy differs shows that pack's panels as a version problem until both sides match (ADR-0015 N±1),
+  because the server validated the documents against the other declaration.
+- **Trust.** A pack is code in the page, vetted by whoever installs it, as a server plugin is
+  (doc 09). It is not a sandbox.
