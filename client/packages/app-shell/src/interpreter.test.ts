@@ -3183,3 +3183,39 @@ describe('view column `hidden` (#230)', () => {
     expect(hiddenFlags('1.19')).toEqual([false, false]);
   });
 });
+
+describe('interpret — a default its own declaration rejects is dropped (#271, ADR-0045 D7)', () => {
+  // The value rule itself is pinned by metadata/vectors/setting-values (both languages); this pins the
+  // WIRING: the interpreter applies it to every app declaration's default, reading the declaration's
+  // own values and bounds, and keeps the declaration.
+  const declared = (decl: Record<string, unknown>) =>
+    parseAppModel(
+      JSON.stringify({
+        app: { id: 'a' },
+        settings: [{ id: 'app.x', title: 'X', scopes: ['global'], ...decl }],
+      })
+    ).settings.find((d) => d.id === 'app.x');
+
+  it.each([
+    ['integer above its maximum', { type: 'integer', maximum: 2000, default: 4000 }],
+    ['integer below its minimum', { type: 'integer', minimum: 0, default: -1 }],
+    ['integer given a string', { type: 'integer', default: 'abc' }],
+    ['enum not among its values', { type: 'enum', values: ['a', 'b'], default: 'c' }],
+    ['boolean given a string', { type: 'boolean', default: 'yes' }],
+    ['decimal that does not parse', { type: 'decimal', default: '5abc' }],
+    ['null', { type: 'integer', default: null }],
+  ])('drops %s, keeping the setting', (_why: string, decl: Record<string, unknown>) => {
+    const d = declared(decl);
+    expect(d).toBeDefined();
+    expect(d?.default).toBeUndefined();
+  });
+
+  it.each([
+    ['integer within bounds', { type: 'integer', minimum: 0, maximum: 2000, default: 400 }, 400],
+    ['enum member', { type: 'enum', values: ['a', 'b'], default: 'b' }, 'b'],
+    ['decimal hex string', { type: 'decimal', default: '0x10' }, '0x10'],
+    ['color', { type: 'color', default: '#1a9850' }, '#1a9850'],
+  ])('keeps %s', (_why: string, decl: Record<string, unknown>, expected: unknown) => {
+    expect(declared(decl)?.default).toBe(expected);
+  });
+});
