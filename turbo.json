@@ -17,7 +17,8 @@
         "$TURBO_DEFAULT$",
         "../../../metadata/vectors/**",
         "../../../protocol/swp/vectors/**",
-        "../../../client/packs/*/pack.json"
+        "../../../client/packs/*/pack.json",
+        "../../../server/webui-monolith-app/src/main/resources/metadata/*.json"
       ],
       "outputs": ["coverage/**"]
     },

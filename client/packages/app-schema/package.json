@@ -1,0 +1,39 @@
+{
+  "name": "@soliscode/app-schema",
+  "version": "0.1.0",
+  "description": "The application-definition JSON Schema (doc 07, ADR-0045 D11 §S7): app-definition.schema.json for editors, covering the core view types and the first-party panel packs, and the generator and CLI that add operator packs' declarations.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "soliscode-app-schema": "./bin/soliscode-app-schema.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./app-definition.schema.json": "./dist/app-definition.schema.json"
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "scripts": {
+    "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json && node scripts/build-schema.mjs",
+    "test": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@soliscode/panel-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "@vitest/coverage-v8": "^4.1.8",
+    "ajv": "8.17.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.4",
+    "vitest": "^4.1.8"
+  }
+}

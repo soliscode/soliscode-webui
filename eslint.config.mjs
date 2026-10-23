@@ -164,6 +164,8 @@ export default tseslint.config(
       'eslint.config.mjs',
       '**/scripts/*.mjs',
       'client/packages/panel-sdk/{vite.mjs,vite.d.mts,test-setup.mjs}',
+      // The schema package's CLI and build step (#277): plain Node scripts, shipped or run as-is.
+      'client/packages/app-schema/{bin,scripts}/*.mjs',
     ],
     extends: [tseslint.configs.disableTypeChecked],
     // These run under Node, not in the browser environment the rest of the config assumes.
