@@ -207,7 +207,7 @@
       }
     },
     {
-      "name": "candlestick accepted; client parses it verbatim",
+      "name": "candlestick refused at publish with a pointer to the finance pack (ADR-0045 D9, #274); the client carries it to the placeholder",
       "metadata": {
         "metadataVersion": "1.3",
         "app": {
@@ -273,10 +273,160 @@
         ]
       },
       "server": {
-        "valid": true
+        "valid": false,
+        "errorsContain": [
+          "chartType 'candlestick' moved to the finance pack: use type finance.candlestick"
+        ]
       },
       "client": {
-        "chartType": "candlestick"
+        "unsupportedChartType": "candlestick"
+      }
+    },
+    {
+      "name": "a series carrying the old candlestick bindings (ohlc, volume) is refused with the pointer (#274); the client ignores them",
+      "metadata": {
+        "metadataVersion": "1.3",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent",
+                    "ohlc": {
+                      "open": "percent",
+                      "high": "percent",
+                      "low": "percent",
+                      "close": "percent"
+                    },
+                    "volume": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "'ohlc' is a candlestick binding; candlestick moved to the finance pack",
+          "'volume' is a candlestick binding; candlestick moved to the finance pack"
+        ]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "a cartesian series with no 'column' is refused (#274: the only binding left now that ohlc moved)",
+      "metadata": {
+        "metadataVersion": "1.3",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a chart series requires a 'column'"]
+      },
+      "client": {
+        "chartType": "line"
       }
     },
     {
@@ -4626,239 +4776,6 @@
       }
     },
     {
-      "name": "#272 cartesian columns: unknown volume column refused",
-      "metadata": {
-        "metadataVersion": "1.21",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "dataSources": [
-          {
-            "id": "s1",
-            "plugin": "p",
-            "adapterGroup": "g"
-          }
-        ],
-        "tables": [
-          {
-            "id": "hist",
-            "type": "source",
-            "source": "s1",
-            "key": ["core", "sampleTime"],
-            "columns": [
-              {
-                "id": "core",
-                "type": "string"
-              },
-              {
-                "id": "percent",
-                "type": "float64"
-              },
-              {
-                "id": "price",
-                "type": "decimal"
-              },
-              {
-                "id": "sampleTime",
-                "type": "timestamp"
-              },
-              {
-                "id": "label",
-                "type": "string"
-              },
-              {
-                "id": "blob",
-                "type": "bytes"
-              },
-              {
-                "id": "seq",
-                "type": "int64"
-              }
-            ]
-          },
-          {
-            "id": "latest",
-            "type": "virtual",
-            "key": ["core"],
-            "pipeline": [
-              {
-                "op": "aggregate",
-                "input": "hist",
-                "groupBy": ["core"],
-                "aggregates": [
-                  {
-                    "id": "percent",
-                    "fn": "last",
-                    "of": "percent",
-                    "by": "sampleTime"
-                  },
-                  {
-                    "id": "sampleTime",
-                    "fn": "last",
-                    "of": "sampleTime",
-                    "by": "sampleTime"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "panels": [
-          {
-            "id": "p",
-            "title": "T",
-            "view": {
-              "type": "chart",
-              "table": "hist",
-              "config": {
-                "chartType": "candlestick",
-                "xAxis": {
-                  "column": "sampleTime",
-                  "type": "time"
-                },
-                "series": [
-                  {
-                    "id": "s",
-                    "ohlc": {
-                      "open": "price",
-                      "high": "price",
-                      "low": "price",
-                      "close": "price"
-                    },
-                    "volume": "nope"
-                  }
-                ]
-              }
-            }
-          }
-        ]
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["unknown column: nope"]
-      },
-      "client": {
-        "chartType": "candlestick"
-      }
-    },
-    {
-      "name": "#272 cartesian columns: string ohlc close refused",
-      "metadata": {
-        "metadataVersion": "1.21",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "dataSources": [
-          {
-            "id": "s1",
-            "plugin": "p",
-            "adapterGroup": "g"
-          }
-        ],
-        "tables": [
-          {
-            "id": "hist",
-            "type": "source",
-            "source": "s1",
-            "key": ["core", "sampleTime"],
-            "columns": [
-              {
-                "id": "core",
-                "type": "string"
-              },
-              {
-                "id": "percent",
-                "type": "float64"
-              },
-              {
-                "id": "price",
-                "type": "decimal"
-              },
-              {
-                "id": "sampleTime",
-                "type": "timestamp"
-              },
-              {
-                "id": "label",
-                "type": "string"
-              },
-              {
-                "id": "blob",
-                "type": "bytes"
-              },
-              {
-                "id": "seq",
-                "type": "int64"
-              }
-            ]
-          },
-          {
-            "id": "latest",
-            "type": "virtual",
-            "key": ["core"],
-            "pipeline": [
-              {
-                "op": "aggregate",
-                "input": "hist",
-                "groupBy": ["core"],
-                "aggregates": [
-                  {
-                    "id": "percent",
-                    "fn": "last",
-                    "of": "percent",
-                    "by": "sampleTime"
-                  },
-                  {
-                    "id": "sampleTime",
-                    "fn": "last",
-                    "of": "sampleTime",
-                    "by": "sampleTime"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "panels": [
-          {
-            "id": "p",
-            "title": "T",
-            "view": {
-              "type": "chart",
-              "table": "hist",
-              "config": {
-                "chartType": "candlestick",
-                "xAxis": {
-                  "column": "sampleTime",
-                  "type": "time"
-                },
-                "series": [
-                  {
-                    "id": "s",
-                    "ohlc": {
-                      "open": "price",
-                      "high": "price",
-                      "low": "price",
-                      "close": "label"
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        ]
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["ohlc close column 'label' must be one of"]
-      },
-      "client": {
-        "chartType": "candlestick"
-      }
-    },
-    {
       "name": "#272 cartesian columns: virtual table: bindings checked against its compiled schema",
       "metadata": {
         "metadataVersion": "1.21",
@@ -7523,595 +7440,6 @@
       }
     },
     {
-      "name": "#272 cartesian columns: candlestick: numeric ohlc and an int64 volume accepted",
-      "metadata": {
-        "metadataVersion": "1.21",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "dataSources": [
-          {
-            "id": "s1",
-            "plugin": "p",
-            "adapterGroup": "g"
-          }
-        ],
-        "tables": [
-          {
-            "id": "hist",
-            "type": "source",
-            "source": "s1",
-            "key": ["core", "sampleTime"],
-            "columns": [
-              {
-                "id": "core",
-                "type": "string"
-              },
-              {
-                "id": "percent",
-                "type": "float64"
-              },
-              {
-                "id": "price",
-                "type": "decimal"
-              },
-              {
-                "id": "sampleTime",
-                "type": "timestamp"
-              },
-              {
-                "id": "label",
-                "type": "string"
-              },
-              {
-                "id": "blob",
-                "type": "bytes"
-              },
-              {
-                "id": "seq",
-                "type": "int64"
-              }
-            ]
-          },
-          {
-            "id": "latest",
-            "type": "virtual",
-            "key": ["core"],
-            "pipeline": [
-              {
-                "op": "aggregate",
-                "input": "hist",
-                "groupBy": ["core"],
-                "aggregates": [
-                  {
-                    "id": "percent",
-                    "fn": "last",
-                    "of": "percent",
-                    "by": "sampleTime"
-                  },
-                  {
-                    "id": "sampleTime",
-                    "fn": "last",
-                    "of": "sampleTime",
-                    "by": "sampleTime"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "panels": [
-          {
-            "id": "p",
-            "title": "T",
-            "view": {
-              "type": "chart",
-              "table": "hist",
-              "config": {
-                "chartType": "candlestick",
-                "xAxis": {
-                  "column": "sampleTime",
-                  "type": "time"
-                },
-                "series": [
-                  {
-                    "id": "s",
-                    "ohlc": {
-                      "open": "price",
-                      "high": "price",
-                      "low": "price",
-                      "close": "price"
-                    },
-                    "volume": "seq"
-                  }
-                ],
-                "seriesKey": "core"
-              }
-            }
-          }
-        ]
-      },
-      "server": {
-        "valid": true
-      },
-      "client": {
-        "chartType": "candlestick"
-      }
-    },
-    {
-      "name": "#272 cartesian columns: ohlc open must be numeric",
-      "metadata": {
-        "metadataVersion": "1.21",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "dataSources": [
-          {
-            "id": "s1",
-            "plugin": "p",
-            "adapterGroup": "g"
-          }
-        ],
-        "tables": [
-          {
-            "id": "hist",
-            "type": "source",
-            "source": "s1",
-            "key": ["core", "sampleTime"],
-            "columns": [
-              {
-                "id": "core",
-                "type": "string"
-              },
-              {
-                "id": "percent",
-                "type": "float64"
-              },
-              {
-                "id": "price",
-                "type": "decimal"
-              },
-              {
-                "id": "sampleTime",
-                "type": "timestamp"
-              },
-              {
-                "id": "label",
-                "type": "string"
-              },
-              {
-                "id": "blob",
-                "type": "bytes"
-              },
-              {
-                "id": "seq",
-                "type": "int64"
-              }
-            ]
-          },
-          {
-            "id": "latest",
-            "type": "virtual",
-            "key": ["core"],
-            "pipeline": [
-              {
-                "op": "aggregate",
-                "input": "hist",
-                "groupBy": ["core"],
-                "aggregates": [
-                  {
-                    "id": "percent",
-                    "fn": "last",
-                    "of": "percent",
-                    "by": "sampleTime"
-                  },
-                  {
-                    "id": "sampleTime",
-                    "fn": "last",
-                    "of": "sampleTime",
-                    "by": "sampleTime"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "panels": [
-          {
-            "id": "p",
-            "title": "T",
-            "view": {
-              "type": "chart",
-              "table": "hist",
-              "config": {
-                "chartType": "candlestick",
-                "xAxis": {
-                  "column": "sampleTime",
-                  "type": "time"
-                },
-                "series": [
-                  {
-                    "id": "s",
-                    "ohlc": {
-                      "open": "label",
-                      "high": "price",
-                      "low": "price",
-                      "close": "price"
-                    },
-                    "volume": "seq"
-                  }
-                ],
-                "seriesKey": "core"
-              }
-            }
-          }
-        ]
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["ohlc open column 'label' must be one of"]
-      },
-      "client": {
-        "chartType": "candlestick"
-      }
-    },
-    {
-      "name": "#272 cartesian columns: ohlc high must be numeric",
-      "metadata": {
-        "metadataVersion": "1.21",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "dataSources": [
-          {
-            "id": "s1",
-            "plugin": "p",
-            "adapterGroup": "g"
-          }
-        ],
-        "tables": [
-          {
-            "id": "hist",
-            "type": "source",
-            "source": "s1",
-            "key": ["core", "sampleTime"],
-            "columns": [
-              {
-                "id": "core",
-                "type": "string"
-              },
-              {
-                "id": "percent",
-                "type": "float64"
-              },
-              {
-                "id": "price",
-                "type": "decimal"
-              },
-              {
-                "id": "sampleTime",
-                "type": "timestamp"
-              },
-              {
-                "id": "label",
-                "type": "string"
-              },
-              {
-                "id": "blob",
-                "type": "bytes"
-              },
-              {
-                "id": "seq",
-                "type": "int64"
-              }
-            ]
-          },
-          {
-            "id": "latest",
-            "type": "virtual",
-            "key": ["core"],
-            "pipeline": [
-              {
-                "op": "aggregate",
-                "input": "hist",
-                "groupBy": ["core"],
-                "aggregates": [
-                  {
-                    "id": "percent",
-                    "fn": "last",
-                    "of": "percent",
-                    "by": "sampleTime"
-                  },
-                  {
-                    "id": "sampleTime",
-                    "fn": "last",
-                    "of": "sampleTime",
-                    "by": "sampleTime"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "panels": [
-          {
-            "id": "p",
-            "title": "T",
-            "view": {
-              "type": "chart",
-              "table": "hist",
-              "config": {
-                "chartType": "candlestick",
-                "xAxis": {
-                  "column": "sampleTime",
-                  "type": "time"
-                },
-                "series": [
-                  {
-                    "id": "s",
-                    "ohlc": {
-                      "open": "price",
-                      "high": "label",
-                      "low": "price",
-                      "close": "price"
-                    },
-                    "volume": "seq"
-                  }
-                ],
-                "seriesKey": "core"
-              }
-            }
-          }
-        ]
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["ohlc high column 'label' must be one of"]
-      },
-      "client": {
-        "chartType": "candlestick"
-      }
-    },
-    {
-      "name": "#272 cartesian columns: ohlc low must be numeric",
-      "metadata": {
-        "metadataVersion": "1.21",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "dataSources": [
-          {
-            "id": "s1",
-            "plugin": "p",
-            "adapterGroup": "g"
-          }
-        ],
-        "tables": [
-          {
-            "id": "hist",
-            "type": "source",
-            "source": "s1",
-            "key": ["core", "sampleTime"],
-            "columns": [
-              {
-                "id": "core",
-                "type": "string"
-              },
-              {
-                "id": "percent",
-                "type": "float64"
-              },
-              {
-                "id": "price",
-                "type": "decimal"
-              },
-              {
-                "id": "sampleTime",
-                "type": "timestamp"
-              },
-              {
-                "id": "label",
-                "type": "string"
-              },
-              {
-                "id": "blob",
-                "type": "bytes"
-              },
-              {
-                "id": "seq",
-                "type": "int64"
-              }
-            ]
-          },
-          {
-            "id": "latest",
-            "type": "virtual",
-            "key": ["core"],
-            "pipeline": [
-              {
-                "op": "aggregate",
-                "input": "hist",
-                "groupBy": ["core"],
-                "aggregates": [
-                  {
-                    "id": "percent",
-                    "fn": "last",
-                    "of": "percent",
-                    "by": "sampleTime"
-                  },
-                  {
-                    "id": "sampleTime",
-                    "fn": "last",
-                    "of": "sampleTime",
-                    "by": "sampleTime"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "panels": [
-          {
-            "id": "p",
-            "title": "T",
-            "view": {
-              "type": "chart",
-              "table": "hist",
-              "config": {
-                "chartType": "candlestick",
-                "xAxis": {
-                  "column": "sampleTime",
-                  "type": "time"
-                },
-                "series": [
-                  {
-                    "id": "s",
-                    "ohlc": {
-                      "open": "price",
-                      "high": "price",
-                      "low": "label",
-                      "close": "price"
-                    },
-                    "volume": "seq"
-                  }
-                ],
-                "seriesKey": "core"
-              }
-            }
-          }
-        ]
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["ohlc low column 'label' must be one of"]
-      },
-      "client": {
-        "chartType": "candlestick"
-      }
-    },
-    {
-      "name": "#272 cartesian columns: string volume refused",
-      "metadata": {
-        "metadataVersion": "1.21",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "dataSources": [
-          {
-            "id": "s1",
-            "plugin": "p",
-            "adapterGroup": "g"
-          }
-        ],
-        "tables": [
-          {
-            "id": "hist",
-            "type": "source",
-            "source": "s1",
-            "key": ["core", "sampleTime"],
-            "columns": [
-              {
-                "id": "core",
-                "type": "string"
-              },
-              {
-                "id": "percent",
-                "type": "float64"
-              },
-              {
-                "id": "price",
-                "type": "decimal"
-              },
-              {
-                "id": "sampleTime",
-                "type": "timestamp"
-              },
-              {
-                "id": "label",
-                "type": "string"
-              },
-              {
-                "id": "blob",
-                "type": "bytes"
-              },
-              {
-                "id": "seq",
-                "type": "int64"
-              }
-            ]
-          },
-          {
-            "id": "latest",
-            "type": "virtual",
-            "key": ["core"],
-            "pipeline": [
-              {
-                "op": "aggregate",
-                "input": "hist",
-                "groupBy": ["core"],
-                "aggregates": [
-                  {
-                    "id": "percent",
-                    "fn": "last",
-                    "of": "percent",
-                    "by": "sampleTime"
-                  },
-                  {
-                    "id": "sampleTime",
-                    "fn": "last",
-                    "of": "sampleTime",
-                    "by": "sampleTime"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "panels": [
-          {
-            "id": "p",
-            "title": "T",
-            "view": {
-              "type": "chart",
-              "table": "hist",
-              "config": {
-                "chartType": "candlestick",
-                "xAxis": {
-                  "column": "sampleTime",
-                  "type": "time"
-                },
-                "series": [
-                  {
-                    "id": "s",
-                    "ohlc": {
-                      "open": "price",
-                      "high": "price",
-                      "low": "price",
-                      "close": "price"
-                    },
-                    "volume": "label"
-                  }
-                ],
-                "seriesKey": "core"
-              }
-            }
-          }
-        ]
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["volume column 'label' must be one of"]
-      },
-      "client": {
-        "chartType": "candlestick"
-      }
-    },
-    {
       "name": "#272 cartesian columns: a numeric x binding is refused (the client reads it as unbound)",
       "metadata": {
         "metadataVersion": "1.21",
@@ -8445,123 +7773,6 @@
       },
       "client": {
         "chartType": "line"
-      }
-    },
-    {
-      "name": "#272 cartesian columns: a numeric ohlc part is refused",
-      "metadata": {
-        "metadataVersion": "1.21",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "dataSources": [
-          {
-            "id": "s1",
-            "plugin": "p",
-            "adapterGroup": "g"
-          }
-        ],
-        "tables": [
-          {
-            "id": "hist",
-            "type": "source",
-            "source": "s1",
-            "key": ["core", "sampleTime"],
-            "columns": [
-              {
-                "id": "core",
-                "type": "string"
-              },
-              {
-                "id": "percent",
-                "type": "float64"
-              },
-              {
-                "id": "price",
-                "type": "decimal"
-              },
-              {
-                "id": "sampleTime",
-                "type": "timestamp"
-              },
-              {
-                "id": "label",
-                "type": "string"
-              },
-              {
-                "id": "blob",
-                "type": "bytes"
-              },
-              {
-                "id": "seq",
-                "type": "int64"
-              }
-            ]
-          },
-          {
-            "id": "latest",
-            "type": "virtual",
-            "key": ["core"],
-            "pipeline": [
-              {
-                "op": "aggregate",
-                "input": "hist",
-                "groupBy": ["core"],
-                "aggregates": [
-                  {
-                    "id": "percent",
-                    "fn": "last",
-                    "of": "percent",
-                    "by": "sampleTime"
-                  },
-                  {
-                    "id": "sampleTime",
-                    "fn": "last",
-                    "of": "sampleTime",
-                    "by": "sampleTime"
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "panels": [
-          {
-            "id": "p",
-            "title": "T",
-            "view": {
-              "type": "chart",
-              "table": "hist",
-              "config": {
-                "chartType": "candlestick",
-                "xAxis": {
-                  "column": "sampleTime",
-                  "type": "time"
-                },
-                "series": [
-                  {
-                    "id": "s",
-                    "ohlc": {
-                      "open": 1,
-                      "high": "price",
-                      "low": "price",
-                      "close": "price"
-                    }
-                  }
-                ],
-                "seriesKey": "core"
-              }
-            }
-          }
-        ]
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["ohlc open binding must be a string column id"]
-      },
-      "client": {
-        "chartType": "candlestick"
       }
     },
     {

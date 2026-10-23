@@ -38,7 +38,10 @@ final class BundledDocumentsTest {
         assertFalse(documents.isEmpty(), "no bundled documents found under " + METADATA_DIR);
         return documents.stream().map(document -> DynamicTest.dynamicTest(
                 String.valueOf(document.getFileName()), () -> {
-                    final List<MetadataError> errors = validator.validate(Files.readString(document));
+                    // With the checked-in packs installed, as the monolith installs them (dev-harness names
+                    // finance.candlestick, #274).
+                    final List<MetadataError> errors =
+                            validator.validate(Files.readString(document), CheckedInPacks.SOURCE_ONLY);
                     assertTrue(errors.isEmpty(), () -> document.getFileName() + " does not publish: " + errors);
                 }));
     }

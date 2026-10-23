@@ -27,6 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class PrincipalParamGateTest {
 
+    /** The shipped deployment's view types: the core ones plus the first-party packs (#274). */
+    private static final ViewTypeCatalog SHIPPED = new ViewTypeConfiguration().viewTypeCatalog();
+
     /** The shipped capability at its default binding. */
     private static final SessionClaims SUBJECT_ONLY =
             new SessionClaims.SubjectOnly(SessionClaims.SubjectOnly.DEFAULT_SUBJECT_CLAIM);
@@ -60,7 +63,7 @@ final class PrincipalParamGateTest {
     }
 
     private static MetadataService service(final SessionClaims claims) {
-        return new MetadataService("/metadata/dev-harness.json", claims, ViewTypeCatalog.CORE);
+        return new MetadataService("/metadata/dev-harness.json", claims, SHIPPED);
     }
 
     /**
@@ -165,7 +168,7 @@ final class PrincipalParamGateTest {
     void publishBundledFailsFastOnAPrincipalParamTheSessionCannotSupply() {
         final MetadataService service = service(SUBJECT_ONLY);
         final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
-                () -> new MetadataService("/metadata/bad-principal.json", SUBJECT_ONLY, ViewTypeCatalog.CORE)
+                () -> new MetadataService("/metadata/bad-principal.json", SUBJECT_ONLY, SHIPPED)
                         .publishBundled(),
                 "a bundled document with an unserveable principal param must not boot");
         // WHICH rule refused, not merely that something did. The fixture's only job is to be invalid in

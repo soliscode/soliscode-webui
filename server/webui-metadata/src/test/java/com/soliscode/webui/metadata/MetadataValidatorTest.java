@@ -391,12 +391,15 @@ class MetadataValidatorTest {
     }
 
     @Test
-    void aWellFormedCandlestickChartPasses() {
+    void aCandlestickChartIsRefusedWithAPointerToTheFinancePack() {
+        // Candlestick moved to the finance pack (ADR-0045 D9, #274): refused at every version, naming
+        // the new type, never "unknown chart type" (which would leave the author guessing).
         final String json = chartDef(
                 "\"chartType\": \"candlestick\", \"xAxis\": { \"column\": \"ts\", \"type\": \"time\" }, "
-                        + "\"series\": [ { \"id\": \"s.ohlc\", "
-                        + "\"ohlc\": { \"open\": \"px\", \"high\": \"px\", \"low\": \"px\", \"close\": \"px\" } } ]");
-        assertTrue(validator.validate(json).isEmpty(), () -> "expected no errors but got " + validator.validate(json));
+                        + "\"series\": [ { \"id\": \"s\", \"column\": \"px\" } ]");
+        assertRejected(json, "chartType 'candlestick' moved to the finance pack: use type finance.candlestick");
+        assertTrue(validator.validate(json).stream().noneMatch(e -> e.message().contains("unknown chart type")),
+                () -> String.valueOf(validator.validate(json)));
     }
 
     @Test
@@ -433,17 +436,19 @@ class MetadataValidatorTest {
     }
 
     @Test
-    void aChartSeriesBindingNeitherColumnNorOhlcIsRejected() {
+    void aChartSeriesWithoutAColumnIsRejected() {
         assertRejected(chartDef("\"chartType\": \"line\", \"xAxis\": { \"column\": \"ts\" }, "
-                + "\"series\": [ { \"id\": \"s\" } ]"), "exactly one of 'column' or a complete 'ohlc'");
+                + "\"series\": [ { \"id\": \"s\" } ]"), "a chart series requires a 'column'");
     }
 
     @Test
-    void aChartSeriesBindingBothColumnAndOhlcIsRejected() {
-        assertRejected(chartDef("\"chartType\": \"candlestick\", \"xAxis\": { \"column\": \"ts\" }, "
-                + "\"series\": [ { \"id\": \"s\", \"column\": \"px\", "
-                + "\"ohlc\": { \"open\": \"px\", \"high\": \"px\", \"low\": \"px\", \"close\": \"px\" } } ]"),
-                "exactly one of 'column' or a complete 'ohlc'");
+    void theOldCandlestickSeriesBindingsAreRefusedWithThePointer() {
+        // A line series still carrying ohlc/volume: the client ignores both, so publish says where they went.
+        final String json = chartDef("\"chartType\": \"line\", \"xAxis\": { \"column\": \"ts\" }, "
+                + "\"series\": [ { \"id\": \"s\", \"column\": \"px\", \"volume\": \"px\", "
+                + "\"ohlc\": { \"open\": \"px\", \"high\": \"px\", \"low\": \"px\", \"close\": \"px\" } } ]");
+        assertRejected(json, "'ohlc' is a candlestick binding; candlestick moved to the finance pack");
+        assertRejected(json, "'volume' is a candlestick binding; candlestick moved to the finance pack");
     }
 
     @Test

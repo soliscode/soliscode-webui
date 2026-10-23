@@ -8,7 +8,7 @@ import java.util.function.BiConsumer;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * The column bindings of a cartesian chart (line, area, bar, candlestick) are checked against the bound
+ * The column bindings of a cartesian chart (line, area, bar) are checked against the bound
  * table's columns at publish (features/charts.md T9, ADR-0045 D6, #272).
  *
  * <p>Every column a cartesian chart names must exist, with a type the renderer can draw. The accepted
@@ -16,7 +16,7 @@ import com.fasterxml.jackson.databind.JsonNode;
  * <ul>
  *   <li><b>x</b> ({@code xAxis.column}) is converted with {@code toNum} on every axis kind, so it must be
  *       numeric or a timestamp. A string x renders only when its text happens to parse as a number.</li>
- *   <li><b>y</b> ({@code series[].column}, the {@code ohlc} columns, {@code volume}) likewise: numeric.
+ *   <li><b>y</b> ({@code series[].column}) likewise: numeric.
  *       A string y holding numeric text renders today; it is refused deliberately (ADR-0045 D6 item 3,
  *       no known document uses it).</li>
  *   <li><b>{@code seriesKey}</b> becomes the series name through {@code String(value)}, so any type but
@@ -26,6 +26,11 @@ import com.fasterxml.jackson.databind.JsonNode;
  * <p>Columns of a table whose schema is unknown ({@code columns == null}: a virtual table validated
  * without inputs) are not checked. Gauge and pie keep their own rules in {@code MetadataValidator}, now
  * fed the same columns.
+ *
+ * <p>Candlestick is not a core chart type any more: it moved to the finance pack (ADR-0045 D9, #274),
+ * whose slots carry its column rules. Publish refuses the old chart type, and its {@code ohlc} and
+ * {@code volume} series bindings, with a pointer to the new view type: the client would otherwise ignore
+ * them and draw a line chart with no data.
  */
 final class ChartColumns {
 
@@ -34,7 +39,22 @@ final class ChartColumns {
     static final Set<String> SERIES_KEY_TYPES =
             Set.of("string", "enum", "int64", "float64", "decimal", "bool", "timestamp");
 
+    /** The chart type that moved, and where to. */
+    static final String CANDLESTICK = "candlestick";
+    static final String MOVED = "moved to the finance pack: use type finance.candlestick";
+    private static final String[] CANDLESTICK_BINDINGS = {"ohlc", "volume"};
+
     private ChartColumns() {
+    }
+
+    /** A series binding only the old candlestick read, refused with the pointer (ADR-0045 D9). */
+    static void refuseCandlestickBindings(final JsonNode series, final String sbase,
+            final BiConsumer<String, String> err) {
+        for (final String binding : CANDLESTICK_BINDINGS) {
+            if (!series.path(binding).isMissingNode()) {
+                err.accept(sbase + "/" + binding, "'" + binding + "' is a candlestick binding; candlestick " + MOVED);
+            }
+        }
     }
 
     static void checkCartesian(final JsonNode config, final String base, final Map<String, String> columns,
@@ -51,11 +71,6 @@ final class ChartColumns {
             final JsonNode ser = series.get(s);
             final String sbase = base + "/config/series/" + s;
             check(ser.path("column"), sbase + "/column", "series", NUMERIC, columns, err);
-            check(ser.path("volume"), sbase + "/volume", "volume", NUMERIC, columns, err);
-            for (final String part : new String[] {"open", "high", "low", "close"}) {
-                check(ser.path("ohlc").path(part), sbase + "/ohlc/" + part, "ohlc " + part, NUMERIC, columns,
-                        err);
-            }
         }
     }
 

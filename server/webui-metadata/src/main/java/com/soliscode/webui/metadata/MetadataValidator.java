@@ -47,8 +47,8 @@ public final class MetadataValidator {
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
     // No `custom` or `editor`: no client renders either, so publish must not accept them (ADR-0045 D2, #273).
     private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "record");
-    private static final Set<String> CHART_TYPES =
-            Set.of("line", "area", "bar", "candlestick", "gauge", "pie");
+    // No `candlestick`: it moved to the finance pack (ADR-0045 D9, #274); ChartColumns names the new type.
+    private static final Set<String> CHART_TYPES = Set.of("line", "area", "bar", "gauge", "pie");
     /** The x-axis kinds a cartesian chart may declare (features/charts.md T21, #137). */
     private static final Set<String> X_AXIS_TYPES = Set.of("time", "value", "category");
     /** Duration suffix → milliseconds, for comparing declared ranges by SPAN (T24). */
@@ -1178,8 +1178,8 @@ public final class MetadataValidator {
 
         /**
          * A chart view (features/charts.md): a bound table, a known chart type, and — per type —
-         * either the cartesian requirements (x-axis column + at least one series binding a `column`
-         * or complete `ohlc`) or the gauge binding ({@link #validateGauge}, T16). Cartesian column
+         * either the cartesian requirements (x-axis column + at least one series binding a `column`)
+         * or the gauge binding ({@link #validateGauge}, T16). Cartesian column
          * bindings are checked against the table's columns by {@link ChartColumns} (T9, #272); the
          * chartType↔binding coupling for cartesian types is not enforced here.
          */
@@ -1192,7 +1192,9 @@ public final class MetadataValidator {
             }
             final JsonNode config = view.path("config");
             final String chartType = config.path("chartType").asText("");
-            if (!CHART_TYPES.contains(chartType)) {
+            if (ChartColumns.CANDLESTICK.equals(chartType)) {
+                err(base + "/config/chartType", "chartType 'candlestick' " + ChartColumns.MOVED);
+            } else if (!CHART_TYPES.contains(chartType)) {
                 err(base + "/config/chartType", "unknown chart type: " + chartType);
             }
             if ("pie".equals(chartType)) {
@@ -1233,15 +1235,10 @@ public final class MetadataValidator {
                 final JsonNode ser = series.get(s);
                 final String sbase = base + "/config/series/" + s;
                 requireString(sbase + "/id", ser.path("id"));
-                final boolean hasColumn = !ser.path("column").asText("").isEmpty();
-                final JsonNode ohlc = ser.path("ohlc");
-                final boolean hasOhlc = !ohlc.path("open").asText("").isEmpty()
-                        && !ohlc.path("high").asText("").isEmpty()
-                        && !ohlc.path("low").asText("").isEmpty()
-                        && !ohlc.path("close").asText("").isEmpty();
-                if (hasColumn == hasOhlc) {
-                    err(sbase, "a chart series binds exactly one of 'column' or a complete 'ohlc'");
+                if (ser.path("column").asText("").isEmpty()) {
+                    err(sbase, "a chart series requires a 'column'");
                 }
+                ChartColumns.refuseCandlestickBindings(ser, sbase, this::err);
             }
             ChartColumns.checkCartesian(config, base, chartColumns(table), this::err);
         }
