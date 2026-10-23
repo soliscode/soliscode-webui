@@ -5,6 +5,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.metadata.MetadataValidationException;
+import com.soliscode.webui.metadata.ViewTypeCatalog;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -59,7 +60,7 @@ final class PrincipalParamGateTest {
     }
 
     private static MetadataService service(final SessionClaims claims) {
-        return new MetadataService("/metadata/dev-harness.json", claims);
+        return new MetadataService("/metadata/dev-harness.json", claims, ViewTypeCatalog.CORE);
     }
 
     /**
@@ -164,7 +165,8 @@ final class PrincipalParamGateTest {
     void publishBundledFailsFastOnAPrincipalParamTheSessionCannotSupply() {
         final MetadataService service = service(SUBJECT_ONLY);
         final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
-                () -> new MetadataService("/metadata/bad-principal.json", SUBJECT_ONLY).publishBundled(),
+                () -> new MetadataService("/metadata/bad-principal.json", SUBJECT_ONLY, ViewTypeCatalog.CORE)
+                        .publishBundled(),
                 "a bundled document with an unserveable principal param must not boot");
         // WHICH rule refused, not merely that something did. The fixture's only job is to be invalid in
         // this one way, and an assertion on the exception TYPE alone cannot tell that from a fixture

@@ -1,0 +1,2754 @@
+{
+  "description": "Panel-pack declaration vectors (ADR-0045 D3/D6, #273). Each `declaration` is a pack.json; `valid` is whether it is a valid declaration for a host implementing panel contract 1. Run by BOTH PackDeclarationVectorTest (Java, the server's catalog) and the panel-sdk's declaration parser (TS). The rule is strict: an unknown key at any level is invalid. Option and setting defaults use the setting-value rule (metadata/vectors/setting-values). Error wording is not pinned.",
+  "cases": [
+    {
+      "name": "a complete series declaration",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a rows declaration with window and sort",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "list",
+            "title": "List",
+            "data": {
+              "mode": "rows",
+              "window": 50,
+              "sort": {
+                "slot": "label",
+                "dir": "desc"
+              }
+            },
+            "slots": {
+              "label": {
+                "types": ["string"],
+                "required": true
+              }
+            }
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "minimal: one slot, rows mode, no options or settings",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "x",
+            "title": "X",
+            "data": {
+              "mode": "rows"
+            },
+            "slots": {
+              "a": {
+                "types": ["string"]
+              }
+            }
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "not an object",
+      "declaration": {},
+      "valid": false
+    },
+    {
+      "name": "unknown top-level key",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ],
+        "bundle": "x.js"
+      },
+      "valid": false
+    },
+    {
+      "name": "unknown view-type key",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ],
+            "icon": "x"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "unknown slot key",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true,
+                "optional": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "unknown option key",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000,
+                "widget": "x"
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "pack id with a capital",
+      "declaration": {
+        "id": "Probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "pack id that is a core view type",
+      "declaration": {
+        "id": "chart",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "pack id that is a withdrawn view type",
+      "declaration": {
+        "id": "custom",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "pack id that is a reserved setting namespace",
+      "declaration": {
+        "id": "theme",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "version not MAJOR.MINOR.PATCH",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "unsupported contract",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "contract as a string",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": "1",
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "no view types",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": []
+      },
+      "valid": false
+    },
+    {
+      "name": "duplicate view type names",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          },
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "view type name with a dot",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "a.b",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "blank title",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "  ",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "no slots",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {},
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "slot name with a dash",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              },
+              "bad-slot": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "slot with no types",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": [],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "slot with an unknown column type",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["datetime"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "slot with a duplicate type",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["int64", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "slot required not a boolean",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": "yes"
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "unknown data mode",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "grid",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "series x names no slot",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "nope",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "series x slot accepts a string",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "string"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "seriesKey names no slot",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "nope",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "seriesKey slot accepts bytes",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["bytes"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "byX with lttb downsampling",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "lttb"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "byX with downsample omitted (defaults to none)",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "append with downsample omitted (defaults to lttb)",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "append"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "unknown upsert",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "merge",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "series data with a rows key",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none",
+              "window": 5
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "rows window zero",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "list",
+            "title": "List",
+            "data": {
+              "mode": "rows",
+              "window": 0,
+              "sort": {
+                "slot": "label",
+                "dir": "desc"
+              }
+            },
+            "slots": {
+              "label": {
+                "types": ["string"],
+                "required": true
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "rows window too large",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "list",
+            "title": "List",
+            "data": {
+              "mode": "rows",
+              "window": 10001,
+              "sort": {
+                "slot": "label",
+                "dir": "desc"
+              }
+            },
+            "slots": {
+              "label": {
+                "types": ["string"],
+                "required": true
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "rows sort names no slot",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "list",
+            "title": "List",
+            "data": {
+              "mode": "rows",
+              "window": 50,
+              "sort": {
+                "slot": "nope",
+                "dir": "desc"
+              }
+            },
+            "slots": {
+              "label": {
+                "types": ["string"],
+                "required": true
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "rows sort dir unknown",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "list",
+            "title": "List",
+            "data": {
+              "mode": "rows",
+              "window": 50,
+              "sort": {
+                "slot": "label",
+                "dir": "up"
+              }
+            },
+            "slots": {
+              "label": {
+                "types": ["string"],
+                "required": true
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "option with an unknown type",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "decimal",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "option default outside its bounds",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 0,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "option minimum above maximum",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 20000,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "option id with a dash",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "history-depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "duplicate option ids",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              },
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "enum option without values",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              },
+              {
+                "id": "mode",
+                "type": "enum",
+                "default": "a"
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "enum option with values and a member default",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              },
+              {
+                "id": "mode",
+                "type": "enum",
+                "values": ["a", "b"],
+                "default": "b"
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "setting outside the pack's namespace",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "other.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "setting id that is only the prefix",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "setting without scopes",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color"
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "setting with an unknown scope",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["window"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "setting of type soundRef (not offered to packs)",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "soundRef",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "setting default of the wrong type",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"],
+                "default": 5
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "options not an array",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": {
+              "depth": {}
+            },
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    }
+  ]
+}

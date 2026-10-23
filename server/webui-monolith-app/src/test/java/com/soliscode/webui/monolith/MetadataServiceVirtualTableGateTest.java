@@ -3,6 +3,7 @@ package com.soliscode.webui.monolith;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.metadata.MetadataValidationException;
+import com.soliscode.webui.metadata.ViewTypeCatalog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -46,7 +47,7 @@ class MetadataServiceVirtualTableGateTest {
     @Test
     void publishesADefinitionWhoseVirtualTableTypeChecks() {
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
         service.publishAndNotify(definition("1.0.0", VALID_PIPELINE));
         assertTrue(service.active("gate-app").isPresent(), "the valid definition activated");
         assertEquals("1.0.0", service.active("gate-app").orElseThrow().version());
@@ -55,7 +56,7 @@ class MetadataServiceVirtualTableGateTest {
     @Test
     void rejectsATypeBrokenVirtualTableAndKeepsThePriorActiveVersion() {
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
         service.publishAndNotify(definition("1.0.0", VALID_PIPELINE)); // establish an active baseline
 
         // A non-boolean filter passes structural validation but fails the CEL/type gate.
@@ -79,7 +80,7 @@ class MetadataServiceVirtualTableGateTest {
     @Test
     void refusesEveryBrokenVirtualTableInOnePassAndStillBlocksThePublish() {
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
         service.publishAndNotify(definition("1.0.0", VALID_PIPELINE));
 
         // TWO broken virtual tables: a non-boolean filter, and a key its pipeline cannot produce.
@@ -111,7 +112,7 @@ class MetadataServiceVirtualTableGateTest {
         // A bundled definition with a type-broken virtual table fails @PostConstruct (app startup), like a
         // structurally invalid one — the gate runs before `instance` is published, so nothing is activated.
         final MetadataService service =
-                new MetadataService("/metadata/broken-vtable.json", SUBJECT_ONLY);
+                new MetadataService("/metadata/broken-vtable.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
         assertThrows(MetadataValidationException.class, service::publishBundled);
     }
 
@@ -120,7 +121,7 @@ class MetadataServiceVirtualTableGateTest {
         // The gate returns early on unparseable JSON; the structural validator inside publish still rejects
         // it — malformed JSON is never silently accepted.
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
         assertThrows(MetadataValidationException.class, () -> service.publishAndNotify("{ not json"));
     }
 
@@ -134,7 +135,7 @@ class MetadataServiceVirtualTableGateTest {
     @Test
     void refusesAChartBoundToAColumnTheVirtualTableDoesNotHave() {
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
         final String chart = definition("1.0.0", VALID_PIPELINE).replace(
                 "\"view\": { \"type\": \"table\", \"table\": \"table.quotes\" } } ]",
                 "\"view\": { \"type\": \"table\", \"table\": \"table.quotes\" } },"

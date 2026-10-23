@@ -104,7 +104,7 @@ public final class MetadataValidator {
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
                     "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20",
-                    "1.21");
+                    "1.21", "1.22");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -665,6 +665,7 @@ public final class MetadataValidator {
                 } else {
                     err(base, "a panel requires a 'view' or a 'layout'");
                 }
+                ViewBindings.checkPanelDefaults(node, base, this::err);
                 // Panel-scope actions[] (ADR-0019 B5b): their own name namespace.
                 validateActionList(node.path("actions"), base + "/actions", Scope.PANEL, panelId, null,
                         null);
@@ -833,7 +834,7 @@ public final class MetadataValidator {
         /** The content checks shared by every view, independent of its id within the panel. */
         private void validateViewContent(final JsonNode view, final String base) {
             final String type = view.path("type").asText("");
-            if (!VIEW_TYPES.contains(type)) {
+            if (!ViewBindings.known(type, VIEW_TYPES, given.viewTypes())) {
                 err(base + "/type", "unknown view type: " + type);
             }
             if ("table".equals(type)) {
@@ -870,6 +871,8 @@ public final class MetadataValidator {
                 err(base + "/command", "unknown command: " + command);
             }
             validateLinking(view, base);
+            ViewBindings.checkView(view, base, root.path("metadataVersion").asText(""), given.viewTypes(), tableIds,
+                    this::chartColumns, root.path("settings"), this::err);
         }
 
         /**
@@ -1400,6 +1403,7 @@ public final class MetadataValidator {
                 // with the rules below would leave a publishable bypass at the older version.
                 AssetRef.checkSettingDeclaration(node, base, this::err);
                 SettingValues.checkDefault(node, base, this::err);
+                ViewBindings.checkAppSettingId(node.path("id").asText(""), base + "/id", given.viewTypes(), this::err);
                 if (!schema11) {
                     return;
                 }

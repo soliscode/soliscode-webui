@@ -1,0 +1,9 @@
+{
+  "description": "The settings each CORE view type consumes (ADR-0045 D6/D7, #273): what a core view's settingDefaults may set, and what the panel settings menu lists (ADR-0028). Read by Java ViewTypeCatalog's test and by the client's view-settings test, so the two lists cannot drift.",
+  "consumedSettings": {
+    "table": ["grid.flashDurationMs"],
+    "chart": [],
+    "form": [],
+    "record": []
+  }
+}

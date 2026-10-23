@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.metadata.ViewTypeCatalog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,7 +38,8 @@ class ChartsVectorSchemasTest {
             }
             final String name = vector.path("name").asText();
             final Map<String, Map<String, String>> compiled =
-                    MetadataService.validateVirtualTables(vector.path("metadata").toString()).virtualSchemas();
+                    MetadataService.validateVirtualTables(vector.path("metadata").toString(), ViewTypeCatalog.CORE)
+                            .virtualSchemas();
             final Map<String, Map<String, String>> expected = new LinkedHashMap<>();
             stated.properties().forEach(table -> {
                 final Map<String, String> columns = new LinkedHashMap<>();

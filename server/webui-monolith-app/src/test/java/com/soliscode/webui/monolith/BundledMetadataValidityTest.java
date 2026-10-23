@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import com.soliscode.webui.metadata.MetadataError;
 import com.soliscode.webui.metadata.MetadataValidator;
+import com.soliscode.webui.metadata.ViewTypeCatalog;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,7 +41,8 @@ class BundledMetadataValidityTest {
         final String json = readResource("/metadata/" + name + ".json");
         // With the compiled virtual-table schemas, exactly as MetadataService publishes it (#272): a
         // chart bound to a virtual table is checked here, not only at boot.
-        final List<MetadataError> errors = validator.validate(json, MetadataService.validateVirtualTables(json));
+        final List<MetadataError> errors =
+                validator.validate(json, MetadataService.validateVirtualTables(json, ViewTypeCatalog.CORE));
         assertTrue(errors.isEmpty(), () -> name + ".json has validation errors: " + errors);
     }
 
@@ -81,7 +83,7 @@ class BundledMetadataValidityTest {
         final String derived = MetadataService.bundledUpdateJson(baseline);
 
         final List<MetadataError> errors =
-                validator.validate(derived, MetadataService.validateVirtualTables(derived));
+                validator.validate(derived, MetadataService.validateVirtualTables(derived, ViewTypeCatalog.CORE));
         assertTrue(errors.isEmpty(), () -> "derived v2 has validation errors: " + errors);
 
         final JsonNode root = new ObjectMapper().readTree(derived);
