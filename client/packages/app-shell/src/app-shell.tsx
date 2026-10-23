@@ -205,7 +205,7 @@ import { TogglePendingStore } from './toggle-pending.js';
 import { hostedViewTypes } from './view-settings.js';
 import { mountPackView, renderProblem } from './pack-view.js';
 import { PortalOutlet } from './portal-boundary.js';
-import { firstPartyPacks, withPackSettings } from './packs.js';
+import { followPackSettings, startPackIndex, windowPacks, withPackSettings } from './packs.js';
 import {
   MAIN_WINDOW_KEY,
   parseWorkspace,
@@ -393,6 +393,12 @@ export interface AppShellProps {
    * the framework's own linking, so the dev-harness turns it on and nothing else does.
    */
   builtinEventLog?: boolean;
+  /**
+   * Where this window reads the installed panel packs (ADR-0045 D10, #275): `/packs/index.json` on the
+   * page's own origin by default. `false` for an embedding with no `/packs` route: operator-pack panels
+   * then say the index is unavailable, and compiled-in packs render as always.
+   */
+  packIndex?: string | false;
 }
 
 /**
@@ -1245,7 +1251,7 @@ function mountViewContent(
     // contract. An unknown pack, an unbound slot or a pack that fails is a problem shown in the panel.
     const host = makeHost(viewKey);
     const mounted = mountPackView(contentHost, view, {
-      registry: firstPartyPacks,
+      registry: windowPacks,
       connection,
       frames,
       theme: { tokens: () => theme.tokens(), onChange: (cb) => theme.onChange(cb) },
@@ -1393,6 +1399,12 @@ export function AppShell(props: AppShellProps): ReactElement {
   const [dialogId] = useState(() =>
     typeof location === 'undefined' ? null : readDialogDirective(location.hash)
   );
+  // Every window kind renders AppShell (main, popped-out, #swpDialog), so this is every window boot.
+  // Once per window: the registry is a module singleton, and later mounts are no-ops.
+  const { packIndex } = props;
+  useEffect(() => {
+    startPackIndex(packIndex);
+  }, [packIndex]);
   if (dialogId !== null) {
     return (
       <DialogWindowShell model={props.model} connection={props.connection} dialogId={dialogId} />
@@ -1695,6 +1707,20 @@ function MainShell({
       })
     )
   );
+  // Operator packs' settings arrive when the window's pack index settles (#275): keep this service
+  // registered with them, from an EFFECT (the initializer above runs twice under StrictMode). The tick
+  // re-renders the shell so the panel headers and settings menus see the grown registry.
+  const [, setPackTick] = useState(0);
+  useEffect(() => {
+    const offSettings = followPackSettings(settingsService, windowPacks);
+    const offRender = windowPacks.onChange(() => {
+      setPackTick((t) => t + 1);
+    });
+    return () => {
+      offSettings();
+      offRender();
+    };
+  }, [settingsService]);
   // Flipped true once settingsService.load() resolves — gates the theme apply-effects so the not-yet-loaded
   // DEFAULT can't clobber the localStorage-seeded engine before the persisted value arrives (#89).
   const [settingsLoaded, setSettingsLoaded] = useState(false);

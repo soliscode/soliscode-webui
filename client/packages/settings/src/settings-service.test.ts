@@ -143,6 +143,38 @@ describe('SettingsService — persistence', () => {
     expect(saved).toEqual([{ scope: 'view', key: 'panel.prices/view0', id: 'flash.ms', value: 7 }]);
   });
 
+  it('a declaration registered AFTER load validates the values already loaded under it, and notifies (#275)', async () => {
+    // An operator panel pack's settings arrive once the window's pack index settles, after load().
+    const store: SettingsStore = {
+      load: () =>
+        Promise.resolve([
+          { scope: 'global', key: '', id: 'probe.color', value: 42 },
+          { scope: 'app', key: 'demo', id: 'probe.color', value: '#123456' },
+        ]),
+      save: () => Promise.resolve(),
+      remove: () => Promise.resolve(),
+    };
+    const svc = new SettingsService({ store });
+    await svc.load();
+    const acc = svc.accessor({ appId: 'demo' });
+    const watcher = vi.fn();
+    acc.watch<string>('probe.color', watcher);
+    svc.registerAll([
+      {
+        id: 'probe.color',
+        title: 'Colour',
+        type: 'color',
+        default: undefined,
+        scopes: ['global', 'app'],
+      },
+    ]);
+    expect(acc.get('probe.color')).toBe('#123456');
+    expect(watcher).toHaveBeenLastCalledWith('#123456');
+    // The invalid global value was discarded, not kept to resurface when the app value is reset.
+    await acc.reset('probe.color', 'app');
+    expect(acc.get('probe.color')).toBeUndefined();
+  });
+
   it('rolls back the optimistic local write when the store rejects', async () => {
     const store: SettingsStore = {
       load: () => Promise.resolve([]),

@@ -205,6 +205,15 @@ public final class MetadataService {
         return publishAndNotify(bundledUpdateJson(read(bundledPath)));
     }
 
+    /**
+     * Dev/diagnostic: publish the baseline plus {@code extraPanels} (#275: the probe panel pack's panels,
+     * which the bundled document must never name, since a boot without that pack installed would refuse
+     * it). Validated like any publish; {@link #publishBundledBaseline} restores the baseline.
+     */
+    public AppDefinition publishBundledExtended(final JsonNode extraPanels) {
+        return publishAndNotify(extendedJson(read(bundledPath), extraPanels));
+    }
+
     /** Dev/diagnostic: re-publish + re-activate the configured baseline definition (push METADATA_UPDATE). */
     public AppDefinition publishBundledBaseline() {
         return publishAndNotify(read(bundledPath));
@@ -376,6 +385,31 @@ public final class MetadataService {
         array(prices.at("/view/config/columns"), "panel.prices view columns")
                 .add(MAPPER.createObjectNode().put("ref", "lastUpdate").put("width", 220));
         panels.add(topMoversPanel());
+        return root.toString();
+    }
+
+    /**
+     * The baseline with {@code extraPanels} appended. Published versions are immutable, so the version is
+     * derived from the CONTENT: the baseline's minor + 2 (+ 1 is the {@link #bundledUpdateJson}
+     * derivation's) and a patch from a hash of the panels, so a different panel set is a different
+     * version rather than a refused re-publish, and the same set republishes idempotently.
+     */
+    static String extendedJson(final String baselineJson, final JsonNode extraPanels) {
+        if (!extraPanels.isArray()) {
+            throw new IllegalArgumentException("'panels' must be an array of panel definitions");
+        }
+        final ObjectNode root;
+        try {
+            root = (ObjectNode) MAPPER.readTree(baselineJson);
+        } catch (final JsonProcessingException | ClassCastException e) {
+            throw new IllegalStateException("baseline metadata is not a JSON object", e);
+        }
+        final ObjectNode app = object(root.get("app"), "app");
+        final String minor = nextMinor(nextMinor(app.path("version").asText(null)));
+        final int patch = (extraPanels.toString().hashCode() & Integer.MAX_VALUE) % 1_000_000;
+        app.put("version", minor.substring(0, minor.lastIndexOf('.') + 1) + patch);
+        final ArrayNode panels = array(root.get("panels"), "panels");
+        extraPanels.forEach(panels::add);
         return root.toString();
     }
 

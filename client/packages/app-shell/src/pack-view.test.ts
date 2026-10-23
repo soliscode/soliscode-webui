@@ -12,6 +12,7 @@ import type {
 } from '@soliscode/connection';
 import {
   definePack,
+  parsePackDeclaration,
   type MountPanel,
   type PackModule,
   type PanelContext,
@@ -20,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ViewModel } from './interpreter.js';
 import { mountPackView, resolveOptions } from './pack-view.js';
-import { createPackRegistry, type PackEntry } from './packs.js';
+import { createPackRegistry, type PackEntry, type PackRegistry } from './packs.js';
 import type { PanelHost } from './panel-host.js';
 import { createPanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection } from './panel-selection.js';
@@ -214,15 +215,31 @@ const problem = (): string | undefined =>
   container.querySelector('.sc-panel-problem__title')?.textContent ?? undefined;
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** A registry of these compiled-in packs whose index has settled agreeing with them. */
+function settledRegistry(entries: PackEntry[]): PackRegistry {
+  const registry = createPackRegistry(entries);
+  registry.applyIndex({
+    ok: true,
+    index: {
+      firstParty: entries.map((e) => {
+        const d = parsePackDeclaration(e.declaration).declaration;
+        return { id: d?.id ?? '', version: d?.version ?? '' };
+      }),
+      operator: [],
+    },
+  });
+  return registry;
+}
+
 function mount(
-  entries: PackEntry[],
+  entries: PackEntry[] | PackRegistry,
   v: ViewModel,
   h = harness(),
   p = portal(),
   ho = host()
 ): { h: Harness; dispose: () => void; p: typeof p; ho: typeof ho } {
   const mounted = mountPackView(container, v, {
-    registry: createPackRegistry(entries),
+    registry: Array.isArray(entries) ? settledRegistry(entries) : entries,
     connection: h.connection,
     frames,
     theme: { tokens: () => ({ 'color.up': '#0a0' }), onChange: () => () => undefined },
@@ -697,3 +714,175 @@ describe('pack view: review round 1 (#273)', () => {
     expect(mountFn).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("pack view: the window's pack index (#275)", () => {
+  const COLUMNS = [
+    { id: 'name', type: STRING },
+    { id: 'qty', type: INT64 },
+  ];
+  const REMOTE = { ...DECLARATION, id: 'remote' };
+  const remoteView = (): ViewModel => view({ type: 'remote.list' });
+  const loading = (): string | undefined =>
+    container.querySelector('.sc-panel-loading')?.textContent ?? undefined;
+  const mountsInto = (calls: string[]): Record<string, MountPanel> => ({
+    list: (element) => {
+      calls.push('mounted');
+      element.textContent = 'remote list';
+      return { dispose: () => calls.push('disposed') };
+    },
+  });
+
+  it('an operator type waits, saying so, then mounts from the bundle the index names', async () => {
+    const calls: string[] = [];
+    const registry = createPackRegistry([], {
+      sharedModules: () => {
+        calls.push('shared');
+        return Promise.resolve();
+      },
+      importBundle: (url) => {
+        calls.push(`import ${url}`);
+        return Promise.resolve({
+          default: definePack({
+            id: 'remote',
+            version: '1.0.0',
+            contract: 1,
+            views: mountsInto(calls),
+          }),
+        });
+      },
+    });
+    const { h } = mount(registry, remoteView());
+    expect(loading()).toBe('Loading panel pack…');
+    expect(h.specs).toEqual([]); // nothing subscribes before the type is known
+    registry.applyIndex({
+      ok: true,
+      index: {
+        firstParty: [],
+        operator: [{ declaration: REMOTE, bundle: '/packs/remote/r-1.js', problem: null }],
+      },
+    });
+    await settle();
+    expect(h.specs).toHaveLength(1);
+    expect(loading()).toBe('Loading panel pack…'); // known now, still nothing to show before SUBSCRIBED
+    h.subscribed(COLUMNS);
+    await settle();
+    // The shared modules are installed BEFORE the bundle is imported (its shims read them on evaluation).
+    expect(calls).toEqual(['shared', 'import /packs/remote/r-1.js', 'mounted']);
+    expect(container.textContent).toContain('remote list');
+  });
+
+  it('a panel closed while waiting for the index never subscribes or mounts when it settles', async () => {
+    const calls: string[] = [];
+    const registry = createPackRegistry([], {
+      importBundle: () =>
+        Promise.resolve({
+          default: definePack({
+            id: 'remote',
+            version: '1.0.0',
+            contract: 1,
+            views: mountsInto(calls),
+          }),
+        }),
+    });
+    const { h, dispose } = mount(registry, remoteView());
+    dispose();
+    registry.applyIndex({
+      ok: true,
+      index: {
+        firstParty: [],
+        operator: [{ declaration: REMOTE, bundle: '/packs/remote/r-1.js', problem: null }],
+      },
+    });
+    await settle();
+    expect(h.specs).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('with the index unavailable, an operator type says the /packs route is the problem', async () => {
+    const registry = createPackRegistry([]);
+    mount(registry, remoteView());
+    registry.applyIndex({ ok: false, reason: 'the server answered 404' });
+    await settle();
+    expect(problem()).toBe('The panel pack index is unavailable (check the /packs route).');
+    expect(container.textContent).toContain('the server answered 404');
+  });
+
+  it('a pack the server cannot serve shows the reason the server gave', () => {
+    const registry = createPackRegistry([]);
+    registry.applyIndex({
+      ok: true,
+      index: {
+        firstParty: [],
+        operator: [
+          { declaration: REMOTE, bundle: null, problem: 'the bundle was built from 0.9.0' },
+        ],
+      },
+    });
+    mount(registry, remoteView());
+    expect(problem()).toBe("The panel pack 'remote' cannot be loaded.");
+    expect(container.textContent).toContain('the bundle was built from 0.9.0');
+  });
+
+  it('a compiled-in pack the server has at another version: a problem before mounting', () => {
+    const registry = createPackRegistry(registry0());
+    registry.applyIndex({
+      ok: true,
+      index: { firstParty: [{ id: 'probe', version: '0.9.0' }], operator: [] },
+    });
+    const { h } = mount(registry, view({}));
+    expect(problem()).toBe("The panel pack 'probe' differs between the server and this shell.");
+    expect(container.textContent).toContain('probe@0.9.0');
+    expect(h.specs).toEqual([]);
+  });
+
+  it('a compiled-in pack the server does not list at all, or lists as an operator pack, is skew too', () => {
+    const missing = createPackRegistry(registry0());
+    missing.applyIndex({ ok: true, index: { firstParty: [], operator: [] } });
+    mount(missing, view({}));
+    expect(problem()).toBe("The panel pack 'probe' is not installed on the server.");
+
+    const operator = createPackRegistry(registry0());
+    operator.applyIndex({
+      ok: true,
+      index: {
+        firstParty: [],
+        operator: [{ declaration: DECLARATION, bundle: '/packs/probe/p.js', problem: null }],
+      },
+    });
+    container.replaceChildren();
+    mount(operator, view({}));
+    expect(problem()).toBe("The panel pack 'probe' differs between the server and this shell.");
+  });
+
+  it('a MOUNTED compiled-in pack switches to the problem when a skewed index arrives later', async () => {
+    const calls: string[] = [];
+    const registry = createPackRegistry([
+      {
+        declaration: DECLARATION,
+        load: () =>
+          Promise.resolve(
+            definePack({ id: 'probe', version: '1.0.0', contract: 1, views: mountsInto(calls) })
+          ),
+      },
+    ]);
+    const { h } = mount(registry, view({}));
+    h.subscribed(COLUMNS);
+    await settle();
+    expect(calls).toEqual(['mounted']);
+    registry.applyIndex({
+      ok: true,
+      index: { firstParty: [{ id: 'probe', version: '2.0.0' }], operator: [] },
+    });
+    expect(calls).toEqual(['mounted', 'disposed']);
+    expect(problem()).toBe("The panel pack 'probe' differs between the server and this shell.");
+    // A later re-snapshot does not bring it back.
+    h.subscribed(COLUMNS);
+    await settle();
+    expect(calls).toEqual(['mounted', 'disposed']);
+  });
+});
+
+/** The compiled-in probe pack with no views (a pack whose mounts these tests never reach). */
+function registry0(): PackEntry[] {
+  return registry({});
+}

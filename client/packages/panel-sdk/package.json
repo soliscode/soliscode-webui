@@ -9,17 +9,24 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./vite": {
+      "types": "./vite.d.mts",
+      "import": "./vite.mjs"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "vite.mjs",
+    "vite.d.mts"
   ],
   "dependencies": {
     "@soliscode/connection": "workspace:*",
     "@soliscode/settings": "workspace:*"
   },
   "peerDependencies": {
-    "react": "^19.0.0"
+    "react": "^19.0.0",
+    "vite": "^8.3.4"
   },
   "scripts": {
     "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
@@ -35,5 +42,10 @@
     "typescript": "^5.9.3",
     "vite": "^8.3.4",
     "vitest": "^4.1.8"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
   }
 }

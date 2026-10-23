@@ -1,0 +1,19 @@
+{
+  "id": "probe",
+  "version": "1.0.0",
+  "contract": 1,
+  "viewTypes": [
+    {
+      "name": "widget",
+      "title": "Probe widget",
+      "data": { "mode": "rows", "window": 50 },
+      "slots": { "label": { "types": ["string"], "required": true } }
+    },
+    {
+      "name": "boom",
+      "title": "Probe boom",
+      "data": { "mode": "rows", "window": 10 },
+      "slots": { "label": { "types": ["string"], "required": true } }
+    }
+  ]
+}

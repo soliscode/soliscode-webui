@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { parsePackDeclaration } from '@soliscode/panel-sdk';
 import { describe, expect, it } from 'vitest';
 
-import { FIRST_PARTY_PACKS, firstPartyPacks } from './packs.js';
+import { FIRST_PARTY_PACKS, windowPacks } from './packs.js';
 
 /** The checked-in first-party packs: the one source both the shell and the server read (ADR-0045 D1). */
 const PACKS_DIR = join(import.meta.dirname, '..', '..', '..', 'packs');
@@ -33,17 +33,17 @@ describe('first-party packs', () => {
   });
 
   it('finance.candlestick loads its mount from the pack module', async () => {
-    expect(firstPartyPacks.viewType('finance.candlestick')?.data.mode).toBe('series');
-    const loaded = await firstPartyPacks.load('finance.candlestick');
+    expect(windowPacks.viewType('finance.candlestick')?.data.mode).toBe('series');
+    const loaded = await windowPacks.load('finance.candlestick');
     expect('mount' in loaded).toBe(true);
   });
 
   it('the pack settings register with the settings service', () => {
-    expect(firstPartyPacks.settingDeclarations().map((d) => d.id)).toEqual([
+    expect(windowPacks.settingDeclarations().map((d) => d.id)).toEqual([
       'finance.candlestick.upColor',
       'finance.candlestick.downColor',
     ]);
-    expect(firstPartyPacks.consumedSettings('finance.candlestick')).toEqual([
+    expect(windowPacks.consumedSettings('finance.candlestick')).toEqual([
       'finance.candlestick.upColor',
       'finance.candlestick.downColor',
     ]);

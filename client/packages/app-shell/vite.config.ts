@@ -23,6 +23,7 @@ export default defineConfig({
         // chunk only a document naming finance.* loads. Its pack.json is not listed: the declaration is
         // inlined, so this shell's declaration and its pack module always come from one install.
         '@soliscode/pack-finance',
+        /^echarts(\/.*)?$/,
         '@soliscode/settings',
         '@soliscode/theme',
       ],

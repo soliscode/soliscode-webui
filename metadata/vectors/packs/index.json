@@ -1,0 +1,69 @@
+{
+  "description": "The /packs/index.json shape (ADR-0045 D10, #275): produced by the Java PacksController, read by the TS index parser. The Java PacksIndexShapeTest asserts the controller emits exactly these keys and value kinds for an equivalent install; the TS parser accepts `index` and rejects every entry of `invalid`.",
+  "index": {
+    "firstParty": [{ "id": "finance", "version": "1.0.0" }],
+    "operator": [
+      {
+        "declaration": {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "list",
+              "title": "List",
+              "data": { "mode": "rows", "window": 100 },
+              "slots": { "label": { "types": ["string"], "required": true } }
+            }
+          ]
+        },
+        "bundle": "/packs/probe/probe-abc123.js",
+        "problem": null
+      },
+      {
+        "declaration": {
+          "id": "broken",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "list",
+              "title": "List",
+              "data": { "mode": "rows", "window": 100 },
+              "slots": { "label": { "types": ["string"], "required": true } }
+            }
+          ]
+        },
+        "bundle": null,
+        "problem": "the bundle was built from version 0.9.0, the declaration is 1.0.0"
+      }
+    ]
+  },
+  "invalid": [
+    { "name": "not an object", "body": [] },
+    { "name": "no firstParty", "body": { "operator": [] } },
+    { "name": "no operator", "body": { "firstParty": [] } },
+    {
+      "name": "firstParty entry without a version",
+      "body": { "firstParty": [{ "id": "finance" }], "operator": [] }
+    },
+    {
+      "name": "operator entry without a declaration",
+      "body": { "firstParty": [], "operator": [{ "bundle": null, "problem": null }] }
+    },
+    {
+      "name": "bundle neither a string nor null",
+      "body": {
+        "firstParty": [],
+        "operator": [{ "declaration": {}, "bundle": 7, "problem": null }]
+      }
+    },
+    {
+      "name": "a bundle outside /packs/",
+      "body": {
+        "firstParty": [],
+        "operator": [{ "declaration": {}, "bundle": "https://evil.example/x.js", "problem": null }]
+      }
+    }
+  ]
+}

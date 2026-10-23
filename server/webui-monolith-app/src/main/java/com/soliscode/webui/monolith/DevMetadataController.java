@@ -5,9 +5,14 @@ import java.util.Map;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.metadata.MetadataValidationException;
 
 /**
  * Dev-only metadata controls. Exposes a republish trigger so the live-adoption flow (METADATA_UPDATE →
@@ -22,9 +27,38 @@ import com.soliscode.webui.metadata.AppDefinition;
 @Profile("dev & !demo & !demo-system")
 public final class DevMetadataController {
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     @PostMapping("/dev/metadata/republish")
     public ResponseEntity<Map<String, String>> republish() {
         return run(MetadataService::publishBundledUpdate);
+    }
+
+    /**
+     * Publishes the baseline plus the given panels (#275): {@code {"panels": [...]}}. A refused document is
+     * a 422 carrying the validation errors, so the spec that sent it reads why, not a bare 500.
+     */
+    @PostMapping("/dev/metadata/extend")
+    public ResponseEntity<Map<String, Object>> extend(@RequestBody final String body) {
+        final MetadataService service = MetadataService.instance();
+        if (service == null) {
+            return ResponseEntity.status(503).build();
+        }
+        final JsonNode panels;
+        try {
+            panels = MAPPER.readTree(body).path("panels");
+        } catch (final JsonProcessingException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", "the body is not JSON"));
+        }
+        try {
+            final AppDefinition published = service.publishBundledExtended(panels);
+            return ResponseEntity.ok(Map.of("appId", published.appId(), "version", published.version()));
+        } catch (final MetadataValidationException e) {
+            return ResponseEntity.unprocessableContent()
+                    .body(Map.of("errors", e.errors().stream().map(String::valueOf).toList()));
+        } catch (final IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
     }
 
     /** Re-publishes the baseline (dropping the added column and panel) — lets the e2e reset between runs. */

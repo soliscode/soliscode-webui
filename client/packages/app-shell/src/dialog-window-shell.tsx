@@ -48,7 +48,7 @@ import {
   type AppModel,
   type DialogPresentation,
 } from './interpreter.js';
-import { withPackSettings } from './packs.js';
+import { followPackSettings, windowPacks, withPackSettings } from './packs.js';
 import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
 
 registerThemeWidgets(); // idempotent — the detached root renders the same theme axis rows
@@ -125,6 +125,8 @@ export function DialogWindowShell({
       })
     )
   );
+  // Operator packs' settings arrive when the pack index settles (#275); from an effect, as in MainShell.
+  useEffect(() => followPackSettings(settingsService, windowPacks), [settingsService]);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   useEffect(() => {
     settingsService.setMetadataDeclarations(model.settings);

@@ -2,6 +2,7 @@ packages:
   - client/packages/*
   - client/apps/*
   - client/packs/*
+  - client/fixtures/packs/*
 allowBuilds:
   '@bufbuild/buf': true
   esbuild: true

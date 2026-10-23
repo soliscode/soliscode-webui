@@ -11,7 +11,7 @@
  * importing `table-view` (and with it the whole grid) into the React chrome.
  */
 import { panelViews, type PanelModel } from './interpreter.js';
-import { firstPartyPacks, type PackRegistry } from './packs.js';
+import { windowPacks, type PackRegistry } from './packs.js';
 
 /** Row flash highlight duration, read by the table view (`SolisGrid.flashDurationMs`). */
 export const SETTING_FLASH_DURATION_MS = 'grid.flashDurationMs';
@@ -65,7 +65,7 @@ export function hostedViewTypes(panel: PanelModel): ReadonlySet<string> {
  */
 export function consumedSettings(
   type: string,
-  packs: PackRegistry = firstPartyPacks
+  packs: PackRegistry = windowPacks
 ): readonly string[] {
   return CONSUMED_BY_VIEW_TYPE.get(type) ?? packs.consumedSettings(type);
 }
@@ -74,7 +74,7 @@ export function consumedSettings(
 export function panelSettingApplies(
   id: string,
   types: ReadonlySet<string>,
-  packs: PackRegistry = firstPartyPacks
+  packs: PackRegistry = windowPacks
 ): boolean {
   if (id.startsWith(PANEL_CHROME_PREFIX)) {
     return true;

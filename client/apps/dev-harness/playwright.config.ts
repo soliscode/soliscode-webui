@@ -33,7 +33,7 @@ export default defineConfig({
       // server is now a fast failure ("port already used"), which is the demo suites' rule too.
       reuseExistingServer: false,
       // Headroom for the reactor build the script runs before the JVM even starts.
-      timeout: 240_000,
+      timeout: 300_000, // also builds the probe panel pack (#275)
     },
     {
       // BUILD, then preview. `vite preview` serves `dist/` with no build step of its own, so without

@@ -1,0 +1,21 @@
+{
+  "name": "@soliscode/fixture-pack-probe",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The e2e probe: an OPERATOR panel pack loaded from /packs (ADR-0045 D10, #275), built with @soliscode/panel-sdk/vite as a third party's would be. Never published.",
+  "type": "module",
+  "scripts": {
+    "build": "vite build --config vite.config.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@soliscode/panel-sdk": "workspace:*",
+    "@types/react": "^19.2.17",
+    "antd": "^6.4.4",
+    "echarts": "^6.1.0",
+    "react": "^19.2.7",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.4"
+  }
+}
