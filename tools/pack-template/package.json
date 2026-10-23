@@ -7,9 +7,11 @@
   "scripts": {
     "build": "vite build",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "schema": "soliscode-app-schema --pack dist --out dist/app-definition.schema.json"
   },
   "devDependencies": {
+    "@soliscode/app-schema": "0.1.2",
     "@soliscode/panel-sdk": "0.1.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",

@@ -71,4 +71,4 @@ Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/con
 | `webui-plugin-kafka:jar:plugin` declares its SPI version; every `webui-*` jar inside `webui-monolith-app` is `0.1.N` | market, which runs both |
 | `tools/plugin-template/verify.sh --released`, through the `webui-release` profile consumers copy | an out-of-repo plugin (simulator's shape) |
 | `tools/pack-template/verify.sh --tarballs <staged npm>`: the template installs the staged packages outside the repo, typechecks, passes the pack kit (and the kit's own selftest) and builds through the preset (#276) | an out-of-repo panel pack |
-| a scratch project installs every package (eleven: ten libraries under `client/packages` plus the finance pack under `client/packs`, #274); every `exports` target exists; importing every entry point typechecks | an npm consumer |
+| a scratch project installs every package (twelve: eleven libraries under `client/packages`, with `app-schema` from #277, plus the finance pack under `client/packs`, #274), with every optional peer (#276); every `exports` target exists; importing every entry point typechecks | an npm consumer |

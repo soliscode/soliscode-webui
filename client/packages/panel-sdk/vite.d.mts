@@ -28,7 +28,7 @@ export interface PanelPackTestOptions {
   environment?: string;
 }
 /**
- * A pack's vitest config for `@soliscode/panel-sdk/testing`: the createRoot spy, its guard flag and a
- * DOM. The kit fails when it runs without it. Merge your own settings over it with `mergeConfig`.
+ * A pack's vitest config for `@soliscode/panel-sdk/testing`: the createRoot spy, its guard flag, a DOM,
+ * and a 30 s test timeout (the kit is paced by animation frames). The kit fails when it runs without it. Merge your own settings over it with `mergeConfig`.
  */
 export declare function panelPackTest(options?: PanelPackTestOptions): UserConfig;

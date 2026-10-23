@@ -18,6 +18,7 @@ slot.
 | `src/pack.test.tsx` | the kit (`assertPack`) and an example test driving the same fake context (`fakePanel`). |
 | `vite.config.mjs` | `panelPack()`: builds ONE module that runs on the shell's React, antd and ECharts. |
 | `vitest.config.mjs` | `panelPackTest()`: the kit's DOM, and the spy that fails a pack calling `createRoot`. |
+| `package.json` `schema` script | the application-definition schema with this pack in it (`@soliscode/app-schema`), for application authors' editors. |
 
 `verify.sh` and `verify/` are this repository's gate for the template. They are not part of a pack, so
 do not copy them.
@@ -55,3 +56,11 @@ a panel *looks like* is a browser test's job.
 Build with `pnpm build`, then copy `dist/` to `<webui.packs.dir>/example/`. The directory must be named
 by the pack's id. The UI server reads it at boot and serves it from `/packs`, and every window loads it
 at startup. A production reverse proxy must forward `/packs` (doc 11).
+
+## Editor support for applications that use the pack
+
+`pnpm schema` (after `pnpm build`) writes `dist/app-definition.schema.json`: the application-definition
+schema with this pack's view types added beside the core types and the first-party packs. An application
+author names it in their document's `"$schema"` and their editor completes the pack's slots and options
+and flags a misspelt one, as publish would. A deployment with several operator packs composes one schema
+from all of them: `soliscode-app-schema --pack <dir> --pack <dir> --out <file>` (`@soliscode/app-schema`).
