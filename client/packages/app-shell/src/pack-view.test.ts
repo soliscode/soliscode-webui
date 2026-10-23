@@ -13,6 +13,7 @@ import type {
 import {
   definePack,
   parsePackDeclaration,
+  resolveOptions,
   type MountPanel,
   type PackModule,
   type PanelContext,
@@ -20,7 +21,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ViewModel } from './interpreter.js';
-import { mountPackView, resolveOptions } from './pack-view.js';
+import { mountPackView } from './pack-view.js';
 import { createPackRegistry, type PackEntry, type PackRegistry } from './packs.js';
 import type { PanelHost } from './panel-host.js';
 import { createPanelLinkOverlay } from './panel-link-overlay.js';
@@ -886,3 +887,78 @@ describe("pack view: the window's pack index (#275)", () => {
 function registry0(): PackEntry[] {
   return registry({});
 }
+
+describe('pack view: callbacks handed to objects the shell does not own (#276)', () => {
+  /** A theme engine whose emit, like ThemeEngine's, has no try/catch of its own. */
+  function theme(): {
+    deps: { tokens: () => Record<string, string>; onChange: (cb: () => void) => () => void };
+    emit: () => void;
+    count: () => number;
+  } {
+    const cbs = new Set<() => void>();
+    return {
+      deps: {
+        tokens: () => ({}),
+        onChange: (cb) => {
+          cbs.add(cb);
+          return () => cbs.delete(cb);
+        },
+      },
+      emit: () => {
+        for (const cb of [...cbs]) {
+          cb();
+        }
+      },
+      count: () => cbs.size,
+    };
+  }
+
+  async function mountWith(t: ReturnType<typeof theme>, mountFn: MountPanel): Promise<() => void> {
+    const h = harness();
+    const mounted = mountPackView(container, view({}), {
+      registry: settledRegistry(registry({ list: mountFn })),
+      connection: h.connection,
+      frames,
+      theme: t.deps,
+      host: host(),
+      mountPortal: portal().mount,
+      viewKey: 'p/v',
+    });
+    h.subscribed([
+      { id: 'name', type: STRING },
+      { id: 'qty', type: INT64 },
+    ]);
+    await settle();
+    return () => {
+      mounted.dispose();
+    };
+  }
+
+  it('a theme listener that throws is THIS panel’s problem, and never escapes into the theme switch', async () => {
+    const t = theme();
+    await mountWith(t, (_el, ctx) => {
+      ctx.theme.onChange(() => {
+        throw new Error('setTheme on a broken chart');
+      });
+      return { dispose: () => undefined };
+    });
+    expect(() => {
+      t.emit();
+    }).not.toThrow();
+    expect(problem()).toBe('List failed while updating.');
+  });
+
+  it('a listener the pack LEAKED is dropped with the pack: never called after dispose', async () => {
+    const t = theme();
+    const late = vi.fn();
+    const dispose = await mountWith(t, (_el, ctx) => {
+      ctx.theme.onChange(late); // never unsubscribed
+      return { dispose: () => undefined };
+    });
+    expect(t.count()).toBe(1);
+    dispose();
+    expect(t.count()).toBe(0);
+    t.emit();
+    expect(late).not.toHaveBeenCalled();
+  });
+});

@@ -31,3 +31,4 @@ export {
 } from './declaration.js';
 export { bindingProblem } from './bindings.js';
 export { own, slotRow, toNumber } from './slots.js';
+export { resolveOptions, toSettingDeclaration } from './values.js';
