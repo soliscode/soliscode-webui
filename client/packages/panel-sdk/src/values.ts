@@ -3,7 +3,11 @@
  * pack through these and the kit (`@soliscode/panel-sdk/testing`) fakes a context through the SAME ones,
  * so a pack that passes the kit is fed exactly as the shell feeds it (#276).
  */
-import { valueMatchesDeclaration, type Scope, type SettingDeclaration } from '@soliscode/settings';
+import {
+  valueMatchesDeclaration,
+  type Scope,
+  type SettingDeclaration,
+} from '@soliscode/settings/values';
 
 import type { OptionValue } from './contract.js';
 import { asValueRule, type ValueDeclaration, type ViewTypeDeclaration } from './declaration.js';

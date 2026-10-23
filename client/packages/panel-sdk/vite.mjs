@@ -261,6 +261,10 @@ export function panelPackTest({ environment = 'jsdom' } = {}) {
     test: {
       environment,
       setupFiles: [fileURLToPath(new URL('./test-setup.mjs', import.meta.url))],
+      // The kit waits on real animation frames between its steps: about a second per view type alone,
+      // several under a loaded parallel run, past vitest's 5 s default (#277: the finance pack's kit test
+      // timed out at 5.4 s inside a full `pnpm test`).
+      testTimeout: 30_000,
     },
   };
 }

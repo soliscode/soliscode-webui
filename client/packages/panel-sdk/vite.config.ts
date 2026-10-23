@@ -16,6 +16,7 @@ export default defineConfig({
         'react-dom/client',
         '@soliscode/connection',
         '@soliscode/settings',
+        '@soliscode/settings/values',
         '@soliscode/theme',
       ],
     },

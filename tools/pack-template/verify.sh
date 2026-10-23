@@ -85,7 +85,7 @@ elif [ -n "$TARBALLS" ]; then
     note "== 1. staged tarballs from $TARBALLS"
     ls "$TARBALLS"/*.tgz > /dev/null 2>&1 || die "no tarballs in $TARBALLS"
 else
-    note "== 1. packing panel-sdk and its workspace dependencies from the working tree"
+    note "== 1. packing panel-sdk, app-schema and their workspace dependencies from the working tree"
     TARBALLS="$WORK/tarballs"
     mkdir -p "$TARBALLS"
     DIRS="$(python3 -I - "$ROOT" <<'PY'
@@ -97,7 +97,7 @@ for base in ("client/packages", "client/packs"):
         p = os.path.join(root, base, d, "package.json")
         if os.path.isfile(p):
             dirs[json.load(open(p))["name"]] = os.path.join(base, d)
-seen, todo = set(), ["@soliscode/panel-sdk"]
+seen, todo = set(), ["@soliscode/panel-sdk", "@soliscode/app-schema"]
 while todo:
     n = todo.pop()
     if n in seen:
@@ -142,7 +142,10 @@ open(os.path.join(pack, "pnpm-workspace.yaml"), "w").write("\n".join(lines) + "\
 if released:
     p = os.path.join(pack, "package.json")
     m = json.load(open(p))
-    m["devDependencies"]["@soliscode/panel-sdk"] = released
+    # Every @soliscode package the template names, at the release (app-schema first ships with the
+    # SDK's first release, so an older release lacks both and the install fails, naming them).
+    for name in [n for n in m["devDependencies"] if n.startswith("@soliscode/")]:
+        m["devDependencies"][name] = released
     open(p, "w").write(json.dumps(m, indent=2) + "\n")
     open(os.path.join(pack, ".npmrc"), "w").write(f"@soliscode:registry={registry}\n")
 PY
@@ -280,6 +283,40 @@ sys.exit(failed)
 PY
 else
     fail "vite build"; tail -20 "$WORK/vite.log" | sed 's/^/    /'
+fi
+
+# ---- 6. the schema CLI, as installed ------------------------------------------------------------------
+note "== 6. the installed soliscode-app-schema on the built pack"
+# Run with React, react-dom and antd made UNRESOLVABLE: the CLI runs in an application author's
+# project, which has none of them (the template has all three, so a plain run proves nothing about that).
+cat > "$WORK/no-react.mjs" <<'JS'
+import { registerHooks } from 'node:module';
+registerHooks({
+  resolve(specifier, context, next) {
+    if (/^(react|react-dom|antd)(\/|$)/.test(specifier)) {
+      throw new Error(`the schema CLI loaded ${specifier}`);
+    }
+    return next(specifier, context);
+  },
+});
+JS
+if (cd "$PACK" && node --import "$WORK/no-react.mjs" node_modules/@soliscode/app-schema/bin/soliscode-app-schema.mjs \
+        --pack dist --out "$WORK/schema.json" > "$WORK/schema.log" 2>&1); then
+    python3 -I - "$WORK/schema.json" <<'PY' || FAILURES=$((FAILURES + $?))
+import json, sys
+schema = json.load(open(sys.argv[1]))
+rules = schema["$defs"]["viewRules"].get("allOf", [])
+rule = next((r for r in rules if r.get("if", {}).get("properties", {}).get("type", {}).get("const") == "example.list"), None)
+bind = (rule or {}).get("then", {}).get("properties", {}).get("bind", {})
+ok = rule is not None and bind.get("additionalProperties") is False and bind.get("required") == ["label"]
+examples = schema["$defs"]["view"]["properties"]["type"].get("examples", [])
+ok = ok and "example.list" in examples and "finance.candlestick" in examples
+print("  ok    the CLI ran with no React or antd resolvable; the schema names example.list, its bind closed with label required, beside the first-party packs" if ok
+      else f"  FAIL  the schema's example.list rule is {rule!r}; view types {examples!r}")
+sys.exit(0 if ok else 1)
+PY
+else
+    fail "soliscode-app-schema exited non-zero"; tail -5 "$WORK/schema.log" | sed 's/^/    /'
 fi
 
 finish 0

@@ -283,8 +283,31 @@ The admin UI is metadata-driven: tables, panels, views, params, actions and comm
 **application definition**, not from code. The reference is
 [`docs/design/system/07-metadata-schema.md`](../design/system/07-metadata-schema.md).
 
-There is **no JSON schema** — validation is a hand-written validator, so your editor will not help
-you. Publish a document and read the rejection message; they name the field and the rule.
+**Your editor can help.** `@soliscode/app-schema` publishes `app-definition.schema.json` with each
+release. Name it from the document, and the editor offers completion and hover for every section:
+
+```json
+{
+  "$schema": "./node_modules/@soliscode/app-schema/dist/app-definition.schema.json",
+  "metadataVersion": "1.22"
+}
+```
+
+Publish ignores the `"$schema"` key. You can also map the schema to your files in the editor's
+settings, for example VS Code's `json.schemas`.
+
+The schema is **advisory**. It never flags a document that publish accepts, for a deployment whose
+packs are the ones it was built with. It checks only what
+publish checks at every metadata version, such as a pack view's `bind` and `config` and a setting
+default's type, and it is not version-aware. **Publish is the authority**: publish your document and
+read the rejection message, which names the field and the rule.
+
+The schema covers the core view types and the first-party packs. A deployment with operator panel packs
+composes its own schema from their `pack.json` files:
+
+```bash
+npx -p @soliscode/app-schema soliscode-app-schema --pack /etc/webui/packs/mypack --out app-definition.schema.json
+```
 
 **Ship your own definition without rebuilding the server.** `webui.metadata.bundled` takes a `file:`
 path as well as a classpath resource (#218):
@@ -349,4 +372,3 @@ the work — but not loaded into a running UI service.
 | The SPI is not published anywhere | #208 |
 | The threading rule is unenforced and partly incoherent | #207 / ADR-0036 |
 | No Kafka UI server, so no distributed topology | #205 |
-| No JSON schema for the application definition | — |

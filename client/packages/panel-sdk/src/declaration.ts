@@ -8,7 +8,8 @@
  * `metadata/vectors/packs/declarations.json`. Change it there first. It is strict — an unknown key is an
  * error at every level — because a typo in a declaration would otherwise drop a slot or an option silently.
  */
-import { valueMatchesDeclaration, type SettingDeclaration } from '@soliscode/settings';
+// The React-free entry: the shell, the build preset's consumers and the schema CLI all load this file.
+import { valueMatchesDeclaration, type SettingDeclaration } from '@soliscode/settings/values';
 
 import { own } from './slots.js';
 

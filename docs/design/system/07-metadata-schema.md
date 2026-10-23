@@ -7,10 +7,16 @@
   themes, settings, and role requirements. The client renders the app by interpreting it; the
   server uses the same document to authorize, instantiate sources/virtual tables, and route
   commands.
-- Validated by a published **JSON Schema** (`metadata-schema/app-definition.schema.json`,
-  versioned `metadataVersion`, compatibility rules per ADR-0015). The Metadata Service rejects
-  invalid or type-incoherent definitions at publish time (expression type-check, reference check,
-  cycle check).
+- Validated at **publish**, which is the authority: the Metadata Service rejects invalid or
+  type-incoherent definitions (expression type-check, reference check, cycle check), with
+  compatibility rules per `metadataVersion` (ADR-0015).
+- Described by a published, **advisory** JSON Schema, `@soliscode/app-schema`'s
+  `app-definition.schema.json` (ADR-0045 §S7, #277), for editor completion and hover. It is never
+  stricter than publish: it checks only what publish closes at every metadata version (a pack view's
+  `bind`, `config` and `settingDefaults`, a core view's `settingDefaults` keys, a setting default's
+  type), and describes everything else. It is not version-aware. It covers the core view types and the
+  first-party packs; `soliscode-app-schema --pack <dir>` composes one for a deployment with operator
+  packs. A document may name it in a top-level `"$schema"`, which publish ignores.
 - Identifiers are namespaced strings (`watchlist.equities`); references are by id. Definitions
   are immutable per version; publishing creates a new version.
 
