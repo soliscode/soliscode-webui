@@ -52,3 +52,15 @@ if (typeof HTMLCanvasElement !== 'undefined' && !canDrawFor2d) {
 afterEach(() => {
   cleanup();
 });
+
+// The pack index (#275): every AppShell mount fetches /packs/index.json once per window. Under jsdom
+// there is no server, so answer it as a deployment without a /packs route would (404): the registry
+// settles "unavailable" at once, compiled-in packs render as always, and no test makes a real request.
+// A test that needs an index builds its own registry and calls applyIndex.
+const realFetch = globalThis.fetch;
+globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  return url.endsWith('/packs/index.json')
+    ? Promise.resolve(new Response('', { status: 404 }))
+    : realFetch(input, init);
+};

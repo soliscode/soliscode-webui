@@ -43,6 +43,11 @@ textarea {
   margin-bottom: 4px;
   color: var(--sc-color-text);
 }
+.sc-panel-loading {
+  padding: 16px;
+  color: var(--sc-color-text-muted);
+  font-size: 12px;
+}
 `;
 
 /**

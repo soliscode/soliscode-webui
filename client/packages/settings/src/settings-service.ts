@@ -207,9 +207,20 @@ export class SettingsService {
     this.metadataIds.delete(decl.id); // claim from metadata — a later metadata update must not drop it
   }
 
+  /**
+   * Register several code declarations. Safe at any time, not only before {@link load}: a declaration that
+   * arrives LATE (an operator panel pack's, once the window's pack index settles, ADR-0045 #275) may meet
+   * values already loaded under its id, which were retained unvalidated while it had no declaration. So,
+   * as {@link setMetadataDeclarations} does, every stored value is revalidated (one the new declaration
+   * rejects is discarded to the next cascade level) and watchers are told.
+   */
   registerAll(decls: readonly SettingDeclaration[]): void {
     for (const decl of decls) {
       this.register(decl);
+    }
+    if (decls.length > 0) {
+      this.revalidateStoredValues();
+      this.notify();
     }
   }
 
