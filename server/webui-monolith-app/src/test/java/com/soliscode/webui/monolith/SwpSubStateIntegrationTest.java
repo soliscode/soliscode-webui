@@ -129,9 +129,9 @@ class SwpSubStateIntegrationTest {
                 .getResourceAsStream("/metadata/dev-harness.json")) {
             root = MAPPER.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
         }
-        // 1.17, not the 1.16 that `mode`/`refreshMs` alone require: the SCOPED virtual table below
-        // declares a `paramMap`, which is fenced at 1.17. The dev-harness definition predates both.
-        ((ObjectNode) root).put("metadataVersion", "1.17");
+        // The SCOPED virtual table below declares a `paramMap`, fenced at 1.17 (and `mode`/`refreshMs`
+        // at 1.16). The dev-harness definition is already past both (1.22 since #274); it used to be
+        // raised here, and forcing a version now would LOWER it under the pack panel's 1.22.
         addCutSource((ObjectNode) root);
         addVirtualTablesOverCut((ObjectNode) root);
         final Path dir = Path.of(SwpSubStateIntegrationTest.class.getResource("/").toURI())

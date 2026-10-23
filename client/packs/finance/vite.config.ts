@@ -1,14 +1,15 @@
 import { defineConfig } from 'vite';
 
-// Lib mode (doc 12). ECharts and the panel contract are SHARED modules (ADR-0045 D4/D10): the shell
-// provides one copy of each, so they stay external. pack.json is inlined into the module, so the
-// version the module reports (definePack) is the one the declaration states.
+// Lib mode (doc 12). Every SHARED module (ADR-0045 D4/D10: React, react-dom, antd, ECharts, the panel
+// contract) stays external, so the shell provides the one copy; the depcruise rule allows a pack exactly
+// these imports. The module's id/version are written in src/index.ts, pinned equal to pack.json by
+// pack.test.ts.
 export default defineConfig({
   build: {
     lib: { entry: { index: 'src/index.ts' }, formats: ['es'] },
     sourcemap: true,
     rolldownOptions: {
-      external: [/^echarts(\/.*)?$/, '@soliscode/panel-sdk'],
+      external: [/^echarts(\/.*)?$/, /^react(-dom)?(\/.*)?$/, 'antd', '@soliscode/panel-sdk'],
     },
   },
 });

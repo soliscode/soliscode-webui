@@ -45,6 +45,16 @@ export const DOWN_COLOR = 'finance.candlestick.downColor';
 const FALLBACK_UP = '#1ea672';
 const FALLBACK_DOWN = '#dc2626';
 
+/** Each dataZoom's current window (percent), or undefined before the first paint. */
+function currentZoom(
+  chart: echarts.EChartsType
+): readonly { start: number; end: number }[] | undefined {
+  const option = chart.getOption() as
+    | { dataZoom?: readonly { start?: number; end?: number }[] }
+    | undefined;
+  return option?.dataZoom?.map((z) => ({ start: z.start ?? 0, end: z.end ?? 100 }));
+}
+
 /** The bar colours: a setting when set, else the theme's chart up/down tokens. */
 export function candleColors(ctx: PanelContext): CandleColors {
   const pick = (setting: string, tokens: readonly string[], fallback: string): string => {
@@ -90,10 +100,14 @@ function mount(element: HTMLElement, ctx: PanelContext, renderer: 'canvas' | 'sv
   let stale = true;
   let visible = ctx.visibility.visible;
   let disposed = false;
+  /** A paint threw and was reported: the shell now shows the problem, so stop drawing behind it. */
+  let failed = false;
+  /** The zoom to put back after the next paint (a theme change rebuilds the model and loses it). */
+  let restoreZoom: readonly { start: number; end: number }[] | undefined;
 
   const paint = (): void => {
     frame = undefined;
-    if (disposed || !visible) {
+    if (disposed || failed || !visible) {
       return; // painted on re-show; a hidden panel spends nothing (as the core charts)
     }
     stale = false;
@@ -110,9 +124,19 @@ function mount(element: HTMLElement, ctx: PanelContext, renderer: 'canvas' | 'sv
         { series: seriesOption(series, volume, candleColors(ctx)) },
         { replaceMerge: ['series'] }
       );
+      if (restoreZoom !== undefined) {
+        restoreZoom.forEach(({ start, end }, dataZoomIndex) => {
+          chart.dispatchAction({ type: 'dataZoom', dataZoomIndex, start, end });
+        });
+        restoreZoom = undefined;
+      }
+      // A paint counter, read by the dev-harness browser spec to tell a live feed from a mount.
       element.dataset['scPaints'] = String(Number(element.dataset['scPaints'] ?? '0') + 1);
     } catch (error) {
-      // A paint runs from a frame callback, outside every boundary the shell has: report it.
+      // A paint runs from a frame callback, outside every boundary the shell has: report it, and stop.
+      // The contract has no way to clear a problem, so painting on would only draw into a detached
+      // element; the panel recovers on reload, as any problem does.
+      failed = true;
       ctx.reportProblem({
         title: 'The candlestick could not draw its data.',
         detail: error instanceof Error ? error.message : String(error),
@@ -131,8 +155,18 @@ function mount(element: HTMLElement, ctx: PanelContext, renderer: 'canvas' | 'sv
     ctx.settings.watch(UP_COLOR, schedule),
     ctx.settings.watch(DOWN_COLOR, schedule),
     ctx.theme.onChange(() => {
+      // setTheme rebuilds the model from the last notMerge option (the bare layout): the series and
+      // the user's zoom go with it. Keep the zoom, re-apply the layout, and redraw at once rather than
+      // show a blank frame.
+      restoreZoom = restoreZoom ?? currentZoom(chart);
       chart.setTheme(ctx.theme.echarts());
-      schedule();
+      layout = undefined;
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+      }
+      stale = true;
+      paint();
     }),
     ctx.visibility.onChange((now) => {
       visible = now;

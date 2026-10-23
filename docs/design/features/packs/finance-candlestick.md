@@ -49,6 +49,8 @@ starting value beneath every user scope (ADR-0045 D7).
 
 ## Behaviour
 
+T17 (the charts area's number for the candlestick, kept as a test-traceability anchor):
+
 - The SOURCE aggregates ticks into bars (for example the simulator's `ohlc-bars`, `barIntervalMs`); the
   client never aggregates. The shell's feed upserts by bar time (`upsert: "byX"`), so a row whose bar
   is still open replaces that bar, and a rollover starts a new one. Bars are never downsampled and

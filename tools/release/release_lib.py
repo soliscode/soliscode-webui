@@ -120,13 +120,16 @@ NPM_PLACEHOLDER = "0.1.0"
 
 def source_package_versions(src):
     out = {}
-    packages = os.path.join(src, "client", "packages")
-    for d in sorted(os.listdir(packages)):
-        pj = os.path.join(packages, d, "package.json")
-        if os.path.isfile(pj):
-            with open(pj, encoding="utf-8") as f:
-                m = json.load(f)
-            out[m["name"]] = m.get("version")
+    for parts in PACKAGE_DIRS:
+        packages = os.path.join(src, *parts)
+        if not os.path.isdir(packages):
+            continue
+        for d in sorted(os.listdir(packages)):
+            pj = os.path.join(packages, d, "package.json")
+            if os.path.isfile(pj):
+                with open(pj, encoding="utf-8") as f:
+                    m = json.load(f)
+                out[m["name"]] = m.get("version")
     return out
 
 
@@ -633,6 +636,17 @@ def selftest():
     check("an unapplied define fails even when the fallback matches", len(client_version_problems(left, "0.1.5")), 1)
     check("client packages at the placeholder pass", npm_placeholder_problems({"@soliscode/a": "0.1.0"}), [])
     check("a bumped client package fails", len(npm_placeholder_problems({"@soliscode/a": "0.1.0", "@soliscode/b": "0.1.2"})), 1)
+    # Both package directories are read (#274): a bumped PACK fails the same rule as a bumped library.
+    with tempfile.TemporaryDirectory() as tree:
+        for parts, name, version in ((("client", "packages", "a"), "@soliscode/a", "0.1.0"),
+                                     (("client", "packs", "b"), "@soliscode/pack-b", "0.1.2")):
+            os.makedirs(os.path.join(tree, *parts))
+            with open(os.path.join(tree, *parts, "package.json"), "w", encoding="utf-8") as f:
+                json.dump({"name": name, "version": version}, f)
+        check("a bumped pack fails the placeholder rule",
+              npm_placeholder_problems(source_package_versions(tree)),
+              ["@soliscode/pack-b: version 0.1.2, not the placeholder 0.1.0"])
+        check("packs are release packages", sorted(source_package_names(tree)), ["@soliscode/a", "@soliscode/pack-b"])
     check("leaves come first", npm_order({"b.tgz": good["b.tgz"], "a.tgz": good["a.tgz"]}), ["a.tgz", "b.tgz"])
     check("every exports target is listed",
           sorted(export_targets({".": {"types": "./d.ts", "import": "./i.js"}, "./worker": "./w.js"})),

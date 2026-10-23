@@ -87,7 +87,8 @@ class SwpRefreshIntegrationTest {
                 .getResourceAsStream("/metadata/dev-harness.json")) {
             root = mapper.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
         }
-        ((ObjectNode) root).put("metadataVersion", "1.16");
+        // `mode`/`refreshMs` need 1.16; the dev-harness definition is 1.22 since #274, so it is not
+        // re-versioned here (forcing 1.16 would lower it under the pack panel).
         final ObjectNode source = ((ArrayNode) root.path("dataSources")).addObject();
         source.put("id", TruncatingPullPlugin.SOURCE_ID);
         source.put("plugin", TruncatingPullPlugin.PLUGIN_ID);

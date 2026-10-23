@@ -211,6 +211,43 @@ describe('finance.candlestick mount', () => {
     );
   });
 
+  const zoomOf = (element: HTMLElement): { start?: number; end?: number }[] =>
+    (
+      echarts.getInstanceByDom(element)?.getOption() as {
+        dataZoom?: { start?: number; end?: number }[];
+      }
+    ).dataZoom ?? [];
+  const zoomTo = (element: HTMLElement): void => {
+    echarts
+      .getInstanceByDom(element)
+      ?.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 40, end: 60 });
+  };
+
+  it("a data update keeps the user's zoom (the layout is applied only when it changes)", () => {
+    const h = harness({});
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set('', [point(1000, BAR)]);
+    runFrames();
+    zoomTo(h.element);
+    h.series.set('', [point(1000, BAR), point(2000, BAR)]);
+    h.change();
+    runFrames();
+    expect(zoomOf(h.element)[0]).toEqual(expect.objectContaining({ start: 40, end: 60 }));
+    expect(optionOf(h.element).series?.[0]?.data).toHaveLength(2);
+  });
+
+  it('a theme change keeps the zoom and redraws at once, never a blank frame', () => {
+    const h = harness({});
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set('', [point(1000, BAR)]);
+    runFrames();
+    zoomTo(h.element);
+    h.themeChanged();
+    // No frame run: the redraw is synchronous.
+    expect(optionOf(h.element).series?.[0]?.data).toEqual([[1000, 10, 11, 9, 12]]);
+    expect(zoomOf(h.element)[0]).toEqual(expect.objectContaining({ start: 40, end: 60 }));
+  });
+
   it('a hidden panel does not paint, and catches up when shown', () => {
     const h = harness({ visible: false });
     candlestickMount('svg')(h.element, h.ctx);
@@ -247,6 +284,12 @@ describe('finance.candlestick mount', () => {
     expect(h.problems).toEqual([
       { title: 'The candlestick could not draw its data.', detail: 'boom' },
     ]);
+    // The shell now shows the problem: the pack stops drawing behind it.
+    h.series.set('', [point(1000, BAR)]);
+    h.change();
+    runFrames();
+    expect(h.problems).toHaveLength(1);
+    expect(h.element.dataset['scPaints']).toBeUndefined();
   });
 
   it('dispose releases the chart, every listener, and a queued frame', () => {

@@ -67,7 +67,7 @@ module.exports = {
           '^(client/packages/panel-sdk/|@soliscode/panel-sdk$)',
           // The shared modules: one instance each, provided by the shell (D10)
           // (a pnpm path ends `node_modules/<name>/`, after its `.pnpm/<name>@<version>/` store segment).
-          '(^|/)node_modules/(react|react-dom|antd|echarts|zrender|tslib)/',
+          '(^|/)node_modules/(react|react-dom|antd|echarts)/',
           '^(react|react-dom|antd|echarts)($|/)',
         ],
       },

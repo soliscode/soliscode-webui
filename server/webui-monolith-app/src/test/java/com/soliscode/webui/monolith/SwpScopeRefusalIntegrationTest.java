@@ -93,8 +93,8 @@ class SwpScopeRefusalIntegrationTest {
                 .getResourceAsStream("/metadata/dev-harness.json")) {
             root = MAPPER.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
         }
-        // 1.17: the virtual tables below declare a `paramMap`, which is fenced there.
-        ((ObjectNode) root).put("metadataVersion", "1.17");
+        // The virtual tables below declare a `paramMap`, fenced at 1.17: the dev-harness definition is
+        // already past it (1.22 since #274), so the version is left as it is rather than lowered.
         addRefusingSource((ObjectNode) root);
         final Path dir = Path.of(SwpScopeRefusalIntegrationTest.class.getResource("/").toURI())
                 .resolve("metadata");
