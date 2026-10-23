@@ -287,17 +287,31 @@ fi
 
 # ---- 6. the schema CLI, as installed ------------------------------------------------------------------
 note "== 6. the installed soliscode-app-schema on the built pack"
-if (cd "$PACK" && ./node_modules/.bin/soliscode-app-schema --pack dist --out "$WORK/schema.json" > "$WORK/schema.log" 2>&1); then
+# Run with React, react-dom and antd made UNRESOLVABLE: the CLI runs in an application author's
+# project, which has none of them (the template has all three, so a plain run proves nothing about that).
+cat > "$WORK/no-react.mjs" <<'JS'
+import { registerHooks } from 'node:module';
+registerHooks({
+  resolve(specifier, context, next) {
+    if (/^(react|react-dom|antd)(\/|$)/.test(specifier)) {
+      throw new Error(`the schema CLI loaded ${specifier}`);
+    }
+    return next(specifier, context);
+  },
+});
+JS
+if (cd "$PACK" && node --import "$WORK/no-react.mjs" node_modules/@soliscode/app-schema/bin/soliscode-app-schema.mjs \
+        --pack dist --out "$WORK/schema.json" > "$WORK/schema.log" 2>&1); then
     python3 -I - "$WORK/schema.json" <<'PY' || FAILURES=$((FAILURES + $?))
 import json, sys
 schema = json.load(open(sys.argv[1]))
-rules = schema["$defs"]["view"].get("allOf", [])
+rules = schema["$defs"]["viewRules"].get("allOf", [])
 rule = next((r for r in rules if r.get("if", {}).get("properties", {}).get("type", {}).get("const") == "example.list"), None)
 bind = (rule or {}).get("then", {}).get("properties", {}).get("bind", {})
 ok = rule is not None and bind.get("additionalProperties") is False and bind.get("required") == ["label"]
 examples = schema["$defs"]["view"]["properties"]["type"].get("examples", [])
 ok = ok and "example.list" in examples and "finance.candlestick" in examples
-print("  ok    the schema names example.list, its bind closed with label required, beside the first-party packs" if ok
+print("  ok    the CLI ran with no React or antd resolvable; the schema names example.list, its bind closed with label required, beside the first-party packs" if ok
       else f"  FAIL  the schema's example.list rule is {rule!r}; view types {examples!r}")
 sys.exit(0 if ok else 1)
 PY

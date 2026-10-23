@@ -99,7 +99,7 @@ const DEFAULT_BY_TYPE: Readonly<Record<string, Schema>> = {
   boolean: { type: ['boolean', 'null'] },
   string: { type: ['string', 'null'] },
   color: { type: ['string', 'null'] },
-  integer: { type: ['integer', 'null'] },
+  integer: { type: ['number', 'null'] }, // not `integer`: an editor reads `5.0` as non-integral (values.ts)
   number: { type: ['number', 'null'] },
   duration: { type: ['number', 'null'] },
   decimal: { type: ['number', 'string', 'null'] },
@@ -136,12 +136,13 @@ export function appDefinitionSchema(inputs: SchemaInputs): Record<string, unknow
     viewTypes: [...coreTypes, ...packTypes.map((vt) => vt.type)],
     columnTypes: COLUMN_TYPES,
   });
-  const view = defs['view'] as Described;
   const rules: Schema[] = [
     ...coreTypes.map((t) => coreViewRule(t, inputs.coreConsumedSettings[t] ?? [])),
     ...packTypes.map(packViewRule),
   ];
   const settings = root.properties?.['settings'] as Described;
+  const panels = root.properties?.['panels'] as Described;
+  const viewRules = { $ref: '#/$defs/viewRules' };
   const settingRules: Schema[] = Object.entries(DEFAULT_BY_TYPE).map(([type, schema]) => ({
     if: when('type', type),
     then: { properties: { default: schema } },
@@ -153,7 +154,23 @@ export function appDefinitionSchema(inputs: SchemaInputs): Record<string, unknow
     properties: {
       ...root.properties,
       settings: { ...settings, items: { ...(settings.items as Described), allOf: settingRules } },
+      // A panel's own `view`. (A panel with both `view` and `layout` is refused by publish anyway.)
+      panels: {
+        ...panels,
+        items: { ...(panels.items as Described), allOf: [{ properties: { view: viewRules } }] },
+      },
     },
-    $defs: { ...defs, view: { ...view, allOf: rules } },
+    $defs: {
+      ...defs,
+      // The view rules apply ONLY where publish validates a view, never through `$defs.view` itself:
+      // a layout node's `view` is validated only when its `children` is not an array
+      // (MetadataValidator.validateLayout), so a split node's stray `view` is never checked (#277 review).
+      viewRules: { allOf: rules },
+      layoutNode: {
+        ...defs['layoutNode'],
+        if: { required: ['children'], properties: { children: { type: 'array' } } },
+        else: { properties: { view: viewRules } },
+      },
+    },
   };
 }

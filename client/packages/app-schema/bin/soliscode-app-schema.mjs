@@ -4,7 +4,8 @@
 // The application-definition schema for a deployment: the core view types, the first-party packs this
 // release ships, and each operator pack named (a directory holding its pack.json: the pack's root, or
 // its built dist/). Refuses, as the UI server's boot does, a declaration that does not parse and two
-// packs sharing an id (#277, ADR-0045 §S7).
+// packs sharing an id (#277, ADR-0045 §S7). Unlike the boot, it does not require the directory to be
+// named by the pack's id, so it accepts a pack's dist/ directly.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 

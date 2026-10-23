@@ -1121,6 +1121,12 @@ description.**
     when there are none (ajv also refuses an empty `enum`);
   - `decimal` becomes a number with its bounds, or ANY string. **Looser, stated:** JSON Schema cannot
     parse a string as JavaScript does or bound its value.
+  - **`integer` becomes `number` (with its bounds). Looser, stated (MR review):** publish accepts `5.0`
+    for an integer, and a shared vector pins it. But VS Code's JSON service, the editor the docs name,
+    decides `integer` from the literal TEXT (no `.`), so `"type": "integer"` would underline it. The
+    runner could not see this, because `JSON.parse` turns `5.0` into `5` before ajv runs. So a test
+    guards what the rules SAY: no generated rule contains `integer`. `multipleOf: 1` is no answer,
+    because ajv checks it with `parseInt`, which refuses values from 1e21.
 - **Completion lists that are hand-kept are labelled hand-kept, and cannot reject anything:**
   - core view types come from `consumed-settings.json`'s keys;
   - chart types and app setting types are short literal lists in the generator;
@@ -1128,6 +1134,14 @@ description.**
 
   A stale list costs a missing suggestion, never a false error.
 - `metadataVersion` is described with `examples`, not checked. The schema is not version-aware.
+
+- **Where the view rules apply (MR review):** only where publish validates a view: a panel's `view`,
+  and a layout node's `view` when its `children` is not an array (`MetadataValidator.validateLayout`).
+  A split node's stray `view` is never validated. The first build attached the rules to `$defs.view`,
+  which every `layoutNode.view` `$ref`s, so it underlined documents publish accepts. The allow-list
+  test could not see this: it checks the described nodes, not where a `$ref` carries composed rules.
+  The rules now live in `$defs.viewRules`, applied at those two positions, and `$defs.view` stays
+  description-only. Three split-node probes must validate; reattaching the rules turns all three red.
 
 **The artifact.**
 - **The package:** `@soliscode/app-schema` (`client/packages/app-schema`), published with every release
@@ -1139,8 +1153,14 @@ description.**
 - **The generator:** `appDefinitionSchema({ packs })`, taking raw declarations.
 - **The CLI:** `soliscode-app-schema [--pack <dir>]… --out <file>`, where `<dir>` holds a `pack.json`
   (a pack's root or its `dist/`). It composes first-party plus the given packs. It refuses, exiting
-  non-zero and naming each problem, exactly what the server's boot refuses: a declaration that does not
-  parse, two packs sharing an id, an operator pack reusing a first-party id.
+  non-zero and naming each problem, what the server's boot refuses about declarations: one that does
+  not parse, two packs sharing an id, an operator pack reusing a first-party id. Unlike the boot, it
+  does not require the directory to be named by the id, so that it can take a `dist/`.
+  - **It runs where no React is installed (MR review).** The declaration parser imported
+    `@soliscode/settings` for the value rule, and that package's main entry exports the settings UI,
+    so loading the CLI loaded antd and React. The rule now has a React-free entry,
+    `@soliscode/settings/values`, which panel-sdk imports. `verify.sh` runs the INSTALLED CLI with
+    `react`, `react-dom` and `antd` made unresolvable.
 - **Narrowing D11:** an operator pack's "schema fragment" is its `pack.json`. A second generated file
   would be one more copy to drift from the declaration publish reads.
 - **"Never stricter" is scoped:** it holds for a deployment whose packs are exactly the ones the schema
@@ -1164,10 +1184,10 @@ description.**
 - **The closures catch what they claim:** a listed set of `packs/views.json` rejected cases (by name),
   each rejected by the schema AT the server's error path (`instancePath`). Every rejected case not on
   the list is unclaimed.
-- **Value rules agree with the server:** a third runner over `metadata/vectors/setting-values` (through
-  the existing TS loader, which handles its `Infinity` token). For every case, the generated rule
-  accepts every value the server accepts. A value the server rejects and the schema accepts must be on
-  the stated looseness (`decimal` strings).
+- **Value rules agree with the server:** a third runner over `metadata/vectors/setting-values`. For every
+  case, the generated rule accepts every value the server accepts. A value the server rejects and the
+  schema accepts must be on a stated looseness (`decimal` strings; non-integral finite numbers for
+  `integer`, below).
 - **`$schema` is accepted:** a new `panels` vector case with a top-level `"$schema"`, valid on both
   sides.
 - **The shipped CLI runs from an install:** `tools/pack-template` gains `@soliscode/app-schema` and a

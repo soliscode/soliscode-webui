@@ -3,8 +3,12 @@
  * deciding what `valueMatchesDeclaration` (TS) and `SettingValues.matches` (Java) decide: the two are one
  * rule, pinned by `metadata/vectors/setting-values` (#271), which `values.test.ts` also runs against this.
  *
- * Never stricter than that rule. Looser in one stated place: a `decimal` may be a numeric STRING, which
- * JSON Schema can neither parse as JavaScript does nor bound by value, so any string is accepted.
+ * Never stricter than that rule. Looser in two stated places:
+ *   - a `decimal` may be a numeric STRING, which JSON Schema can neither parse as JavaScript does nor
+ *     bound by value, so any string is accepted;
+ *   - an `integer` is a `number` here: publish accepts `5.0` (a shared vector pins it), but VS Code's JSON
+ *     service decides `integer` from the literal TEXT (no `.`), so `"type": "integer"` would underline it.
+ *     (`multipleOf: 1` is no answer: ajv checks it with parseInt, which refuses values of 1e21 and up.)
  */
 import { asValueRule } from '@soliscode/panel-sdk';
 
@@ -43,7 +47,6 @@ export function valueSchema(declaration: unknown): Schema {
       return members.length === 0 ? false : { enum: members };
     }
     case 'integer':
-      return { type: 'integer', ...bounds(rule) };
     case 'number':
     case 'duration':
       return { type: 'number', ...bounds(rule) };

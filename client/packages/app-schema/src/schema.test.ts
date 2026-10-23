@@ -27,13 +27,8 @@ function vectorCases(): { file: string; c: VectorCase }[] {
   const root = join(REPO, 'metadata', 'vectors');
   for (const dir of readdirSync(root)) {
     for (const f of readdirSync(join(root, dir)).filter((n) => n.endsWith('.json'))) {
-      const text = readFileSync(join(root, dir, f), 'utf8');
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        continue; // setting-values carries a bare Infinity token: it holds no documents
-      }
+      // Every vector file is JSON: one that stops parsing must fail here, never drop out of the corpus.
+      const parsed = JSON.parse(readFileSync(join(root, dir, f), 'utf8')) as unknown;
       const cases = (parsed as { cases?: unknown }).cases;
       if (!Array.isArray(cases)) {
         continue;
@@ -259,16 +254,69 @@ describe('settings[].default by type: never stricter than SettingValues.checkDef
       validate(doc({ type: 'boolean', default: 'yes' }), []).map((e) => e.instancePath)
     ).toContain('/settings/0/default');
     expect(
-      validate(doc({ type: 'integer', default: 1.5 }), []).map((e) => e.instancePath)
+      validate(doc({ type: 'integer', default: 'one' }), []).map((e) => e.instancePath)
     ).toContain('/settings/0/default');
+  });
+});
+
+describe('view rules apply only where publish validates a view (#277 review)', () => {
+  // Publish validates a layout node's `view` only when its `children` is not an array: a split node's
+  // stray `view` is never checked, so the schema must not check it either.
+  const op = {
+    id: 'op',
+    version: '1.0.0',
+    contract: 1,
+    viewTypes: [
+      {
+        name: 'list',
+        title: 'List',
+        data: { mode: 'rows', window: 10 },
+        slots: { label: { types: ['string'], required: true } },
+      },
+    ],
+  };
+  const panelWith = (layout: Doc): Doc => ({
+    metadataVersion: '1.22',
+    app: { id: 'a', version: '1' },
+    panels: [{ id: 'p', title: 'P', layout }],
+  });
+  const leaf = { view: { type: 'table', table: 't' } };
+
+  it('a split node’s stray view with a bind', () => {
+    const doc = panelWith({ children: [leaf], view: { type: 'table', bind: {} } });
+    expect(shown(validate(doc, []))).toBe('');
+  });
+
+  it('a split node’s stray view with settingDefaults its type does not consume', () => {
+    const doc = panelWith({
+      children: [leaf],
+      view: { type: 'table', settingDefaults: { zzz: 1 } },
+    });
+    expect(shown(validate(doc, []))).toBe('');
+  });
+
+  it('a nested split’s stray pack view with no bind', () => {
+    const doc = panelWith({ children: [{ children: [leaf], view: { type: 'op.list' } }] });
+    expect(shown(validate(doc, [op]))).toBe('');
+  });
+
+  it('a LEAF view is still checked, at any depth', () => {
+    const doc = panelWith({
+      children: [{ children: [{ view: { type: 'op.list', bind: { nope: 'c' } } }] }],
+    });
+    expect(validate(doc, [op]).map((e) => e.instancePath)).toContain(
+      '/panels/0/layout/children/0/children/0/view/bind'
+    );
   });
 });
 
 describe('the first-party packs are the server’s', () => {
   it('the catalog is client/packs/*/pack.json, the glob the monolith copies to its classpath', () => {
     const pom = readFileSync(join(REPO, 'server/webui-monolith-app/pom.xml'), 'utf8');
-    expect(pom).toMatch(/client\/packs/);
-    expect(pom).toMatch(/pack\.json/);
+    // The resource block itself: this directory, exactly this include (a changed shape fails here).
+    expect(pom).toMatch(
+      /<directory>\$\{project\.basedir\}\/\.\.\/\.\.\/client\/packs<\/directory>\s*<includes>\s*<include>\*\/pack\.json<\/include>\s*<\/includes>/
+    );
     expect(CATALOG.packDirs).toEqual(
       readdirSync(join(REPO, 'client', 'packs')).filter((d) =>
         readdirSync(join(REPO, 'client', 'packs', d)).includes('pack.json')

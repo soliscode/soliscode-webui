@@ -296,7 +296,8 @@ release. Name it from the document, and the editor offers completion and hover f
 Publish ignores the `"$schema"` key. You can also map the schema to your files in the editor's
 settings, for example VS Code's `json.schemas`.
 
-The schema is **advisory**. It never flags a document that publish accepts. It checks only what
+The schema is **advisory**. It never flags a document that publish accepts, for a deployment whose
+packs are the ones it was built with. It checks only what
 publish checks at every metadata version, such as a pack view's `bind` and `config` and a setting
 default's type, and it is not version-aware. **Publish is the authority**: publish your document and
 read the rejection message, which names the field and the rule.
@@ -305,7 +306,7 @@ The schema covers the core view types and the first-party packs. A deployment wi
 composes its own schema from their `pack.json` files:
 
 ```bash
-npx soliscode-app-schema --pack /etc/webui/packs/mypack --out app-definition.schema.json
+npx -p @soliscode/app-schema soliscode-app-schema --pack /etc/webui/packs/mypack --out app-definition.schema.json
 ```
 
 **Ship your own definition without rebuilding the server.** `webui.metadata.bundled` takes a `file:`

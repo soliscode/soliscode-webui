@@ -39,8 +39,9 @@ compiled CEL programs, resolved reference graph — built once at activation and
 
 **Publish pipeline** (`publish` runs on a virtual thread; admin-API and audit-logged, doc 09):
 
-1. **JSON Schema validation** against `metadata-schema/app-definition.schema.json` for the
-   declared `metadataVersion` (compatibility rules per ADR-0015).
+1. **Structural validation** of the document for its declared `metadataVersion`, by the hand-written
+   `MetadataValidator` (compatibility rules per ADR-0015). Publish runs no JSON Schema: the published
+   `@soliscode/app-schema` is an advisory editor aid, never stricter than this (ADR-0045 §S7, #277).
 2. **Reference check**: every `source`/`table`/`view`/`command`/`menu` reference resolves within
    the document; plugin ids resolve to known plugins and their capabilities cover usage (a
    command targeting a query-only source is rejected here); source `config` blocks validate

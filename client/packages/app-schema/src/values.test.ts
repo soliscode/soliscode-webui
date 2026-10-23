@@ -37,9 +37,17 @@ const ajv = new Ajv2020({ strictTypes: false });
 const accepts = (declaration: unknown, value: unknown): boolean =>
   ajv.validate(valueSchema(declaration), value);
 
-/** The stated looseness: a decimal string the server refuses (non-numeric, non-finite, out of bounds). */
+/**
+ * The stated loosenesses: a decimal string the server refuses (non-numeric, non-finite, out of bounds),
+ * and a non-integral NUMBER for an integer (the schema says `number`, because an editor reads `5.0` as
+ * non-integral by its text while publish accepts it).
+ */
 const looseness = (c: ValueCase): boolean =>
-  c.declaration['type'] === 'decimal' && typeof c.value === 'string';
+  (c.declaration['type'] === 'decimal' && typeof c.value === 'string') ||
+  (c.declaration['type'] === 'integer' &&
+    typeof c.value === 'number' &&
+    Number.isFinite(c.value) &&
+    !Number.isInteger(c.value));
 
 describe('value rules against the setting-values vectors (shared with Java and the settings package)', () => {
   it('has the fixture', () => {
@@ -58,7 +66,15 @@ describe('value rules against the setting-values vectors (shared with Java and t
     });
   }
 
-  it('the looseness is used only by decimal strings the server rejects', () => {
+  it('no rule uses JSON Schema `integer`: VS Code decides it from the literal text, so `5.0` would be underlined', () => {
+    // The vector "integer written as 5.0" (accept: true) cannot catch this here: JSON.parse has already
+    // turned 5.0 into 5 before ajv sees it. So the guard is on what the rules SAY.
+    for (const c of fixture.cases) {
+      expect(JSON.stringify(valueSchema(c.declaration))).not.toContain('integer');
+    }
+  });
+
+  it('the looseness is used only where stated', () => {
     const loose = fixture.cases.filter((c) => !c.accept && accepts(c.declaration, c.value));
     expect(loose.every(looseness)).toBe(true);
     expect(loose.length).toBeGreaterThan(0);
