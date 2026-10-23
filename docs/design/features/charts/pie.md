@@ -50,7 +50,7 @@ T-numbers are globally scoped to the charts area.
   window should not emit infinities; a NaN is now harmless. A missing value sorts last under
   `desc` — effectively out of the window.
 - Publish validation: `category` and `value` required; for source tables both must be declared
-  columns with `value` numeric (skipped for virtual tables — no static schema); `limit` an
+  columns with `value` numeric (virtual tables too, against their compiled schema since #272); `limit` an
   integer in 1..50 when present; `xAxis`/`series` NOT required; `legendPosition` validated for
   shape but ignored at render (gauge parity). Unlike gauge, link overlay consumes
   (`filter`/`resubscribe`) are **allowed**: the pie's own subscription uses SORT + window,

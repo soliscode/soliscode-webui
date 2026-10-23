@@ -123,4 +123,32 @@ class MetadataServiceVirtualTableGateTest {
                 new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY);
         assertThrows(MetadataValidationException.class, () -> service.publishAndNotify("{ not json"));
     }
+
+    /**
+     * A chart bound to a VIRTUAL table is checked against the table's compiled schema at publish
+     * (#272, ADR-0045 D6). {@code table.summary}'s output has {@code mid}; a chart naming {@code spread}
+     * passes the validator on the document alone (the schema is not in it) and is refused only because
+     * {@code publishAndNotify} hands the compiled schemas to the repository. Mutation: publish with
+     * {@code ValidationInputs.SOURCE_ONLY} instead, and this goes green-on-publish, i.e. red here.
+     */
+    @Test
+    void refusesAChartBoundToAColumnTheVirtualTableDoesNotHave() {
+        final MetadataService service =
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY);
+        final String chart = definition("1.0.0", VALID_PIPELINE).replace(
+                "\"view\": { \"type\": \"table\", \"table\": \"table.quotes\" } } ]",
+                "\"view\": { \"type\": \"table\", \"table\": \"table.quotes\" } },"
+                        + " { \"id\": \"panel.mid\", \"title\": \"Mid\", \"view\": { \"type\": \"chart\","
+                        + " \"table\": \"table.summary\", \"config\": { \"chartType\": \"bar\","
+                        + " \"xAxis\": { \"column\": \"mid\", \"type\": \"value\" },"
+                        + " \"series\": [ { \"id\": \"s\", \"column\": \"COLUMN\" } ] } } } ]");
+        assertTrue(chart.contains("panel.mid"), "the test document did not get its chart panel");
+
+        service.publishAndNotify(chart.replace("COLUMN", "mid"));
+        assertEquals("1.0.0", service.active("gate-app").orElseThrow().version());
+
+        final MetadataValidationException refused = assertThrows(MetadataValidationException.class,
+                () -> service.publishAndNotify(chart.replace("COLUMN", "spread").replace("1.0.0", "2.0.0")));
+        assertTrue(refused.getMessage().contains("unknown column: spread"), refused.getMessage());
+    }
 }

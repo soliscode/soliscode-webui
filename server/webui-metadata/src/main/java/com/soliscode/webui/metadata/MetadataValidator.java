@@ -35,11 +35,9 @@ public final class MetadataValidator {
     // Package-private (so it precedes the private fields) so AssetRef can hold a sounds event class to
     // the SAME grammar rather than restating it: an event class becomes a setting id (ADR-0027).
     static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-    // Upper bound on any declared id. Matches the narrowest persisted column an id can reach
-    // (audit_event.app_id VARCHAR(128)), so a document that publishes can always be audited.
-    private static final Set<String> COLUMN_TYPES =
+    static final Set<String> COLUMN_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     // A command param's element scalar types (also the valid `items` types of a `list` param, #67).
     private static final Set<String> LIST_ITEM_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
@@ -192,7 +190,12 @@ public final class MetadataValidator {
         }
     }
 
+    /** {@link #validate(String, ValidationInputs)} with {@link ValidationInputs#SOURCE_ONLY}. Tests only. */
     public List<MetadataError> validate(final String json) {
+        return validate(json, ValidationInputs.SOURCE_ONLY);
+    }
+
+    public List<MetadataError> validate(final String json, final ValidationInputs inputs) {
         final JsonNode root;
         try {
             root = MAPPER.readTree(json);
@@ -202,7 +205,7 @@ public final class MetadataValidator {
         if (root == null || !root.isObject()) {
             return List.of(new MetadataError("/", "root must be a JSON object"));
         }
-        return new Context(root).validate();
+        return new Context(root, inputs).validate();
     }
 
     /** Read an object node's string fields into an immutable `key → value` map. */
@@ -275,8 +278,22 @@ public final class MetadataValidator {
          */
         private final ActionMenus.Surfaces menuSurfaces = new ActionMenus.Surfaces();
 
-        private Context(final JsonNode document) {
+        private final ValidationInputs given;
+
+        private Context(final JsonNode document, final ValidationInputs validationInputs) {
             this.root = document;
+            this.given = validationInputs;
+        }
+
+        /**
+         * The columns a CHART may bind on {@code table}: a source table's declared columns, else a
+         * virtual table's compiled output schema when the inputs carry it (ADR-0045 D6, #272), else
+         * null (unknown: skip). Deliberately chart-only: the other column rules keep reading
+         * {@code tableColumns}, so passing virtual schemas tightens nothing but the charts.
+         */
+        private Map<String, String> chartColumns(final String table) {
+            final Map<String, String> source = tableColumns.get(table);
+            return source != null ? source : given.virtualSchemas().get(table);
         }
 
         private List<MetadataError> validate() {
@@ -1048,8 +1065,8 @@ public final class MetadataValidator {
          * The gauge binding (features/charts/gauge.md T16, #123): {@code gauge.keyValue} selects the row
          * whose SINGLE declared key column equals it (keyless/composite-key tables rejected — the
          * key→column derivation must be unambiguous), {@code gauge.column} is the bound value. For
-         * source tables the key entry and column must be declared and the column numeric (skipped
-         * for virtual tables — no static schema, the linking field-map precedent). A linking
+         * source tables, and virtual ones when the inputs carry their schema (#272), the key entry and
+         * column must be declared and the column numeric. A linking
          * {@code filter} OR {@code resubscribe} consume is rejected: both overlay reactions
          * replace the filter wholesale (the design-review round-2 hazard), and a single-value
          * dial has no scope for a link to re-point.
@@ -1084,7 +1101,7 @@ public final class MetadataValidator {
                 err(base + "/config/gauge", "gauge requires a table with exactly one declared key "
                         + "column (found " + keys.size() + " on '" + table + "')");
             }
-            final Map<String, String> columns = tableColumns.get(table);
+            final Map<String, String> columns = chartColumns(table);
             if (columns != null && keys != null) {
                 if (keys.size() == 1 && !columns.containsKey(keys.get(0))) {
                     err(base + "/config/gauge", "table '" + table + "' key column '" + keys.get(0)
@@ -1118,9 +1135,8 @@ public final class MetadataValidator {
         /**
          * The pie binding (features/charts/pie.md T18, #124): rows-as-slices — {@code category}
          * labels, numeric {@code value} sizes, top-N membership via the server-sorted window
-         * ({@code limit} 1..50, default 10). For source tables both columns must be declared and
-         * {@code value} numeric (skipped for virtual tables — no static schema; a typo'd binding
-         * there surfaces as the client's explicit no-data state, never a fake chart).
+         * ({@code limit} 1..50, default 10). For source tables, and virtual ones when the inputs carry
+         * their schema (#272), both columns must be declared and {@code value} numeric.
          */
         private void validatePie(final JsonNode config, final String table, final String base) {
             final JsonNode pie = config.path("pie");
@@ -1137,7 +1153,7 @@ public final class MetadataValidator {
             if (value.isEmpty()) {
                 err(base + "/config/pie/value", "pie requires a string 'value'");
             }
-            final Map<String, String> columns = tableColumns.get(table);
+            final Map<String, String> columns = chartColumns(table);
             if (columns != null) {
                 if (category.isTextual() && !category.asText().isEmpty()
                         && !columns.containsKey(category.asText())) {
@@ -1160,9 +1176,9 @@ public final class MetadataValidator {
         /**
          * A chart view (features/charts.md): a bound table, a known chart type, and — per type —
          * either the cartesian requirements (x-axis column + at least one series binding a `column`
-         * or complete `ohlc`) or the gauge binding ({@link #validateGauge}, T16). Cartesian
-         * column-ref-to-schema checks (T9) remain deferred (grid columns are unchecked too); the
-         * chartType↔binding coupling for cartesian types is likewise not enforced here.
+         * or complete `ohlc`) or the gauge binding ({@link #validateGauge}, T16). Cartesian column
+         * bindings are checked against the table's columns by {@link ChartColumns} (T9, #272); the
+         * chartType↔binding coupling for cartesian types is not enforced here.
          */
         private void validateChart(final JsonNode view, final String base) {
             final String table = view.path("table").asText("");
@@ -1224,6 +1240,7 @@ public final class MetadataValidator {
                     err(sbase, "a chart series binds exactly one of 'column' or a complete 'ohlc'");
                 }
             }
+            ChartColumns.checkCartesian(config, base, chartColumns(table), this::err);
         }
 
         private void validateCommands() {

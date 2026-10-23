@@ -1,5 +1,5 @@
 {
-  "description": "Chart-type + gauge-binding validation — cross-language drift pin (#122/#123). Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`, read from the first panel's first view chartConfig). Pins: the known chart-type list on both sides; the deliberate divergences (server rejects at publish where the client stays lenient per ADR-0015 minor tolerance — version fence, composite keys); and the #123 unsupported-type contract (the client carries an unknown chartType to an explicit placeholder instead of silently defaulting to line).",
+  "description": "Chart-type + gauge-binding validation \u2014 cross-language drift pin (#122/#123). Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`, read from the first panel's first view chartConfig). Pins: the known chart-type list on both sides; the deliberate divergences (server rejects at publish where the client stays lenient per ADR-0015 minor tolerance \u2014 version fence, composite keys); and the #123 unsupported-type contract (the client carries an unknown chartType to an explicit placeholder instead of silently defaulting to line). Since #272 a case may carry `virtualSchemas` (virtual table id -> column -> type): the Java runner validates with those as the compiled virtual-table schemas (ValidationInputs), as a production publish does; without it the case validates SOURCE_ONLY. The client ignores the field. A monolith test compiles each case's virtual tables and asserts the field matches, so it cannot drift from the real compiler.",
   "cases": [
     {
       "name": "known chart type 'line' accepted; client parses it verbatim",
@@ -347,7 +347,7 @@
       }
     },
     {
-      "name": "unknown chart type: server rejects at publish; client carries it to the placeholder (#123 — pinned on a SYNTHETIC type: roadmap types would invert this case when they ship)",
+      "name": "unknown chart type: server rejects at publish; client carries it to the placeholder (#123 \u2014 pinned on a SYNTHETIC type: roadmap types would invert this case when they ship)",
       "metadata": {
         "metadataVersion": "1.3",
         "app": {
@@ -540,7 +540,7 @@
       }
     },
     {
-      "name": "gauge over a composite-key table: server rejects (ambiguous key→column); client binds key[0] — pinned divergence",
+      "name": "gauge over a composite-key table: server rejects (ambiguous key\u2192column); client binds key[0] \u2014 pinned divergence",
       "metadata": {
         "metadataVersion": "1.3",
         "app": {
@@ -807,7 +807,7 @@
       }
     },
     {
-      "name": "gauge over a keyless VIRTUAL table: server rejects (key[] is declared metadata on both kinds — the skipped-rule regression)",
+      "name": "gauge over a keyless VIRTUAL table: server rejects (key[] is declared metadata on both kinds \u2014 the skipped-rule regression)",
       "metadata": {
         "metadataVersion": "1.3",
         "app": {
@@ -1462,7 +1462,7 @@
       }
     },
     {
-      "name": "pie limit out of bounds: server rejects (1..50); client clamps 0 up to 1 — pinned divergence",
+      "name": "pie limit out of bounds: server rejects (1..50); client clamps 0 up to 1 \u2014 pinned divergence",
       "metadata": {
         "metadataVersion": "1.4",
         "app": {
@@ -1527,7 +1527,7 @@
       }
     },
     {
-      "name": "pie limit must be an integer: a fractional limit is rejected; client clamps leniently — pinned divergence",
+      "name": "pie limit must be an integer: a fractional limit is rejected; client clamps leniently \u2014 pinned divergence",
       "metadata": {
         "metadataVersion": "1.4",
         "app": {
@@ -1592,7 +1592,7 @@
       }
     },
     {
-      "name": "pie limit over 50: server rejects; client clamps down to 50 — pinned divergence",
+      "name": "pie limit over 50: server rejects; client clamps down to 50 \u2014 pinned divergence",
       "metadata": {
         "metadataVersion": "1.4",
         "app": {
@@ -1721,7 +1721,7 @@
       }
     },
     {
-      "name": "pie over a virtual table: column checks skipped (no static schema) — accepted at publish; a typo'd binding surfaces as the client no-data state",
+      "name": "pie over a virtual table validated SOURCE_ONLY (no virtualSchemas): column checks skipped - accepted at publish; with the compiled schemas they run (#272 cases below)",
       "metadata": {
         "metadataVersion": "1.4",
         "app": {
@@ -1869,7 +1869,7 @@
       }
     },
     {
-      "name": "titlePosition 'bottom' (1.5) accepted — the explicit default",
+      "name": "titlePosition 'bottom' (1.5) accepted \u2014 the explicit default",
       "metadata": {
         "metadataVersion": "1.5",
         "app": {
@@ -1996,7 +1996,7 @@
       }
     },
     {
-      "name": "titlePosition rejected value: server rejects; client falls back to bottom — pinned divergence",
+      "name": "titlePosition rejected value: server rejects; client falls back to bottom \u2014 pinned divergence",
       "metadata": {
         "metadataVersion": "1.5",
         "app": {
@@ -2126,7 +2126,7 @@
       }
     },
     {
-      "name": "titlePosition on a CARTESIAN chart: validated there too, and inert (nothing draws a name) — #132",
+      "name": "titlePosition on a CARTESIAN chart: validated there too, and inert (nothing draws a name) \u2014 #132",
       "metadata": {
         "metadataVersion": "1.5",
         "app": {
@@ -2457,7 +2457,7 @@
               "config": {
                 "chartType": "line",
                 "xAxis": {
-                  "column": "core",
+                  "column": "sampleTime",
                   "type": "category",
                   "range": "5m"
                 },
@@ -2765,7 +2765,7 @@
       }
     },
     {
-      "name": "a ZERO duration is rejected on both sides — the grammar says a POSITIVE integer",
+      "name": "a ZERO duration is rejected on both sides \u2014 the grammar says a POSITIVE integer",
       "metadata": {
         "metadataVersion": "1.7",
         "app": {
@@ -2909,7 +2909,7 @@
       }
     },
     {
-      "name": "a padded duration is rejected on BOTH sides — the grammar is anchored, not trimmed",
+      "name": "a padded duration is rejected on BOTH sides \u2014 the grammar is anchored, not trimmed",
       "metadata": {
         "metadataVersion": "1.7",
         "app": {
@@ -3269,7 +3269,7 @@
       }
     },
     {
-      "name": "two labels for ONE span is a publish error — a resolved span cannot round-trip both",
+      "name": "two labels for ONE span is a publish error \u2014 a resolved span cannot round-trip both",
       "metadata": {
         "metadataVersion": "1.8",
         "app": {
@@ -3413,7 +3413,7 @@
       }
     },
     {
-      "name": "an empty ranges array is a publish error — a control with nothing to choose",
+      "name": "an empty ranges array is a publish error \u2014 a control with nothing to choose",
       "metadata": {
         "metadataVersion": "1.8",
         "app": {
@@ -3623,6 +3623,5183 @@
       "client": {
         "chartType": "line",
         "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "#272 cartesian columns: every binding names an existing column of an accepted type",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: an int64 x is accepted (toNum)",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "bar",
+                "xAxis": {
+                  "column": "seq",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "price"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "bar"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: unknown x-axis column refused (client stays lenient)",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "nope",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: string x-axis column refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "label",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["x-axis column 'label' must be one of"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: unknown series column refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "nope"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: string series column refused (numeric text would render; refused deliberately)",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "label"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["series column 'label' must be one of"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: timestamp series column refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "sampleTime"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["series column 'sampleTime' must be one of"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: unknown seriesKey refused (it would fan out one series per row)",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "nope"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: bytes seriesKey refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "blob"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["seriesKey column 'blob' must be one of"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: unknown volume column refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "candlestick",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "ohlc": {
+                      "open": "price",
+                      "high": "price",
+                      "low": "price",
+                      "close": "price"
+                    },
+                    "volume": "nope"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "chartType": "candlestick"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: string ohlc close refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "candlestick",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "ohlc": {
+                      "open": "price",
+                      "high": "price",
+                      "low": "price",
+                      "close": "label"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["ohlc close column 'label' must be one of"]
+      },
+      "client": {
+        "chartType": "candlestick"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: virtual table: bindings checked against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "latest",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      },
+      "virtualSchemas": {
+        "latest": {
+          "core": "string",
+          "percent": "float64",
+          "sampleTime": "timestamp"
+        }
+      }
+    },
+    {
+      "name": "#272 cartesian columns: virtual table: unknown series column refused when the schemas are known",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "latest",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "price"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: price"]
+      },
+      "client": {
+        "chartType": "line"
+      },
+      "virtualSchemas": {
+        "latest": {
+          "core": "string",
+          "percent": "float64",
+          "sampleTime": "timestamp"
+        }
+      }
+    },
+    {
+      "name": "#272 cartesian columns: virtual table without schemas (SOURCE_ONLY): not checked",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "latest",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "price"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: virtual table: gauge column type checked against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "latest",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "cpu0",
+                  "column": "core"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["gauge column 'core' must be numeric"]
+      },
+      "client": {
+        "chartType": "gauge"
+      },
+      "virtualSchemas": {
+        "latest": {
+          "core": "string",
+          "percent": "float64",
+          "sampleTime": "timestamp"
+        }
+      }
+    },
+    {
+      "name": "#272 cartesian columns: virtual table: unknown pie value refused when the schemas are known",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "latest",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "nope"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "chartType": "pie"
+      },
+      "virtualSchemas": {
+        "latest": {
+          "core": "string",
+          "percent": "float64",
+          "sampleTime": "timestamp"
+        }
+      }
+    },
+    {
+      "name": "#272 cartesian columns: x accepts decimal",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "price",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: x accepts float64",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "ratio",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: x accepts int64",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "seq",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: x accepts timestamp",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: x refuses bool",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "flag",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["x-axis column 'flag' must be one of"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: x refuses enum",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "kind",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["x-axis column 'kind' must be one of"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: series accepts decimal",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "price"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: series accepts float64",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "ratio"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: series accepts int64",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "seq"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: series refuses bool",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "flag"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["series column 'flag' must be one of"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: seriesKey accepts string",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: seriesKey accepts enum",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "kind"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: seriesKey accepts int64",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "seq"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: seriesKey accepts float64",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "ratio"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: seriesKey accepts decimal",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "price"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: seriesKey accepts bool",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "flag"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: seriesKey accepts timestamp",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              },
+              {
+                "id": "ratio",
+                "type": "float64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "sampleTime"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: candlestick: numeric ohlc and an int64 volume accepted",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "candlestick",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "ohlc": {
+                      "open": "price",
+                      "high": "price",
+                      "low": "price",
+                      "close": "price"
+                    },
+                    "volume": "seq"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "candlestick"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: ohlc open must be numeric",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "candlestick",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "ohlc": {
+                      "open": "label",
+                      "high": "price",
+                      "low": "price",
+                      "close": "price"
+                    },
+                    "volume": "seq"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["ohlc open column 'label' must be one of"]
+      },
+      "client": {
+        "chartType": "candlestick"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: ohlc high must be numeric",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "candlestick",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "ohlc": {
+                      "open": "price",
+                      "high": "label",
+                      "low": "price",
+                      "close": "price"
+                    },
+                    "volume": "seq"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["ohlc high column 'label' must be one of"]
+      },
+      "client": {
+        "chartType": "candlestick"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: ohlc low must be numeric",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "candlestick",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "ohlc": {
+                      "open": "price",
+                      "high": "price",
+                      "low": "label",
+                      "close": "price"
+                    },
+                    "volume": "seq"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["ohlc low column 'label' must be one of"]
+      },
+      "client": {
+        "chartType": "candlestick"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: string volume refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "candlestick",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "ohlc": {
+                      "open": "price",
+                      "high": "price",
+                      "low": "price",
+                      "close": "price"
+                    },
+                    "volume": "label"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["volume column 'label' must be one of"]
+      },
+      "client": {
+        "chartType": "candlestick"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: a numeric x binding is refused (the client reads it as unbound)",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": 123,
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["x-axis binding must be a string column id"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: a numeric series binding is refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": 7
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["series binding must be a string column id"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: a numeric seriesKey is refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": 5
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["seriesKey binding must be a string column id"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: a numeric ohlc part is refused",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "hist",
+              "config": {
+                "chartType": "candlestick",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "ohlc": {
+                      "open": 1,
+                      "high": "price",
+                      "low": "price",
+                      "close": "price"
+                    }
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["ohlc open binding must be a string column id"]
+      },
+      "client": {
+        "chartType": "candlestick"
+      }
+    },
+    {
+      "name": "#272 cartesian columns: virtual table: a string series column refused against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "latest",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "core"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["series column 'core' must be one of"]
+      },
+      "client": {
+        "chartType": "line"
+      },
+      "virtualSchemas": {
+        "latest": {
+          "core": "string",
+          "percent": "float64",
+          "sampleTime": "timestamp"
+        }
+      }
+    },
+    {
+      "name": "#272 cartesian columns: virtual table: a string x refused against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "hist",
+            "type": "source",
+            "source": "s1",
+            "key": ["core", "sampleTime"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "seq",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "id": "latest",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "hist",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "percent",
+                    "fn": "last",
+                    "of": "percent",
+                    "by": "sampleTime"
+                  },
+                  {
+                    "id": "sampleTime",
+                    "fn": "last",
+                    "of": "sampleTime",
+                    "by": "sampleTime"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "latest",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "core",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["x-axis column 'core' must be one of"]
+      },
+      "client": {
+        "chartType": "line"
+      },
+      "virtualSchemas": {
+        "latest": {
+          "core": "string",
+          "percent": "float64",
+          "sampleTime": "timestamp"
+        }
       }
     }
   ]

@@ -3,7 +3,9 @@ package com.soliscode.webui.metadata;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DynamicTest;
@@ -44,10 +46,29 @@ final class ChartsVectorTest {
         return tests.stream();
     }
 
+    /**
+     * A case's {@code virtualSchemas} as the compiled virtual-table schemas a production publish passes
+     * (#272); without the field, {@link ValidationInputs#SOURCE_ONLY}.
+     */
+    static ValidationInputs inputsOf(final JsonNode vector) {
+        final JsonNode declared = vector.path("virtualSchemas");
+        if (!declared.isObject()) {
+            return ValidationInputs.SOURCE_ONLY;
+        }
+        final Map<String, Map<String, String>> schemas = new LinkedHashMap<>();
+        declared.properties().forEach(table -> {
+            final Map<String, String> columns = new LinkedHashMap<>();
+            table.getValue().properties().forEach(c -> columns.put(c.getKey(), c.getValue().asText()));
+            schemas.put(table.getKey(), columns);
+        });
+        return new ValidationInputs(schemas);
+    }
+
     private DynamicTest testFor(final JsonNode vector) {
         final String name = vector.path("name").asText();
         return DynamicTest.dynamicTest(name, () -> {
-            final List<MetadataError> errors = validator.validate(vector.get("metadata").toString());
+            final List<MetadataError> errors =
+                    validator.validate(vector.get("metadata").toString(), inputsOf(vector));
             final JsonNode server = vector.path("server");
             if (server.path("valid").asBoolean()) {
                 assertTrue(errors.isEmpty(), () -> name + ": expected valid but got " + errors);

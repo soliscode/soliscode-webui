@@ -24,9 +24,14 @@ public final class MetadataRepository {
     private final Map<String, Map<String, AppDefinition>> versions = new ConcurrentHashMap<>();
     private final Map<String, String> activeVersion = new ConcurrentHashMap<>();
 
-    /** Validates and stores a new version, making it active; throws on any validation error. */
-    public AppDefinition publish(final String json) {
-        final List<MetadataError> errors = validator.validate(json);
+    /**
+     * Validates and stores a new version, making it active; throws on any validation error.
+     *
+     * @param inputs what validation needs beyond the document (ADR-0045 D6). There is deliberately no
+     *               overload without it: a publish must say what it knows about the virtual tables.
+     */
+    public AppDefinition publish(final String json, final ValidationInputs inputs) {
+        final List<MetadataError> errors = validator.validate(json, inputs);
         if (!errors.isEmpty()) {
             throw new MetadataValidationException(errors);
         }

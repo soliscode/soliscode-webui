@@ -10,6 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Publish = validate → persist → activate (doc 07); invalid definitions are rejected. */
 class MetadataRepositoryTest {
 
+    private static final ValidationInputs NONE = ValidationInputs.SOURCE_ONLY;
+
     private static final String VALID =
             """
             { "metadataVersion": "1.0", "app": { "id": "market-app", "version": "1.4.0" },
@@ -20,7 +22,7 @@ class MetadataRepositoryTest {
 
     @Test
     void publishStoresAndActivatesAValidDefinition() {
-        final AppDefinition published = repository.publish(VALID);
+        final AppDefinition published = repository.publish(VALID, NONE);
         assertEquals("market-app", published.appId());
         assertEquals("1.4.0", published.version());
         assertFalse(published.etag().isBlank(), "etag should be set");
@@ -34,7 +36,7 @@ class MetadataRepositoryTest {
     @Test
     void publishingAnInvalidDefinitionThrowsWithErrors() {
         final MetadataValidationException thrown = assertThrows(MetadataValidationException.class,
-                () -> repository.publish("{ \"metadataVersion\": \"1.0\" }")); // missing app
+                () -> repository.publish("{ \"metadataVersion\": \"1.0\" }", NONE)); // missing app
         assertTrue(thrown.errors().stream().anyMatch(e -> e.path().equals("/app")),
                 () -> "expected an /app error but got " + thrown.errors());
         assertTrue(repository.active("market-app").isEmpty(), "nothing should have been stored");
@@ -42,25 +44,25 @@ class MetadataRepositoryTest {
 
     @Test
     void republishingAVersionWithDifferentContentIsRejected() {
-        repository.publish(VALID);
+        repository.publish(VALID, NONE);
         final String changed = VALID.replace("\"title\": \"T\"", "\"title\": \"Changed\"");
         final MetadataValidationException thrown = assertThrows(MetadataValidationException.class,
-                () -> repository.publish(changed));
+                () -> repository.publish(changed, NONE));
         assertTrue(thrown.errors().stream().anyMatch(e -> e.message().contains("immutable")),
                 () -> "expected an immutability error but got " + thrown.errors());
     }
 
     @Test
     void anIdenticalRepublishIsIdempotent() {
-        repository.publish(VALID);
-        assertEquals("1.4.0", repository.publish(VALID).version()); // same content ⇒ no error
+        repository.publish(VALID, NONE);
+        assertEquals("1.4.0", repository.publish(VALID, NONE).version()); // same content ⇒ no error
     }
 
     @Test
     void aChangedDocumentGetsADifferentEtag() {
-        final AppDefinition first = repository.publish(VALID);
+        final AppDefinition first = repository.publish(VALID, NONE);
         final AppDefinition second = repository.publish(
-                VALID.replace("\"version\": \"1.4.0\"", "\"version\": \"1.5.0\""));
+                VALID.replace("\"version\": \"1.4.0\"", "\"version\": \"1.5.0\""), NONE);
         assertFalse(first.etag().equals(second.etag()), "different content ⇒ different etag");
         assertEquals("1.5.0", repository.active("market-app").orElseThrow().version());
     }
