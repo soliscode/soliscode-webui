@@ -40,6 +40,7 @@ system docs and are the working references during implementation.
 | [13-testing-strategy](system/13-testing-strategy.md) | Unit, integration, performance, browser, security testing |
 | [14-implementation-plan](system/14-implementation-plan.md) | Sequenced milestones, tasks, acceptance criteria |
 | [15-open-questions-and-risks](system/15-open-questions-and-risks.md) | Unresolved questions and risk register |
+| [16-first-public-release](system/16-first-public-release.md) | First public release: goals, panel catalog, publishing, blockers |
 
 ## Canonical vocabulary
 

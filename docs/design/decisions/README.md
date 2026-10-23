@@ -53,6 +53,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0042](adr-0042-column-chooser.md) | The column chooser lists declared columns, and a column may be declared off (amends ADR-0028) | Accepted |
 | [ADR-0043](adr-0043-pinned-releases.md) | Pinned releases (0.1.N) to a local registry, with a tested path to GitLab | Accepted |
 | [ADR-0044](adr-0044-auth-failures-counted-and-audited-per-window.md) | Auth failures counted per refusal and audited per window, not written per attempt | Accepted |
+| [ADR-0045](adr-0045-panel-packs-and-metadata-only-panels.md) | Panel packs, and every panel usable from metadata alone (amends ADR-0015, ADR-0021, ADR-0028) | Accepted |
 
 ## Format
 
