@@ -17,7 +17,7 @@ interface SolisChartProps extends PanelHostProps {
   config: ChartViewConfig;   // chart type, series bindings, history depth (doc 07)
 }
 interface ChartViewConfig {
-  chartType: 'line'|'area'|'bar'|'candlestick'|'gauge'|'pie';
+  chartType: 'line'|'area'|'bar'|'gauge'|'pie';
     // Cartesian Phase-2 types extend the per-SERIES registry (registerChartType); NON-cartesian
     // types register whole-option builders (registerChartOptionBuilder, #123) — see §Internal.
   series: SeriesDef[];       // { id, column, keyFilter?, axis?, style? }; EMPTY for gauge/pie
@@ -132,23 +132,13 @@ from the new representative. An eviction (no carrier left) removes the value's E
 wrapper re-applies the live series set with `setOption(..., { replaceMerge: ['series'] })` (which drops
 absent ids) and immediately re-windows + flushes the survivors, so there is no blank frame.
 
-**Volume sub-chart (candlestick).** A candlestick series with a `volume` column renders a paired
-volume bar in a second grid below the candles (features/charts/candlestick.md T17). `buildChartOption` switches to a
-dual-grid layout (candles on grid 0, volume on grid 1) with a shared `dataZoom` and a linked
-`axisPointer`; the volume bar is a `bar` series on `xAxisIndex/yAxisIndex 1` whose id is the series id
-in a reserved (NUL-namespaced) `volumeSeriesId` — collision-proof against a fanned candle id, which is a
-raw data value — fed by a `VolumeFeed` that binds the volume + open + close columns
-(`update` mode) and emits `[x, volume, dir]` (dir `1` = up when close ≥ open, `0` = down). Each bar is
-**tinted up/down** by that direction via a per-bar `itemStyle.color` on the volume series, using the
-theme's bullish/bearish colours (`chartUpDownColors`, resolved at build so it re-themes on a switch), so
-a volume bar matches its candle (issue #55). **At most one volume pane** is supported (`volumeTemplate` is
-the single decision point shared by the option builder, the feeds, and the runtime registration): volume
-renders only for the FIRST `volume`+`ohlc` template, and for a `seriesKey` chart only when the fan-out is
-single-key (`seriesCap === 1`). A multiple-candle or multi-key candlestick would overlap its volume bars on
-the one shared grid — and the candles themselves already overlap — so the extras are suppressed rather than
-given a false-correctness layout (stacked/grouped/per-key sub-grids); a real multi-volume layout is deferred
-behind a real OHLC source (issue #55). The `seriesKey` single-key fan-out registers its candle + a paired
-volume bar (the wrapper's `seriesSkeletons` emits both) fed by a `VolumeFeed`, evicted/re-pointed with the key.
+**Candlestick and its volume pane: moved to the finance pack (#274).** The core chart no longer has a
+`candlestick` type, an `ohlc`/`volume` series binding, an OHLC or volume feed, or theme up/down colours
+(ADR-0045 D9). The pack's `finance.candlestick` draws OHLC bars and a single-series volume pane with its
+own ECharts instance, on the public panel contract only, reading the shell's chart theme through
+`ctx.theme.echarts()` ([features/packs/finance-candlestick](../../features/packs/finance-candlestick.md)).
+A document still naming `chartType: "candlestick"` is refused at publish; an older one reaching the
+client shows the unsupported-chart placeholder, which names the new view type.
 
 **Streaming update path.** The wrapper registers a flush callback with the store (riding the
 same per-window rAF scheduler — see [data-layer](data-layer.md)); per frame, for each dirty

@@ -1,26 +1,69 @@
-# Chart type: Candlestick
+# Panel pack type: `finance.candlestick`
 
-**Phase:** MVP (#55). **Binding:** cartesian + OHLC column quad.
-Part of the charts feature area ([../charts.md](../charts.md) — shared streaming, zoom,
-legend, status, and theming behavior apply); T-numbers are globally scoped to the charts area.
+**Phase:** first public release (#274, ADR-0045 D9). **Pack:** `finance`
+(`client/packs/finance`, npm `@soliscode/pack-finance`, compiled into the shell). Before #274 this was
+the core chart type `chartType: "candlestick"` (MVP, #55); publish now refuses that chart type, and
+the `ohlc`/`volume` series bindings, with *"moved to the finance pack: use type finance.candlestick"*.
 
-## Functional behavior
+## Why it is a pack
 
-MVP membership is T1 ([line-bar-area.md](line-bar-area.md)); the per-type behaviors:
+The candlestick is the first panel built **only** on the public panel contract
+(`@soliscode/panel-sdk`) and the shared modules (ECharts). A dependency-cruiser rule
+(`packs-use-only-the-public-contract`) refuses any other import, so a building block the pack needs
+that is not SDK API is a contract gap, closed in the SDK. Two such gaps closed with it:
+`ctx.theme.echarts()` (the core charts' ECharts theme, including the canvas font, #225) and
+`ctx.bound(slot)` (whether an optional slot is bound).
 
-- T17. A candlestick series binds a complete OHLC quad
-  (`series[].ohlc: { open, high, low, close }`) over the shared time x-axis, and may pair a
-  `volume` column: the volume renders as a bottom-anchored bar pane in a second grid below the
-  candles, kept in lockstep by a shared zoom and linked axis pointer (band geometry per
-  #112/#117: [components/frontend/charts](../../components/frontend/charts.md)). Candles ride
-  *update* semantics per bar ([../charts.md](../charts.md) T5); the SOURCE aggregates ticks
-  into bars (e.g. the simulator's `barIntervalMs` dataSource option) — the client never
-  aggregates. A single-key `seriesKey` fan-out (`seriesCap: 1`) registers its volume bar at
-  runtime; multi-key fan-outs suppress volume (overlapping bars — #55). Up/down candle colors
-  come from the active theme's token set ([../charts.md](../charts.md) T15).
+## Metadata (metadataVersion 1.22)
+
+```json
+"view": {
+  "type": "finance.candlestick",
+  "table": "ohlc-bars",
+  "bind": { "time": "barStart", "open": "open", "high": "high", "low": "low", "close": "close",
+            "volume": "volume", "series": "symbol" },
+  "config": { "historyDepth": 500, "volumePane": true },
+  "settingDefaults": { "finance.candlestick.upColor": "#1a9850" }
+}
+```
+
+| Slot | Column types | Required | Meaning |
+|---|---|---|---|
+| `time` | `timestamp`, `int64` | yes | the bar's time. A timestamp is converted by the shell; an int64 is read as epoch **milliseconds** |
+| `open`, `high`, `low`, `close` | `int64`, `float64`, `decimal` | yes | the bar |
+| `volume` | `int64`, `float64`, `decimal` | no | the bar's volume, drawn in a pane below the candles |
+| `series` | `string` | no | fans rows out: one candlestick series per row (at most 64), named by this value |
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `historyDepth` | integer 1..10000 | 500 | bars kept per series |
+| `volumePane` | boolean | true | draw the volume pane when `volume` is bound |
+
+| Setting | Type | Scopes | Default |
+|---|---|---|---|
+| `finance.candlestick.upColor` | color | global, app, panel | the theme's `--sc-chart-up` (then `--sc-up`) |
+| `finance.candlestick.downColor` | color | global, app, panel | the theme's `--sc-chart-down` (then `--sc-down`) |
+
+The settings appear in the panel's settings menu (ADR-0028); `settingDefaults` sets the panel's
+starting value beneath every user scope (ADR-0045 D7).
+
+## Behaviour
+
+- The SOURCE aggregates ticks into bars (for example the simulator's `ohlc-bars`, `barIntervalMs`); the
+  client never aggregates. The shell's feed upserts by bar time (`upsert: "byX"`), so a row whose bar
+  is still open replaces that bar, and a rollover starts a new one. Bars are never downsampled and
+  never backfilled (ADR-0045 D3): the chart fills from live updates.
+- A bar missing any of open/high/low/close is not drawn.
+- The volume pane is a second grid below the candles, with a shared zoom and a linked axis pointer.
+  It is drawn only for a single series: several series' volume bars would overlap on the one pane,
+  as their candles already do. Each volume bar takes its candle's direction colour.
+- Text, axes, grid lines, tooltip and font come from the shell's chart theme, so the panel matches the
+  core charts, and follow a theme change without a remount.
+- A hidden panel does not paint, and catches up when shown (as the core charts).
+- What cannot work is shown in the panel by the shell (a missing required slot, a column of the wrong
+  type, the pack failing to load), never a blank panel (ADR-0045 D8).
 
 ## Consumers
 
-The dev-harness chart suite over the simulator's real OHLC-bar source (`ohlc-bars`, M6.22/#55).
-No demo-app consumer today — `demo.json` is narrowed to `prices`/`blotter` by design
-([modules/demo-system-app](../../modules/demo-system-app.md) §serving path).
+The dev-harness (`panel.candle-chart`, over the simulator's `ohlc-bars`), with its browser spec in
+`client/apps/dev-harness/e2e/chart.spec.ts`.
