@@ -14,6 +14,7 @@
 import {
   SUPPORTED_CONTRACTS,
   parsePackDeclaration,
+  toSettingDeclaration,
   type MountPanel,
   type PackDeclaration,
   type PackModule,
@@ -21,7 +22,7 @@ import {
   type ViewTypeDeclaration,
 } from '@soliscode/panel-sdk';
 import financeDeclaration from '@soliscode/pack-finance/pack.json';
-import type { SettingDeclaration, Scope } from '@soliscode/settings';
+import type { SettingDeclaration } from '@soliscode/settings';
 
 import { BUNDLE_URL, PACK_INDEX_URL, fetchPackIndex, type IndexResult } from './pack-index.js';
 
@@ -356,26 +357,4 @@ function checkModule(module: PackModule, declaration: PackDeclaration): PackModu
     };
   }
   return module;
-}
-
-function toSettingDeclaration(decl: {
-  readonly id: string;
-  readonly type: string;
-  readonly default?: unknown;
-  readonly minimum?: number;
-  readonly maximum?: number;
-  readonly values?: readonly unknown[];
-  readonly title?: string;
-  readonly scopes?: readonly string[];
-}): SettingDeclaration {
-  return {
-    id: decl.id,
-    title: decl.title ?? decl.id,
-    type: decl.type as SettingDeclaration['type'],
-    default: decl.default,
-    ...(decl.values !== undefined ? { values: [...decl.values] } : {}),
-    ...(decl.minimum !== undefined ? { minimum: decl.minimum } : {}),
-    ...(decl.maximum !== undefined ? { maximum: decl.maximum } : {}),
-    scopes: (decl.scopes ?? []) as Scope[],
-  };
 }

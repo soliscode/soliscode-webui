@@ -372,22 +372,35 @@ def export_targets(exports):
     return []
 
 
+def consumer_dev_dependencies(manifests):
+    """What the scratch consumer installs beside the packages, each at the range a package names.
+
+    A React consumer supplies @types/* itself (React 19 ships no types). Taken from the packages' own
+    devDependencies, so the RANGES match what they were built with; the resolved versions are fresh,
+    not the workspace lockfile's, which is what a new consumer gets too. And the TypeScript they were
+    built with, which the typecheck runs. And every OPTIONAL peer: a consumer that imports the entry
+    needing it has it (panel-sdk's `./vite` types import `vite`, #276), and importing every entry point
+    is what this consumer does.
+    """
+    out = {}
+    for m in manifests:
+        for d, spec in (m.get("devDependencies") or {}).items():
+            if (d.startswith("@types/") and d != "@types/node") or d == "typescript":
+                out.setdefault(d, spec)
+        meta = m.get("peerDependenciesMeta") or {}
+        for d, spec in (m.get("peerDependencies") or {}).items():
+            if (meta.get(d) or {}).get("optional") and not d.startswith("@soliscode/"):
+                out.setdefault(d, spec)
+    return dict(sorted(out.items()))
+
+
 def cmd_npm_consumer(directory, version, out):
     manifests = tarball_manifests(directory)
     os.makedirs(out, exist_ok=True)
     names = sorted(m["name"] for m in manifests.values())
-    # A React consumer supplies @types/* itself (React 19 ships no types). Taken from the packages' own
-    # devDependencies, so the RANGES match what they were built with; the resolved versions are fresh,
-    # not the workspace lockfile's, which is what a new consumer gets too.
-    types = {}
-    for m in manifests.values():
-        for d, spec in (m.get("devDependencies") or {}).items():
-            # ...and the TypeScript they were built with, which the typecheck below runs.
-            if (d.startswith("@types/") and d != "@types/node") or d == "typescript":
-                types.setdefault(d, spec)
     pkg = {"name": "webui-release-npm-consumer", "private": True, "type": "module",
            "dependencies": {n: version for n in names},
-           "devDependencies": types}
+           "devDependencies": consumer_dev_dependencies(manifests.values())}
     with open(os.path.join(out, "package.json"), "w", encoding="utf-8") as f:
         json.dump(pkg, f, indent=2)
     # pnpm 11 reads overrides from pnpm-workspace.yaml only (a "pnpm" field in package.json is ignored
@@ -618,6 +631,10 @@ def selftest():
     check("a third-party SNAPSHOT fails", len(deps_problems(listing.replace("2.0", "2.1-SNAPSHOT"), "0.1.5", [])), 1)
     check("a module missing from the graph fails", len(deps_problems(listing, "0.1.5", ["webui-common", "webui-x"])), 1)
     # npm
+    sdk = {"name": "@soliscode/panel-sdk", "devDependencies": {"@types/react": "^19", "@types/node": "^25", "vitest": "^4"},
+           "peerDependencies": {"react": "^19", "vite": "^8"}, "peerDependenciesMeta": {"vite": {"optional": True}}}
+    check("the consumer installs @types (not node) and every OPTIONAL peer, nothing else",
+          consumer_dev_dependencies([sdk]), {"@types/react": "^19", "vite": "^8"})
     good = {"a.tgz": {"name": "@soliscode/a", "version": "0.1.5"},
             "b.tgz": {"name": "@soliscode/b", "version": "0.1.5", "dependencies": {"@soliscode/a": "0.1.5"}}}
     check("a staged set pinning every sibling passes", npm_staging_problems(good, "0.1.5"), [])

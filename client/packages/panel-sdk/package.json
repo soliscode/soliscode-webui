@@ -13,19 +13,26 @@
     "./vite": {
       "types": "./vite.d.mts",
       "import": "./vite.mjs"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing.js"
     }
   },
   "files": [
     "dist",
     "vite.mjs",
-    "vite.d.mts"
+    "vite.d.mts",
+    "test-setup.mjs"
   ],
   "dependencies": {
     "@soliscode/connection": "workspace:*",
-    "@soliscode/settings": "workspace:*"
+    "@soliscode/settings": "workspace:*",
+    "@soliscode/theme": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "vite": "^8.3.4"
   },
   "scripts": {
@@ -37,14 +44,20 @@
   "devDependencies": {
     "@types/node": "^25.9.3",
     "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
     "@vitest/coverage-v8": "^4.1.8",
+    "jsdom": "^29.1.1",
     "react": "^19.2.7",
+    "react-dom": "^19.2.7",
     "typescript": "^5.9.3",
     "vite": "^8.3.4",
     "vitest": "^4.1.8"
   },
   "peerDependenciesMeta": {
     "vite": {
+      "optional": true
+    },
+    "react-dom": {
       "optional": true
     }
   }

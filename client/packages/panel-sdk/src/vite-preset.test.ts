@@ -1,3 +1,5 @@
+// @vitest-environment node
+// (the shim is evaluated as Node evaluates a file:// module; jsdom's environment cannot import one)
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

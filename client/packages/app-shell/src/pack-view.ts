@@ -19,12 +19,11 @@ import {
   type SubscribeSpec,
 } from '@soliscode/connection';
 import {
-  asValueRule,
   bindingProblem,
   own,
+  resolveOptions,
   slotRow,
   type ColumnType,
-  type OptionValue,
   type PanelContext,
   type PanelInstance,
   type PanelProblem,
@@ -33,7 +32,6 @@ import {
   type SeriesPoint,
   type ViewTypeDeclaration,
 } from '@soliscode/panel-sdk';
-import { valueMatchesDeclaration } from '@soliscode/settings';
 import { deriveEChartsTheme } from '@soliscode/theme';
 
 import type { ViewModel } from './interpreter.js';
@@ -101,25 +99,6 @@ function renderLoading(container: HTMLElement): void {
   box.setAttribute('role', 'status');
   box.textContent = 'Loading panel pack…';
   container.replaceChildren(box);
-}
-
-/** The view's `config` against the declared options: valid values kept, every declared default applied. */
-export function resolveOptions(
-  viewType: ViewTypeDeclaration,
-  config: Readonly<Record<string, unknown>> | undefined
-): Readonly<Record<string, OptionValue>> {
-  const out: Record<string, OptionValue> = {};
-  for (const option of viewType.options) {
-    const given = config === undefined ? undefined : own(config, option.id);
-    const value =
-      given !== undefined && valueMatchesDeclaration(asValueRule(option), given)
-        ? given
-        : option.default;
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-      out[option.id] = value;
-    }
-  }
-  return out;
 }
 
 export function mountPackView(
@@ -237,6 +216,7 @@ export function mountPackView(
     | {
         instance: PanelInstance | undefined;
         feed: Feed;
+        held: HeldListeners;
         live: boolean;
         columns: ReadonlyMap<string, ColumnType>;
       }
@@ -274,6 +254,7 @@ export function mountPackView(
     guard('stopping', () => current.instance?.dispose());
     current.live = false;
     current.feed.dispose();
+    current.held.stop();
     portal.render(null);
   };
   disposers.push(() => {
@@ -306,11 +287,12 @@ export function mountPackView(
     const slot = {
       instance: undefined as PanelInstance | undefined,
       feed,
+      held: heldListeners(guard),
       live: true,
       columns: latest.columns,
     };
     mounted = slot;
-    const ctx = context(viewType, view, deps, feed.data, store, {
+    const ctx = context(viewType, view, deps, feed.data, store, slot.held, {
       render: (node) => {
         if (slot.live) {
           portal.render(node);
@@ -400,6 +382,52 @@ interface Feed {
 
 type Guard = (what: string, fn: () => void) => void;
 
+/**
+ * The pack's callbacks the shell hands to objects it does NOT own (the theme engine, the panel's
+ * visibility and region label, the settings service), as the data feed's own listeners already are
+ * (#276): each runs under `guard`, so a throw is this panel's problem and never escapes into the theme
+ * switch or another subscriber, and all of them are dropped when the pack is, so a listener the pack
+ * leaked can never call into it after dispose.
+ */
+interface HeldListeners {
+  hold<A extends unknown[]>(
+    subscribe: (cb: (...args: A) => void) => () => void,
+    cb: (...args: A) => void
+  ): () => void;
+  stop(): void;
+}
+
+function heldListeners(guard: Guard): HeldListeners {
+  const offs = new Set<() => void>();
+  let stopped = false;
+  return {
+    hold: (subscribe, cb) => {
+      if (stopped) {
+        return () => undefined;
+      }
+      const off = subscribe((...args) => {
+        if (!stopped) {
+          guard('updating', () => {
+            cb(...args);
+          });
+        }
+      });
+      const entry = (): void => {
+        offs.delete(entry);
+        off();
+      };
+      offs.add(entry);
+      return entry;
+    },
+    stop: () => {
+      stopped = true;
+      for (const off of [...offs]) {
+        off();
+      }
+    },
+  };
+}
+
 function subscribeSpec(
   tableRef: string,
   viewType: ViewTypeDeclaration,
@@ -428,22 +456,39 @@ function context(
   deps: PackViewDeps,
   data: RowsData | SeriesData,
   store: PanelStore,
+  held: HeldListeners,
   sinks: Pick<PanelContext, 'render' | 'reportProblem'>
 ): PanelContext {
+  const visibility = deps.visibility ?? { visible: true, onChange: () => () => undefined };
+  const regionLabel = deps.regionLabel ?? {
+    get: () => view.title,
+    onChange: () => () => undefined,
+  };
   const bind = view.bind ?? {};
   return {
     data,
     bound: (slot) => own(bind, slot) !== undefined,
     options: resolveOptions(viewType, view.options),
-    settings: deps.host.settings,
+    settings: {
+      ...deps.host.settings,
+      watch: (id, cb) => held.hold((c) => deps.host.settings.watch(id, c), cb),
+    },
     theme: {
       token: (name) => deps.theme.tokens()[name],
       // The core charts' own derivation (theme-engine.md §ECharts), so a pack chart cannot drift from them.
       echarts: () => deriveEChartsTheme(deps.theme.tokens()),
-      onChange: (cb) => deps.theme.onChange(cb),
+      onChange: (cb) => held.hold((c) => deps.theme.onChange(c), cb),
     },
-    visibility: deps.visibility ?? { visible: true, onChange: () => () => undefined },
-    regionLabel: deps.regionLabel ?? { get: () => view.title, onChange: () => () => undefined },
+    visibility: {
+      get visible() {
+        return visibility.visible;
+      },
+      onChange: (cb) => held.hold<[boolean]>((c) => visibility.onChange(c), cb),
+    },
+    regionLabel: {
+      get: () => regionLabel.get(),
+      onChange: (cb) => held.hold((c) => regionLabel.onChange(c), cb),
+    },
     selection: {
       // The full row, not just its key: the link coordinator's emit reads the row's fields (#273 review).
       report: (row) => {

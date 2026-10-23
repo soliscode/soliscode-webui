@@ -13,6 +13,7 @@ import type {
 import {
   definePack,
   parsePackDeclaration,
+  resolveOptions,
   type MountPanel,
   type PackModule,
   type PanelContext,
@@ -20,7 +21,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ViewModel } from './interpreter.js';
-import { mountPackView, resolveOptions } from './pack-view.js';
+import { mountPackView } from './pack-view.js';
 import { createPackRegistry, type PackEntry, type PackRegistry } from './packs.js';
 import type { PanelHost } from './panel-host.js';
 import { createPanelLinkOverlay } from './panel-link-overlay.js';
@@ -886,3 +887,101 @@ describe("pack view: the window's pack index (#275)", () => {
 function registry0(): PackEntry[] {
   return registry({});
 }
+
+describe('pack view: callbacks handed to objects the shell does not own (#276)', () => {
+  /** A source like ThemeEngine's emit: no try/catch of its own. */
+  function source(): {
+    on: (cb: (...args: never[]) => void) => () => void;
+    emit: () => void;
+    count: () => number;
+  } {
+    const cbs = new Set<(...args: never[]) => void>();
+    return {
+      on: (cb) => {
+        cbs.add(cb);
+        return () => cbs.delete(cb);
+      },
+      emit: () => {
+        for (const cb of [...cbs]) {
+          (cb as (v: unknown) => void)(true);
+        }
+      },
+      count: () => cbs.size,
+    };
+  }
+
+  type Kind = 'theme' | 'visibility' | 'regionLabel' | 'settings.watch';
+  const subscribe: Record<Kind, (ctx: PanelContext, cb: () => void) => () => void> = {
+    theme: (ctx, cb) => ctx.theme.onChange(cb),
+    visibility: (ctx, cb) => ctx.visibility.onChange(cb),
+    regionLabel: (ctx, cb) => ctx.regionLabel.onChange(cb),
+    'settings.watch': (ctx, cb) => ctx.settings.watch('probe.tint', cb),
+  };
+
+  async function mountWith(
+    kind: Kind,
+    src: ReturnType<typeof source>,
+    mountFn: MountPanel
+  ): Promise<() => void> {
+    const h = harness();
+    const ho = host();
+    const settings = { ...ho.settings, watch: (_id: string, cb: () => void) => src.on(cb) };
+    const mounted = mountPackView(container, view({}), {
+      registry: settledRegistry(registry({ list: mountFn })),
+      connection: h.connection,
+      frames,
+      theme: {
+        tokens: () => ({}),
+        onChange: kind === 'theme' ? src.on : () => () => undefined,
+      },
+      ...(kind === 'visibility' ? { visibility: { visible: true, onChange: src.on } } : {}),
+      ...(kind === 'regionLabel' ? { regionLabel: { get: () => 'r', onChange: src.on } } : {}),
+      host:
+        kind === 'settings.watch'
+          ? { ...ho, settings: settings as unknown as PanelHost['settings'] }
+          : ho,
+      mountPortal: portal().mount,
+      viewKey: 'p/v',
+    });
+    h.subscribed([
+      { id: 'name', type: STRING },
+      { id: 'qty', type: INT64 },
+    ]);
+    await settle();
+    return () => {
+      mounted.dispose();
+    };
+  }
+
+  for (const kind of Object.keys(subscribe) as Kind[]) {
+    it(`a ${kind} callback that throws is THIS panel's problem, never the source's`, async () => {
+      const src = source();
+      await mountWith(kind, src, (_el, ctx) => {
+        subscribe[kind](ctx, () => {
+          throw new Error('broken');
+        });
+        return { dispose: () => undefined };
+      });
+      expect(() => {
+        src.emit();
+      }).not.toThrow();
+      expect(problem()).toBe('List failed while updating.');
+    });
+
+    it(`a ${kind} callback the pack LEAKED is dropped with the pack`, async () => {
+      const src = source();
+      const late = vi.fn();
+      const dispose = await mountWith(kind, src, (_el, ctx) => {
+        subscribe[kind](ctx, late); // never unsubscribed
+        return { dispose: () => undefined };
+      });
+      // The shell may hold its own subscription to the same source (visibility does), so: at least the
+      // pack's while mounted, none after.
+      expect(src.count()).toBeGreaterThan(0);
+      dispose();
+      expect(src.count()).toBe(0);
+      src.emit();
+      expect(late).not.toHaveBeenCalled();
+    });
+  }
+});

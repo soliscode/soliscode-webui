@@ -163,10 +163,17 @@ export default tseslint.config(
       '**/*.config.{ts,mts,js,mjs,cjs}',
       'eslint.config.mjs',
       '**/scripts/*.mjs',
-      'client/packages/panel-sdk/vite.{mjs,d.mts}',
+      'client/packages/panel-sdk/{vite.mjs,vite.d.mts,test-setup.mjs}',
     ],
     extends: [tseslint.configs.disableTypeChecked],
     // These run under Node, not in the browser environment the rest of the config assumes.
-    languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
+    languageOptions: { globals: { console: 'readonly', process: 'readonly', URL: 'readonly' } },
+  },
+  {
+    // The kit's test setup (#276) runs in the pack's test DOM (jsdom), so it sees the DOM globals.
+    files: ['client/packages/panel-sdk/test-setup.mjs'],
+    languageOptions: {
+      globals: { window: 'readonly', document: 'readonly', HTMLCanvasElement: 'readonly' },
+    },
   }
 );

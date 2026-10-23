@@ -95,6 +95,15 @@ Run these before opening or merging an MR; **all must be green.**
   server they did not start, so that is a fast failure ("port already used") rather than a `csp.spec.ts`
   that goes green against a policy you just broke — **kill the leftover** (`lsof -ti:4173 | xargs kill`)
   and re-run.
+- **`tools/pack-template/verify.sh`** — the panel-pack counterpart of the plugin template (#276): the
+  template is in no workspace by design, so a change to the **published** `@soliscode/panel-sdk` (its
+  contract, the `./vite` preset, the `./testing` kit) can break an out-of-repo pack while every
+  workspace gate stays green. **Run it after changing the SDK's MAIN sources.** It packs the SDK's
+  workspace closure, installs the template from those tarballs in a scratch directory OUTSIDE the repo
+  (there vitest externalizes the kit, which the SDK's own tests, inlining it, cannot see), and asserts
+  the EXACT test names, the EXACT kit cases and steps (`PackReport.ran`), a broken pack per kit failure
+  class (`verify/`), and the preset's build output. `--tarballs <dir>` (release staging) and
+  `--released 0.1.N --registry <url>` build against a release instead.
 - ESLint uses `typescript-eslint` **strictTypeChecked** (root `eslint.config.mjs`). Common gotchas:
   `no-confusing-void-expression` (brace arrows that call a `void` function), `no-unnecessary-condition`,
   `restrict-template-expressions` (wrap numbers with `String(...)`), `no-floating-promises`, and

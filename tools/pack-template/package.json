@@ -1,0 +1,24 @@
+{
+  "name": "example-panel-pack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A SolisCode panel pack: one view type, built with @soliscode/panel-sdk/vite and tested with @soliscode/panel-sdk/testing. Start a pack by copying this directory (see README.md).",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@soliscode/panel-sdk": "0.1.2",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "antd": "^6.4.4",
+    "jsdom": "^29.1.1",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.4",
+    "vitest": "^4.1.8"
+  }
+}

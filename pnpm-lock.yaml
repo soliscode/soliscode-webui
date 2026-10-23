@@ -396,6 +396,9 @@ importers:
       '@soliscode/settings':
         specifier: workspace:*
         version: link:../settings
+      '@soliscode/theme':
+        specifier: workspace:*
+        version: link:../theme
     devDependencies:
       '@types/node':
         specifier: ^25.9.3
@@ -403,12 +406,21 @@ importers:
       '@types/react':
         specifier: ^19.2.17
         version: 19.2.17
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.17)
       '@vitest/coverage-v8':
         specifier: ^4.1.8
         version: 4.1.8(vitest@4.1.8)
+      jsdom:
+        specifier: ^29.1.1
+        version: 29.1.1
       react:
         specifier: ^19.2.7
         version: 19.2.7
+      react-dom:
+        specifier: ^19.2.7
+        version: 19.2.7(react@19.2.7)
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
