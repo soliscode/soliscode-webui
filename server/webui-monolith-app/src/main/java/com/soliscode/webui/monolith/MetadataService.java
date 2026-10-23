@@ -389,8 +389,10 @@ public final class MetadataService {
     }
 
     /**
-     * The baseline with {@code extraPanels} appended, under the baseline's minor + 2: published versions
-     * are immutable, and + 1 is the {@link #bundledUpdateJson} derivation's.
+     * The baseline with {@code extraPanels} appended. Published versions are immutable, so the version is
+     * derived from the CONTENT: the baseline's minor + 2 (+ 1 is the {@link #bundledUpdateJson}
+     * derivation's) and a patch from a hash of the panels, so a different panel set is a different
+     * version rather than a refused re-publish, and the same set republishes idempotently.
      */
     static String extendedJson(final String baselineJson, final JsonNode extraPanels) {
         if (!extraPanels.isArray()) {
@@ -403,7 +405,9 @@ public final class MetadataService {
             throw new IllegalStateException("baseline metadata is not a JSON object", e);
         }
         final ObjectNode app = object(root.get("app"), "app");
-        app.put("version", nextMinor(nextMinor(app.path("version").asText(null))));
+        final String minor = nextMinor(nextMinor(app.path("version").asText(null)));
+        final int patch = (extraPanels.toString().hashCode() & Integer.MAX_VALUE) % 1_000_000;
+        app.put("version", minor.substring(0, minor.lastIndexOf('.') + 1) + patch);
         final ArrayNode panels = array(root.get("panels"), "panels");
         extraPanels.forEach(panels::add);
         return root.toString();

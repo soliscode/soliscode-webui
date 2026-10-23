@@ -51,7 +51,7 @@ class ViewTypeConfigurationTest {
             }
         }
         assertFalse(checkedIn.isEmpty(), "no checked-in packs found");
-        final ViewTypeCatalog shipped = new ViewTypeConfiguration().viewTypeCatalog();
+        final ViewTypeCatalog shipped = new ViewTypeConfiguration().shippedCatalog();
         final Set<String> installed = new TreeSet<>();
         for (final String id : shipped.packIds()) {
             installed.add(id + "@" + shipped.pack(id).version());

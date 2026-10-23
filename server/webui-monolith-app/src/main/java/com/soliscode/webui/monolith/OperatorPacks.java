@@ -109,7 +109,10 @@ public final class OperatorPacks {
             final JsonNode built = MAPPER.readTree(index.toFile());
             final String file = built.path("bundle").asText("");
             final String builtFrom = built.path("version").asText("");
-            if (!FILE_NAME.matcher(file).matches() || !Files.isRegularFile(packDir.resolve(file))) {
+            // The same containment the controller applies when serving: a symlinked bundle pointing out of
+            // the pack would be advertised here and refused there, reading as "did not load" in the shell.
+            if (!FILE_NAME.matcher(file).matches() || !Files.isRegularFile(packDir.resolve(file))
+                    || !packDir.resolve(file).toRealPath().startsWith(root)) {
                 problem = "pack-index.json names no bundle file in the pack directory: '" + file + "'";
             } else if (!builtFrom.equals(version)) {
                 problem = "the bundle was built from version " + builtFrom + ", the declaration is " + version;

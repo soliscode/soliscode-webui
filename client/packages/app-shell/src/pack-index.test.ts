@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { SettingsService } from '@soliscode/settings';
 import { describe, expect, it, vi } from 'vitest';
 
-import { fetchPackIndex, parsePackIndex } from './pack-index.js';
-import { createPackRegistry, followPackSettings, startPackIndex } from './packs.js';
+import { BUNDLE_URL, fetchPackIndex, parsePackIndex } from './pack-index.js';
+import { createPackRegistry, followPackSettings, importModule, startPackIndex } from './packs.js';
 
 /** The index shape both languages pin (the Java PacksIndexShapeTest emits exactly `index`). */
 const FIXTURE = JSON.parse(
@@ -133,3 +133,52 @@ function withSetting(): unknown {
   }
   return index;
 }
+
+describe('a bundle URL is exactly what the server mints (#275 review)', () => {
+  it('the server-minted shape passes', () => {
+    expect(BUNDLE_URL.test('/packs/probe/probe-Dlgl7XOJ.js')).toBe(true);
+    expect(BUNDLE_URL.test('/packs/my-pack/my-pack-1a2b.mjs')).toBe(true);
+  });
+
+  // Each of these normalises OUT of /packs (or to another origin) when the browser imports it.
+  for (const url of [
+    '/packs/../api/x.js',
+    '/packs/probe/../../x.js',
+    '/packs/%2e%2e/x.js',
+    '/packs/probe/%2e%2e.js',
+    '/packs/probe/..%2fx.js',
+    '/packs/..\\swp/x.js',
+    '//evil.example/packs/x.js',
+    'https://evil.example/packs/p/x.js',
+    '/packs/probe/.hidden.js',
+    '/packs/Probe/x.js',
+    '/packs/probe/x.css',
+    '/packs/probe/sub/x.js',
+  ]) {
+    it(`refused: ${url}`, async () => {
+      expect(BUNDLE_URL.test(url)).toBe(false);
+      await expect(importModule(url)).rejects.toThrow('refusing to import a pack bundle');
+      const index = {
+        firstParty: [],
+        operator: [{ declaration: {}, bundle: url, problem: null }],
+      };
+      expect(parsePackIndex(index)).toBeUndefined();
+    });
+  }
+});
+
+describe('registry listeners are isolated from each other', () => {
+  it('a throwing listener does not stop the ones after it', () => {
+    const registry = createPackRegistry([]);
+    const after = vi.fn();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    registry.onChange(() => {
+      throw new Error('boom');
+    });
+    registry.onChange(after);
+    registry.applyIndex({ ok: true, index: { firstParty: [], operator: [] } });
+    expect(after).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalledOnce();
+    error.mockRestore();
+  });
+});

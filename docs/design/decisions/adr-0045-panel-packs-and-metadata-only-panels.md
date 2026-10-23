@@ -842,6 +842,18 @@ lazy chunk before any operator bundle is imported.
   - *the shell's one runtime `import()` of a bundle, which also refuses anything but a `/packs/`
     path itself;*
   - *the preset's build-time Node imports and `pack.json` reads.*
+- *Where the build differs from the design above:*
+  - *Test isolation is a `fetch` stub in app-shell's `vitest.setup.ts` (the index answers 404), not a
+    registry `reset`.*
+  - *`/dev/metadata/extend` takes `{ panels }` only. The catalog opens panels without a menu entry.
+    The document stays at the baseline's metadataVersion (1.22 already), and the app version is
+    derived from the panels' content, so different panel sets do not collide on one version.*
+  - *The server-refused fixture is `client/fixtures/static-packs/stale` (no build).*
+  - *The bundle URL is checked against the EXACT shape the server mints, in the index parser and again
+    in the one runtime `import()`. A `/packs/` prefix alone would allow `/packs/../x.js`, which the
+    browser normalises out of `/packs` (code review).*
+  - *A shim warns once, naming them, when the shell's copy of a shared module lacks names the pack was
+    built against. The contract-1 shared set has no version check of its own.*
 - *Measured named mutations, all red:*
   - *preset React unshared: the probe bundled React and never rendered;*
   - *antd unshared: `useToken` read antd's default font;*

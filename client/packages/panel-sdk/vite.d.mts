@@ -14,3 +14,5 @@ export interface PanelPackOptions {
 export declare function panelPackPlugin(options?: Pick<PanelPackOptions, 'root'>): Plugin;
 /** The whole Vite config for a panel pack loaded from /packs. */
 export declare function panelPack(options?: PanelPackOptions): UserConfig;
+/** The module source a shared import becomes (exported for its test). */
+export declare function sharedShim(id: string, names: readonly string[]): string;

@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BundledMetadataValidityTest {
 
     /** The shipped deployment's view types: the core ones plus the first-party packs (#274). */
-    private static final ViewTypeCatalog SHIPPED = new ViewTypeConfiguration().viewTypeCatalog();
+    private static final ViewTypeCatalog SHIPPED = new ViewTypeConfiguration().shippedCatalog();
 
     private final MetadataValidator validator = new MetadataValidator();
 

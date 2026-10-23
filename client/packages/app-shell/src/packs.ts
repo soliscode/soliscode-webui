@@ -23,7 +23,7 @@ import {
 import financeDeclaration from '@soliscode/pack-finance/pack.json';
 import type { SettingDeclaration, Scope } from '@soliscode/settings';
 
-import { PACK_INDEX_URL, fetchPackIndex, type IndexResult } from './pack-index.js';
+import { BUNDLE_URL, PACK_INDEX_URL, fetchPackIndex, type IndexResult } from './pack-index.js';
 
 /** A compiled-in pack: its raw `pack.json` and a lazy loader for its module. */
 export interface PackEntry {
@@ -207,8 +207,14 @@ export function createPackRegistry(
       }
     }
     settle();
+    // Every listener runs, whatever another one does: a skipped one could be a mounted panel's switch
+    // to its skew problem, which would leave it rendering against a declaration the server never saw.
     for (const cb of [...listeners]) {
-      cb();
+      try {
+        cb();
+      } catch (error) {
+        console.error('[soliscode] a pack registry listener failed', error);
+      }
     }
   };
 
@@ -258,11 +264,11 @@ export function createPackRegistry(
 }
 
 /** The browser's dynamic import, kept out of the bundler's sight: the URL is only known at runtime. */
-function importModule(url: string): Promise<unknown> {
-  // Only a same-origin /packs path, which is all the index parser lets through: the index is the UI
-  // server's, and CSP (script-src 'self') would refuse any other origin anyway. Checked here too, so
-  // this function cannot become a general "import any URL" through a later caller.
-  if (!url.startsWith('/packs/') || url.startsWith('//')) {
+export function importModule(url: string): Promise<unknown> {
+  // Only a URL of the exact shape the server mints, which is all the index parser lets through.
+  // Checked here too, so this function cannot become "import any script on the origin" through a
+  // later caller (a prefix check would not do: `/packs/../x.js` normalises out of /packs).
+  if (!BUNDLE_URL.test(url)) {
     return Promise.reject(new Error(`refusing to import a pack bundle from ${url}`));
   }
   // eslint-disable-next-line no-unsanitized/method -- a server-minted /packs/ path, checked above

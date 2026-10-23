@@ -97,7 +97,8 @@ public final class PacksController {
         return ResponseEntity.ok()
                 .contentType(type)
                 .header("X-Content-Type-Options", NOSNIFF)
-                // Bundles are content-hashed; the index (no-cache) is what changes when a pack does.
+                // Revalidated on every load, conservatively. Bundle names are content-hashed, so a proxy or
+                // CDN in front may cache them hard; the no-cache index is what changes when a pack does.
                 .header(HttpHeaders.CACHE_CONTROL, CacheControl.noCache().getHeaderValue())
                 .body(Files.readAllBytes(real));
     }

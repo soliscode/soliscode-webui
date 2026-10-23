@@ -29,6 +29,15 @@ export type IndexResult =
   | { readonly ok: false; readonly reason: string };
 
 export const PACK_INDEX_URL = '/packs/index.json';
+
+/**
+ * Exactly the bundle URLs the UI server mints: `/packs/<pack id>/<file>.js|.mjs`, with the server's own
+ * id and file-name rules. A prefix check is not enough: the browser normalises the URL before importing
+ * it, so `/packs/../x.js` or `/packs/%2e%2e/x.js` would reach any script on the origin (CSP allows them
+ * all, being 'self'). The file segment starts with a letter, digit or `_` and holds no `/` or `%`, so
+ * it can never be `..` or an encoded one.
+ */
+export const BUNDLE_URL = /^\/packs\/[a-z][a-z0-9-]*\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.m?js$/;
 const TIMEOUT_MS = 5000;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -53,9 +62,9 @@ export function parsePackIndex(body: unknown): PackIndex | undefined {
     }
     const bundle = e['bundle'];
     const problem = e['problem'];
-    // A bundle is a same-origin /packs path, never another origin: CSP would refuse it anyway, and a
-    // URL the server did not mint has no business in the shell's module graph.
-    if (bundle !== null && (typeof bundle !== 'string' || !bundle.startsWith('/packs/'))) {
+    // A bundle is a URL of the shape the server mints, never another origin or path: a URL the server
+    // did not mint has no business in the shell's module graph.
+    if (bundle !== null && (typeof bundle !== 'string' || !BUNDLE_URL.test(bundle))) {
       return undefined;
     }
     if (problem !== null && typeof problem !== 'string') {

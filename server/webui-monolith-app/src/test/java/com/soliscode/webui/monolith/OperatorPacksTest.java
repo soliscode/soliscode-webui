@@ -60,8 +60,15 @@ class OperatorPacksTest {
         Files.writeString(escaping.resolve("pack-index.json"),
                 "{ \"bundle\": \"../a/pack.json\", \"version\": \"1.0.0\" }");
 
+        final Path linked = PackFixture.install(dir, "e", "1.0.0");
+        final Path outside = Files.writeString(dir.resolve("outside.js"), "export default {};");
+        Files.delete(linked.resolve("e-abc123.js"));
+        Files.createSymbolicLink(linked.resolve("e-abc123.js"), outside);
+
         final OperatorPacks packs = OperatorPacks.read(dir.toString());
         assertTrue(packs.packs().get("a").problem().contains("no readable pack-index.json"));
+        // A bundle symlinked out of its pack is refused HERE, as the controller would refuse to serve it.
+        assertTrue(packs.packs().get("e").problem().contains("names no bundle file"));
         assertTrue(packs.packs().get("b").problem().contains("names no bundle file"));
         assertTrue(packs.packs().get("c").problem().contains("built from version 0.9.0"));
         assertTrue(packs.packs().get("d").problem().contains("names no bundle file"));

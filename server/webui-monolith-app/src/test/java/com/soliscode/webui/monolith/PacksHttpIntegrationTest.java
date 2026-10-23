@@ -8,7 +8,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -44,6 +47,15 @@ class PacksHttpIntegrationTest {
     @DynamicPropertySource
     static void packsDir(final DynamicPropertyRegistry registry) {
         registry.add("webui.packs.dir", PACKS::toString);
+    }
+
+    @AfterAll
+    static void removeInstall() throws IOException {
+        try (Stream<Path> walk = Files.walk(PACKS.getParent())) {
+            for (final Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(p);
+            }
+        }
     }
 
     private static Path installed() {
@@ -96,8 +108,12 @@ class PacksHttpIntegrationTest {
         final String ok = "{\"panels\": [{\"id\": \"panel.probe-list\", \"title\": \"Probe\", \"view\": "
                 + "{\"type\": \"probe.list\", \"table\": \"prices\", \"bind\": {\"label\": \"symbol\"}}}]}";
         final String bad = ok.replace("\"symbol\"", "\"no-such-column\"");
+        final String other = ok.replace("panel.probe-list", "panel.probe-other");
         try {
             assertEquals(200, post("/dev/metadata/extend", ok).statusCode());
+            assertEquals(200, post("/dev/metadata/extend", ok).statusCode(), "the same set republishes");
+            // A DIFFERENT set is a different version, not a refused re-publish of an immutable one.
+            assertEquals(200, post("/dev/metadata/extend", other).statusCode());
             final HttpResponse<String> refused = post("/dev/metadata/extend", bad);
             assertEquals(422, refused.statusCode());
             assertTrue(refused.body().contains("no-such-column"), refused.body());

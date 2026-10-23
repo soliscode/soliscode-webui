@@ -771,6 +771,33 @@ describe("pack view: the window's pack index (#275)", () => {
     expect(container.textContent).toContain('remote list');
   });
 
+  it('a panel closed while waiting for the index never subscribes or mounts when it settles', async () => {
+    const calls: string[] = [];
+    const registry = createPackRegistry([], {
+      importBundle: () =>
+        Promise.resolve({
+          default: definePack({
+            id: 'remote',
+            version: '1.0.0',
+            contract: 1,
+            views: mountsInto(calls),
+          }),
+        }),
+    });
+    const { h, dispose } = mount(registry, remoteView());
+    dispose();
+    registry.applyIndex({
+      ok: true,
+      index: {
+        firstParty: [],
+        operator: [{ declaration: REMOTE, bundle: '/packs/remote/r-1.js', problem: null }],
+      },
+    });
+    await settle();
+    expect(h.specs).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
   it('with the index unavailable, an operator type says the /packs route is the problem', async () => {
     const registry = createPackRegistry([]);
     mount(registry, remoteView());

@@ -102,6 +102,8 @@ if [ "${PROFILES}" = "dev" ]; then
     echo "no built probe pack in ${PROBE}/dist — run this script without SC_E2E_SKIP_BUILD." >&2
     exit 1
   fi
+  # `exec` below leaves no cleanup hook, so the previous runs' directories go here instead.
+  rm -rf "${TMPDIR:-/tmp}"/webui-e2e-packs.*
   PACKS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/webui-e2e-packs.XXXXXX")"
   mkdir -p "${PACKS_DIR}/probe"
   cp "${PROBE}"/dist/* "${PACKS_DIR}/probe/"

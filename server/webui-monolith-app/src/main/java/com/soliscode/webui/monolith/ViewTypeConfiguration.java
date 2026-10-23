@@ -41,7 +41,7 @@ public class ViewTypeConfiguration {
     }
 
     /** The shipped catalog with no operator packs (tests, and the first-party-only deployment). */
-    ViewTypeCatalog viewTypeCatalog() {
+    ViewTypeCatalog shippedCatalog() {
         return load(FIRST_PARTY_PATTERN, OperatorPacks.none());
     }
 

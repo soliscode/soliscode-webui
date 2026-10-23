@@ -82,18 +82,27 @@ async function exportNames(id, root, resolveWithVite) {
   return [...names].filter((n) => IDENTIFIER.test(n)).sort();
 }
 
-/** The shim a shared import becomes. */
-function shimFor(id, names) {
+/**
+ * The shim a shared import becomes. Its names come from the PACK's install of the module, its values
+ * from the SHELL's copy at runtime. A name the shell's copy lacks (a pack built against a newer antd,
+ * say) would otherwise be a silent `undefined` that fails later, deep in a render: the shim says so once,
+ * naming them. Locals are `__sc_`-prefixed, which no shared module exports.
+ */
+export function sharedShim(id, names) {
   const lines = [
-    `const registry = globalThis[${JSON.stringify(SHARED_MODULES_GLOBAL)}];`,
-    `if (registry === undefined || !(${JSON.stringify(id)} in registry)) {`,
+    `const __sc_registry = globalThis[${JSON.stringify(SHARED_MODULES_GLOBAL)}];`,
+    `if (__sc_registry === undefined || !(${JSON.stringify(id)} in __sc_registry)) {`,
     `  throw new Error(${JSON.stringify(`the shell has not shared '${id}' with panel packs (is this a SolisCode shell implementing contract 1?)`)});`,
     '}',
-    `const m = registry[${JSON.stringify(id)}];`,
-    'export default (m.default !== undefined ? m.default : m);',
+    `const __sc_m = __sc_registry[${JSON.stringify(id)}];`,
+    `const __sc_missing = ${JSON.stringify(names)}.filter((n) => !(n in __sc_m));`,
+    'if (__sc_missing.length > 0) {',
+    `  console.warn(${JSON.stringify(`[soliscode] a panel pack was built against a '${id}' with exports this shell's copy lacks (they read as undefined):`)}, __sc_missing.join(', '));`,
+    '}',
+    'export default (__sc_m.default !== undefined ? __sc_m.default : __sc_m);',
   ];
   for (const name of names) {
-    lines.push(`export const ${name} = m[${JSON.stringify(name)}];`);
+    lines.push(`export const ${name} = __sc_m[${JSON.stringify(name)}];`);
   }
   return lines.join('\n') + '\n';
 }
@@ -128,7 +137,7 @@ export function panelPackPlugin({ root = process.cwd() } = {}) {
         const r = await this.resolve(spec, join(root, 'package.json'), { skipSelf: true });
         return r?.id;
       });
-      return shimFor(shared, names);
+      return sharedShim(shared, names);
     },
     generateBundle(_options, bundle) {
       const entries = Object.values(bundle).filter((f) => f.type === 'chunk');
