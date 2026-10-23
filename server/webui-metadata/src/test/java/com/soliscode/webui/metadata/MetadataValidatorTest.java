@@ -14,6 +14,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MetadataValidatorTest {
 
+    /**
+     * The placeholder "view that needs nothing" since #273 withdrew {@code custom}: a table view over a
+     * one-column fixture table, which every type-agnostic test (layout, ids, menus, actions) can carry.
+     */
+    private static final String FIXTURE_TABLE = " \"dataSources\": [ { \"id\": \"fixture.src\", \"plugin\": \"p\" } ],"
+            + " \"tables\": [ { \"id\": \"fixture.t\", \"type\": \"source\", \"source\": \"fixture.src\","
+            + " \"columns\": [ { \"id\": \"k\", \"type\": \"string\" } ] } ],";
+    private static final String FIXTURE_VIEW = "{ \"view\": { \"type\": \"table\", \"table\": \"fixture.t\" } }";
+
     /** A complete, valid definition: sources, source + virtual tables, a single-view panel, a
      *  multi-view (split) panel, a command, and a menu. */
     private static final String VALID =
@@ -114,8 +123,10 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "dup", "plugin": "p" } ],
-                  "panels": [ { "id": "dup", "title": "T", "view": { "type": "custom" } } ] }
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" }, { "id": "dup", "plugin": "p" } ],
+                  "panels": [ { "id": "dup", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ] }
                 """,
                 "duplicate id: dup");
     }
@@ -156,9 +167,12 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T",
-                    "view": { "type": "custom" },
-                    "layout": { "children": [ { "view": { "type": "custom" } } ] } } ] }
+                    "view": { "type": "table", "table": "fixture.t" },
+                    "layout": { "children": [ { "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
                 """,
                 "exactly one of 'view' or 'layout'");
     }
@@ -168,9 +182,12 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
-                    { "view": { "id": "dup", "type": "custom" } },
-                    { "view": { "id": "dup", "type": "custom" } } ] } } ] }
+                    { "view": { "id": "dup", "type": "table", "table": "fixture.t" } },
+                    { "view": { "id": "dup", "type": "table", "table": "fixture.t" } } ] } } ] }
                 """,
                 "duplicate view id within panel: dup");
     }
@@ -184,9 +201,12 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
-                    { "view": { "id": 123, "type": "custom" } },
-                    { "view": { "id": "view0", "type": "custom" } } ] } } ] }
+                    { "view": { "id": 123, "type": "table", "table": "fixture.t" } },
+                    { "view": { "id": "view0", "type": "table", "table": "fixture.t" } } ] } } ] }
                 """,
                 "view id must be a string");
     }
@@ -197,8 +217,11 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T",
-                    "view": { "id": "a/b", "type": "custom" } } ] }
+                    "view": { "id": "a/b", "type": "table", "table": "fixture.t" } } ] }
                 """,
                 "view id is not a valid namespaced identifier");
     }
@@ -210,9 +233,12 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
-                    { "view": { "id": "view0", "type": "custom" } },
-                    { "view": { "type": "custom" } } ] } } ] }
+                    { "view": { "id": "view0", "type": "table", "table": "fixture.t" } },
+                    { "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
                 """,
                 "duplicate view id within panel: view0");
     }
@@ -222,9 +248,12 @@ class MetadataValidatorTest {
         // "" is treated as omitted (positional), matching the client — accepted when it doesn't collide.
         assertValid("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
-                    { "view": { "id": "", "type": "custom" } },
-                    { "view": { "id": "", "type": "custom" } } ] } } ] }
+                    { "view": { "id": "", "type": "table", "table": "fixture.t" } },
+                    { "view": { "id": "", "type": "table", "table": "fixture.t" } } ] } } ] }
                 """);
     }
 
@@ -235,9 +264,12 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": {
                     "direction": "horizontal", "children": [
-                    { "view": { "type": "custom" } } ] } } ] }
+                    { "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
                 """,
                 "split direction must be 'row' or 'column'");
     }
@@ -246,10 +278,14 @@ class MetadataValidatorTest {
     void bothValidDirectionsAreAccepted() {
         assertValid("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": {
                     "direction": "row", "children": [
-                    { "size": 2, "view": { "type": "custom" } },
-                    { "size": 1, "children": [ { "view": { "type": "custom" } } ], "direction": "column" }
+                    { "size": 2, "view": { "type": "table", "table": "fixture.t" } },
+                    { "size": 1, "children": [ { "view": { "type": "table", "table": "fixture.t" } } ],
+                      "direction": "column" }
                     ] } } ] }
                 """);
     }
@@ -259,8 +295,11 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
-                    { "size": 0, "view": { "type": "custom" } } ] } } ] }
+                    { "size": 0, "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
                 """,
                 "child size must be a positive number");
     }
@@ -270,8 +309,11 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
-                    { "size": "3", "view": { "type": "custom" } } ] } } ] }
+                    { "size": "3", "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
                 """,
                 "child size must be a positive number");
     }
@@ -283,9 +325,12 @@ class MetadataValidatorTest {
         // treated as omitted. Accepted, not rejected.
         assertValid("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": {
                     "direction": null, "children": [
-                    { "size": null, "view": { "type": "custom" } } ] } } ] }
+                    { "size": null, "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
                 """);
     }
 
@@ -303,16 +348,16 @@ class MetadataValidatorTest {
     void aLayoutWithTooManyNodesIsRejected() {
         final StringBuilder children = new StringBuilder();
         for (int i = 0; i < 300; i++) { // > the 256-node cap, all as siblings (fanout, not depth)
-            children.append(i == 0 ? "" : ",").append("{ \"view\": { \"type\": \"custom\" } }");
+            children.append(i == 0 ? "" : ",").append(FIXTURE_VIEW);
         }
         assertRejected(
-                "{ \"metadataVersion\": \"1.0\", \"app\": { \"id\": \"a\", \"version\": \"1\" },"
+                "{ \"metadataVersion\": \"1.0\", \"app\": { \"id\": \"a\", \"version\": \"1\" }," + FIXTURE_TABLE
                         + " \"panels\": [ { \"id\": \"p\", \"title\": \"T\", \"layout\": { \"children\": ["
                         + children + "] } } ] }",
                 "too many nodes");
     }
 
-    /** A panel whose layout is {@code depth} nested single-child splits ending in a custom view leaf. */
+    /** A panel whose layout is {@code depth} nested single-child splits ending in a table view leaf. */
     private static String nestedLayout(final int depth) {
         final StringBuilder open = new StringBuilder();
         final StringBuilder close = new StringBuilder();
@@ -320,9 +365,9 @@ class MetadataValidatorTest {
             open.append("{ \"children\": [ ");
             close.append(" ] }");
         }
-        return "{ \"metadataVersion\": \"1.0\", \"app\": { \"id\": \"a\", \"version\": \"1\" },"
+        return "{ \"metadataVersion\": \"1.0\", \"app\": { \"id\": \"a\", \"version\": \"1\" }," + FIXTURE_TABLE
                 + " \"panels\": [ { \"id\": \"p\", \"title\": \"T\", \"layout\": "
-                + open + "{ \"view\": { \"type\": \"custom\" } }" + close + " } ] }";
+                + open + FIXTURE_VIEW + close + " } ] }";
     }
 
     /** A chart-view definition over a valid table `t` (columns ts/px), with the given `config` body. */
@@ -455,6 +500,18 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void customAndEditorAreRefusedBecauseNoClientRendersThem() {
+        // ADR-0045 D2 (#273): both used to publish clean and render "not yet supported". A non-core panel
+        // is a pack-qualified type now; `custom` returns with Phase 3 hot loading.
+        for (final String type : new String[] {"custom", "editor"}) {
+            assertRejected("""
+                    { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                      "panels": [ { "id": "p", "title": "T", "view": { "type": "%s" } } ] }
+                    """.formatted(type), "unknown view type: " + type);
+        }
+    }
+
+    @Test
     void anUnknownViewTypeIsRejected() {
         assertRejected(
                 """
@@ -513,7 +570,10 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "panels": [ { "id": true, "title": "T", "view": { "type": "custom" } } ] }
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "panels": [ { "id": true, "title": "T", "view": { "type": "table", "table": "fixture.t" } } ] }
                 """,
                 "id must be a string");
     }
@@ -659,7 +719,10 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom", "table": "nope",
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "form", "table": "nope",
                     "linking": { "emits": [ { "type": "fdc3.instrument",
                       "fields": { "id.ticker": "sym" } } ] } } } ] }
                 """,
@@ -688,9 +751,11 @@ class MetadataValidatorTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" }, { "id": "s", "plugin": "p" } ],
                   "panels": [ { "id": "panel.blotter", "title": "Blotter", "intents": ["navigate"],
-                    "view": { "type": "custom" } } ],
+                    "view": { "type": "table", "table": "fixture.t" } } ],
                   "commands": [ { "id": "cmd.x", "title": "X", "source": "s", "timeoutMs": 1000,
                     "unknownOutcomeGuidance": "g" } ],
                   "chrome": { "topbar": { "labelStyle": "icon" }, "menubar": { "labelStyle": "text" } },
@@ -724,9 +789,12 @@ class MetadataValidatorTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "actions": [ { "name": "go", "target": { "intent": "navigate" } } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
-                    "view": { "type": "custom" } } ] }
+                    "view": { "type": "table", "table": "fixture.t" } } ] }
                 """;
         assertTrue(validator.validate(json).isEmpty(),
                 () -> "expected no errors but got " + validator.validate(json));
@@ -737,8 +805,11 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["ViewChart"],
-                    "view": { "type": "custom" } } ],
+                    "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "c", "target": { "intent": "ViewChart",
                     "context": { "id": {} } } } ] }
                 """,
@@ -801,15 +872,21 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": "navigate",
-                    "view": { "type": "custom" } } ] }
+                    "view": { "type": "table", "table": "fixture.t" } } ] }
                 """,
                 "intents must be an array");
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": [""],
-                    "view": { "type": "custom" } } ] }
+                    "view": { "type": "table", "table": "fixture.t" } } ] }
                 """,
                 "an intent name must be a non-empty string");
     }
@@ -821,7 +898,10 @@ class MetadataValidatorTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "guarded", "target": { "openPanel": "p" },
                     "enabledWhen": "sel.size > 0", "selection": { "min": 1 } } ] }
                 """;
@@ -834,7 +914,10 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [
                     { "name": "dup", "target": { "openPanel": "p" } },
                     { "name": "dup", "target": { "openPanel": "p" } }
@@ -848,7 +931,10 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "legacy-menu:m:0", "target": { "openPanel": "p" } } ] }
                 """,
                 "reserved 'legacy-menu:' namespace");
@@ -879,7 +965,10 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "x", "target": { "openPanel": "p", "command": "cmd.y" } } ] }
                 """,
                 "exactly one of");
@@ -911,7 +1000,10 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": true, "target": { "openPanel": "p" } } ] }
                 """,
                 "action requires a non-empty string 'name'");
@@ -1460,8 +1552,11 @@ class MetadataValidatorTest {
         // actions[].icon is the case ADR-0019 introduced and the server checked NOWHERE before #141.
         assertRejected("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
-                    "view": { "type": "custom" } } ],
+                    "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "go", "icon": { "asset": "https://evil.example/px.gif" },
                     "target": { "intent": "navigate" } } ] }
                 """, "icon asset must be a same-origin relative path");
@@ -1471,8 +1566,11 @@ class MetadataValidatorTest {
     void aHostileIconAssetOnAPanelIsRejected() {
         assertRejected("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "icon": { "asset": "//evil.example/px.gif" },
-                    "view": { "type": "custom" } } ] }
+                    "view": { "type": "table", "table": "fixture.t" } } ] }
                 """, "icon asset must be a same-origin relative path");
     }
 
@@ -1522,8 +1620,11 @@ class MetadataValidatorTest {
         // the rule got stricter than the fixture says and authors are the ones who find out.
         assertValid("""
                 { "metadataVersion": "1.1", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
-                    "icon": { "asset": "icons/panel.svg" }, "view": { "type": "custom" } } ],
+                    "icon": { "asset": "icons/panel.svg" }, "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "go", "icon": { "asset": "/icons/go.svg" },
                     "target": { "intent": "navigate" } } ],
                   "menus": [ { "id": "m", "items": [ { "type": "builtin", "action": "settings",
@@ -1539,8 +1640,11 @@ class MetadataValidatorTest {
         // Named registry tokens are the common case and are not asset URLs at all.
         assertValid("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
-                    "view": { "type": "custom" } } ],
+                    "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "go", "icon": "table", "target": { "intent": "navigate" } } ] }
                 """);
     }

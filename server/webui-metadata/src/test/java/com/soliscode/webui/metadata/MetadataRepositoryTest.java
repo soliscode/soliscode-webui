@@ -15,7 +15,10 @@ class MetadataRepositoryTest {
     private static final String VALID =
             """
             { "metadataVersion": "1.0", "app": { "id": "market-app", "version": "1.4.0" },
-              "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ] }
+                  "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
+                      "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+              "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ] }
             """;
 
     private final MetadataRepository repository = new MetadataRepository();

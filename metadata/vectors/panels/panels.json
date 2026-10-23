@@ -18,17 +18,39 @@
                 {
                   "view": {
                     "id": 123,
-                    "type": "custom"
+                    "type": "table",
+                    "table": "fixture.t"
                   }
                 },
                 {
                   "view": {
                     "id": "view0",
-                    "type": "custom"
+                    "type": "table",
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -58,11 +80,32 @@
                 {
                   "view": {
                     "id": "v",
-                    "type": "custom"
+                    "type": "table",
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -93,11 +136,32 @@
                   "size": 0,
                   "view": {
                     "id": "v",
-                    "type": "custom"
+                    "type": "table",
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -127,11 +191,32 @@
                   "size": "3",
                   "view": {
                     "id": "v",
-                    "type": "custom"
+                    "type": "table",
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -162,18 +247,40 @@
                   "size": 2,
                   "view": {
                     "id": "quotes",
-                    "type": "custom"
+                    "type": "table",
+                    "table": "fixture.t"
                   }
                 },
                 {
                   "size": 1,
                   "view": {
                     "id": "detail",
-                    "type": "custom"
+                    "type": "table",
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -201,15 +308,37 @@
             "icon": "table",
             "description": "First panel",
             "view": {
-              "type": "custom"
+              "type": "table",
+              "table": "fixture.t"
             }
           },
           {
             "id": "p2",
             "title": "Two",
             "view": {
-              "type": "custom"
+              "type": "table",
+              "table": "fixture.t"
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -243,8 +372,29 @@
             "title": "One",
             "icon": 7,
             "view": {
-              "type": "custom"
+              "type": "table",
+              "table": "fixture.t"
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -276,8 +426,29 @@
               "asset": "icons/one.svg"
             },
             "view": {
-              "type": "custom"
+              "type": "table",
+              "table": "fixture.t"
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -309,8 +480,29 @@
             "title": "One",
             "description": 42,
             "view": {
-              "type": "custom"
+              "type": "table",
+              "table": "fixture.t"
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -343,19 +535,41 @@
                 {
                   "view": {
                     "id": "a",
-                    "type": "custom",
-                    "title": "Quotes"
+                    "type": "table",
+                    "title": "Quotes",
+                    "table": "fixture.t"
                   }
                 },
                 {
                   "view": {
                     "id": "b",
-                    "type": "custom",
-                    "title": "Order"
+                    "type": "table",
+                    "title": "Order",
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -384,18 +598,40 @@
                 {
                   "view": {
                     "id": "a",
-                    "type": "custom"
+                    "type": "table",
+                    "table": "fixture.t"
                   }
                 },
                 {
                   "view": {
                     "id": "b",
-                    "type": "custom",
-                    "title": null
+                    "type": "table",
+                    "title": null,
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -424,19 +660,41 @@
                 {
                   "view": {
                     "id": "a",
-                    "type": "custom",
-                    "title": "   "
+                    "type": "table",
+                    "title": "   ",
+                    "table": "fixture.t"
                   }
                 },
                 {
                   "view": {
                     "id": "b",
-                    "type": "custom",
-                    "title": "Order"
+                    "type": "table",
+                    "title": "Order",
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -466,19 +724,41 @@
                 {
                   "view": {
                     "id": "a",
-                    "type": "custom",
-                    "title": 123
+                    "type": "table",
+                    "title": 123,
+                    "table": "fixture.t"
                   }
                 },
                 {
                   "view": {
                     "id": "b",
-                    "type": "custom",
-                    "title": "Order"
+                    "type": "table",
+                    "title": "Order",
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -508,18 +788,40 @@
                 {
                   "view": {
                     "id": "a",
-                    "type": "custom",
-                    "title": "  Quotes  "
+                    "type": "table",
+                    "title": "  Quotes  ",
+                    "table": "fixture.t"
                   }
                 },
                 {
                   "view": {
                     "id": "b",
-                    "type": "custom"
+                    "type": "table",
+                    "table": "fixture.t"
                   }
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -545,9 +847,30 @@
             "title": "T",
             "view": {
               "id": "only",
-              "type": "custom",
-              "title": ""
+              "type": "table",
+              "title": "",
+              "table": "fixture.t"
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },
@@ -578,8 +901,9 @@
                 {
                   "view": {
                     "id": "a",
-                    "type": "custom",
-                    "title": "A"
+                    "type": "table",
+                    "title": "A",
+                    "table": "fixture.t"
                   }
                 },
                 {
@@ -587,20 +911,42 @@
                     {
                       "view": {
                         "id": "b",
-                        "type": "custom",
-                        "title": "B"
+                        "type": "table",
+                        "title": "B",
+                        "table": "fixture.t"
                       }
                     },
                     {
                       "view": {
                         "id": "c",
-                        "type": "custom"
+                        "type": "table",
+                        "table": "fixture.t"
                       }
                     }
                   ]
                 }
               ]
             }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ]
       },

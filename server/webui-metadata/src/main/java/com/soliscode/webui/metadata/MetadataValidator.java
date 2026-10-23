@@ -45,8 +45,8 @@ public final class MetadataValidator {
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum", "list");
     // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
-    private static final Set<String> VIEW_TYPES =
-            Set.of("table", "chart", "form", "editor", "custom", "record");
+    // No `custom` or `editor`: no client renders either, so publish must not accept them (ADR-0045 D2, #273).
+    private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "record");
     private static final Set<String> CHART_TYPES =
             Set.of("line", "area", "bar", "candlestick", "gauge", "pie");
     /** The x-axis kinds a cartesian chart may declare (features/charts.md T21, #137). */
