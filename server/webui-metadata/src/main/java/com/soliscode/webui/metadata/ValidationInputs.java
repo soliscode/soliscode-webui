@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import com.soliscode.webui.common.field.FieldType;
 
@@ -31,6 +32,7 @@ public record ValidationInputs(Map<String, Map<String, String>> virtualSchemas, 
     public static final ValidationInputs SOURCE_ONLY = new ValidationInputs(Map.of(), ViewTypeCatalog.CORE);
 
     public ValidationInputs {
+        Objects.requireNonNull(viewTypes, "viewTypes");
         final Map<String, Map<String, String>> copy = new LinkedHashMap<>();
         virtualSchemas.forEach((table, schema) ->
                 copy.put(table, Collections.unmodifiableMap(new LinkedHashMap<>(schema))));

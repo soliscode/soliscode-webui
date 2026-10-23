@@ -45,6 +45,16 @@ const DECLARATION = {
       ],
     },
     {
+      name: 'lines',
+      title: 'Lines',
+      data: { mode: 'series', x: 'time', seriesKey: 'sym' },
+      slots: {
+        time: { types: ['timestamp', 'int64'], required: true },
+        value: { types: ['float64'], required: true },
+        sym: { types: ['string'], required: true },
+      },
+    },
+    {
       name: 'bars',
       title: 'Bars',
       data: { mode: 'series', x: 'time', upsert: 'byX' },
@@ -430,7 +440,10 @@ describe('pack view: the shell owns rendering, linking and teardown', () => {
       { id: 'qty', type: INT64 },
     ]);
     await settle();
-    expect(reported).toEqual([{ rowKey: 'a' }]);
+    // The full row, not just its key: the link coordinator's emit reads its fields (#273 review).
+    expect(reported).toEqual([
+      { rowKey: 'a', row: { key: 'a', index: 0, fields: { name: 'AAPL', qty: 3 } } },
+    ]);
   });
 });
 
@@ -475,5 +488,161 @@ describe('resolveOptions', () => {
       limit: 10,
       compact: true,
     });
+  });
+});
+
+describe('pack view: review round 1 (#273)', () => {
+  const OK_SCHEMA = [
+    { id: 'name', type: STRING },
+    { id: 'qty', type: INT64 },
+  ];
+
+  it('a SUBSCRIBED that fails the check while the module loads wins: the pack is never mounted', async () => {
+    let release: (m: PackModule) => void = () => undefined;
+    const mountFn = vi.fn(() => ({ dispose: () => undefined }));
+    const { h } = mount(
+      [
+        {
+          declaration: DECLARATION,
+          load: () =>
+            new Promise<PackModule>((resolve) => {
+              release = resolve;
+            }),
+        },
+      ],
+      view({})
+    );
+    h.subscribed(OK_SCHEMA);
+    h.subscribed([{ id: 'name', type: STRING }]); // the column went away before the load resolved
+    release(definePack({ id: 'probe', version: '1.0.0', contract: 1, views: { list: mountFn } }));
+    await settle();
+    expect(mountFn).not.toHaveBeenCalled();
+    expect(problem()).toContain('which the table does not have');
+  });
+
+  it('a later good SUBSCRIBED recovers a panel that showed a schema problem', async () => {
+    const mountFn = vi.fn(() => ({ dispose: () => undefined }));
+    const { h } = mount(registry({ list: mountFn }), view({}));
+    h.subscribed(OK_SCHEMA);
+    await settle();
+    h.subscribed([{ id: 'name', type: STRING }]);
+    expect(problem()).toBeDefined();
+    h.subscribed(OK_SCHEMA);
+    await settle();
+    expect(mountFn).toHaveBeenCalledTimes(2);
+    expect(problem()).toBeUndefined();
+  });
+
+  it("a pack's ctx.render after it was torn down never resurrects its portal entry", async () => {
+    const p = portal();
+    let ctx: PanelContext | undefined;
+    const { h, dispose } = mount(
+      registry({
+        list: (_el, c) => {
+          ctx = c;
+          return {
+            dispose: () => {
+              c.render(null);
+            },
+          };
+        },
+      }),
+      view({}),
+      harness(),
+      p
+    );
+    h.subscribed(OK_SCHEMA);
+    await settle();
+    dispose();
+    const before = p.rendered.length;
+    ctx?.render('late');
+    expect(p.rendered.length).toBe(before);
+    expect(p.disposed()).toBe(1);
+  });
+
+  it("a pack whose dispose throws does not abort the panel's teardown", async () => {
+    const { h, dispose } = mount(
+      registry({
+        list: () => ({
+          dispose: () => {
+            throw new Error('dispose failed');
+          },
+        }),
+      }),
+      view({})
+    );
+    h.subscribed(OK_SCHEMA);
+    await settle();
+    dispose();
+    expect(h.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it('a keyed series is current on EVERY change, one series per row, and a departed row is evicted', async () => {
+    let ctx: PanelContext | undefined;
+    const seen: string[] = [];
+    const { h } = mount(
+      registry({
+        lines: (_el, c) => {
+          ctx = c;
+          c.data.onChange(() => {
+            if (c.data.mode === 'series') {
+              const s = c.data.series();
+              seen.push(JSON.stringify([...s].map(([k, pts]) => [k, pts.map((p) => p.x)])));
+            }
+          });
+          return { dispose: () => undefined };
+        },
+      }),
+      view({ type: 'probe.lines', bind: { time: 't', value: 'v', sym: 's' }, options: {} })
+    );
+    expect(h.specs[0]).toMatchObject({ first: 0, last: 63 });
+    h.subscribed([
+      { id: 't', type: TIMESTAMP },
+      { id: 'v', type: FLOAT64 },
+      { id: 's', type: STRING },
+    ]);
+    await settle();
+    for (const t of [1, 2, 3]) {
+      h.delta({
+        upserts: [{ key: 'r1', index: 0, fields: { t: t * 1_000_000, v: t, s: 'AAPL' } }],
+        totalRows: 1,
+      });
+      await settle();
+    }
+    expect(seen.at(-1)).toBe(JSON.stringify([['AAPL', [1000, 2000, 3000]]]));
+    h.delta({
+      upserts: [{ key: 'r2', index: 1, fields: { t: 4_000_000, v: 4, s: 'AAPL' } }],
+      totalRows: 2,
+    });
+    await settle();
+    const two = ctx?.data.mode === 'series' ? [...ctx.data.series().keys()] : [];
+    expect(two).toEqual(['AAPL', 'AAPL [r2]']); // two rows, one seriesKey value: still two series
+    h.delta({ deletes: [{ index: 0, key: 'r1' }], totalRows: 1 });
+    await settle();
+    const after = ctx?.data.mode === 'series' ? [...ctx.data.series().keys()] : [];
+    expect(after).toEqual(['AAPL']);
+  });
+
+  it('x units follow the LIVE column: an int64 x is plotted raw, a timestamp x as millis', async () => {
+    let ctx: PanelContext | undefined;
+    const { h } = mount(
+      registry({
+        lines: (_el, c) => {
+          ctx = c;
+          return { dispose: () => undefined };
+        },
+      }),
+      view({ type: 'probe.lines', bind: { time: 't', value: 'v', sym: 's' }, options: {} })
+    );
+    h.subscribed([
+      { id: 't', type: INT64 },
+      { id: 'v', type: FLOAT64 },
+      { id: 's', type: STRING },
+    ]);
+    await settle();
+    h.delta({ upserts: [{ key: 'r1', index: 0, fields: { t: 5, v: 1, s: 'X' } }], totalRows: 1 });
+    await settle();
+    const pts = ctx?.data.mode === 'series' ? ctx.data.series().get('X') : undefined;
+    expect(pts?.map((p) => p.x)).toEqual([5]);
   });
 });

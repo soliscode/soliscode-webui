@@ -30,4 +30,4 @@ export {
   type ViewTypeDeclaration,
 } from './declaration.js';
 export { bindingProblem } from './bindings.js';
-export { slotRow, toNumber } from './slots.js';
+export { own, slotRow, toNumber } from './slots.js';

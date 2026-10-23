@@ -399,7 +399,7 @@
       "valid": false
     },
     {
-      "name": "pack id that is a core view type",
+      "name": "pack id that is a core view type (no settings, so the id is the only problem)",
       "declaration": {
         "id": "chart",
         "version": "1.0.0",
@@ -441,13 +441,6 @@
                 "type": "boolean",
                 "default": true
               }
-            ],
-            "settings": [
-              {
-                "id": "probe.upColor",
-                "type": "color",
-                "scopes": ["global", "app", "panel"]
-              }
             ]
           }
         ]
@@ -455,7 +448,7 @@
       "valid": false
     },
     {
-      "name": "pack id that is a withdrawn view type",
+      "name": "pack id that is a withdrawn view type (no settings, so the id is the only problem)",
       "declaration": {
         "id": "custom",
         "version": "1.0.0",
@@ -497,13 +490,6 @@
                 "type": "boolean",
                 "default": true
               }
-            ],
-            "settings": [
-              {
-                "id": "probe.upColor",
-                "type": "color",
-                "scopes": ["global", "app", "panel"]
-              }
             ]
           }
         ]
@@ -511,7 +497,7 @@
       "valid": false
     },
     {
-      "name": "pack id that is a reserved setting namespace",
+      "name": "pack id that is a reserved setting namespace (no settings, so the id is the only problem)",
       "declaration": {
         "id": "theme",
         "version": "1.0.0",
@@ -552,13 +538,6 @@
                 "id": "pane",
                 "type": "boolean",
                 "default": true
-              }
-            ],
-            "settings": [
-              {
-                "id": "probe.upColor",
-                "type": "color",
-                "scopes": ["global", "app", "panel"]
               }
             ]
           }
@@ -2745,6 +2724,454 @@
                 "scopes": ["global", "app", "panel"]
               }
             ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "series x names an Object member, not a slot",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "constructor",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "seriesKey names an Object member, not a slot",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "toString",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "rows sort names an Object member, not a slot",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "list",
+            "title": "List",
+            "data": {
+              "mode": "rows",
+              "window": 50,
+              "sort": {
+                "slot": "toString",
+                "dir": "desc"
+              }
+            },
+            "slots": {
+              "label": {
+                "types": ["string"],
+                "required": true
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a slot genuinely named like an Object member is just a slot",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              },
+              "constructor": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "pack id 'grid' is reserved (a core consumed setting's namespace) (no settings, so the id is the only problem)",
+      "declaration": {
+        "id": "grid",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "contract written as 1.0 is the integer 1",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1.0,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "contract that overflows a 32-bit int is not 1",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 4294967297,
+        "viewTypes": [
+          {
+            "name": "bars",
+            "title": "Bars",
+            "data": {
+              "mode": "series",
+              "x": "time",
+              "seriesKey": "series",
+              "upsert": "byX",
+              "downsample": "none"
+            },
+            "slots": {
+              "time": {
+                "types": ["timestamp", "int64"],
+                "required": true
+              },
+              "value": {
+                "types": ["int64", "float64", "decimal"],
+                "required": true
+              },
+              "series": {
+                "types": ["string"]
+              }
+            },
+            "options": [
+              {
+                "id": "depth",
+                "type": "integer",
+                "default": 500,
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "id": "pane",
+                "type": "boolean",
+                "default": true
+              }
+            ],
+            "settings": [
+              {
+                "id": "probe.upColor",
+                "type": "color",
+                "scopes": ["global", "app", "panel"]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "rows window written as 1000.0",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "list",
+            "title": "List",
+            "data": {
+              "mode": "rows",
+              "window": 1000.0,
+              "sort": {
+                "slot": "label",
+                "dir": "desc"
+              }
+            },
+            "slots": {
+              "label": {
+                "types": ["string"],
+                "required": true
+              }
+            }
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "rows window that overflows a 32-bit int",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "list",
+            "title": "List",
+            "data": {
+              "mode": "rows",
+              "window": 4294967796,
+              "sort": {
+                "slot": "label",
+                "dir": "desc"
+              }
+            },
+            "slots": {
+              "label": {
+                "types": ["string"],
+                "required": true
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "rows window that is fractional",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "list",
+            "title": "List",
+            "data": {
+              "mode": "rows",
+              "window": 10.5,
+              "sort": {
+                "slot": "label",
+                "dir": "desc"
+              }
+            },
+            "slots": {
+              "label": {
+                "types": ["string"],
+                "required": true
+              }
+            }
           }
         ]
       },

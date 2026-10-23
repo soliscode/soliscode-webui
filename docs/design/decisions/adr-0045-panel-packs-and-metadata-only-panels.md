@@ -225,6 +225,10 @@ pack only reads.
     Anything else is not backfilled. That includes a series with no `seriesKey` slot, and every
     `byX` series, which is today's candlestick behaviour, stated rather than inherited.
 
+    *(As built in #273: no pack series is backfilled yet. The first pack series, the finance
+    candlestick, is `byX` and never backfills under this rule; the backfill path lands with the first
+    `append` pack type that needs it, and `SeriesData` documents the absence.)*
+
 ### D4. The contract package and the registry
 
 **`@soliscode/panel-sdk`** sits **above** `components`, `settings` and `theme`, and **below**
@@ -335,7 +339,8 @@ public types are new and smaller, so no app-shell-only type leaks into the SDK.
 ```
 
 **The subscription** is `table`, plus linking for re-scoping, exactly as for `chart` today. **Pack
-views may not declare `params` in this release.** Today only `table` and `record` may
+views may not declare `params` in this release**, nor a `highlight` consume (the contract has no
+way to deliver an applied selection to a pack; refused at publish since #273). Today only `table` and `record` may
 (`ViewParams.java:255-257`). Extending params to series views would need ADR-0035 §4's re-scope
 semantics for a history buffer, which is its own amendment.
 

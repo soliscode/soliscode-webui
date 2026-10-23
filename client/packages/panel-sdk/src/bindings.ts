@@ -6,6 +6,7 @@
  */
 import type { PanelProblem } from './contract.js';
 import type { ColumnType, ViewTypeDeclaration } from './declaration.js';
+import { own } from './slots.js';
 
 /**
  * The first problem with `bind`, or undefined.
@@ -19,7 +20,7 @@ export function bindingProblem(
   columns?: ReadonlyMap<string, ColumnType>
 ): PanelProblem | undefined {
   for (const slot of Object.keys(bind)) {
-    if (viewType.slots[slot] === undefined) {
+    if (own(viewType.slots, slot) === undefined) {
       return {
         title: `'${slot}' is not a slot of ${viewType.title}.`,
         detail: `Its slots are: ${Object.keys(viewType.slots).join(', ')}.`,
@@ -27,7 +28,7 @@ export function bindingProblem(
     }
   }
   for (const [name, slot] of Object.entries(viewType.slots)) {
-    if (slot.required && bind[name] === undefined) {
+    if (slot.required && own(bind, name) === undefined) {
       return { title: `${viewType.title} needs its '${name}' slot bound to a column.` };
     }
   }
@@ -35,7 +36,7 @@ export function bindingProblem(
     return undefined;
   }
   for (const [name, column] of Object.entries(bind)) {
-    const accepted = viewType.slots[name]?.types ?? [];
+    const accepted = own(viewType.slots, name)?.types ?? [];
     const type = columns.get(column);
     if (type === undefined) {
       return {

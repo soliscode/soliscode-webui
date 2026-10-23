@@ -39,13 +39,21 @@ export interface RowsData {
   onChange(cb: () => void): Unsubscribe;
 }
 
-/** One point of a series: its x and every numeric slot's value at that x. */
+/**
+ * One point of a series: its x and every value slot's value at that x. `x` is epoch MILLISECONDS when the
+ * bound x column is a timestamp (the wire carries micros; the shell converts), else the column's number.
+ */
 export interface SeriesPoint {
   readonly x: number;
   get(slot: string): number | undefined;
 }
 
-/** `data.mode: "series"`: history buffers, one series per seriesKey value (or one, named ''). */
+/**
+ * `data.mode: "series"`: history buffers, one series per ROW of the window when the view binds the
+ * declared seriesKey slot (labelled by its value; at most 64 rows), else one series named ''. The depth
+ * is the view's `historyDepth` option when the type declares one (an integer), else 1000 points.
+ * Backfill from a history table is not provided in contract 1: a series fills from live updates.
+ */
 export interface SeriesData {
   readonly mode: 'series';
   series(): ReadonlyMap<string, readonly SeriesPoint[]>;

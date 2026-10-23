@@ -10,6 +10,8 @@
  */
 import { valueMatchesDeclaration, type SettingDeclaration } from '@soliscode/settings';
 
+import { own } from './slots.js';
+
 /** The panel contract majors this shell implements. */
 export const SUPPORTED_CONTRACTS: readonly number[] = [1];
 
@@ -29,7 +31,13 @@ export type ColumnType = (typeof COLUMN_TYPES)[number];
 const NAME = /^[a-z][a-z0-9-]*$/;
 const SLOT = /^[a-zA-Z][a-zA-Z0-9]*$/;
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/;
+/**
+ * Ids a pack may not take: the core view types (incl. withdrawn), the reserved setting prefixes, and the
+ * namespaces of the settings core view types consume (`grid.*`, from consumed-settings.json — a pack
+ * owning one would make every app that declares `grid.flashDurationMs` unpublishable).
+ */
 const RESERVED_IDS = new Set([
+  'grid',
   'table',
   'chart',
   'form',
@@ -212,7 +220,8 @@ function viewType(
 }
 
 function slotsOf(node: unknown, base: string, err: Err): Record<string, SlotDeclaration> {
-  const slots: Record<string, SlotDeclaration> = {};
+  // No prototype: a slot named like an Object member must be just a key (#273 review).
+  const slots = Object.create(null) as Record<string, SlotDeclaration>;
   if (!isObject(node) || Object.keys(node).length === 0) {
     err(base, 'a view type declares at least one slot');
     return slots;
@@ -284,7 +293,7 @@ function dataOf(
     onlyKeys(sortNode, `${base}/sort`, ['slot', 'dir'], err);
     const slot = text(sortNode, 'slot');
     const dir = sortNode['dir'] === undefined ? 'asc' : text(sortNode, 'dir');
-    if (!(slot in slots)) {
+    if (own(slots, slot) === undefined) {
       err(`${base}/sort/slot`, `sort names no declared slot: '${slot}'`);
     }
     if (dir !== 'asc' && dir !== 'desc') {
@@ -296,7 +305,7 @@ function dataOf(
   if (mode === 'series') {
     onlyKeys(node, base, ['mode', 'x', 'seriesKey', 'upsert', 'downsample'], err);
     const x = text(node, 'x');
-    const xSlot = slots[x];
+    const xSlot = own(slots, x);
     if (xSlot === undefined) {
       err(`${base}/x`, `x names no declared slot: '${x}'`);
     } else if (!xSlot.types.every((t) => X_TYPES.has(t))) {
@@ -305,7 +314,7 @@ function dataOf(
     let seriesKey: string | undefined;
     if (node['seriesKey'] !== undefined) {
       seriesKey = text(node, 'seriesKey');
-      const key = slots[seriesKey];
+      const key = own(slots, seriesKey);
       if (key === undefined) {
         err(`${base}/seriesKey`, `seriesKey names no declared slot: '${seriesKey}'`);
       } else if (key.types.includes('bytes')) {

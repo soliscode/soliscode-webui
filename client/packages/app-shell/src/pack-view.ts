@@ -21,6 +21,7 @@ import {
 import {
   asValueRule,
   bindingProblem,
+  own,
   slotRow,
   type ColumnType,
   type OptionValue,
@@ -99,7 +100,7 @@ export function resolveOptions(
 ): Readonly<Record<string, OptionValue>> {
   const out: Record<string, OptionValue> = {};
   for (const option of viewType.options) {
-    const given = config?.[option.id];
+    const given = config === undefined ? undefined : own(config, option.id);
     const value =
       given !== undefined && valueMatchesDeclaration(asValueRule(option), given)
         ? given
@@ -147,6 +148,14 @@ export function mountPackView(
   disposers.push(() => {
     store.dispose();
   });
+  // Hidden (a pack panel is keepMounted, like a chart): throttle to the 1 Hz keep-alive, as table-view does.
+  store.setKeepAlive(!(deps.visibility?.visible ?? true));
+  const offVisibility = deps.visibility?.onChange((visible) => {
+    store.setKeepAlive(!visible);
+  });
+  if (offVisibility !== undefined) {
+    disposers.push(offVisibility);
+  }
   const channel = deps.connection.subscribe(subscribeSpec(view.table, viewType, bind));
   disposers.push(() => {
     channel.unsubscribe();
@@ -173,27 +182,63 @@ export function mountPackView(
   const element = document.createElement('div');
   element.className = 'sc-pack-view';
   element.style.height = '100%';
-  let instance: PanelInstance | undefined;
-  let mounting = false;
-  let disposed = false;
-  disposers.push(() => {
-    disposed = true;
-    instance?.dispose();
-    instance = undefined;
-  });
   const portal = deps.mountPortal(`${deps.viewKey}:pack`, element);
+  // Torn down LAST (pushed first, run last): the pack's own dispose may still call ctx.render(null).
   disposers.push(() => {
     portal.dispose();
   });
 
+  /** The mounted pack: its instance, its data feed, and whether ITS ctx may still render. */
+  let mounted: { instance: PanelInstance | undefined; feed: Feed; live: boolean } | undefined;
+  /** Whether the latest SUBSCRIBED passed the column check, and what it said the columns are. */
+  let latest: { ok: boolean; columns: ReadonlyMap<string, ColumnType> } = {
+    ok: false,
+    columns: new Map(),
+  };
+  let mounting = false;
+  let disposed = false;
+
   const showProblem = (problem: PanelProblem): void => {
     renderProblem(container, problem);
   };
+  const guard = (what: string, fn: () => void): void => {
+    try {
+      fn();
+    } catch (error) {
+      showProblem({
+        title: `${viewType.title} failed while ${what}.`,
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+  const unmountPack = (): void => {
+    const current = mounted;
+    mounted = undefined;
+    if (current === undefined) {
+      return;
+    }
+    // The pack first (it may render null into its portal), THEN its ctx goes dead and its feed stops.
+    guard('stopping', () => current.instance?.dispose());
+    current.live = false;
+    current.feed.dispose();
+    portal.render(null);
+  };
+  disposers.push(() => {
+    disposed = true;
+    unmountPack();
+  });
 
-  const mountWith = async (): Promise<void> => {
+  const mountPack = async (): Promise<void> => {
     mounting = true;
-    const loaded = await deps.registry.load(view.type);
-    if (disposed) {
+    let loaded: Awaited<ReturnType<PackRegistry['load']>>;
+    try {
+      loaded = await deps.registry.load(view.type);
+    } finally {
+      mounting = false;
+    }
+    // Mount only against the LATEST SUBSCRIBED: one that failed the check while the module loaded
+    // has already shown its problem, and a pack must never run against columns it cannot read.
+    if (disposed || !latest.ok || mounted !== undefined) {
       return;
     }
     if ('problem' in loaded) {
@@ -201,20 +246,28 @@ export function mountPackView(
       return;
     }
     container.replaceChildren(element);
-    const ctx = context(
-      viewType,
-      bind,
-      view,
-      store,
-      deps,
-      (node) => {
-        portal.render(node);
+    const feed =
+      viewType.data.mode === 'rows'
+        ? rowsFeed(store, bind, guard)
+        : seriesFeed(store, viewType, bind, view, latest.columns, guard);
+    const slot = { instance: undefined as PanelInstance | undefined, feed, live: true };
+    mounted = slot;
+    const ctx = context(viewType, view, deps, feed.data, store, {
+      render: (node) => {
+        if (slot.live) {
+          portal.render(node);
+        }
       },
-      showProblem
-    );
+      reportProblem: (problem) => {
+        if (slot.live) {
+          showProblem(problem);
+        }
+      },
+    });
     try {
-      instance = loaded.mount(element, ctx);
+      slot.instance = loaded.mount(element, ctx);
     } catch (error) {
+      unmountPack();
       showProblem({
         title: `${viewType.title} failed to start.`,
         detail: error instanceof Error ? error.message : String(error),
@@ -234,14 +287,14 @@ export function mountPackView(
     // Every SUBSCRIBED re-checks (D8): a re-snapshot and a reload both bring one, and a schema that moved
     // must surface here rather than as slots that silently read nothing.
     const problem = bindingProblem(viewType, bind, live);
+    latest = { ok: problem === undefined, columns: live };
     if (problem !== undefined) {
-      instance?.dispose();
-      instance = undefined;
+      unmountPack();
       showProblem(problem);
       return;
     }
-    if (instance === undefined && !mounting) {
-      void mountWith();
+    if (mounted === undefined && !mounting) {
+      void mountPack();
     }
   });
 
@@ -256,6 +309,14 @@ export function mountPackView(
   return { dispose: disposeAll, readopt: () => 'needs-reload' };
 }
 
+/** A pack's data feed: what its ctx reads, and how to stop it. */
+interface Feed {
+  readonly data: RowsData | SeriesData;
+  dispose(): void;
+}
+
+type Guard = (what: string, fn: () => void) => void;
+
 function subscribeSpec(
   tableRef: string,
   viewType: ViewTypeDeclaration,
@@ -263,7 +324,7 @@ function subscribeSpec(
 ): SubscribeSpec {
   const data = viewType.data;
   if (data.mode === 'rows') {
-    const sortColumn = data.sort === undefined ? undefined : bind[data.sort.slot];
+    const sortColumn = data.sort === undefined ? undefined : own(bind, data.sort.slot);
     return {
       tableRef,
       first: 0,
@@ -274,26 +335,21 @@ function subscribeSpec(
         : {}),
     };
   }
-  const keyed = data.seriesKey !== undefined && bind[data.seriesKey] !== undefined;
+  const keyed = data.seriesKey !== undefined && own(bind, data.seriesKey) !== undefined;
   return { tableRef, first: 0, last: keyed ? SERIES_CAP - 1 : 0, cadenceMs: CADENCE_MS };
 }
 
 function context(
   viewType: ViewTypeDeclaration,
-  bind: Readonly<Record<string, string>>,
   view: ViewModel,
-  store: PanelStore,
   deps: PackViewDeps,
-  render: (node: Parameters<PanelContext['render']>[0]) => void,
-  reportProblem: (problem: PanelProblem) => void
+  data: RowsData | SeriesData,
+  store: PanelStore,
+  sinks: Pick<PanelContext, 'render' | 'reportProblem'>
 ): PanelContext {
-  const options = resolveOptions(viewType, view.options);
   return {
-    data:
-      viewType.data.mode === 'rows'
-        ? rowsData(store, bind)
-        : seriesData(store, viewType, bind, options),
-    options,
+    data,
+    options: resolveOptions(viewType, view.options),
     settings: deps.host.settings,
     theme: {
       token: (name) => deps.theme.tokens()[name],
@@ -302,106 +358,188 @@ function context(
     visibility: deps.visibility ?? { visible: true, onChange: () => () => undefined },
     regionLabel: deps.regionLabel ?? { get: () => view.title, onChange: () => () => undefined },
     selection: {
+      // The full row, not just its key: the link coordinator's emit reads the row's fields (#273 review).
       report: (row) => {
-        deps.host.selection.report(row === null ? {} : { rowKey: row.key });
+        const panelRow = row === null ? undefined : store.rows().find((r) => r.key === row.key);
+        deps.host.selection.report(
+          panelRow === undefined ? {} : { rowKey: panelRow.key, row: panelRow }
+        );
       },
     },
-    render,
-    reportProblem,
+    ...sinks,
   };
 }
 
-function rowsData(store: PanelStore, bind: Readonly<Record<string, string>>): RowsData {
+/** Listeners a pack registered, notified after the shell's own work for the change is done. */
+function packListeners(guard: Guard): {
+  add(cb: () => void): () => void;
+  notify(): void;
+} {
+  const listeners = new Set<() => void>();
   return {
-    mode: 'rows',
-    rows: () => store.rows().map((row) => slotRow(row, bind)),
-    total: () => store.total(),
-    onChange: (cb) => store.onChange(cb),
+    add: (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    notify: () => {
+      for (const cb of [...listeners]) {
+        guard('updating', cb);
+      }
+    },
+  };
+}
+
+function rowsFeed(store: PanelStore, bind: Readonly<Record<string, string>>, guard: Guard): Feed {
+  const listeners = packListeners(guard);
+  const off = store.onChange(() => {
+    listeners.notify();
+  });
+  return {
+    data: {
+      mode: 'rows',
+      rows: () => store.rows().map((row) => slotRow(row, bind)),
+      total: () => store.total(),
+      onChange: (cb) => listeners.add(cb),
+    },
+    dispose: off,
   };
 }
 
 /**
- * Series: one buffer per (series, numeric slot), zipped by x (the candlestick feed's shape). A series is
- * a ROW when the view binds a seriesKey (the window holds one row per key), else the table's single row.
+ * Series: one buffer per (series, value slot), zipped by x (the candlestick feed's shape). A series is a
+ * ROW when the view binds a seriesKey (the window holds one row per key), else the table's single row.
+ *
+ * The feed owns ONE store listener, registered before the pack can add its own: it creates buffers for
+ * new rows and disposes those whose row left, and notifies the pack in a microtask — after every
+ * buffer's own pump has run for this change. A pack listener notified inside the flush would read the
+ * buffers one change behind (#273 review).
  */
-function seriesData(
+function seriesFeed(
   store: PanelStore,
   viewType: ViewTypeDeclaration,
   bind: Readonly<Record<string, string>>,
-  options: Readonly<Record<string, OptionValue>>
-): SeriesData {
+  view: ViewModel,
+  columns: ReadonlyMap<string, ColumnType>,
+  guard: Guard
+): Feed {
   const data = viewType.data;
   if (data.mode !== 'series') {
     throw new Error('not a series view type');
   }
-  const xColumn = bind[data.x] ?? '';
+  const options = resolveOptions(viewType, view.options);
+  const xColumn = own(bind, data.x) ?? '';
   const keySlot = data.seriesKey;
-  const keyColumn = keySlot === undefined ? undefined : bind[keySlot];
+  const keyColumn = keySlot === undefined ? undefined : own(bind, keySlot);
   const valueSlots = Object.keys(bind).filter((slot) => slot !== data.x && slot !== keySlot);
-  const depth =
-    typeof options['historyDepth'] === 'number' ? options['historyDepth'] : SERIES_DEPTH;
-  const xIsTimestamp = viewType.slots[data.x]?.types.every((t) => t === 'timestamp') === true;
+  const depthOption = options['historyDepth'];
+  const depth = typeof depthOption === 'number' ? depthOption : SERIES_DEPTH;
+  // Units follow the LIVE column: a timestamp column carries epoch micros, plotted as millis.
+  const xMicrosToMillis = columns.get(xColumn) === 'timestamp';
+  /** Row key ('' for the unkeyed single series) → its buffers per value slot. */
   const buffers = new Map<string, Map<string, ReturnType<PanelStore['series']>>>();
 
-  const ensure = (rowKey: string | undefined, label: string): void => {
-    if (buffers.has(label)) {
-      return;
-    }
+  const create = (rowKey: string | undefined): Map<string, ReturnType<PanelStore['series']>> => {
     const perSlot = new Map<string, ReturnType<PanelStore['series']>>();
     for (const slot of valueSlots) {
       perSlot.set(
         slot,
         store.series({
           xColumn,
-          yColumn: bind[slot] ?? '',
+          yColumn: own(bind, slot) ?? '',
           ...(rowKey !== undefined ? { keyFilter: rowKey } : {}),
           mode: data.upsert === 'byX' ? 'update' : 'append',
           depth,
           ...(data.downsample === 'lttb' ? { maxPoints: SERIES_MAX_POINTS } : {}),
-          xMicrosToMillis: xIsTimestamp,
+          xMicrosToMillis,
         })
       );
     }
-    buffers.set(label, perSlot);
+    return perSlot;
   };
   const sync = (): void => {
     if (keyColumn === undefined) {
-      ensure(undefined, '');
+      if (!buffers.has('')) {
+        buffers.set('', create(undefined));
+      }
       return;
     }
-    for (const row of store.rows()) {
-      const value = row.fields[keyColumn];
-      ensure(row.key, value === undefined ? row.key : String(value));
+    const present = new Set(store.rows().map((row) => row.key));
+    for (const [rowKey, perSlot] of buffers) {
+      if (!present.has(rowKey)) {
+        for (const binding of perSlot.values()) {
+          binding.dispose();
+        }
+        buffers.delete(rowKey);
+      }
+    }
+    for (const rowKey of present) {
+      if (!buffers.has(rowKey)) {
+        buffers.set(rowKey, create(rowKey));
+      }
     }
   };
+  const listeners = packListeners(guard);
+  let notifyQueued = false;
   sync();
+  const off = store.onChange(() => {
+    sync();
+    if (!notifyQueued) {
+      notifyQueued = true;
+      queueMicrotask(() => {
+        notifyQueued = false;
+        listeners.notify();
+      });
+    }
+  });
+
+  const labelOf = (rowKey: string, used: Set<string>): string => {
+    if (keyColumn === undefined) {
+      return '';
+    }
+    const row = store.rows().find((r) => r.key === rowKey);
+    const value = row?.fields[keyColumn];
+    const label = value === undefined ? rowKey : String(value);
+    // Two rows with one seriesKey value stay two series, never one silently merged.
+    return used.has(label) ? `${label} [${rowKey}]` : label;
+  };
 
   return {
-    mode: 'series',
-    series: () => {
-      sync();
-      const out = new Map<string, readonly SeriesPoint[]>();
-      for (const [label, perSlot] of buffers) {
-        const byX = new Map<number, Map<string, number>>();
-        for (const [slot, binding] of perSlot) {
-          for (const p of binding.buffer.renderData()) {
-            let at = byX.get(p.x);
-            if (at === undefined) {
-              at = new Map();
-              byX.set(p.x, at);
+    data: {
+      mode: 'series',
+      series: () => {
+        const out = new Map<string, readonly SeriesPoint[]>();
+        for (const [rowKey, perSlot] of buffers) {
+          const byX = new Map<number, Map<string, number>>();
+          for (const [slot, binding] of perSlot) {
+            for (const p of binding.buffer.renderData()) {
+              let at = byX.get(p.x);
+              if (at === undefined) {
+                at = new Map();
+                byX.set(p.x, at);
+              }
+              at.set(slot, p.y);
             }
-            at.set(slot, p.y);
           }
+          const label = labelOf(rowKey, new Set(out.keys()));
+          out.set(
+            label,
+            [...byX.entries()]
+              .sort((a, b) => a[0] - b[0])
+              .map(([x, values]) => ({ x, get: (slot: string) => values.get(slot) }))
+          );
         }
-        out.set(
-          label,
-          [...byX.entries()]
-            .sort((a, b) => a[0] - b[0])
-            .map(([x, values]) => ({ x, get: (slot: string) => values.get(slot) }))
-        );
-      }
-      return out;
+        return out;
+      },
+      onChange: (cb) => listeners.add(cb),
     },
-    onChange: (cb) => store.onChange(cb),
+    dispose: () => {
+      off();
+      for (const perSlot of buffers.values()) {
+        for (const binding of perSlot.values()) {
+          binding.dispose();
+        }
+      }
+      buffers.clear();
+    },
   };
 }

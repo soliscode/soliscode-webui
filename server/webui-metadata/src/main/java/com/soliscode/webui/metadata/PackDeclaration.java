@@ -1,6 +1,7 @@
 package com.soliscode.webui.metadata;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,13 +32,12 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
     /** The contract majors this server can validate for. */
     public static final Set<Integer> SUPPORTED_CONTRACTS = Set.of(1);
 
-    /** Pack ids, view-type names and option ids. */
+    /** Pack ids and view-type names. */
     static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
     /** Slot and option ids, which pack code reads by name. */
     static final Pattern SLOT = Pattern.compile("[a-zA-Z][a-zA-Z0-9]*");
     /** Ids a pack may not take: the core view types (incl. withdrawn) and the reserved setting prefixes. */
-    static final Set<String> RESERVED_IDS =
-            Set.of("table", "chart", "form", "record", "custom", "editor", "chrome", "theme", "dialog", "sound");
+    static final Set<String> RESERVED_IDS = reservedIds();
     static final Set<String> OPTION_TYPES = Set.of("string", "integer", "number", "boolean", "enum", "color");
     static final Set<String> SETTING_TYPES =
             Set.of("string", "integer", "number", "decimal", "boolean", "enum", "color", "duration");
@@ -92,7 +92,7 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
             err.accept("/version", "pack version must be MAJOR.MINOR.PATCH: '" + version + "'");
         }
         final JsonNode contractNode = root.path("contract");
-        final int contract = contractNode.isIntegralNumber() ? contractNode.asInt() : -1;
+        final int contract = jsInteger(contractNode, 0, Integer.MAX_VALUE) ? (int) contractNode.asDouble() : -1;
         if (!SUPPORTED_CONTRACTS.contains(contract)) {
             err.accept("/contract", "unsupported panel contract: " + contractNode + " (supported: "
                     + SUPPORTED_CONTRACTS + ")");
@@ -190,10 +190,10 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
             final JsonNode window = node.path("window");
             int rows = 1000;
             if (!window.isMissingNode()) {
-                if (!window.isIntegralNumber() || window.asInt() < 1 || window.asInt() > MAX_WINDOW) {
+                if (!jsInteger(window, 1, MAX_WINDOW)) {
                     err.accept(base + "/window", "window must be an integer in 1.." + MAX_WINDOW);
                 } else {
-                    rows = window.asInt();
+                    rows = (int) window.asDouble();
                 }
             }
             final JsonNode sort = node.path("sort");
@@ -327,6 +327,33 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
             err.accept(path + "/values", "an enum needs a non-empty 'values'");
         }
         SettingValues.checkDefault(decl, path, err);
+    }
+
+    /**
+     * JavaScript's {@code Number.isInteger} plus a range, decided on the DOUBLE value as the client's parser
+     * decides it (#273 review): {@code 1.0} is the integer 1 (Jackson reads it as a DoubleNode), and a value
+     * past an int's range is out of range, never truncated by {@code asInt()} into one that looks valid.
+     */
+    static boolean jsInteger(final JsonNode node, final double min, final double max) {
+        if (!node.isNumber()) {
+            return false;
+        }
+        final double d = node.asDouble();
+        return !Double.isInfinite(d) && d == Math.rint(d) && d >= min && d <= max;
+    }
+
+    /**
+     * Ids a pack may not take: the core view types (incl. withdrawn), the reserved setting prefixes, and the
+     * namespaces of the settings core view types consume ({@code grid.*}): a pack owning one would make every
+     * application that declares {@code grid.flashDurationMs} unpublishable (#273 review).
+     */
+    private static Set<String> reservedIds() {
+        final Set<String> ids = new HashSet<>(Set.of("table", "chart", "form", "record", "custom",
+                "editor", "chrome", "theme", "dialog", "sound"));
+        ViewTypeCatalog.CORE_CONSUMED_SETTINGS.values().forEach(settings -> settings.forEach(
+                id -> ids.add(id.substring(0, Math.max(0, id.indexOf('.'))))));
+        ids.remove("");
+        return Set.copyOf(ids);
     }
 
     private static void onlyKeys(final JsonNode node, final String base, final Set<String> allowed,

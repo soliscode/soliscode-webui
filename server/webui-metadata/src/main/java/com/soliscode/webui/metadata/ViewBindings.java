@@ -105,6 +105,13 @@ final class ViewBindings {
                 err.accept(base + "/bind", "required slot '" + name + "' is not bound");
             }
         });
+        for (final JsonNode consume : view.path("linking").path("consumes")) {
+            if ("highlight".equals(consume.path("reaction").asText(""))) {
+                // The contract has no way to deliver an applied selection to a pack (D4): a highlight
+                // consume would publish clean and do nothing (#273 review).
+                err.accept(base + "/linking", "a pack view cannot declare a 'highlight' consume");
+            }
+        }
         final JsonNode config = view.path("config");
         if (!config.isMissingNode() && !config.isObject()) {
             err.accept(base + "/config", "'config' must be an object of option → value");
