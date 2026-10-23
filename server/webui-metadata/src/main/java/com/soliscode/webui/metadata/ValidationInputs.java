@@ -20,13 +20,13 @@ import com.soliscode.webui.common.field.FieldType;
  * skipped those checks would be the fail-open this type exists to prevent
  * ({@code ValidationInputsUsageTest} scans for it).
  *
- * @param virtualSchemas  virtual table id → its output {@code column → type} (doc 07 type names)
- * @param virtualKnown    whether {@code virtualSchemas} is authoritative; false only for SOURCE_ONLY
+ * @param virtualSchemas virtual table id → its output {@code column → type} (doc 07 type names); a
+ *                       virtual table absent from it is not column-checked
  */
-public record ValidationInputs(Map<String, Map<String, String>> virtualSchemas, boolean virtualKnown) {
+public record ValidationInputs(Map<String, Map<String, String>> virtualSchemas) {
 
     /** No virtual schemas: virtual-table checks are skipped. Tests only (see the class comment). */
-    public static final ValidationInputs SOURCE_ONLY = new ValidationInputs(Map.of(), false);
+    public static final ValidationInputs SOURCE_ONLY = new ValidationInputs(Map.of());
 
     public ValidationInputs {
         final Map<String, Map<String, String>> copy = new LinkedHashMap<>();
@@ -43,7 +43,7 @@ public record ValidationInputs(Map<String, Map<String, String>> virtualSchemas, 
             schema.forEach((column, type) -> columns.put(column, typeName(type)));
             named.put(table, columns);
         });
-        return new ValidationInputs(named, true);
+        return new ValidationInputs(named);
     }
 
     /** A {@link FieldType} as its doc 07 column type name ({@code BOOL} → {@code bool}). */

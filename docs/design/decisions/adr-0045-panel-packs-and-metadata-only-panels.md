@@ -366,7 +366,10 @@ fixture (D6) in those terms. *Alternative rejected below.*
 - **The virtual schemas are per publish, passed per call.** `MetadataRepository.publish(json,
   virtualSchemas)` **requires** them. It has no single-argument overload, so no production caller
   can skip them.
-- **Tests that call the validator directly** call `validate(json, ValidationInputs.SOURCE_ONLY)`.
+- **Tests that call the validator directly** call `validate(json, ValidationInputs.SOURCE_ONLY)`, or
+  the one-argument `validate(json)`, which means exactly that (kept so ~20 test classes need no edit;
+  the scan below covers both, since neither is reachable from main code but through a constructed
+  validator).
   - `SOURCE_ONLY` skips the virtual-table checks.
   - Its catalog is the core types plus every **checked-in** declaration, loaded by path from
     `client/packs/*/pack.json` through a test helper. `webui-metadata` cannot see the monolith's
@@ -395,7 +398,8 @@ fixture (D6) in those terms. *Alternative rejected below.*
    covered every chart in `demo.json`, `dev-harness.json` and `demo-system.json` (design gate round
    1) and the consumer documents, which have no charts (round 2).
 
-The new rules live in a helper class (`ViewBindings`), as `ViewParams` and `ChromePins` do, because
+The new rules live in helper classes (`ChartColumns` since #272, pack bindings in S3), as `ViewParams`
+and `ChromePins` do, because
 the validator is at its Checkstyle file-length cap.
 
 **Shared fixtures.** CLAUDE.md §Cross-language drift fixtures applies: each rule exists once per

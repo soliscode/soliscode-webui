@@ -31,6 +31,9 @@ final class ChartColumns {
 
     static final Set<String> NUMERIC = Set.of("int64", "float64", "decimal");
     static final Set<String> X_TYPES = Set.of("int64", "float64", "decimal", "timestamp");
+    /** doc 07's column types; anything else is refused where the column is declared. */
+    static final Set<String> KNOWN_TYPES =
+            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
     static final Set<String> SERIES_KEY_TYPES =
             Set.of("string", "enum", "int64", "float64", "decimal", "bool", "timestamp");
 
@@ -59,17 +62,27 @@ final class ChartColumns {
         }
     }
 
-    /** A binding that is absent or not a non-empty string is another rule's concern, not this one's. */
+    /**
+     * One binding. Absent, null or empty means unbound, which {@code validateChart}'s presence rules
+     * judge. A PRESENT non-string is refused here: the client's {@code str()} reads it as unbound, while
+     * the presence rules read it through Jackson's {@code asText} and count it as bound, so without this
+     * {@code "column": 7} publishes clean and renders nothing (#272 review). A column whose declared type
+     * is itself unknown already has its own error, so it is not reported twice.
+     */
     private static void check(final JsonNode ref, final String path, final String role, final Set<String> accepted,
             final Map<String, String> columns, final BiConsumer<String, String> err) {
-        if (!ref.isTextual() || ref.asText().isEmpty()) {
+        if (ref.isMissingNode() || ref.isNull() || ref.isTextual() && ref.asText().isEmpty()) {
+            return;
+        }
+        if (!ref.isTextual()) {
+            err.accept(path, role + " binding must be a string column id, is: " + ref.getNodeType());
             return;
         }
         final String column = ref.asText();
         final String type = columns.get(column);
         if (type == null) {
             err.accept(path, "unknown column: " + column);
-        } else if (!accepted.contains(type)) {
+        } else if (KNOWN_TYPES.contains(type) && !accepted.contains(type)) {
             err.accept(path, role + " column '" + column + "' must be one of " + new TreeSet<>(accepted)
                     + ", is: " + type);
         }

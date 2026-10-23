@@ -61,7 +61,7 @@ final class ChartsVectorTest {
             table.getValue().properties().forEach(c -> columns.put(c.getKey(), c.getValue().asText()));
             schemas.put(table.getKey(), columns);
         });
-        return new ValidationInputs(schemas, true);
+        return new ValidationInputs(schemas);
     }
 
     private DynamicTest testFor(final JsonNode vector) {

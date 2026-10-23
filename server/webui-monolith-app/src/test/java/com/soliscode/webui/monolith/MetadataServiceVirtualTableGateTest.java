@@ -123,6 +123,7 @@ class MetadataServiceVirtualTableGateTest {
                 new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY);
         assertThrows(MetadataValidationException.class, () -> service.publishAndNotify("{ not json"));
     }
+
     /**
      * A chart bound to a VIRTUAL table is checked against the table's compiled schema at publish
      * (#272, ADR-0045 D6). {@code table.summary}'s output has {@code mid}; a chart naming {@code spread}

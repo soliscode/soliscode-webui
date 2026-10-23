@@ -15,8 +15,8 @@ theming, and metadata behavior apply); T-numbers are globally scoped to the char
   entry (keyless and composite-key tables rejected — the key→column derivation must be
   unambiguous) and, for source tables, that entry and `column` must be declared columns with
   `column` of a **numeric type** (the validator's column index widens from an id-set to
-  id→type to check this — the first step of the deferred column-ref hardening; both checks are
-  skipped for virtual tables, which have no static schema); `keyValue` non-empty;
+  id→type to check this — the first step of the column-ref hardening; since #272 both checks also
+  run on virtual tables, against their compiled output schema); `keyValue` non-empty;
   `xAxis`/`series` NOT required for this type; and BOTH link overlay reactions
   (`consumes[].reaction: "resubscribe" | "filter"`) are rejected on gauge views (the
   subscription filter IS the row binding — a single-value dial has no scope for a link to

@@ -204,14 +204,6 @@ public final class MetadataService {
     }
 
     /**
-     * The publish-time semantic gate for virtual tables (#45): compile every {@code type: virtual} table
-     * through {@link VirtualTableSpecParser} (which runs the view engine's authoritative type-check), so a
-     * definition with a type-broken pipeline — a bad CEL expression, a mistyped join, a non-numeric
-     * aggregate, an ill-formed key — is rejected here as a {@link MetadataValidationException}, BEFORE the
-     * atomic {@link MetadataRepository#publish}. Malformed JSON is left to the structural validator inside
-     * publish. Runs on the same thread as publish, so a rejection leaves the active version untouched.
-     */
-    /**
      * A `principal` param must name a claim the session can supply, as its declared type (§7).
      *
      * <p>A RECONCILE rule, not a publish one, and this is the monolith-side hook that makes it one:
@@ -257,9 +249,16 @@ public final class MetadataService {
     }
 
     /**
-     * Refuse a document with a virtual table that does not compile, and return what the compile learned
-     * that the validator needs: every virtual table's output schema (ADR-0045 D6, #272). Kept rather
-     * than discarded, so a chart bound to a virtual table is checked by the one validator.
+     * The publish-time semantic gate for virtual tables (#45): compile every {@code type: virtual} table
+     * through {@link VirtualTableSpecParser} (which runs the view engine's authoritative type-check), so a
+     * definition with a type-broken pipeline — a bad CEL expression, a mistyped join, a non-numeric
+     * aggregate, an ill-formed key — is rejected here as a {@link MetadataValidationException}, BEFORE the
+     * atomic {@link MetadataRepository#publish}. Runs on the same thread as publish, so a rejection leaves
+     * the active version untouched.
+     *
+     * <p>It returns what the compile learned that the validator needs: every virtual table's output
+     * schema (ADR-0045 D6, #272), kept rather than discarded, so a chart bound to a virtual table is
+     * checked by the one validator.
      */
     static ValidationInputs validateVirtualTables(final String json) {
         final JsonNode root;
