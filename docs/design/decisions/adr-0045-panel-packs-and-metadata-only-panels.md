@@ -1043,6 +1043,167 @@ package's optional peers (a consumer importing that entry has them), with a self
 against what a release ships; the S5 probe proves a pack loads; the finance pack's tests run the kit on
 its shipped module in-repo. The operator-pack schema fragment D11 mentions is S7's.
 
+#### S7 as designed (#277)
+
+This section refines D11's third bullet; where it narrows it, it says so. Design gate: two rounds. Round 2
+returned three Majors, each a small fix folded in below (a JSON Schema `if` pitfall, an unenforced
+"constrains nothing", missing Turbo build inputs). Round 1 returned four Majors, all one species: a universal claim ("never stricter than the validator") resting on
+examples (the corpus) where it needed an enumeration or an impossibility. The design below replaces it
+with an impossibility for the hand-written part and an enumeration for the rest.
+
+**Facts it rests on** (each established by reading or running, not recalled):
+
+- *The validator reads raw JSON (`JsonNode`, no bound model), so it ignores most unknown keys, coerces
+  some values and treats `null` as absent in many places.* For example:
+  - `actions[].label` is never read by publish;
+  - `menuOrder` and `menuGroup` accept `null` (`ActionMenus.java:135-142`);
+  - `hidden` and `searchable` are read with `asBoolean(false)`, so `"true"` publishes;
+  - gauge `min`/`max` are read with `asDouble`.
+
+  A schema typing these from what documents usually contain would underline documents that publish.
+- *Where publish DOES close a key set*, and what S7 does with each:
+
+  | closure | S7 |
+  |---|---|
+  | a pack view's `bind` keys = its slots; values non-empty strings; required slots present (`ViewBindings.java:74-107`) | **closed** |
+  | a pack view's `config` keys = its options; values by `SettingValues.matches` (`ViewBindings.java:115-128`) | **closed** |
+  | a view's `settingDefaults` keys = the settings its type consumes (`ViewBindings.java:131-159`) | **closed** (keys; values only for a pack's own settings, whose declaration the schema can see) |
+  | `bind` on a core view type refused (`ViewBindings.java:59-60`) | **closed** |
+  | `settings[].default` by `SettingValues.matches`, for its `COVERED_TYPES` only, null/absent skipped (`SettingValues.java:83-96`, un-gated) | **type only, and not for `enum`**: the bounds and enum members are SIBLINGS of `default`, and JSON Schema cannot compare against a sibling. Typing an enum default (say as a string) would refuse `values: [1, 2]` with `default: 1`, so it stays open |
+  | `format` object keys (`ColumnFormats.java:449-454`), `format.intl` keys (`:285-315`) | open: closing them would hold (publish refuses `format` below 1.13), but the key sets are a third copy of locale-dependent lists; publish names a bad one |
+  | a paramMap value is `ref` or `literal` (`ParamMap.java:139-142`) | open: always safe; not worth a copy |
+  | pipeline stage members (`VirtualStages.java:53-61`) | open: gated at 1.17 |
+  | toolbar container keys (`ActionControls.java:871-879`) | open: versioned placement vocabulary |
+  | command-target `bind` keys = the command's params (`MetadataValidator.java:1583`); `linking` `fields` keys = columns (`LinkRules.java`) | open: cross-references the schema cannot resolve |
+
+- *Every closure S7 makes holds at EVERY metadataVersion the schema admits.* Below 1.22, publish
+  refuses `bind`, `settingDefaults` and pack view types outright (`ViewBindings.checkView`, the `!v122`
+  branch), so a schema that closes them can never be stricter there. The `settings[].default` check is
+  un-gated. That is the rule for the future too: close only what publish closes at every admitted
+  version.
+- *The corpus.* 145 documents in the repo that the server accepts:
+  - every vector case with `server.valid: true` in actions-framework, charts, dialogs, link-events,
+    packs, panels, pins and view-params;
+  - the three bundled documents.
+
+  `packs/views.json` cases install their own pack (`case.packs`), so their schema is built per case.
+  Three more documents live in the consumer projects.
+- *Vocabularies with no single runtime source in TS:* the four core view types (Java `VIEW_TYPES`
+  only), the app setting types (a non-exported `SETTING_TYPES` in `interpreter.ts`), and chart types
+  (a private set in `interpreter.ts`). The core types' consumed settings ARE a shared fixture
+  (`metadata/vectors/view-types/consumed-settings.json`), and its keys are the four core types.
+
+**The rule: the schema constrains only what publish closes at every version; everything else is
+description.**
+
+- **The hand-written part constrains NOTHING: never stricter by construction.** Every section and the
+  objects under it list their known properties, each with a `description` (hover and completion) and,
+  where a value set is known, `examples` (completion, never validation). It has no `type`, `enum`,
+  `required`, `const` or closed object.
+- **The generated part closes exactly the "closed" rows above.** Each is derived from the same
+  declaration publish reads:
+  - pack views from `pack.json` through `parsePackDeclaration`;
+  - core types' `settingDefaults` keys from `consumed-settings.json`;
+  - `settings[].default` by type for `COVERED_TYPES` except `enum`, allowing `null`.
+
+  Single-subschema closures use `additionalProperties: false`, which every draft and editor supports.
+  **Every conditional REQUIRES the key it tests.** In JSON Schema, `if: {properties: {type: {const:
+  "integer"}}}` is TRUE when `type` is absent, so a setting with no type and a string default would get
+  every type's `then` applied and be rejected. Publish accepts it, because `checkDefault` reads type `""`,
+  which it skips. Round 2 measured this with ajv. Every `if` is `{required: [k], properties: {k:
+  {const}}}`. Mutation: drop the `required`, and the "a setting with NO type keeps any default" test goes
+  red.
+- **Value rules, as `valueMatchesDeclaration` decides them (pack options and pack settings):**
+  - `boolean` and `string`/`color` become their JSON type;
+  - `integer` becomes `integer`, and `number`/`duration` become `number`, each with `minimum`/`maximum`
+    only when the bound is a finite number;
+  - `enum` becomes `enum` of its SCALAR values (null included: publish matches a null member), or `false`
+    when there are none (ajv also refuses an empty `enum`);
+  - `decimal` becomes a number with its bounds, or ANY string. **Looser, stated:** JSON Schema cannot
+    parse a string as JavaScript does or bound its value.
+- **Completion lists that are hand-kept are labelled hand-kept, and cannot reject anything:**
+  - core view types come from `consumed-settings.json`'s keys;
+  - chart types and app setting types are short literal lists in the generator;
+  - column types are panel-sdk's `COLUMN_TYPES`.
+
+  A stale list costs a missing suggestion, never a false error.
+- `metadataVersion` is described with `examples`, not checked. The schema is not version-aware.
+
+**The artifact.**
+- **The package:** `@soliscode/app-schema` (`client/packages/app-schema`), published with every release
+  by the existing npm path.
+- **The schema:** `app-definition.schema.json` (2020-12), built at `pnpm build` and never committed. It
+  covers core plus the FIRST-PARTY packs, read at build time from the glob the server's classpath copy
+  uses (`client/packs/*/pack.json`), so the two sets cannot differ. A test pins that the schema's pack
+  ids equal that glob's directories. No dependency on any pack package.
+- **The generator:** `appDefinitionSchema({ packs })`, taking raw declarations.
+- **The CLI:** `soliscode-app-schema [--pack <dir>]… --out <file>`, where `<dir>` holds a `pack.json`
+  (a pack's root or its `dist/`). It composes first-party plus the given packs. It refuses, exiting
+  non-zero and naming each problem, exactly what the server's boot refuses: a declaration that does not
+  parse, two packs sharing an id, an operator pack reusing a first-party id.
+- **Narrowing D11:** an operator pack's "schema fragment" is its `pack.json`. A second generated file
+  would be one more copy to drift from the declaration publish reads.
+- **"Never stricter" is scoped:** it holds for a deployment whose packs are exactly the ones the schema
+  was built with.
+
+**How it is proved:**
+
+- **The corpus (no false errors):** all 145 accepted documents validate, each against the schema
+  built for its case's packs. The test reads the vector files, so a vector added later joins the
+  corpus.
+- **The described part constrains nothing, enforced structurally:** a test walks it before the
+  generated part is composed in, and allows only `description`, `examples`, `properties`, `items`,
+  `additionalProperties` (a describing schema, never `false`), `$ref` and `$comment`. The impossibility is
+  then a checked property, not a convention. Mutation: give `actions[].label` a `type`, and it goes red.
+- **Described:** every key path in the corpus is described by the schema, or lies under a node marked
+  `$comment: "opaque: <why>"` (a plugin's own `config`, say). A key of an author-keyed map (`params.<id>`,
+  `chrome.<container>`, `dialogs.<dialog id>`, …) counts as described through the map's describing
+  `additionalProperties`. A field added to documents and not to the schema fails this, rather than just
+  going uncompleted. As built it found two description errors: `dialogs` is keyed by `dialog.<id>`
+  directly, and `editable` is sometimes a list.
+- **The closures catch what they claim:** a listed set of `packs/views.json` rejected cases (by name),
+  each rejected by the schema AT the server's error path (`instancePath`). Every rejected case not on
+  the list is unclaimed.
+- **Value rules agree with the server:** a third runner over `metadata/vectors/setting-values` (through
+  the existing TS loader, which handles its `Infinity` token). For every case, the generated rule
+  accepts every value the server accepts. A value the server rejects and the schema accepts must be on
+  the stated looseness (`decimal` strings).
+- **`$schema` is accepted:** a new `panels` vector case with a top-level `"$schema"`, valid on both
+  sides.
+- **The shipped CLI runs from an install:** `tools/pack-template` gains `@soliscode/app-schema` and a
+  `schema` script.
+  - `verify.sh` packs app-schema's workspace closure beside panel-sdk's, and `--released` rewrites every
+    `@soliscode` dev dependency to the release. A release older than app-schema's first cannot install
+    it, and the install fails, naming it.
+  - It runs the INSTALLED CLI on the built pack. It asserts that the template's view type is in the
+    output with its `bind` closed and `label` required, beside the first-party types.
+- **Mutations, each run and red:**
+  - a `type` on a hand-written property: the keyword allow-list test fails;
+  - a pack view's `bind` opened: two closure cases fail;
+  - the integer bounds dropped: five value-runner cases fail;
+  - the `searchable` description deleted: the described test fails;
+  - `required` dropped from the generated `if`: the typeless-setting case fails.
+- **Outside the repo, checked once:** market's prod and dev documents and simulator's document all
+  validate against the built schema.
+- **Turbo:**
+  - the bundled documents join the test inputs (the #274 lesson);
+  - the build reads `client/packs/*/pack.json` and `consumed-settings.json` from outside the package,
+    so `app-schema/turbo.json` makes both BUILD inputs. Without that, a changed `pack.json` would leave
+    a cached schema disagreeing with the server's classpath copy.
+
+**Docs.**
+- doc 07:
+  - the schema is published, **advisory**, never stricter than publish, and not version-aware;
+  - publish remains the authority;
+  - its path is the package's.
+- doc 12 lists the package.
+- `docs/consuming` drops the gap and shows `"$schema"`, an editor mapping and the CLI.
+
+**Not in this slice:**
+- serving the schema from the UI server (D11);
+- a version-aware schema;
+- closing the "open" rows.
+
 ### Slices
 
 Each slice must be **shippable alone and leave nothing worse** (CLAUDE.md §Slices). Order matters

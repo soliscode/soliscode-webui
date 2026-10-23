@@ -294,6 +294,72 @@
       }
     },
     {
+      "name": "a top-level $schema key (an editor's schema reference, #277) is ignored by both: the document publishes and renders as without it",
+      "metadata": {
+        "$schema": "./node_modules/@soliscode/app-schema/dist/app-definition.schema.json",
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "direction": "row",
+              "children": [
+                {
+                  "size": 2,
+                  "view": {
+                    "id": "quotes",
+                    "type": "table",
+                    "table": "fixture.t"
+                  }
+                },
+                {
+                  "size": 1,
+                  "view": {
+                    "id": "detail",
+                    "type": "table",
+                    "table": "fixture.t"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["quotes", "detail"],
+        "directions": ["row"],
+        "sizes": [2, 1]
+      }
+    },
+    {
       "name": "panels[].icon + description round-trip to the catalog model (ADR-0022, additive)",
       "metadata": {
         "metadataVersion": "1.1",
