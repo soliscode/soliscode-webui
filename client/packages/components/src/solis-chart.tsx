@@ -5,12 +5,12 @@
  * with its Dockview panel. React renders only the container div; all high-rate work runs in a single
  * mount effect (no re-render per tick).
  *
- * ECharts is tree-shaken: `echarts/core` plus the used charts (line/bar/candlestick), components
+ * ECharts is tree-shaken: `echarts/core` plus the used charts (line/bar/gauge/pie), components
  * (grid/tooltip/dataZoom/legend), and the canvas renderer — registered once at module load.
  */
-import { chartUpDownColors, deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
+import { deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
 import type { PanelRow, PanelStore } from '@soliscode/connection';
-import { BarChart, CandlestickChart, GaugeChart, LineChart, PieChart } from 'echarts/charts';
+import { BarChart, GaugeChart, LineChart, PieChart } from 'echarts/charts';
 import {
   DataZoomComponent,
   GridComponent,
@@ -27,13 +27,11 @@ import type { ChartViewConfig } from './chart-config.js';
 import {
   buildChartOption,
   buildSeries,
-  buildVolumeSeries,
   GAUGE_SERIES_ID,
   GAUGE_UNLABELLED_CENTER,
   gaugeLabelPatch,
   gaugeLabelWidth,
   PIE_SERIES_ID,
-  volumeTemplate,
   type ChartSeriesOption,
 } from './chart-options.js';
 import {
@@ -52,7 +50,6 @@ import {
 echarts.use([
   LineChart,
   BarChart,
-  CandlestickChart,
   // The gauge (#123) + pie (#124): bundle-size line items every app pays (components/charts.md).
   GaugeChart,
   PieChart,
@@ -542,12 +539,8 @@ export function SolisChart({
       persist();
     };
 
-    const volT = volumeTemplate(config); // the one candle template that gets a volume bar (or none)
     const seriesSkeletons = (instances: readonly SeriesInstance[]): ChartSeriesOption[] => {
       const out: ChartSeriesOption[] = [];
-      // Re-resolve the volume tint from the current theme so a fan-out registered after a theme switch
-      // (build() re-runs) gets fresh up/down colours (issue #55).
-      const tint = theme !== undefined ? chartUpDownColors(theme.tokens()) : undefined;
       for (const instance of instances) {
         const series = buildSeries(config.chartType, instance.template, {
           id: instance.id,
@@ -555,20 +548,6 @@ export function SolisChart({
         });
         if (series !== null) {
           out.push(series);
-        }
-        // A candlestick key also gets its paired volume bar (issue #55) — id from the candle instance id,
-        // matching the fan-out's per-key VolumeFeed (chart-stream.ts). Gated on the ONE volume template
-        // (volumeTemplate), so only the primary candle registers a volume bar (a multi-key fan-out's
-        // volumes would overlap) and a non-candle config can't register an unfed bar on the absent axis.
-        if (instance.template === volT) {
-          const volume = buildVolumeSeries(
-            instance.template,
-            { id: instance.id, name: instance.name },
-            tint
-          );
-          if (volume !== null) {
-            out.push(volume);
-          }
         }
       }
       return out;
@@ -649,11 +628,7 @@ export function SolisChart({
       if ((globalThis as { __SC_CHART_DEBUG?: boolean }).__SC_CHART_DEBUG === true) {
         (el as HTMLElement & { __scChart?: EChartsType }).__scChart = c;
       }
-      // Resolve the volume up/down tint from the CURRENT theme each build so it re-themes on a switch
-      // (ECharts themes are init-time, and a `bar` series can't get per-bar direction colours from the
-      // theme — issue #55). Absent theme ⇒ no tint (default bar colour).
-      const volumeTint = theme !== undefined ? chartUpDownColors(theme.tokens()) : undefined;
-      c.setOption(buildChartOption(config, volumeTint));
+      c.setOption(buildChartOption(config));
       // The label-dependent half of the dial's geometry (#132): the builder emits the UNLABELLED
       // base because "does this region have a name" is runtime state it can't see, so the patch is
       // applied here — at build and again whenever the name appears or disappears.

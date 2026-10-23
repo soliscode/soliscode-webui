@@ -129,7 +129,11 @@ export function mountChartView(
     const placeholder = document.createElement('div');
     placeholder.className = 'sc-chart-unsupported';
     placeholder.setAttribute('role', 'note');
-    placeholder.textContent = `Chart type "${config.unsupportedChartType}" is not supported by this client version.`;
+    // Candlestick is not unknown, it MOVED (ADR-0045 D9): point the author at its new home.
+    placeholder.textContent =
+      config.unsupportedChartType === 'candlestick'
+        ? 'Candlestick moved to the finance pack: use the view type finance.candlestick.'
+        : `Chart type "${config.unsupportedChartType}" is not supported by this client version.`;
     container.appendChild(placeholder);
     return { dispose: () => {} };
   }

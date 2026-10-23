@@ -3,7 +3,6 @@ import type { DecodedDelta, DecodedRow, PanelRow } from '@soliscode/connection';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChartViewConfig } from './chart-config.js';
-import { buildChartOption, volumeSeriesId } from './chart-options.js';
 import { gaugeLabelWidth } from './chart-options.js';
 import {
   createFlushScheduler,
@@ -60,25 +59,6 @@ describe('createSeriesFeeds', () => {
     ]);
   });
 
-  it('converts micros x to millis on the CANDLESTICK (ohlc) binds too (#111) — a mixed-unit zip would NaN', () => {
-    const store = new PanelStore(immediateRaf);
-    const config: ChartViewConfig = {
-      chartType: 'candlestick',
-      series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'cl' } }],
-      xAxis: { column: 'ts', type: 'time', microsToMillis: true },
-      historyDepth: 100,
-    };
-    const [feed] = createSeriesFeeds(store, config);
-    store.applyDelta(
-      delta({
-        upserts: [row(0, 'a', { ts: 3_000_000, o: 1, h: 4, l: 0.5, cl: 3 })],
-        totalRows: 1,
-      })
-    );
-    // All four buffers share the CONVERTED x, so the zip stays aligned: [x, open, close, low, high].
-    expect(feed?.renderData()).toEqual([[3_000, 1, 3, 0.5, 4]]);
-  });
-
   it('converts micros x to millis when the axis is flagged (#111) — static path', () => {
     const store = new PanelStore(immediateRaf);
     const config: ChartViewConfig = {
@@ -101,79 +81,6 @@ describe('createSeriesFeeds', () => {
       historyDepth: 10,
     });
     expect(feeds.map((f) => f.id)).toEqual(['ok']);
-  });
-
-  it('zips four ohlc buffers into [x, open, close, low, high] items', () => {
-    const store = new PanelStore(immediateRaf);
-    const [feed] = createSeriesFeeds(store, {
-      chartType: 'candlestick',
-      series: [{ id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' } }],
-      xAxis: { column: 'ts', type: 'time' },
-      historyDepth: 100,
-    });
-    store.applyDelta(
-      delta({ upserts: [row(0, 'k', { ts: 1, o: 10, h: 15, l: 8, c: 12 })], totalRows: 1 })
-    );
-    expect(feed?.renderData()).toEqual([[1, 10, 12, 8, 15]]);
-  });
-
-  it('pairs a volume bar feed for a candlestick template with a volume column', () => {
-    const store = new PanelStore(immediateRaf);
-    const config: ChartViewConfig = {
-      chartType: 'candlestick',
-      series: [{ id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' }],
-      xAxis: { column: 'ts', type: 'time' },
-      historyDepth: 100,
-    };
-    const feeds = createSeriesFeeds(store, config);
-    expect(feeds.map((f) => f.id)).toEqual(['bar', volumeSeriesId('bar')]);
-
-    // The feed ids cover exactly the registered series ids (no orphan flush to an unknown id).
-    const seriesIds = (buildChartOption(config).series as { id: string }[]).map((s) => s.id);
-    expect(new Set(feeds.map((f) => f.id))).toEqual(new Set(seriesIds));
-
-    // An up bar (close 12 ≥ open 10) → direction dimension 1; a down bar (close < open) → 0. The volume
-    // series' per-bar itemStyle reads that dimension to tint the bar (issue #55).
-    store.applyDelta(
-      delta({
-        upserts: [
-          row(0, 'up', { ts: 1, o: 10, h: 15, l: 8, c: 12, vol: 99 }),
-          row(1, 'dn', { ts: 2, o: 20, h: 22, l: 14, c: 15, vol: 40 }),
-        ],
-        totalRows: 2,
-      })
-    );
-    const volumeFeed = feeds.find((f) => f.id === volumeSeriesId('bar'));
-    expect(volumeFeed?.renderData()).toEqual([
-      [1, 99, 1], // up: close ≥ open
-      [2, 40, 0], // down: close < open
-    ]);
-  });
-
-  it('creates no volume feed for a candlestick template with volume but no ohlc (issue #55)', () => {
-    const store = new PanelStore(immediateRaf);
-    const feeds = createSeriesFeeds(store, {
-      chartType: 'candlestick',
-      series: [{ id: 'c', volume: 'vol' }], // volume, no ohlc → no candle and no volume feed
-      xAxis: { column: 'ts', type: 'time' },
-      historyDepth: 100,
-    });
-    expect(feeds.map((f) => f.id)).toEqual([]);
-  });
-
-  it('builds only the first candle template’s volume feed when several declare it (issue #55)', () => {
-    const store = new PanelStore(immediateRaf);
-    const feeds = createSeriesFeeds(store, {
-      chartType: 'candlestick',
-      series: [
-        { id: 'a', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'va' },
-        { id: 'b', ohlc: { open: 'o2', high: 'h2', low: 'l2', close: 'c2' }, volume: 'vb' },
-      ],
-      xAxis: { column: 'ts', type: 'time' },
-      historyDepth: 100,
-    });
-    // Both candles, but only the FIRST template's volume (a::vol) — b's volume is suppressed (overlap).
-    expect(feeds.map((f) => f.id)).toEqual(['a', volumeSeriesId('a'), 'b']);
   });
 });
 
@@ -325,88 +232,6 @@ describe('createSeriesKeyController', () => {
     expect(controller.reconcile().added.map((i) => i.id)).toEqual(['ROWKEY']);
   });
 
-  it('fans out candlestick series per key in update mode', () => {
-    const store = new PanelStore(immediateRaf);
-    const controller = createSeriesKeyController(
-      store,
-      lineConfig({
-        chartType: 'candlestick',
-        series: [{ id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' } }],
-      })
-    );
-    store.applyDelta(
-      delta({
-        upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, o: 10, h: 15, l: 8, c: 12 })],
-        totalRows: 1,
-      })
-    );
-    controller.reconcile();
-    const [feed] = controller.feeds;
-    expect(feed?.id).toBe('AAA');
-    expect(feed?.renderData()).toEqual([[1, 10, 12, 8, 15]]);
-  });
-
-  it('fans out a paired volume feed for a single-key candlestick fan-out (issue #55)', () => {
-    const store = new PanelStore(immediateRaf);
-    const controller = createSeriesKeyController(
-      store,
-      lineConfig({
-        chartType: 'candlestick',
-        seriesCap: 1, // single-key ⇒ volume renders; a multi-key fan-out suppresses it (overlap)
-        series: [
-          { id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' },
-        ],
-      })
-    );
-    store.applyDelta(
-      delta({
-        upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, o: 1, h: 2, l: 0, c: 1, vol: 9 })],
-        totalRows: 1,
-      })
-    );
-    controller.reconcile();
-    // The candle key gets a paired volume feed (id = volumeSeriesId(candleId)); it is NOT a separate
-    // instance — the chart wrapper emits its series skeleton alongside the candle's.
-    expect(new Set(controller.feeds.map((f) => f.id))).toEqual(
-      new Set(['AAA', volumeSeriesId('AAA')])
-    );
-    expect(controller.instances().map((i) => i.id)).toEqual(['AAA']);
-    // The volume feed carries the direction dimension [x, vol, dir]: o=1, c=1 → up (dir 1).
-    expect(controller.feeds.find((f) => f.id === volumeSeriesId('AAA'))?.renderData()).toEqual([
-      [1, 9, 1],
-    ]);
-
-    // Evicting the key disposes the paired volume feed too (it rides the value's feed set).
-    store.applyDelta(delta({ deletes: [{ index: 0, key: 'AAA' }], totalRows: 0 }));
-    controller.reconcile();
-    expect(controller.feeds.map((f) => f.id)).toEqual([]);
-  });
-
-  it('suppresses volume for a multi-key candlestick fan-out (would overlap; issue #55)', () => {
-    const store = new PanelStore(immediateRaf);
-    const controller = createSeriesKeyController(
-      store,
-      // Default cap (>1) ⇒ many keys, whose volume bars would overlap the one grid → no volume feed.
-      lineConfig({
-        chartType: 'candlestick',
-        series: [
-          { id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' },
-        ],
-      })
-    );
-    store.applyDelta(
-      delta({
-        upserts: [
-          row(0, 'AAA', { symbol: 'AAA', ts: 1, o: 1, h: 2, l: 0, c: 1, vol: 9 }),
-          row(1, 'BBB', { symbol: 'BBB', ts: 1, o: 3, h: 4, l: 2, c: 3, vol: 5 }),
-        ],
-        totalRows: 2,
-      })
-    );
-    controller.reconcile();
-    expect(controller.feeds.map((f) => f.id)).toEqual(['AAA', 'BBB']); // candles only, no `::vol` feeds
-  });
-
   it('evicts (disposes) a value feed when its row leaves the window', () => {
     const store = new PanelStore(immediateRaf);
     const controller = createSeriesKeyController(store, lineConfig());
@@ -455,46 +280,6 @@ describe('createSeriesKeyController', () => {
     const { added, evicted } = controller.reconcile();
     expect(evicted).toEqual(['A']);
     expect(added.map((i) => i.id)).toEqual(['B']);
-  });
-
-  it('evicts a candlestick value, disposing all four OHLC buffer feeds', () => {
-    const store = new PanelStore(immediateRaf);
-    const controller = createSeriesKeyController(
-      store,
-      lineConfig({
-        chartType: 'candlestick',
-        series: [{ id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' } }],
-      })
-    );
-    store.applyDelta(
-      delta({
-        upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, o: 1, h: 2, l: 0, c: 1 })],
-        totalRows: 1,
-      })
-    );
-    controller.reconcile();
-    const feed = controller.feeds.find((f) => f.id === 'AAA');
-    expect(feed?.renderData()).toEqual([[1, 1, 1, 0, 2]]);
-
-    store.applyDelta(delta({ deletes: [{ index: 0, key: 'AAA' }], totalRows: 0 }));
-    expect(controller.reconcile().evicted).toEqual(['AAA']);
-    expect(controller.feeds).toEqual([]);
-
-    // Re-add AAA + tick all four OHLC columns: the evicted feed stays frozen (its 4 feeds disposed).
-    store.applyDelta(
-      delta({
-        upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 2, o: 9, h: 9, l: 9, c: 9 })],
-        totalRows: 1,
-      })
-    );
-    controller.reconcile();
-    store.applyDelta(
-      delta({
-        patches: [row(0, 'AAA', { symbol: 'AAA', ts: 3, o: 5, h: 6, l: 4, c: 5 })],
-        totalRows: 1,
-      })
-    );
-    expect(feed?.renderData()).toEqual([[1, 1, 1, 0, 2]]); // old quad frozen (all four unsubscribed)
   });
 
   it('re-points a non-key value to the next carrier when its representative row leaves (issue #55)', () => {

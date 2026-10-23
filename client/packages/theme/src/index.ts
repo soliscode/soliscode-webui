@@ -33,7 +33,7 @@ export {
   relativeLuminance,
   type Oklch,
 } from './oklch.js';
-export { chartUpDownColors, deriveEChartsTheme, type EChartsTheme } from './echarts-theme.js';
+export { deriveEChartsTheme, type EChartsTheme } from './echarts-theme.js';
 export {
   ThemeEngine,
   type StyleTarget,

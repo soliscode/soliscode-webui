@@ -16,7 +16,6 @@ import type {
   FieldDeclaration,
   GridSortSpec,
   IconRef,
-  OhlcBinding,
   ParamType,
   SoundDeclaration,
   TableColumnConfig,
@@ -3615,7 +3614,7 @@ export function panelSettingDefaults(
  * condition is load-bearing:
  * - the chart fans out by `seriesKey`, and that column is the aggregate's SINGLE group-by. A
  *   multi-column group-by has no one column carrying the series identity, and the non-fan-out paths
- *   (a single static series, gauge, pie, candlestick) are not seeded by this slice at all.
+ *   (a single static series, gauge, pie) are not seeded by this slice at all.
  * - the chart's x is a `last` output. Otherwise the history rows carry no x to plot them at.
  * - EVERY series' y is a `last` output. A chart whose second series reads a column the aggregate
  *   does not carry would otherwise backfill one series and not the other — a chart that lies more
@@ -3627,7 +3626,7 @@ function chartHistoryBinding(
 ): ChartHistoryBinding | undefined {
   const source = table?.historySource;
   const seriesKey = config.seriesKey;
-  if (source === undefined || seriesKey === undefined || config.chartType === 'candlestick') {
+  if (source === undefined || seriesKey === undefined) {
     return undefined;
   }
   if (source.groupBy.length !== 1 || source.groupBy[0] !== seriesKey) {
@@ -3665,9 +3664,10 @@ function chartHistoryBinding(
  * The chart types this bundle knows, pinned cross-language by `metadata/vectors/charts` (#122).
  * An UNKNOWN declared type is carried on `unsupportedChartType` so the view renders an explicit
  * placeholder naming it (#123) — the old silent default-to-line is retired for declared types;
- * an EMPTY declaration still defaults to `line` (the bare-config case).
+ * an EMPTY declaration still defaults to `line` (the bare-config case). `candlestick` is no longer one:
+ * it moved to the finance pack (`finance.candlestick`, ADR-0045 D9), so it takes the placeholder too.
  */
-const CHART_TYPES = new Set(['line', 'area', 'bar', 'candlestick', 'gauge', 'pie']);
+const CHART_TYPES = new Set(['line', 'area', 'bar', 'gauge', 'pie']);
 
 /** Parse a chart view's `config` block into the normalized {@link ChartViewConfig} (doc 07). */
 function interpretChartConfig(
@@ -3706,27 +3706,13 @@ function interpretChartConfig(
   const series: ChartSeries[] = arr(config['series'])
     .map(obj)
     .filter((s) => str(s['id']) !== '')
-    .map((s) => {
-      const o = obj(s['ohlc']);
-      const ohlc: OhlcBinding | undefined =
-        str(o['open']) && str(o['high']) && str(o['low']) && str(o['close'])
-          ? {
-              open: str(o['open']),
-              high: str(o['high']),
-              low: str(o['low']),
-              close: str(o['close']),
-            }
-          : undefined;
-      return {
-        id: str(s['id']),
-        name: str(s['name']) || undefined,
-        column: str(s['column']) || undefined,
-        ohlc,
-        volume: str(s['volume']) || undefined,
-        format: str(s['format']) || undefined,
-        color: str(s['color']) || undefined,
-      };
-    });
+    .map((s) => ({
+      id: str(s['id']),
+      name: str(s['name']) || undefined,
+      column: str(s['column']) || undefined,
+      format: str(s['format']) || undefined,
+      color: str(s['color']) || undefined,
+    }));
 
   const ax = obj(config['xAxis']);
   // The declared kind. RENDERING stays lenient — an unknown kind draws as `time`, because the client

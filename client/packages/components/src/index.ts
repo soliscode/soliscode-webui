@@ -28,7 +28,6 @@ export {
   type ChartType,
   type ChartSeries,
   type ChartXAxis,
-  type OhlcBinding,
 } from './chart-config.js';
 export {
   SolisChart,
@@ -45,8 +44,6 @@ export {
 export {
   buildChartOption,
   buildSeries,
-  buildVolumeSeries,
-  volumeSeriesId,
   registerChartOptionBuilder,
   registerChartType,
   type ChartOptionBuilder,

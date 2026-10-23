@@ -2,7 +2,7 @@
  * ECharts theme derivation (theme-engine.md §ECharts derivation; charts.md §Theming T15). ECharts
  * can't read CSS `var()`, so the engine feeds it the **concrete resolved** token map and this maps
  * it to an ECharts theme object registered as `sc-active`: background/text, axis + grid colours, the
- * categorical series palette (`--sc-ref-series-*`), and up/down colours for candlesticks. Pure: a
+ * categorical series palette (`--sc-ref-series-*`), and the gauge dial label. Pure: a
  * `TokenMap` in, a plain theme object out — no ECharts import (the chart wrapper registers it).
  */
 import type { ScVar, TokenMap } from './tokens.js';
@@ -30,9 +30,6 @@ export interface EChartsTheme {
   valueAxis: AxisStyle;
   legend: { textStyle: { color: string } };
   tooltip: { backgroundColor: string; borderColor: string; textStyle: { color: string } };
-  candlestick: {
-    itemStyle: { color: string; color0: string; borderColor: string; borderColor0: string };
-  };
   /**
    * The gauge dial's region NAME (#132, gauge.md T19). ECharts themes are keyed by series TYPE,
    * which is the ONLY seam a canvas-drawn label has to the active theme — the chart option builder
@@ -54,19 +51,6 @@ function pick(resolved: Readonly<TokenMap>, fallback: string, ...names: ScVar[])
   return fallback;
 }
 
-/**
- * The bullish/bearish chart colours (`--sc-up`/`--sc-down`, ADR-0020 `--sc-chart-up`/`--sc-chart-down`).
- * Shared by the candlestick's itemStyle and the candlestick volume bars' per-bar tint (issue #55), so
- * an up/down volume bar matches its candle. Exported so the chart wrapper can pass them to the volume
- * bar series (ECharts themes style by series *type*, not per-bar, so the bar can't get them via the theme).
- */
-export function chartUpDownColors(resolved: Readonly<TokenMap>): { up: string; down: string } {
-  return {
-    up: pick(resolved, '#1ea672', '--sc-chart-up', '--sc-up'),
-    down: pick(resolved, '#dc2626', '--sc-chart-down', '--sc-down'),
-  };
-}
-
 /** Collect `--sc-ref-series-1..N` (contiguous) into the categorical palette. */
 function seriesPalette(resolved: Readonly<TokenMap>): string[] {
   const out: string[] = [];
@@ -83,7 +67,6 @@ function seriesPalette(resolved: Readonly<TokenMap>): string[] {
 export function deriveEChartsTheme(resolved: Readonly<TokenMap>): EChartsTheme {
   // Read the new ADR-0020 structural anchors first; old names kept as fallbacks during the transition.
   const text = pick(resolved, '#1f2937', '--sc-color-text');
-  const upDown = chartUpDownColors(resolved);
   const muted = pick(resolved, '#6b7785', '--sc-color-text-secondary', '--sc-color-text-muted');
   const axis = pick(
     resolved,
@@ -132,14 +115,6 @@ export function deriveEChartsTheme(resolved: Readonly<TokenMap>): EChartsTheme {
       ),
       borderColor: pick(resolved, grid, '--sc-color-border'),
       textStyle: { color: pick(resolved, text, '--sc-chart-tooltip-text', '--sc-color-text') },
-    },
-    candlestick: {
-      itemStyle: {
-        color: upDown.up,
-        color0: upDown.down,
-        borderColor: upDown.up,
-        borderColor0: upDown.down,
-      },
     },
     gauge: { title: { color: muted, fontSize: fontSize(resolved) } },
   };
