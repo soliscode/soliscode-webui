@@ -1382,6 +1382,7 @@ public final class MetadataValidator {
                 // document's soundRef default reaches new Audio() exactly like a 1.1 one. Gating it
                 // with the rules below would leave a publishable bypass at the older version.
                 AssetRef.checkSettingDeclaration(node, base, this::err);
+                SettingValues.checkDefault(node, base, this::err);
                 if (!schema11) {
                     return;
                 }

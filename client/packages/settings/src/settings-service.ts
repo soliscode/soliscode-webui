@@ -47,9 +47,18 @@ function sameDeclaration(a: SettingDeclaration, b: SettingDeclaration): boolean 
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Whether a stored value is still assignable to its declaration (type + enum membership + bounds). A
- *  mismatch (e.g. an enum value dropped, or a bound tightened, across versions) is discarded at load. */
-function valueMatchesDeclaration(decl: SettingDeclaration, value: unknown): boolean {
+/**
+ * Whether a value is assignable to its declaration (type + enum membership + bounds). A mismatch
+ * (e.g. an enum value dropped, or a bound tightened, across versions) is discarded at load.
+ *
+ * This is the ONE rule for a setting value, shared with the server's publish check of a `settings[]`
+ * default (#271, ADR-0045 D7): `metadata/vectors/setting-values/` is run against this function and
+ * against Java's `SettingValues`, so the two cannot drift. Change it there first.
+ */
+export function valueMatchesDeclaration(
+  decl: Pick<SettingDeclaration, 'type' | 'values' | 'minimum' | 'maximum'>,
+  value: unknown
+): boolean {
   switch (decl.type) {
     case 'action':
       // Actions have NO value (ADR-0023): any stored value is invalid and discards at load; a
@@ -82,7 +91,10 @@ function valueMatchesDeclaration(decl: SettingDeclaration, value: unknown): bool
   }
 }
 
-function withinBounds(decl: SettingDeclaration, value: number): boolean {
+function withinBounds(
+  decl: Pick<SettingDeclaration, 'minimum' | 'maximum'>,
+  value: number
+): boolean {
   if (decl.minimum !== undefined && value < decl.minimum) {
     return false;
   }

@@ -39,7 +39,11 @@ import {
 } from '@soliscode/components';
 import { formatActionId } from '@soliscode/protocol';
 import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
-import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
+import {
+  SOUND_DEFAULT_SENTINEL,
+  SOUND_OVERRIDE_WIDGET,
+  valueMatchesDeclaration,
+} from '@soliscode/settings';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
 import { DEFAULT_COLOR_LIGHT, DEFAULT_DENSITY, type ThemeDefinition } from '@soliscode/theme';
 
@@ -1027,14 +1031,17 @@ function interpretSettingDecl(s: Json): SettingDeclaration | null {
     return null;
   }
   const ui = interpretSettingUi(s['ui']);
+  const values = Array.isArray(s['values']) ? s['values'] : undefined;
+  const minimum = num(s['minimum']);
+  const maximum = num(s['maximum']);
   return {
     id,
     title: str(s['title'], id),
     type: type as SettingType,
-    default: settingDefault(type, s['default']),
-    values: Array.isArray(s['values']) ? s['values'] : undefined,
-    minimum: num(s['minimum']),
-    maximum: num(s['maximum']),
+    default: settingDefault({ type: type as SettingType, values, minimum, maximum }, s['default']),
+    values,
+    minimum,
+    maximum,
     scopes,
     sensitive: s['sensitive'] === true ? true : undefined,
     ui,
@@ -1042,7 +1049,8 @@ function interpretSettingDecl(s: Json): SettingDeclaration | null {
 }
 
 /**
- * A declaration's `default`, with a `soundRef` asset ref checked (ADR-0026, #141).
+ * A declaration's `default`, or `undefined` when it is absent, null, or not a value its declaration
+ * accepts (#271; below). A `soundRef` default is checked as an asset ref instead (ADR-0026, #141):
  *
  * This is the one metadata-supplied asset that does NOT reach its sink through a guarded seam. An icon
  * goes through `resolveIcon` and a declared sound through `createSoundMap`, both of which apply the rule
@@ -1060,11 +1068,22 @@ function interpretSettingDecl(s: Json): SettingDeclaration | null {
  * purpose: this one is metadata, arriving before any user exists, and is dropped silently as
  * malformed metadata; a user's own value is rejected at the write with the widget showing why.
  */
-function settingDefault(type: string, value: unknown): unknown {
-  if (type !== 'soundRef' || value === undefined) {
-    return value;
+function settingDefault(
+  decl: Pick<SettingDeclaration, 'type' | 'values' | 'minimum' | 'maximum'>,
+  value: unknown
+): unknown {
+  if (value === undefined || value === null) {
+    return undefined;
   }
-  return typeof value === 'string' && isSafeAssetRef(value) ? value : undefined;
+  if (decl.type === 'soundRef') {
+    return typeof value === 'string' && isSafeAssetRef(value) ? value : undefined;
+  }
+  // #271 (ADR-0045 D7): every other default must be a value its own declaration accepts, by the ONE
+  // value rule (`valueMatchesDeclaration`, pinned by metadata/vectors/setting-values). The server refuses
+  // such a document at publish; this is the mirroring drop for one that reached the client anyway, so a
+  // view never resolves a default of the wrong type (an integer setting answering "abc"). Dropping
+  // leaves the setting unset, which is what no `default` already means.
+  return valueMatchesDeclaration(decl, value) ? value : undefined;
 }
 
 /**
