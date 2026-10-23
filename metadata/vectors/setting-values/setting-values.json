@@ -103,8 +103,9 @@
     { "name": "decimal string hex with 300 leading zeros", "declaration": { "type": "decimal" }, "value": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010", "accept": true },
     { "name": "decimal string 300 leading zeros", "declaration": { "type": "decimal" }, "value": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005", "accept": true },
     { "name": "number minus zero at minimum zero", "declaration": { "type": "number", "minimum": 0 }, "value": -0.0, "accept": true },
-    { "name": "integer above 2^53 compared after rounding to double", "declaration": { "type": "integer", "maximum": 9007199254740993 }, "value": 9007199254740992, "accept": true },
-    { "name": "integer above 2^53 just past a rounded bound", "declaration": { "type": "integer", "maximum": 9007199254740992 }, "value": 9007199254740995, "accept": false },
+    { "name": "integer above 2^53 within a larger bound", "declaration": { "type": "integer", "maximum": 9007199254740993 }, "value": 9007199254740992, "accept": true },
+    { "name": "integer above 2^53 compared after rounding to double (exact comparison would reject)", "declaration": { "type": "integer", "maximum": 9007199254740992 }, "value": 9007199254740993, "accept": true },
+    { "name": "integer above 2^53 past its bound", "declaration": { "type": "integer", "maximum": 9007199254740992 }, "value": 9007199254740995, "accept": false },
     { "name": "decimal boolean", "declaration": { "type": "decimal" }, "value": true, "accept": false },
     { "name": "decimal null", "declaration": { "type": "decimal" }, "value": null, "accept": false }
   ]
