@@ -43,3 +43,8 @@ tools/semgrep/rules/*.tsx
 # file to a stdin path too, so asking "would it be flagged if it were not ignored" while it is still
 # ignored returns the input unchanged — a clean answer to a question you did not ask. That is how the
 # first version of this note came to claim, wrongly, that lifting the vectors ignore moved no bytes.
+# The setting-value case table (#271): one line per case, read side by side by the two languages that
+# must agree on it (CLAUDE.md §Cross-language drift fixtures), the param-cases-v1.json argument above.
+# It is also pure ASCII on purpose: its whitespace codepoints are \u escapes a reviewer can see, and
+# Prettier would keep them, but the table layout is what it would destroy.
+metadata/vectors/setting-values/setting-values.json

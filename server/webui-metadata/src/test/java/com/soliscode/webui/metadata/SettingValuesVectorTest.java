@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
@@ -17,6 +18,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -63,6 +65,26 @@ class SettingValuesVectorTest {
         assertTrue(cases.stream().anyMatch(c -> !c.accept()), "no reject cases");
         // A missing "value" key would read as Java null and silently test NullNode instead.
         assertTrue(cases.stream().allMatch(c -> c.value() != null), "a case has no 'value'");
+    }
+
+    /**
+     * The rule runs on the publish and boot path over author-supplied strings, so its cost must be
+     * linear. The first version took 37 s for 16 KB of digits and a bad character (a backtracking
+     * regex) and 139 s for a million hex digits (BigInteger). Each input here is far larger than
+     * either, and the whole set must finish well inside the budget.
+     */
+    @Test
+    void hostileLongStringsAreDecidedInLinearTime() {
+        final int n = 1_000_000;
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            assertTrue(Double.isNaN(SettingValues.jsNumber("1".repeat(n) + "x")));
+            assertTrue(Double.isNaN(SettingValues.jsNumber("1".repeat(n) + "." + "1".repeat(n) + "e")));
+            assertTrue(Double.isInfinite(SettingValues.jsNumber("1".repeat(n))));
+            assertTrue(Double.isInfinite(SettingValues.jsNumber("0x" + "f".repeat(n))));
+            assertEquals(1.0, SettingValues.jsNumber("0b" + "0".repeat(n) + "1"));
+            assertTrue(Double.isNaN(SettingValues.jsNumber("0x" + "f".repeat(n) + "g")));
+            assertEquals(5.0, SettingValues.jsNumber(" ".repeat(n) + "5" + " ".repeat(n)));
+        });
     }
 
     @Test

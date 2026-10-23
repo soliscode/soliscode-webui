@@ -1038,10 +1038,7 @@ function interpretSettingDecl(s: Json): SettingDeclaration | null {
     id,
     title: str(s['title'], id),
     type: type as SettingType,
-    default: settingDefault(
-      { type: type as SettingType, values, minimum, maximum },
-      s['default']
-    ),
+    default: settingDefault({ type: type as SettingType, values, minimum, maximum }, s['default']),
     values,
     minimum,
     maximum,

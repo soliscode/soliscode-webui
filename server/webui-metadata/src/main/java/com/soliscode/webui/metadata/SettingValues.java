@@ -29,13 +29,22 @@ final class SettingValues {
     static final Set<String> COVERED_TYPES =
             Set.of("boolean", "string", "color", "enum", "integer", "number", "duration", "decimal");
 
-    /** JavaScript's StrDecimalLiteral without {@code Infinity}, which is never finite. */
+    /**
+     * JavaScript's StrDecimalLiteral without {@code Infinity}, which is never finite. Written so no
+     * input can be split two ways (each digit run has one owner, every quantifier possessive): this
+     * runs on the publish and boot path over an author-supplied string, and the obvious
+     * {@code [0-9]+\\.?[0-9]*} backtracks in roughly cubic time (16 KB of digits and a bad character
+     * took 37 s, #271 review). Linear now; pinned by a timing test.
+     */
     private static final Pattern JS_DECIMAL =
-            Pattern.compile("[+-]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
+            Pattern.compile("[+-]?+(?:[0-9]++(?:\\.[0-9]*+)?+|\\.[0-9]++)(?:[eE][+-]?+[0-9]++)?+");
 
     /** JavaScript's NonDecimalIntegerLiteral: no sign, no separators. */
     private static final Pattern JS_NON_DECIMAL =
-            Pattern.compile("0(?:[xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)");
+            Pattern.compile("0(?:[xX][0-9a-fA-F]++|[oO][0-7]++|[bB][01]++)");
+
+    /** Every finite double is below 2^1024; a literal at or above it is Infinity in JavaScript. */
+    private static final int DOUBLE_MAX_EXPONENT = 1024;
 
     private SettingValues() {
     }
@@ -68,7 +77,8 @@ final class SettingValues {
      * DROPS a default that fails this rule, so a document publishing one would declare a default nobody
      * sees. Absent or null means no default. Types outside {@link #COVERED_TYPES} are skipped:
      * {@code soundRef} is {@link AssetRef}'s, {@code action} has no value, and an unknown type is
-     * dropped whole by the client.
+     * dropped whole by the client. A declaration the client drops whole for another reason (no valid
+     * scope, a blank id) is still checked: harmless strictness, since its default is never seen anyway.
      */
     static void checkDefault(final JsonNode declaration, final String path,
             final BiConsumer<String, String> err) {
@@ -78,7 +88,9 @@ final class SettingValues {
             return;
         }
         if (!matches(declaration, value)) {
-            err.accept(path + "/default", "setting default " + value + " is not a valid '" + type
+            final String shown = value.toString();
+            final String clipped = shown.length() > 80 ? shown.substring(0, 80) + "..." : shown;
+            err.accept(path + "/default", "setting default " + clipped + " is not a valid '" + type
                     + "' value for this declaration (type, enum values or minimum/maximum)");
         }
     }
@@ -149,12 +161,32 @@ final class SettingValues {
                 case 'o' -> 8;
                 default -> 2;
             };
-            return new BigInteger(t.substring(2), radix).doubleValue();
+            return nonDecimal(t.substring(2), radix);
         }
         if (JS_DECIMAL.matcher(t).matches()) {
             return Double.parseDouble(t);
         }
         return Double.NaN;
+    }
+
+    /**
+     * A hex, octal or binary literal's value, as JavaScript computes it. Parsing an arbitrarily long one
+     * with {@link BigInteger} is quadratic (a million hex digits took 139 s, #271 review), so a literal
+     * whose leading significant digit alone puts it at or above 2^1024 is Infinity without parsing,
+     * which is exact: JavaScript's {@code Number()} gives Infinity there too. What remains is at most
+     * about 257 digits, and {@link BigInteger#doubleValue} rounds it exactly as JavaScript does.
+     */
+    private static double nonDecimal(final String digits, final int radix) {
+        int first = 0;
+        while (first < digits.length() - 1 && digits.charAt(first) == '0') {
+            first++;
+        }
+        final String significant = digits.substring(first);
+        final int bitsPerDigit = Integer.numberOfTrailingZeros(radix);
+        if ((long) (significant.length() - 1) * bitsPerDigit >= DOUBLE_MAX_EXPONENT) {
+            return Double.POSITIVE_INFINITY;
+        }
+        return new BigInteger(significant, radix).doubleValue();
     }
 
     /** {@code String.prototype.trim}: WhiteSpace and LineTerminator code points at either end. */

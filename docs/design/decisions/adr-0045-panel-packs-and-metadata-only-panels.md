@@ -434,8 +434,9 @@ A declaration comes from:
 - a pack's declaration.
 
 Its `default`, and every `settingDefaults` value, are checked at publish by the `setting-values`
-rules. That closes the existing gap that `settings[].default` is not checked. The check ships **in
-the same slice** as `settingDefaults` (S3), never after it inside the same minor.
+rules. That closes the existing gap that `settings[].default` is not checked. The
+`settings[].default` check ships in S1 (#271). The `settingDefaults` check ships **in the same slice**
+as `settingDefaults` itself (S3), never after it inside the same minor.
 
 **Precedence.** The cascade becomes:
 
