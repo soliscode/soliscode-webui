@@ -645,4 +645,55 @@ describe('pack view: review round 1 (#273)', () => {
     const pts = ctx?.data.mode === 'series' ? ctx.data.series().get('X') : undefined;
     expect(pts?.map((p) => p.x)).toEqual([5]);
   });
+
+  it('a change queued before teardown never reaches the disposed pack', async () => {
+    const calls: string[] = [];
+    const { h, dispose } = mount(
+      registry({
+        lines: (_el, c) => {
+          c.data.onChange(() => calls.push('change'));
+          return {
+            dispose: () => {
+              calls.push('dispose');
+            },
+          };
+        },
+      }),
+      view({ type: 'probe.lines', bind: { time: 't', value: 'v', sym: 's' }, options: {} })
+    );
+    h.subscribed([
+      { id: 't', type: TIMESTAMP },
+      { id: 'v', type: FLOAT64 },
+      { id: 's', type: STRING },
+    ]);
+    await settle();
+    h.delta({
+      upserts: [{ key: 'r1', index: 0, fields: { t: 1_000_000, v: 1, s: 'A' } }],
+      totalRows: 1,
+    });
+    dispose(); // same task as the flush: its notification is still queued
+    await settle();
+    expect(calls).toEqual(['dispose']);
+  });
+
+  it('a SUBSCRIBED that changes the x column type remounts the series pack', async () => {
+    const mountFn = vi.fn(() => ({ dispose: () => undefined }));
+    const { h } = mount(
+      registry({ lines: mountFn }),
+      view({ type: 'probe.lines', bind: { time: 't', value: 'v', sym: 's' }, options: {} })
+    );
+    const schema = (xType: number) => [
+      { id: 't', type: xType },
+      { id: 'v', type: FLOAT64 },
+      { id: 's', type: STRING },
+    ];
+    h.subscribed(schema(TIMESTAMP));
+    await settle();
+    h.subscribed(schema(TIMESTAMP));
+    await settle();
+    expect(mountFn).toHaveBeenCalledOnce(); // same columns: no remount
+    h.subscribed(schema(INT64));
+    await settle();
+    expect(mountFn).toHaveBeenCalledTimes(2);
+  });
 });

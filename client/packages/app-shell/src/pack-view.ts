@@ -183,13 +183,21 @@ export function mountPackView(
   element.className = 'sc-pack-view';
   element.style.height = '100%';
   const portal = deps.mountPortal(`${deps.viewKey}:pack`, element);
-  // Torn down LAST (pushed first, run last): the pack's own dispose may still call ctx.render(null).
+  // Disposed AFTER the pack is unmounted (disposers run in reverse, and the unmount is pushed later),
+  // so a pack's own dispose may still call ctx.render(null).
   disposers.push(() => {
     portal.dispose();
   });
 
   /** The mounted pack: its instance, its data feed, and whether ITS ctx may still render. */
-  let mounted: { instance: PanelInstance | undefined; feed: Feed; live: boolean } | undefined;
+  let mounted:
+    | {
+        instance: PanelInstance | undefined;
+        feed: Feed;
+        live: boolean;
+        columns: ReadonlyMap<string, ColumnType>;
+      }
+    | undefined;
   /** Whether the latest SUBSCRIBED passed the column check, and what it said the columns are. */
   let latest: { ok: boolean; columns: ReadonlyMap<string, ColumnType> } = {
     ok: false,
@@ -250,7 +258,12 @@ export function mountPackView(
       viewType.data.mode === 'rows'
         ? rowsFeed(store, bind, guard)
         : seriesFeed(store, viewType, bind, view, latest.columns, guard);
-    const slot = { instance: undefined as PanelInstance | undefined, feed, live: true };
+    const slot = {
+      instance: undefined as PanelInstance | undefined,
+      feed,
+      live: true,
+      columns: latest.columns,
+    };
     mounted = slot;
     const ctx = context(viewType, view, deps, feed.data, store, {
       render: (node) => {
@@ -292,6 +305,14 @@ export function mountPackView(
       unmountPack();
       showProblem(problem);
       return;
+    }
+    // A series pack's x units were fixed from the columns it mounted against; a SUBSCRIBED that changes
+    // the x column's type (between two types the slot accepts) remounts it rather than keep stale units.
+    if (mounted !== undefined && viewType.data.mode === 'series') {
+      const x = own(bind, viewType.data.x) ?? '';
+      if (mounted.columns.get(x) !== live.get(x)) {
+        unmountPack();
+      }
     }
     if (mounted === undefined && !mounting) {
       void mountPack();
@@ -374,17 +395,24 @@ function context(
 function packListeners(guard: Guard): {
   add(cb: () => void): () => void;
   notify(): void;
+  stop(): void;
 } {
   const listeners = new Set<() => void>();
+  let stopped = false;
   return {
     add: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
     notify: () => {
-      for (const cb of [...listeners]) {
+      // A notification queued before the pack was torn down must not reach it after (#273 review).
+      for (const cb of stopped ? [] : [...listeners]) {
         guard('updating', cb);
       }
+    },
+    stop: () => {
+      stopped = true;
+      listeners.clear();
     },
   };
 }
@@ -401,7 +429,10 @@ function rowsFeed(store: PanelStore, bind: Readonly<Record<string, string>>, gua
       total: () => store.total(),
       onChange: (cb) => listeners.add(cb),
     },
-    dispose: off,
+    dispose: () => {
+      off();
+      listeners.stop();
+    },
   };
 }
 
@@ -534,6 +565,7 @@ function seriesFeed(
     },
     dispose: () => {
       off();
+      listeners.stop();
       for (const perSlot of buffers.values()) {
         for (const binding of perSlot.values()) {
           binding.dispose();
