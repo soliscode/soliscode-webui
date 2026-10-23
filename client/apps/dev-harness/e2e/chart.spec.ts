@@ -81,22 +81,28 @@ test('opens a seriesKey fan-out chart that streams multiple series', async ({ pa
   await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
 });
 
-// M6.22 candlestick volume: a candlestick view with a `volume` column renders a dual-pane chart
-// (candles on top, volume bars below). The harness uses synthetic OHLC (all = price) over the prices
-// table — enough to prove the dual-grid pipeline streams end to end (real OHLC source is a follow-up).
-test('opens a candlestick chart with a volume sub-pane that streams', async ({ page }) => {
+// #274 (ADR-0045 D9): the candlestick is the finance pack's `finance.candlestick`, declared from metadata
+// alone (type, table, bind, config) and mounted through the pack contract. The harness binds the
+// simulator's real `ohlc-bars` table (one row per symbol, its bar rolling over each interval), with volume,
+// so the pack draws its two panes. Proves the compiled-in pack's lazy chunk loads in a real build, mounts
+// without a problem state, and paints from the live feed.
+test('opens the finance pack candlestick with a volume pane that streams', async ({ page }) => {
   test.setTimeout(45_000);
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   await openPanels(page, 'panel.candle-chart');
 
-  const chart = page.locator(visibleChart);
-  await expect(chart).toBeVisible({ timeout: 15_000 });
-  const canvas = chart.locator('canvas').first();
+  const view = page.locator('.sc-pack-view:visible');
+  await expect(view).toBeVisible({ timeout: 15_000 });
+  const canvas = view.locator('canvas').first();
   await expect(canvas).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
+  await expect(page.locator('.sc-panel-problem')).toHaveCount(0);
 
+  // The pack counts its paints: more than one means the live feed reached it, not just the mount.
+  const paints = async (): Promise<number> =>
+    Number((await view.getAttribute('data-sc-paints')) ?? '0');
+  await expect.poll(paints, { timeout: 20_000 }).toBeGreaterThan(1);
   const snapshot = (): Promise<string> =>
     canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
   const before = await snapshot();

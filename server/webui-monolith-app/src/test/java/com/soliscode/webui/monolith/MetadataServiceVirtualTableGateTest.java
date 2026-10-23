@@ -16,6 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MetadataServiceVirtualTableGateTest {
 
+    /** The shipped deployment's view types: the core ones plus the first-party packs (#274). */
+    private static final ViewTypeCatalog SHIPPED = new ViewTypeConfiguration().viewTypeCatalog();
+
     /** The shipped capability at its default binding. */
     private static final SessionClaims SUBJECT_ONLY =
             new SessionClaims.SubjectOnly(SessionClaims.SubjectOnly.DEFAULT_SUBJECT_CLAIM);
@@ -47,7 +50,7 @@ class MetadataServiceVirtualTableGateTest {
     @Test
     void publishesADefinitionWhoseVirtualTableTypeChecks() {
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, SHIPPED);
         service.publishAndNotify(definition("1.0.0", VALID_PIPELINE));
         assertTrue(service.active("gate-app").isPresent(), "the valid definition activated");
         assertEquals("1.0.0", service.active("gate-app").orElseThrow().version());
@@ -56,7 +59,7 @@ class MetadataServiceVirtualTableGateTest {
     @Test
     void rejectsATypeBrokenVirtualTableAndKeepsThePriorActiveVersion() {
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, SHIPPED);
         service.publishAndNotify(definition("1.0.0", VALID_PIPELINE)); // establish an active baseline
 
         // A non-boolean filter passes structural validation but fails the CEL/type gate.
@@ -80,7 +83,7 @@ class MetadataServiceVirtualTableGateTest {
     @Test
     void refusesEveryBrokenVirtualTableInOnePassAndStillBlocksThePublish() {
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, SHIPPED);
         service.publishAndNotify(definition("1.0.0", VALID_PIPELINE));
 
         // TWO broken virtual tables: a non-boolean filter, and a key its pipeline cannot produce.
@@ -112,7 +115,7 @@ class MetadataServiceVirtualTableGateTest {
         // A bundled definition with a type-broken virtual table fails @PostConstruct (app startup), like a
         // structurally invalid one — the gate runs before `instance` is published, so nothing is activated.
         final MetadataService service =
-                new MetadataService("/metadata/broken-vtable.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
+                new MetadataService("/metadata/broken-vtable.json", SUBJECT_ONLY, SHIPPED);
         assertThrows(MetadataValidationException.class, service::publishBundled);
     }
 
@@ -121,7 +124,7 @@ class MetadataServiceVirtualTableGateTest {
         // The gate returns early on unparseable JSON; the structural validator inside publish still rejects
         // it — malformed JSON is never silently accepted.
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, SHIPPED);
         assertThrows(MetadataValidationException.class, () -> service.publishAndNotify("{ not json"));
     }
 
@@ -135,7 +138,7 @@ class MetadataServiceVirtualTableGateTest {
     @Test
     void refusesAChartBoundToAColumnTheVirtualTableDoesNotHave() {
         final MetadataService service =
-                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, ViewTypeCatalog.CORE);
+                new MetadataService("/metadata/dev-harness.json", SUBJECT_ONLY, SHIPPED);
         final String chart = definition("1.0.0", VALID_PIPELINE).replace(
                 "\"view\": { \"type\": \"table\", \"table\": \"table.quotes\" } } ]",
                 "\"view\": { \"type\": \"table\", \"table\": \"table.quotes\" } },"

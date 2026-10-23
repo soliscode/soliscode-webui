@@ -14,9 +14,9 @@ import com.fasterxml.jackson.databind.JsonNode;
  *
  * <p>Built once per boot from the pack declarations the server can see and carried into each publish
  * through {@link ValidationInputs}. In this release only FIRST-PARTY declarations are installed (the
- * monolith's classpath): an operator pack directory is read only once the client can load operator
- * packs (S5), because a pack type the server accepts and no client can load would publish clean and
- * render nothing.
+ * monolith's classpath, copied there from {@code client/packs/<id>/pack.json}): an operator pack
+ * directory is read only once the client can load operator packs (S5), because a pack type the server
+ * accepts and no client can load would publish clean and render nothing.
  */
 public final class ViewTypeCatalog {
 
@@ -73,6 +73,11 @@ public final class ViewTypeCatalog {
     /** The pack view type {@code type} names, or null when it is not an installed pack's. */
     public PackDeclaration.ViewType packType(final String type) {
         return packTypes.get(type);
+    }
+
+    /** The installed declaration with this pack id, or null. */
+    public PackDeclaration pack(final String id) {
+        return packs.get(id);
     }
 
     /** The installed pack ids (their setting namespaces). */

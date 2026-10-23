@@ -563,6 +563,24 @@ describe('gauge views (#123)', () => {
     const placeholder = container.querySelector('.sc-chart-unsupported');
     expect(placeholder?.textContent).toContain('not-a-chart');
   });
+
+  it('chartType candlestick points at the finance pack instead (ADR-0045 D9)', () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    mountChartView(
+      container,
+      chartView({ chartConfig: chartConfig({ unsupportedChartType: 'candlestick' }) }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    expect(h.subscribeSpecs).toHaveLength(0);
+    expect(container.querySelector('.sc-chart-unsupported')?.textContent).toBe(
+      'Candlestick moved to the finance pack: use the view type finance.candlestick.'
+    );
+  });
 });
 
 describe('pie views (#124)', () => {

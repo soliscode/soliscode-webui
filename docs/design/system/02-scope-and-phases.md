@@ -33,7 +33,7 @@ driven, SLO-compliant real-time views — end to end, validated by the financial
 - Grid component (custom, TanStack-based): virtualized rows, real-time cell updates with change
   flashing, sorting, filtering, searching, column show/hide/reorder/resize, column groups,
   editable columns, hierarchical (tree) rows with expand/collapse.
-- Chart component (ECharts wrapper) with streaming append/update; line, bar, area, candlestick
+- Chart component (ECharts wrapper) with streaming append/update; line, bar, area (candlestick moved to the finance panel pack at the first public release, ADR-0045 D9)
   in MVP.
 - Forms engine (metadata-driven fields + validation), used by order entry and settings.
 - Notifications: toasts + notification panel (recent-notifications table); default sounds with

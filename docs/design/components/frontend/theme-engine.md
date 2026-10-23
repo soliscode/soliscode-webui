@@ -309,9 +309,12 @@ guard). The merged map is written to `:root` verbatim, so the browser resolves t
 density switch re-resolves live with no JS recompute.
 
 **ECharts derivation.** `deriveEChartsTheme` produces a theme object (background, text, axis,
-grid, palette from `--sc-ref-series-*`, up/down colors for candlesticks, and — since #132 — a
+grid, palette from `--sc-ref-series-*`, and — since #132 — a
 `gauge: { title: { color, fontSize } }` entry) registered with
-`echarts.registerTheme('sc-active', ...)`; charts re-init on change (see [charts](charts.md)).
+`echarts.registerTheme('sc-active', ...)`; charts re-init on change (see [charts](charts.md)). The same
+object reaches panel packs as `ctx.theme.echarts()` (ADR-0045, #274), so a pack's chart matches the
+core ones; the up/down candle colours left the theme with candlestick and are now the finance pack's
+settings, defaulting to `--sc-chart-up`/`--sc-chart-down`.
 
 The `gauge.title` entry styles the dial's region NAME (charts.md §Gauge dial label): ECharts
 themes are keyed BY SERIES TYPE, which is what lets a canvas-drawn label pick up the active theme

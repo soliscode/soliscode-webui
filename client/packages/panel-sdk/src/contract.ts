@@ -73,11 +73,20 @@ export interface PanelProblem {
 /** The theme a panel reads: resolved token values, by token name. */
 export interface PanelTheme {
   token(name: string): string | undefined;
+  /**
+   * The ECharts theme object the shell's own charts use, derived from the CURRENT tokens: text, axes,
+   * grid lines, tooltip, the series palette and the font (canvas text takes no part in the CSS cascade,
+   * so a chart that omits it draws in ECharts' default font). A pack that draws with ECharts passes it to
+   * `init` and, after `onChange`, to `setTheme`, so its chart matches the core charts.
+   */
+  echarts(): object;
   onChange(cb: () => void): Unsubscribe;
 }
 
 export interface PanelContext {
   readonly data: RowsData | SeriesData;
+  /** Whether the application bound `slot` (always true for a required slot): an optional slot may be absent. */
+  bound(slot: string): boolean;
   /** The view's `config`, validated, with every option's declared default applied. */
   readonly options: Readonly<Record<string, OptionValue>>;
   readonly settings: SettingsAccessor;

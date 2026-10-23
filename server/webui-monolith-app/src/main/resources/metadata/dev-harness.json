@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.9",
+  "metadataVersion": "1.22",
   "app": {
     "id": "dev-harness",
     "version": "0.1.0",
@@ -670,28 +670,19 @@
     {
       "id": "panel.candle-chart",
       "title": "Candle + Volume (demo)",
+      "description": "The finance pack's candlestick (ADR-0045 D9, #274): declared, bound and configured from metadata alone.",
       "view": {
-        "type": "chart",
+        "type": "finance.candlestick",
         "table": "ohlc-bars",
+        "bind": {
+          "time": "barStart",
+          "open": "open",
+          "high": "high",
+          "low": "low",
+          "close": "close",
+          "volume": "volume"
+        },
         "config": {
-          "chartType": "candlestick",
-          "xAxis": {
-            "column": "barStart",
-            "type": "time"
-          },
-          "series": [
-            {
-              "id": "s.ohlc",
-              "name": "Price",
-              "ohlc": {
-                "open": "open",
-                "high": "high",
-                "low": "low",
-                "close": "close"
-              },
-              "volume": "volume"
-            }
-          ],
           "historyDepth": 500
         }
       }

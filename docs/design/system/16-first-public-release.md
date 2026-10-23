@@ -78,7 +78,7 @@ Status as of 2026-10-22, established from `app-shell.tsx` `mountViewContent` (th
 | Text or Markdown panel | core | **gap** | new view type, on the public contract (G4). The Markdown is rendered without raw HTML, images follow the asset-ref rule (ADR-0026), and links are limited to `https:` and same-origin paths. |
 | Event log (`sc-event-log`) | core | **have** | enable from metadata, not an app-code prop (G5) |
 | Notification centre | core | **have** | none |
-| Candlestick with volume | **finance pack** | **have**, in core | move to the pack (ADR-0045 D9) |
+| Candlestick with volume | **finance pack** | **done** (#274): `finance.candlestick` | moved to the pack (ADR-0045 D9) |
 | Order book or depth ladder; depth chart; time and sales | finance pack | gap | after the move proves the contract; how many ship is decided in the finance pack's issue |
 | Code or text editor (`editor`, Monaco) | — | not built | **out of scope** (Phase 2/3). Publish accepts `editor` today and no client renders it, so it is removed from the accepted set (ADR-0045 D2). |
 | Geographic, scientific and operations packs | future packs | — | out of scope for this release |

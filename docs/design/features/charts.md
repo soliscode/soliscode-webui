@@ -1,6 +1,6 @@
 # Charts
 
-**Phase:** MVP (line, bar, area, candlestick); Phase 2 (catalog grown one tracked type at a time — T2/#122)
+**Phase:** MVP (line, bar, area; candlestick until #274 moved it to the finance panel pack); Phase 2 (catalog grown one tracked type at a time — T2/#122)
 
 ## Summary
 
@@ -15,7 +15,8 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
 - As a trader, I open a price chart on a symbol and see ticks appear in real time without the
   chart re-animating or the window jamming.
 - As a user, I zoom into a time range with the mouse wheel and read exact values off a crosshair.
-- As an app author, I define a candlestick view in metadata — no client code.
+- As an app author, I define a chart view in metadata — no client code. (A candlestick is the finance
+  pack's `finance.candlestick` view type, also metadata-only: [packs/finance-candlestick](packs/finance-candlestick.md).)
 
 ## Functional behavior
 
@@ -37,7 +38,7 @@ allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
   | type | binding | phase | spec | issue |
   |---|---|---|---|---|
   | `line` / `bar` / `area` | cartesian (T1) | MVP | [charts/line-bar-area](charts/line-bar-area.md) | — |
-  | `candlestick` | cartesian + OHLC quad (+ volume pane) | MVP | [charts/candlestick](charts/candlestick.md) | #55 |
+  | ~~`candlestick`~~ | moved to the finance pack as the view type `finance.candlestick` (ADR-0045 D9); publish refuses the chart type with a pointer | MVP → pack | [packs/finance-candlestick](packs/finance-candlestick.md) | #55, #274 |
   | `gauge` | **single-value** (one keyed row, one column — T16) | Phase 2 | [charts/gauge](charts/gauge.md) | #123 |
   | `pie` | category→value snapshot (rows-as-slices — T18) | Phase 2 | [charts/pie](charts/pie.md) | #124 |
   | `scatter` | cartesian (two value axes) | Phase 2 | (with its slice) | #125 |
@@ -49,7 +50,7 @@ allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
   placeholder** naming the type — never a silently-empty fallback chart (the legal N±1 skew
   case: new metadata, older bundle; ADR-0015). T-numbers are globally scoped to the charts
   area and stay stable across the per-type split (T1 lives in line-bar-area.md, T16 and the
-  dial-label geometry T19–T20 in gauge.md, T17 in candlestick.md, T18 in pie.md — they remain
+  dial-label geometry T19–T20 in gauge.md, T17 in packs/finance-candlestick.md, T18 in pie.md — they remain
   test-traceability anchors).
 
 ### Streaming behavior
@@ -72,10 +73,10 @@ allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
 ### Metadata binding
 
 - T9. Series→column binding is declared in view config: each series names `x` and `y` column
-  refs (per-type bindings in the type docs — e.g. candlestick's OHLC quad, T17), display name,
+  refs (per-type bindings in the type docs — e.g. the gauge's single value, T16), display name,
   and style hints. Bindings are validated against the table schema at metadata publish time, on
   source tables and on virtual tables through their compiled output schema (#272, ADR-0045 D6): every
-  bound column must exist; x must be numeric or a timestamp; y, OHLC and volume numeric; a `seriesKey`
+  bound column must exist; x must be numeric or a timestamp; y numeric; a `seriesKey`
   any type but `bytes` (`ChartColumns`, pinned by `metadata/vectors/charts`).
 - T10. Optional `seriesKey` column splits one table into N series dynamically (one series per
   distinct key value), with a configurable series cap.

@@ -9,6 +9,9 @@
     "client/packages/*": {
       "project": ["src/**/*.{ts,tsx}", "!src/gen/**"]
     },
+    "client/packs/*": {
+      "project": ["src/**/*.{ts,tsx}"]
+    },
     "client/apps/demo": {
       "entry": ["src/shell.tsx", "src/*.worker.ts", "e2e/**/*.spec.ts", "e2e-system/**/*.spec.ts"],
       "project": ["src/**/*.{ts,tsx}"]

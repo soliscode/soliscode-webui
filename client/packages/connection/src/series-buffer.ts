@@ -13,8 +13,8 @@
  *   for an existing `x`, else is appended. Returned as-is (no LTTB — the x values are categorical).
  *
  * Pure and host-agnostic: the buffer is fed by `push`/`pushMany` and read by `renderData`; the
- * chart wrapper owns the rAF flush (charts.md). Candlestick OHLC aggregation is not modeled here —
- * that path uses server-side bars, handled by the chart component.
+ * chart wrapper owns the rAF flush (charts.md). OHLC aggregation is not modeled here: a bar series
+ * (the finance pack's candlestick) reads server-side bars through `update`-mode buffers keyed by bar time.
  */
 
 export interface SeriesPoint {

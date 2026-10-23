@@ -7,7 +7,7 @@ import {
   THEME_DARK,
   THEME_LIGHT,
 } from './built-in-themes.js';
-import { chartUpDownColors, deriveEChartsTheme } from './echarts-theme.js';
+import { deriveEChartsTheme } from './echarts-theme.js';
 import { UI_FONT_FAMILY } from './ui-font.js';
 import { resolveTokens } from './resolve.js';
 
@@ -31,10 +31,12 @@ describe('deriveEChartsTheme', () => {
     ]);
   });
 
-  it('derives axis/grid colours and candlestick up/down', () => {
+  it('derives axis/grid colours', () => {
     expect(theme.categoryAxis.splitLine.lineStyle.color).toBe('#f0f0f0'); // --sc-chart-gridline → border-subtle
-    expect(theme.candlestick.itemStyle.color).toBe('#52c41a'); // up → --sc-color-success (light)
-    expect(theme.candlestick.itemStyle.color0).toBe('#ff4d4f'); // down → --sc-color-error (light)
+  });
+
+  it('carries no candlestick colours: candlestick moved to the finance pack (ADR-0045 D9)', () => {
+    expect(theme).not.toHaveProperty('candlestick');
   });
 
   it('styles the gauge dial label from the theme, per density and per colour scheme (#132)', () => {
@@ -79,18 +81,5 @@ describe('deriveEChartsTheme', () => {
     expect(fallback.color.length).toBeGreaterThan(0); // a default palette
     expect(fallback.textStyle.color).toMatch(/^#/);
     expect(fallback.gauge.title.fontSize).toBe(13); // a usable size even with no tokens at all
-  });
-
-  it('chartUpDownColors resolves the same bullish/bearish colours the candlestick uses (issue #55)', () => {
-    const resolved = resolveTokens(THEME_LIGHT, DENSITY_NORMAL);
-    const colors = chartUpDownColors(resolved);
-    expect(colors).toEqual({ up: '#52c41a', down: '#ff4d4f' });
-    // The candlestick's itemStyle uses the same source, so a volume bar tinted with these matches its candle.
-    expect(theme.candlestick.itemStyle.color).toBe(colors.up);
-    expect(theme.candlestick.itemStyle.color0).toBe(colors.down);
-  });
-
-  it('chartUpDownColors falls back to safe defaults for an empty token map', () => {
-    expect(chartUpDownColors({})).toEqual({ up: '#1ea672', down: '#dc2626' });
   });
 });

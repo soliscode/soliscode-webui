@@ -395,7 +395,10 @@ disambiguates when several handle it); the server rejects an `intent` target no 
 Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderId" }` in a table
 view's config enables tree display over a self-referencing key. Chart view config names the chart
 type, series→column bindings, and history depth; the known chart types are pinned cross-language
-by `metadata/vectors/charts` (features/charts.md T2). A `gauge` chart (metadataVersion 1.3+,
+by `metadata/vectors/charts` (features/charts.md T2). `chartType: "candlestick"`, and a series' `ohlc` or
+`volume` binding, are refused at every version since #274 with *"moved to the finance pack: use type
+finance.candlestick"* (ADR-0045 D9, a stated pre-1.0 exception to ADR-0015); the client shows its
+unsupported-chart placeholder with the same pointer. A `gauge` chart (metadataVersion 1.3+,
 features/charts/gauge.md T16) binds `gauge: { keyValue, column, min?, max?, unit? }` INSTEAD of
 `xAxis`/`series` — the value of `column` on the row whose single declared key column equals
 `keyValue` (the key column's value, not a RecordKey; tables without exactly one declared key entry

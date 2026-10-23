@@ -16,7 +16,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "../../../metadata/vectors/**",
-        "../../../protocol/swp/vectors/**"
+        "../../../protocol/swp/vectors/**",
+        "../../../client/packs/*/pack.json"
       ],
       "outputs": ["coverage/**"]
     },

@@ -513,6 +513,28 @@ modules (D10), enforced by a new dependency-cruiser rule. A chart building block
 is not SDK API is a **contract gap**, fixed by making it SDK API, never by a private import. The
 volume pane is the expected first gap.
 
+*(As built in #274: the volume pane was not a gap. The pack draws it with its own ECharts instance,
+since ECharts is a shared module. Two contract gaps were closed in the SDK:
+- `PanelTheme.echarts()`: the core charts' derived ECharts theme. Without it a pack would copy
+  `deriveEChartsTheme`, including the canvas font (#225), and drift.
+- `PanelContext.bound(slot)`: whether an optional slot is bound, so the volume pane does not depend on
+  whether data has arrived.
+
+The rule is `packs-use-only-the-public-contract` in `.dependency-cruiser.cjs`. It covers a pack's
+shipped code, not its tests. It was mutation-checked three ways: a workspace package, a relative path
+into another package, and an unlisted npm module.
+
+The one source the issue asked for is the checked-in `client/packs/<id>/pack.json`:
+- the monolith's Maven build copies it to `classpath:packs/`;
+- the shell inlines it and lazy-imports the module.
+
+Each side is pinned EQUAL to that directory, by `ViewTypeConfigurationTest` and the app-shell
+`packs.test.ts`, so the server and the shell cannot disagree.
+
+The release tooling stamps, packs and checks `client/packs/*` beside `client/packages/*`.
+`dev-harness.json` moved to metadataVersion 1.22 for the migrated panel. The `charts` vector's ohlc and
+volume column cases were dropped, because their rules now live in the pack's slots.)*
+
 **Docs updated in the same change:**
 - doc 02 (MVP chart list);
 - `features/charts.md` and `features/charts/candlestick.md` (which moves under the pack);

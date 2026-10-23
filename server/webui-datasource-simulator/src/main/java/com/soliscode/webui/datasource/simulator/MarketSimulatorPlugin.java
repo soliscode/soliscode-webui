@@ -401,7 +401,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
      * price walk — but it aggregates each symbol's ticks into a **current bar** (one row per symbol keyed
      * by symbol). Within a {@code barIntervalMs} bucket a tick patches high/low/close/volume; when the
      * wall-clock bucket rolls over, the row's {@code barStart} advances and open/high/low/close reset to the
-     * new tick's price — so the client OhlcFeed (update-mode keyed by x=barStart) grows a candle time series.
+     * new tick's price — so the finance pack's candlestick (bars upserted by x=barStart) grows a candle time series.
      */
     private Subscription subscribeOhlc(final SubscriptionListener listener) {
         final Random rnd = new Random(seed);

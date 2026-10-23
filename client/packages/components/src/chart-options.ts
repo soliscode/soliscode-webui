@@ -9,20 +9,15 @@
  * The builder primitive is **per-series** ({@link buildSeries}): one declared template + one resolved
  * instance (id/name/colour) → one ECharts series. Both the static path here and the `seriesKey`
  * fan-out (registered at runtime; T10b) share it, so series shaping never forks.
- * `registerChartType` is the Phase-2 extension point; the MVP types (`line | area | bar |
- * candlestick`, doc 02) are registered as built-ins.
+ * `registerChartType` is the Phase-2 extension point; the cartesian types (`line | area | bar`, doc 02)
+ * are registered as built-ins. Candlestick is the finance pack's (`finance.candlestick`, ADR-0045 D9).
  */
-import type {
-  BarSeriesOption,
-  CandlestickSeriesOption,
-  EChartsOption,
-  LineSeriesOption,
-} from 'echarts';
+import type { BarSeriesOption, EChartsOption, LineSeriesOption } from 'echarts';
 
 import type { ChartSeries, ChartViewConfig } from './chart-config.js';
 
 /** The streaming series options the MVP builders emit. */
-export type ChartSeriesOption = LineSeriesOption | BarSeriesOption | CandlestickSeriesOption;
+export type ChartSeriesOption = LineSeriesOption | BarSeriesOption;
 
 /** The resolved presentation for one series instance: its id/name and an optional explicit colour. */
 export interface SeriesInstanceRef {
@@ -34,7 +29,7 @@ export interface SeriesInstanceRef {
 
 /**
  * A chart-type → per-series builder (charts.md `ChartOptionBuilder`, now per-series). The `template`
- * carries the binding (`column` / `ohlc`); the `instance` carries the resolved id/name/colour. Returns
+ * carries the binding (`column`); the `instance` carries the resolved id/name/colour. Returns
  * `null` when the template lacks the binding the type needs (e.g. a line series with no `column`).
  */
 export type ChartSeriesBuilder = (
@@ -218,25 +213,9 @@ const barSeriesBuilder: ChartSeriesBuilder = (template, instance) => {
   };
 };
 
-// Candlestick up/down colours come from the theme (`--sc-up`/`--sc-down`, echarts-theme.ts); a
-// per-series single colour would mis-paint both directions, so it is intentionally not applied here.
-const candlestickSeriesBuilder: ChartSeriesBuilder = (template, instance) => {
-  if (template.ohlc === undefined) {
-    return null;
-  }
-  return {
-    id: instance.id,
-    name: instance.name,
-    type: 'candlestick',
-    animation: false,
-    data: [],
-  };
-};
-
 registerChartType('line', lineSeriesBuilder(false));
 registerChartType('area', lineSeriesBuilder(true));
 registerChartType('bar', barSeriesBuilder);
-registerChartType('candlestick', candlestickSeriesBuilder);
 
 /**
  * Build one ECharts series from a template + instance, or `null` when the template lacks the binding
@@ -255,84 +234,6 @@ export function buildSeries(
   return builder(template, instance);
 }
 
-/** Bullish/bearish colours for per-bar volume tinting, resolved from the active theme (issue #55). */
-export interface VolumeTint {
-  up: string;
-  down: string;
-}
-
-/**
- * The single candle template that gets a paired volume bar, or `undefined` for none. Only **one** volume
- * pane is supported (issue #55): multiple candle templates — or a multi-key `seriesKey` fan-out — would
- * overlap their volume bars on the one shared volume grid, and the candles themselves already overlap, so
- * an elaborate multi-volume layout is false correctness (deferred behind a real OHLC source). So volume
- * renders only for the FIRST `volume`+`ohlc` template, and for a `seriesKey` chart only when the fan-out
- * is single-key (`seriesCap === 1`). This is the ONE decision point shared by the option builder, the
- * data feeds, and the runtime series registration, so all three agree on exactly which volume exists.
- */
-export function volumeTemplate(config: ChartViewConfig): ChartSeries | undefined {
-  if (config.chartType !== 'candlestick') {
-    return undefined;
-  }
-  const seriesKeyed = config.seriesKey !== undefined && config.seriesKey !== '';
-  if (seriesKeyed && config.seriesCap !== 1) {
-    return undefined; // a multi-key fan-out's volume bars would overlap — suppressed (issue #55)
-  }
-  return config.series.find((t) => t.volume !== undefined && t.ohlc !== undefined);
-}
-
-/**
- * The ECharts series id of a candlestick template's paired volume bar. Shared by the option builder and
- * the data feed so the flush (merge-by-id) lands the volume data on the right series. The `seriesKey`
- * fan-out uses raw data VALUES as candle series ids (issue #55), so the volume id is namespaced with a
- * leading NUL delimiter — a control char that isn't expected in our decoded-string data path. A candle id
- * (a value) equals a volume id only if a value STARTS WITH that NUL marker, so in practice they never
- * collide. (A plain suffix like `id + '::vol'` would collide with a value literally `<other>::vol`.)
- */
-export function volumeSeriesId(baseId: string): string {
-  return `\u0000vol:${baseId}`;
-}
-
-/**
- * The paired volume bar for a candlestick template (T17 "volume sub-chart", features/charts/candlestick.md), bound to the volume grid
- * (xAxisIndex/yAxisIndex 1). Returns `null` when the template declares no `volume`. Axis indices live
- * here (not in the per-type builder) so the candlestick series stays grid-agnostic for the single-grid
- * and seriesKey paths.
- */
-export function buildVolumeSeries(
-  template: ChartSeries,
-  instance: SeriesInstanceRef,
-  tint?: VolumeTint
-): ChartSeriesOption | null {
-  // Volume needs the candle too — the bar carries its candle's direction, and the data feed requires
-  // open/close (chart-stream.ts). No ohlc ⇒ no candle series either, so no paired volume bar (issue #55).
-  if (template.volume === undefined || template.ohlc === undefined) {
-    return null;
-  }
-  return {
-    id: volumeSeriesId(instance.id),
-    name: `${instance.name} Vol`,
-    type: 'bar',
-    xAxisIndex: 1,
-    yAxisIndex: 1,
-    animation: false,
-    // Per-bar up/down tint driven by the volume feed's direction dimension `[x, vol, dir]` (dir `0` =
-    // down), so a volume bar matches its candle (issue #55). Omitted (theme default) with no tint.
-    ...(tint !== undefined
-      ? {
-          itemStyle: {
-            color: (params: { value?: unknown }): string => {
-              const value = params.value;
-              const dir = Array.isArray(value) ? (value as unknown[])[2] : undefined;
-              return dir === 0 ? tint.down : tint.up;
-            },
-          },
-        }
-      : {}),
-    data: [],
-  };
-}
-
 /** The static series skeletons for a config: one per declared series (the non-`seriesKey` path). */
 function staticSeries(config: ChartViewConfig): ChartSeriesOption[] {
   const out: ChartSeriesOption[] = [];
@@ -349,20 +250,6 @@ function staticSeries(config: ChartViewConfig): ChartSeriesOption[] {
   return out;
 }
 
-/** The paired volume bar for a candlestick config — at most one (the primary; {@link volumeTemplate}). */
-function staticVolumeSeries(config: ChartViewConfig, tint?: VolumeTint): ChartSeriesOption[] {
-  const template = volumeTemplate(config);
-  if (template === undefined) {
-    return [];
-  }
-  const series = buildVolumeSeries(
-    template,
-    { id: template.id, name: template.name ?? template.id },
-    tint
-  );
-  return series !== null ? [series] : [];
-}
-
 /** True when the view fans series out dynamically by a `seriesKey` column. */
 function isSeriesKeyed(config: ChartViewConfig): boolean {
   return config.seriesKey !== undefined && config.seriesKey !== '';
@@ -375,7 +262,7 @@ function isSeriesKeyed(config: ChartViewConfig): boolean {
  * no fixed legend `data`: series are registered at runtime (one per distinct key value) and the legend
  * auto-derives from them.
  */
-export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTint): EChartsOption {
+export function buildChartOption(config: ChartViewConfig): EChartsOption {
   const dynamic = isSeriesKeyed(config);
   // A time/value axis auto-scales to its data extent; a category axis derives its categories from
   // the x values (`scale` is a value/log-axis option only, so it lives on the y axis). The three
@@ -387,12 +274,7 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
     return wholeOption(config); // a non-cartesian type: self-contained, no cartesian scaffold
   }
   const primary = dynamic ? [] : staticSeries(config);
-  // Volume sub-chart (at most one pane, {@link volumeTemplate}): the static path builds the one bar now;
-  // a single-key seriesKey candlestick registers its bar at runtime (issue #55), but the volume PANE
-  // (grids/axes) is still set up here so that fanned volume bar has a grid 1 to bind to.
-  const volume = dynamic ? [] : staticVolumeSeries(config, volumeTint);
-  const wantsVolumePane = volumeTemplate(config) !== undefined;
-  const series = [...primary, ...volume];
+  const series = primary;
   // Explicit layout (#112): without a position the legend lands wherever ECharts defaults it,
   // colliding with the x-axis labels + zoom slider in the bottom strip. It gets its OWN band —
   // top, or (the default, #117) bottom — and the other strips re-derive their insets below.
@@ -415,50 +297,6 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
   // bottom: grid top 12; slider shifts up by the band (bottom 34); the legend owns 0..26.
   const gridTop = legendAtTop ? 34 : 12;
   const sliderBottom = legendAtTop ? 8 : 34;
-
-  if (wantsVolumePane) {
-    // Dual grid: candlestick on grid 0 (default axis indices), the volume bars on grid 1. A shared
-    // dataZoom and a linked axisPointer keep the two panes in lockstep (charts/candlestick.md T17 sub-chart).
-    return {
-      animation: false,
-      legend,
-      tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
-      axisPointer: { link: [{ xAxisIndex: 'all' }] },
-      grid: [
-        // Top clearance holds the legend band only when the legend is up there (#112/#117); the
-        // degenerate-overlap threshold is per-branch below (both accepted — the chart is
-        // unreadable at those heights either way).
-        { left: 50, right: 16, top: gridTop, height: '54%' },
-        // BOTTOM-anchored (not a % height): the volume pane shrinks on short panels so its
-        // x-axis labels keep a constant clearance above the slider band (measured in the !304
-        // review — a % height overprinted the slider below ~360px). Trade: the pane grows a
-        // little past 16% on tall panels.
-        // top branch: the #112 baseline exactly (height 0.28H−52; degenerates below ~186px).
-        // bottom branch: the legend's 26px band sits underneath, so the pane's TOP anchor rises
-        // to 66% to track the #112 height curve (0.34H−78 ≈ 0.28H−52 around typical panel
-        // heights; degenerates below ~229px — #117 design review, accepted).
-        legendAtTop
-          ? { left: 50, right: 16, top: '72%', bottom: 52 }
-          : { left: 50, right: 16, top: '66%', bottom: 78 },
-      ],
-      dataZoom: [
-        { type: 'inside', xAxisIndex: [0, 1] },
-        // The slider's drag handles overhang the declared band by ~7px (bottom 6 clipped them by
-        // 1px at the #112 baseline); height 16 keeps the same 24px total band, shifted up by the
-        // legend band when the legend sits at the bottom.
-        { type: 'slider', xAxisIndex: [0, 1], bottom: sliderBottom, height: 16 },
-      ],
-      xAxis: [
-        { type: xType, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false } },
-        { type: xType, gridIndex: 1 },
-      ],
-      yAxis: [
-        { type: 'value', scale: true, gridIndex: 0 },
-        { type: 'value', gridIndex: 1, splitNumber: 2 },
-      ],
-      series,
-    };
-  }
 
   return {
     animation: false,

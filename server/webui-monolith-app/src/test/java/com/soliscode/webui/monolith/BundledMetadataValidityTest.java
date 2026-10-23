@@ -33,6 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class BundledMetadataValidityTest {
 
+    /** The shipped deployment's view types: the core ones plus the first-party packs (#274). */
+    private static final ViewTypeCatalog SHIPPED = new ViewTypeConfiguration().viewTypeCatalog();
+
     private final MetadataValidator validator = new MetadataValidator();
 
     @ParameterizedTest
@@ -42,7 +45,7 @@ class BundledMetadataValidityTest {
         // With the compiled virtual-table schemas, exactly as MetadataService publishes it (#272): a
         // chart bound to a virtual table is checked here, not only at boot.
         final List<MetadataError> errors =
-                validator.validate(json, MetadataService.validateVirtualTables(json, ViewTypeCatalog.CORE));
+                validator.validate(json, MetadataService.validateVirtualTables(json, SHIPPED));
         assertTrue(errors.isEmpty(), () -> name + ".json has validation errors: " + errors);
     }
 
@@ -83,7 +86,7 @@ class BundledMetadataValidityTest {
         final String derived = MetadataService.bundledUpdateJson(baseline);
 
         final List<MetadataError> errors =
-                validator.validate(derived, MetadataService.validateVirtualTables(derived, ViewTypeCatalog.CORE));
+                validator.validate(derived, MetadataService.validateVirtualTables(derived, SHIPPED));
         assertTrue(errors.isEmpty(), () -> "derived v2 has validation errors: " + errors);
 
         final JsonNode root = new ObjectMapper().readTree(derived);

@@ -4,14 +4,15 @@
  * {@link ./table-config}, it lives in `@soliscode/components` — below the shell's interpreter — so
  * the chart depends on no shell types; the shell parses metadata into this shape.
  *
- * MVP chart types are `line | area | bar | candlestick` (doc 02; features/charts/line-bar-area.md T1); the full
+ * Core chart types are `line | area | bar | gauge | pie` (doc 02; features/charts/line-bar-area.md T1).
+ * Candlestick moved to the finance panel pack (`finance.candlestick`, ADR-0045 D9). The full
  * ECharts catalog arrives in Phase 2 via an `echartsOptions` pass-through (T2), not modeled here.
  * This is the structural contract; presentation defaults (palette colors, axis fonts, point
  * budgets) are applied by the chart from the active theme, not baked in here.
  */
 
 /** The MVP chart types (features/charts/line-bar-area.md T1). */
-export type ChartType = 'line' | 'area' | 'bar' | 'candlestick' | 'gauge' | 'pie';
+export type ChartType = 'line' | 'area' | 'bar' | 'gauge' | 'pie';
 
 /**
  * The gauge single-value binding (features/charts/gauge.md T16, #123): the value of `column` on the row
@@ -38,17 +39,9 @@ export interface PieBinding {
   limit: number;
 }
 
-/** OHLC column bindings for a candlestick series (features/charts/candlestick.md T17). */
-export interface OhlcBinding {
-  open: string;
-  high: string;
-  low: string;
-  close: string;
-}
-
 /**
  * One chart series bound to the view's table. `line | area | bar` series bind a single `column`
- * (the y value); `candlestick` series bind `ohlc` (+ optional `volume` sub-series). The x value
+ * (the y value). The x value
  * comes from the shared {@link ChartXAxis}. When the view sets `seriesKey`, the declared series act
  * as a template instantiated once per distinct key value (features/charts.md T10).
  */
@@ -57,17 +50,8 @@ export interface ChartSeries {
   id: string;
   /** Display name (legend/tooltip); falls back to `id` when absent. */
   name?: string;
-  /** The y-value column ref (line/area/bar). Mutually exclusive with `ohlc`. */
+  /** The y-value column ref (line/area/bar). */
   column?: string;
-  /** OHLC column refs (candlestick). Mutually exclusive with `column`. */
-  ohlc?: OhlcBinding;
-  /**
-   * Optional volume column rendered as a paired bar in a volume **sub-chart** below the candlestick
-   * (features/charts/candlestick.md T17), tinted up/down per bar. Only ONE volume pane is supported (#55): the
-   * FIRST `volume`+`ohlc` template renders volume, and a `seriesKey` fan-out only when single-key
-   * (`seriesCap === 1`) — multi-template / multi-key volume would overlap the one grid, so it's suppressed.
-   */
-  volume?: string;
   /** Value format id (doc 07 formats: price, compactInt, …) for the tooltip/crosshair readout. */
   format?: string;
   /** Optional fixed color; defaults to the next `--sc-ref-series-*` palette entry when absent. */

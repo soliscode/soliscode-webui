@@ -75,7 +75,7 @@ monolith path < 50 ms p95 at 50k/sec simulator rate (leaves budget for bus + sca
 
 21. Grid v2: editing, column groups, hierarchical rows (server tree + SUBSCRIBE_UPDATE expand),
     search, user filters, column persistence in view state.
-22. Charts: ECharts wrapper with streaming buffers + downsampling; line/bar/area/candlestick;
+22. Charts: ECharts wrapper with streaming buffers + downsampling; line/bar/area/candlestick (candlestick since moved to the finance panel pack, #274, ADR-0045 D9);
     chart view metadata binding.
 23. Theming + settings framework (ADR-0017): color tokens (seeds→semantic→component; refined to a two-tier-editable palette by ADR-0020)
     via CSS `var()` chains with seed→ramp generation (OKLCH) and concrete resolution for AntD/

@@ -1040,8 +1040,6 @@ describe('interpret — chart view config (M6.22)', () => {
         id: 's.bid',
         name: 'Bid',
         column: 'bid',
-        ohlc: undefined,
-        volume: undefined,
         format: 'price',
         color: '#26c281',
       },
@@ -1049,8 +1047,6 @@ describe('interpret — chart view config (M6.22)', () => {
         id: 's.ask',
         name: undefined,
         column: 'ask',
-        ohlc: undefined,
-        volume: undefined,
         format: undefined,
         color: undefined,
       },
@@ -1062,15 +1058,13 @@ describe('interpret — chart view config (M6.22)', () => {
     expect(cfg?.updateCadenceMs).toBe(200);
   });
 
-  it('parses candlestick OHLC + volume bindings', () => {
+  it('chartType candlestick is no longer a core type: the placeholder, its ohlc/volume ignored (ADR-0045 D9)', () => {
     const cfg = firstView(model, 'panel.ohlc')?.chartConfig;
-    expect(cfg?.chartType).toBe('candlestick');
+    expect(cfg?.unsupportedChartType).toBe('candlestick');
     expect(cfg?.series[0]).toEqual({
       id: 's.ohlc',
       name: undefined,
       column: undefined,
-      ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' },
-      volume: 'vol',
       format: undefined,
       color: undefined,
     });

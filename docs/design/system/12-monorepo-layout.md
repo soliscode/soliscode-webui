@@ -59,7 +59,10 @@ soliscode-webui/
 │   │   ├── layout/                  # Dockview integration, window manager
 │   │   ├── theme/                   # token sets, AntD bridge
 │   │   ├── settings/                # registry, cascade, dialogs
+│   │   ├── panel-sdk/               # the public panel contract (ADR-0045 D4)
 │   │   └── app-shell/               # metadata interpreter, composition root
+│   ├── packs/                       # first-party panel packs, on panel-sdk ONLY (ADR-0045 D9)
+│   │   └── finance/                 # finance.candlestick; pack.json is also the server's declaration
 │   └── apps/
 │       └── dev-harness/             # component playground / manual test app
 ├── examples/
