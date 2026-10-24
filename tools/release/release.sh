@@ -293,6 +293,10 @@ if ! done_step checked; then
   done
   "${src_lib[@]}" check-files "$mc/files" "$VERSION"
   # The panel packs install by the documented recipe and the staged UI server serves them (ADR-0046 D9).
+  # Purged FIRST: the consumer check above resolved V into ~/.m2 through ITS repository id, and
+  # pack-install-check refuses a ~/.m2 holding V and asserts every V artifact came through its own (#292).
+  # The jar it runs was already copied to $mc/files.
+  purge_m2
   bash "$DIR/src/tools/release/pack-install-check.sh" "$VERSION" "$STAGING_URL" \
     "$mc/files/webui-monolith-app-$VERSION.jar" || die "the staged panel packs do not install and serve"
 

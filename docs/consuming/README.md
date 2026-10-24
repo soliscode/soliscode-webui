@@ -39,8 +39,15 @@ POM and `package.json` name a version, never a location.
 ```
 
 then `<webui.version>0.1.N</webui.version>`. [`tools/plugin-template`](../../tools/plugin-template)'s
-`webui-release` profile is the same block, and the release process builds the template through it
-before publishing, so this recipe is under test.
+`webui-release` profile is the same block, except that its repository id is `webui-plugin-release`
+and it takes the URL from the `webui.release.repo` property. The release process builds the template through that profile before
+publishing, so this recipe is under test.
+
+**Keep repository ids distinct.** If your POM also declares a repository, give it an id of its own,
+never `webui-release`. A `settings.xml` repository with the same id **replaces** the POM's, so the
+POM's URL is silently ignored (#292). That is why the template and
+[`pack-install/pom.xml`](pack-install/pom.xml) each use their own id. Maven also asks a `settings.xml`
+repository before a POM's.
 
 **A plugin bundle is a classifier**, and nothing resolves it for you: to run a framework plugin such as
 Kafka, fetch `com.soliscode.webui:webui-plugin-kafka:${webui.version}:jar:plugin` yourself (e.g.

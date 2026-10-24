@@ -255,6 +255,17 @@ check exists because of a specific consumer:
 The template profile's repository id (`webui-release`) is the one consumers copy; staging uses its
 own id (D3).
 
+> **Amended (#292):** the template's repository id is now `webui-plugin-release`. With `webui-release`
+> it matched the `~/.m2/settings.xml` repository `docs/consuming` tells consumers to create, and a
+> settings repository REPLACES a POM's with the same id, so `--repo` was silently ignored: the check
+> resolved from the final repository instead of staging (a false red during a release, measured). The
+> released check now also asserts that every `com.soliscode.webui:*:0.1.N` it resolved records the
+> template's id in `_remote.repositories` (`release_lib.py resolved-from`), and
+> `pack-install-check.sh` does the same for `webui-pack-install`. Measured as well: a settings
+> repository is asked BEFORE the POM's, so a distinct id alone would still take 0.1.N from one that
+> already held it. A release cannot meet that (`release.sh` refuses a version the final repository
+> has), and if it ever does, the assertion fails rather than passing on the wrong artifacts.
+
 **Publish**:
 - Maven goes in via D6.
 - npm publishes **leaves first**: protocol, expr, layout, theme → connection → data → components →

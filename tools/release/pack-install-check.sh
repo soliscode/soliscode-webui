@@ -9,6 +9,13 @@
 #    each pack through the BOM, so a BOM entry with the wrong type or version fails here. It runs TWICE,
 #    `rm -rf` first each time, as an upgrade would: the second run must reinstall despite the plugin's
 #    markers (`-DoverWriteReleases=true`), or an operator re-running it gets an empty directory.
+#    Then every com.soliscode.webui:*:<version> in ~/.m2 must record the install pom's repository id
+#    (`webui-pack-install`) in `_remote.repositories`: "it installed" does not say from WHERE, and a
+#    ~/.m2/settings.xml repository or mirror is asked before the POM's (#292). So it refuses to start
+#    while ~/.m2 already holds <version>, which would be resolved from the cache instead
+#    (tools/release/release.sh purges immediately before calling it). ~/.m2 means $MAVEN_REPO_LOCAL or
+#    ~/.m2/repository, release.sh's convention; Maven itself does not read that variable, and a mismatch
+#    fails safe here ("nothing was resolved").
 # 2. Starts the jar with NO profile (what a consumer runs; its bundled document names no pack) on a free
 #    port, with that packs directory, and waits up to 120 s for /packs/index.json.
 # 3. Checks the index lists every pack with its bundle and no problem, and that each bundle is served as
@@ -32,6 +39,9 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/webui-pack-install.XXXXXX")"
 fail() { echo "pack-install-check: $*" >&2; exit 1; }
 
 [[ -f "$JAR" ]] || fail "no UI server jar at $JAR"
+M2="${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}"
+cached="$(ls -d "$M2"/com/soliscode/webui/*/"$VERSION" 2>/dev/null | head -3 || true)"
+[[ -z "$cached" ]] || fail "~/.m2 already holds $VERSION, so the install would resolve the cache, not $REPO: $cached"
 PACKS="$WORK/packs"
 mkdir -p "$PACKS"
 # A copy of the documented pom, so the plugin's markers land in the scratch directory, not the checkout.
@@ -72,6 +82,9 @@ install() {
 install 1
 install 2   # a reinstall of the same version, as an upgrade's re-run would be
 echo "  ok    ${ids[*]} installed by the documented recipe, twice"
+python3 -I "$root/tools/release/release_lib.py" resolved-from "$M2" "$VERSION" webui-pack-install \
+  || fail "a webui $VERSION artifact came from another repository (listed above), not $REPO"
+echo "  ok    every webui $VERSION artifact came from $REPO (the install pom's repository)"
 
 PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 java -jar "$JAR" --server.port="$PORT" --webui.packs.dir="$PACKS" > "$WORK/server.log" 2>&1 &
