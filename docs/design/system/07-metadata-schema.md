@@ -14,9 +14,9 @@
   `app-definition.schema.json` (ADR-0045 §S7, #277), for editor completion and hover. It is never
   stricter than publish: it checks only what publish closes at every metadata version (a pack view's
   `bind`, `config` and `settingDefaults`, a core view's `settingDefaults` keys, a setting default's
-  type), and describes everything else. It is not version-aware. It covers the core view types and the
-  first-party packs; `soliscode-app-schema --pack <dir>` composes one for a deployment with operator
-  packs. A document may name it in a top-level `"$schema"`, which publish ignores.
+  type), and describes everything else. It is not version-aware. It covers the core view types only (no
+  pack is built in, ADR-0046 D8); `soliscode-app-schema --pack <dir>` composes one for a deployment's
+  installed packs, finance included. A document may name it in a top-level `"$schema"`, which publish ignores.
 - Identifiers are namespaced strings (`watchlist.equities`); references are by id. Definitions
   are immutable per version; publishing creates a new version.
 

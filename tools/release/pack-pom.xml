@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The pom of a panel pack's Maven artifact (ADR-0046 D3): com.soliscode.webui:webui-pack-@ID@:@VERSION@,
+  a zip of the pack's install directory. release.sh renders it (release_lib.py pack-pom) and deploys it
+  with deploy:deploy-file, which does NOT interpolate a pom: every value here must be literal once
+  rendered, and pack-pom refuses one that is not. Its project metadata follows the reactor's poms
+  (name, description, licenses); doc 16 G6's url, scm and developers arrive with #283/#284.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.soliscode.webui</groupId>
+  <artifactId>webui-pack-@ID@</artifactId>
+  <version>@VERSION@</version>
+  <packaging>zip</packaging>
+  <name>SolisCode WebUI — panel pack @ID@</name>
+  <description>The @ID@ panel pack's install directory (pack.json, pack-index.json, its bundle): unzip it
+    into the UI server's webui.packs.dir and restart (docs/consuming/README.md, ADR-0046).</description>
+  <licenses>
+    <license>
+      <name>Apache License, Version 2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+    </license>
+  </licenses>
+</project>

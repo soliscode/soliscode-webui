@@ -302,11 +302,11 @@ publish checks at every metadata version, such as a pack view's `bind` and `conf
 default's type, and it is not version-aware. **Publish is the authority**: publish your document and
 read the rejection message, which names the field and the rule.
 
-The schema covers the core view types and the first-party packs. A deployment with operator panel packs
-composes its own schema from their `pack.json` files:
+The published schema covers the core view types only: no panel pack is built in. A deployment composes
+its own schema from the `pack.json` of each pack it installs (§6), finance included:
 
 ```bash
-npx -p @soliscode/app-schema soliscode-app-schema --pack /etc/webui/packs/mypack --out app-definition.schema.json
+npx -p @soliscode/app-schema soliscode-app-schema --pack /opt/webui/packs/finance --out app-definition.schema.json
 ```
 
 **Ship your own definition without rebuilding the server.** `webui.metadata.bundled` takes a `file:`
@@ -362,6 +362,47 @@ inert — which is also how you stage one safely.
 
 Until it lands, a plugin can be developed and tested against the SPI and the TCK — which is most of
 the work — but not loaded into a running UI service.
+
+## 6. Install panel packs
+
+A panel pack (the finance pack's `finance.candlestick`, or your own) is **installed on the UI server**,
+never compiled into the shell (ADR-0046): put its directory in `webui.packs.dir` (`WEBUI_PACKS_DIR`),
+restart, and route `/packs/` to the UI server in your proxy (doc 11). A document naming a pack type the
+server has not installed fails publish; the shell loads each pack from `/packs` the first time one of its
+panels opens. Install packs from the **same release** as the UI server.
+
+**From Maven.** Each pack is `com.soliscode.webui:webui-pack-<id>:0.1.N:zip`, managed by `webui-bom`. Copy
+[`pack-install/pom.xml`](pack-install/pom.xml), keep one `<dependency>` per pack you install, and run:
+
+```bash
+rm -rf /opt/webui/packs/finance
+mvn -f pack-install/pom.xml -Dwebui.version=0.1.N dependency:unpack-dependencies \
+    -DincludeTypes=zip -DoutputDirectory=/opt/webui/packs -DoverWriteReleases=true
+```
+
+Add `-Dwebui.release.repo=<url>` when your releases are not in the local default repository. Two details
+the command depends on, both learned the hard way:
+
+- `dependency:unpack -Dartifact=…` is **not** a substitute: that goal has no `remoteRepositories`
+  parameter, so it would quietly ignore your repository;
+- `-DoverWriteReleases=true` (this goal's spelling; `mdep.overWriteReleases` belongs to `unpack`) makes
+  a re-run of the same version unpack again. Without it the plugin's markers skip it and, after the
+  `rm -rf`, leave an empty directory.
+
+The release runs exactly this command against every release before publishing
+(`tools/release/pack-install-check.sh`).
+
+**From npm.** The package `@soliscode/pack-<id>` has no importable code; its `dist/` is the install
+directory:
+
+```bash
+rm -rf /opt/webui/packs/finance && mkdir -p /opt/webui/packs/finance
+cp -R node_modules/@soliscode/pack-finance/dist/. /opt/webui/packs/finance/
+```
+
+**An application that uses a pack** cannot be the server's bundled document, which is validated at boot
+against whatever is installed: ship it as a file, `--webui.metadata.bundled=file:/etc/myapp/app.json`,
+beside the packs directory.
 
 ---
 

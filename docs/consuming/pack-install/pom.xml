@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Installs the SolisCode panel packs a deployment uses into webui.packs.dir (ADR-0046 D3).
+  docs/consuming/README.md §Panel packs shows how to run it; the release runs it, as written there,
+  against every release before publishing (tools/release/pack-install-check.sh).
+
+    rm -rf /opt/webui/packs/finance
+    mvn -f pack-install/pom.xml -Dwebui.version=0.1.N dependency:unpack-dependencies \
+        -DincludeTypes=zip -DoutputDirectory=/opt/webui/packs -DoverWriteReleases=true
+
+  then restart the UI server: packs are read at boot. Each pack's zip holds one folder named by its id.
+  Add a <dependency> per pack you install; the BOM supplies its version and type.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>local.webui</groupId>
+  <artifactId>webui-pack-install</artifactId>
+  <version>1</version>
+  <packaging>pom</packaging>
+
+  <properties>
+    <!-- The framework release to install from: the same version as the UI server (ADR-0046 D4). -->
+    <webui.version>REQUIRED</webui.version>
+    <!-- Where releases are published (ADR-0043): the local default; your release repository otherwise. -->
+    <webui.release.repo>file://${user.home}/.soliscode/maven-repo</webui.release.repo>
+  </properties>
+
+  <repositories>
+    <!-- Its own id: a ~/.m2/settings.xml repository with the same id (docs/consuming's `webui-release`
+         profile) would REPLACE this one, and -Dwebui.release.repo would then be silently ignored. -->
+    <repository>
+      <id>webui-pack-install</id>
+      <url>${webui.release.repo}</url>
+      <releases><enabled>true</enabled></releases>
+      <snapshots><enabled>false</enabled></snapshots>
+    </repository>
+  </repositories>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.soliscode.webui</groupId>
+        <artifactId>webui-bom</artifactId>
+        <version>${webui.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-pack-finance</artifactId>
+      <type>zip</type>
+    </dependency>
+  </dependencies>
+</project>

@@ -157,7 +157,8 @@ the link controls, an instance id, keep-alive and panel settings for free. A fra
 must be *linkable* has to be the second shape — the first cannot be linked at all, and a pick cannot
 even start without an identity (ADR-0032 §5, partially reversing ADR-0028). A single-view panel is the degenerate one-leaf tree; the user docks
 and resizes panels but cannot rearrange views within one. `custom` resolves from the **runtime
-view-type registry** — compiled-in registration today, plus metadata-referenced content-hashed
+view-type registry** *(superseded: ADR-0045 replaced `custom` with pack view types, and ADR-0046 compiles
+no pack in; every pack loads from `/packs`)* — compiled-in registration today, plus metadata-referenced content-hashed
 ES-module bundles loaded by direct dynamic `import()` (self-hosted by default; Phase 3, ADR-0021,
 doc 05). The `editor` slot is
 reserved in MVP: until

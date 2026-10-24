@@ -1,7 +1,8 @@
 # Panel pack type: `finance.candlestick`
 
 **Phase:** first public release (#274, ADR-0045 D9). **Pack:** `finance`
-(`client/packs/finance`, npm `@soliscode/pack-finance`, compiled into the shell). Before #274 this was
+(`client/packs/finance`; installed into `webui.packs.dir` like any pack, ADR-0046: Maven
+`webui-pack-finance:zip` or npm `@soliscode/pack-finance`'s `dist/`). Before #274 this was
 the core chart type `chartType: "candlestick"` (MVP, #55); publish now refuses that chart type, and
 the `ohlc`/`volume` series bindings, with *"moved to the finance pack: use type finance.candlestick"*.
 
@@ -67,5 +68,6 @@ T17 (the charts area's number for the candlestick, kept as a test-traceability a
 
 ## Consumers
 
-The dev-harness (`panel.candle-chart`, over the simulator's `ohlc-bars`), with its browser spec in
-`client/apps/dev-harness/e2e/chart.spec.ts`.
+The dev-harness e2e suite: `tools/e2e-monolith.sh` installs the pack, and
+`client/apps/dev-harness/e2e/chart.spec.ts` publishes `panel.candle-chart` (over the simulator's
+`ohlc-bars`) through `/dev/metadata/extend`, since a bundled document never names a pack type.

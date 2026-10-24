@@ -252,10 +252,10 @@ The kit test (#276) stays as it is.
     ```bash
     rm -rf /opt/webui/packs/finance
     mvn -f pack-install/pom.xml -Dwebui.version=0.1.N dependency:unpack-dependencies \
-        -DincludeTypes=zip -DoutputDirectory=/opt/webui/packs -Dmdep.overWriteReleases=true
+        -DincludeTypes=zip -DoutputDirectory=/opt/webui/packs -DoverWriteReleases=true
     ```
 
-    `-Dmdep.overWriteReleases=true` makes a reinstall of the same version unpack again, despite the
+    `-DoverWriteReleases=true` makes a reinstall of the same version unpack again, despite the
     markers.
 - **npm:**
 

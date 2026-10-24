@@ -248,6 +248,22 @@ if ! done_step built; then
     mvn -B -Drevision="$VERSION" -P consumer-artifacts -DskipTests -Djacoco.skip=true deploy \
       -DaltDeploymentRepository="webui-release-staging-$VERSION::file://$DIR/maven" > "$DIR/build-maven.log" 2>&1 \
       || { grep -E '^\[ERROR\]' "$DIR/build-maven.log" | head -20; exit 1; }
+    # Each panel pack's install directory, as a zip (ADR-0046 D3): from THIS build's dist/, deployed beside
+    # the modules. Not a reactor module, so `mvn verify` never needs the client build. deploy-file does
+    # not interpolate a pom, so pack-pom renders it first and refuses anything left unrendered.
+    mkdir -p "$DIR/packs" || exit 1
+    for d in client/packs/*/; do
+      id="$(basename "$d")"
+      python3 -I tools/release/release_lib.py pack-zip "$d" "$DIR/packs/webui-pack-$id-$VERSION.zip" || exit 1
+      python3 -I tools/release/release_lib.py pack-pom "$id" "$VERSION" "$DIR/packs/webui-pack-$id-$VERSION.pom" || exit 1
+      mvn -B -q deploy:deploy-file -Dfile="$DIR/packs/webui-pack-$id-$VERSION.zip" \
+        -DpomFile="$DIR/packs/webui-pack-$id-$VERSION.pom" -Dpackaging=zip -DgeneratePom=false \
+        -DrepositoryId="webui-release-staging-$VERSION" -Durl="file://$DIR/maven" >> "$DIR/build-maven.log" 2>&1 \
+        || { grep -E '^\[ERROR\]' "$DIR/build-maven.log" | head -20; exit 1; }
+      staged_pom="$DIR/maven/com/soliscode/webui/webui-pack-$id/$VERSION/webui-pack-$id-$VERSION.pom"
+      [[ -f "$staged_pom" ]] && ! grep -q '\${' "$staged_pom" \
+        || { echo "release: the staged $staged_pom is missing or uninterpolated" >&2; exit 1; }
+    done
   ) || die "the release build failed"
   record built
 fi
@@ -276,6 +292,9 @@ if ! done_step checked; then
       >> "$mc/copy.log" 2>&1 || { tail -20 "$mc/copy.log"; die "could not fetch com.soliscode.webui:$a from staging"; }
   done
   "${src_lib[@]}" check-files "$mc/files" "$VERSION"
+  # The panel packs install by the documented recipe and the staged UI server serves them (ADR-0046 D9).
+  bash "$DIR/src/tools/release/pack-install-check.sh" "$VERSION" "$STAGING_URL" \
+    "$mc/files/webui-monolith-app-$VERSION.jar" || die "the staged panel packs do not install and serve"
 
   purge_m2
   bash "$DIR/src/tools/plugin-template/verify.sh" --released "$VERSION" --repo "$STAGING_URL" \

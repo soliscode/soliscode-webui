@@ -167,7 +167,8 @@ to whatever serves it and this section shrinks to the proxy-only directives abov
 ## Panel packs: the `/packs` route (ADR-0045 D10, #275)
 
 Every window of the shell fetches **`/packs/index.json` on its own origin** at startup, and imports
-operator-installed panel pack bundles from `/packs/<id>/<file>`. The proxy that serves the shell
+installed panel pack bundles from `/packs/<id>/<file>`. Every pack is installed this way, finance
+included: none is compiled into the shell (ADR-0046). The proxy that serves the shell
 **routes `/packs/` to the UI server** (the monolith), next to `/swp`:
 
 ```nginx
@@ -178,19 +179,24 @@ Same-origin is the point: the CSP keeps `script-src 'self'` with no exception fo
 
 - **Installing a pack.** Set `webui.packs.dir` (`WEBUI_PACKS_DIR`), blank by default, on the UI
   server. Each pack is a subdirectory named by its id, holding the build output of
-  `@soliscode/panel-sdk/vite`: `pack.json`, `pack-index.json` and the bundle. The server reads the
+  `@soliscode/panel-sdk/vite`: `pack.json`, `pack-index.json` and the bundle. A released pack is the
+  zip `com.soliscode.webui:webui-pack-<id>:0.1.N:zip` (one folder named by its id), installed with
+  `docs/consuming/pack-install/pom.xml` as `docs/consuming` shows, or the npm package's `dist/`.
+  Install the pack from the same release as the UI server (ADR-0046 D4). The server reads the
   declarations at boot (publish validates against them), so installing or upgrading a pack is a
   restart. These fail the boot: a declaration that does not parse, a directory not named by its id,
-  and an id shared with another pack (first-party packs included). A missing or mismatched bundle
+  and an id shared with another pack. A missing or mismatched bundle
   does NOT fail the boot: the index reports it and the pack's panels show the reason.
-- **Without the route.** First-party packs (finance) are compiled into the shell and keep working.
-  Operator-pack panels say "The panel pack index is unavailable (check the /packs route)", and each
-  window logs it once. A static host that answers `/packs/index.json` with its `index.html` is
+- **Without the route.** Core panels keep working. Every pack panel, finance included, says "The panel
+  pack index is unavailable (check the /packs route)", and each window logs it once. A deployment
+  that uses any pack therefore needs the route. A static host that answers `/packs/index.json` with its `index.html` is
   detected the same way (not JSON).
 - **Caching.** The index is served `no-cache`. Bundles are content-hashed, so a CDN may cache them;
   the index is what changes when a pack does.
-- **Rolling upgrades.** The index lists each first-party pack's version. A shell whose compiled-in
-  copy differs shows that pack's panels as a version problem until both sides match (ADR-0015 N±1),
-  because the server validated the documents against the other declaration.
+- **Rolling upgrades.** A pack's declaration and its bundle come from one installed directory, so the
+  server and the shell cannot disagree about a pack's version. A bundle built for another contract
+  major is a problem in that pack's panels (`checkModule`).
+- **Bundled documents name no pack type.** They are validated at boot, and a deployment may install
+  no pack. An application that uses a pack ships as a `file:` document (`webui.metadata.bundled`).
 - **Trust.** A pack is code in the page, vetted by whoever installs it, as a server plugin is
   (doc 09). It is not a sandbox.

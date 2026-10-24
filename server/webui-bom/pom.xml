@@ -88,6 +88,14 @@
         <artifactId>webui-audit</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <!-- A panel pack (ADR-0046 D3): a zip of its install directory, unzipped into webui.packs.dir. Not a
+           reactor module (release.sh deploys it from the client build), so it is managed here by type. -->
+      <dependency>
+        <groupId>com.soliscode.webui</groupId>
+        <artifactId>webui-pack-finance</artifactId>
+        <version>${project.version}</version>
+        <type>zip</type>
+      </dependency>
       <!-- Modules are added here as they come into existence (doc 12 tree). -->
     </dependencies>
   </dependencyManagement>
