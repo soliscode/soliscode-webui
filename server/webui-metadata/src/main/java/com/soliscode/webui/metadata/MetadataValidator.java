@@ -864,11 +864,14 @@ public final class MetadataValidator {
             // reached from one, so there would be no way back (1.20).
             HiddenColumns.check(view, base, tableColumns,
                     root.path("metadataVersion").asText(""), this::err);
-            // A command may be named at the view top level or in its config (form views).
-            final String configCommand = view.path("config").path("command").asText("");
-            final String command = configCommand.isEmpty() ? view.path("command").asText("") : configCommand;
+            // A command may be named at the view top level or in its config (form views), read as the client does.
+            final String command = ViewCommand.read(view, base, this::err);
             if (!command.isEmpty() && !commandIds.contains(command)) {
                 err(base + "/command", "unknown command: " + command);
+            } else if (command.isEmpty() && "form".equals(type)) {
+                // A form with no command renders only a placeholder, so it must not publish (#287; the
+                // ADR-0045 D2 rule). Un-gated: no known document declares one.
+                err(base + "/command", "a form view requires a 'command'");
             }
             validateLinking(view, base);
             ViewBindings.checkView(view, base, root.path("metadataVersion").asText(""), given.viewTypes(), tableIds,

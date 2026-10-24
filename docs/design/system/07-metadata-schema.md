@@ -423,7 +423,16 @@ mirror of `legendPosition`, which gauge and pie validate but ignore (they have n
 `pie: { category, value, limit? }` INSTEAD of `xAxis`/`series` — rows-as-slices, top-N by the
 numeric `value` column via the server-sorted subscription window (`limit` 1..50, default 10).
 A form view's config (or a top-level `command`) references a command and lays out its
-parameters.
+parameters. The command is **required** (#287): publish reads `config.command`, falling back to the
+top-level `command` when that is absent, `null` or empty (the order the client reads them), and refuses
+a form view where both are missing or empty — such a view publishes nothing the client can render (it
+shows a "references an unknown command" placeholder), the same reason `custom`/`editor` were withdrawn
+(ADR-0045 D2). Only a string names a command: the client reads any other value as none, so publish
+refuses a non-string, non-null `command` at either key rather than read it differently. Both rules are
+un-gated tightenings on the #72/#73 precedent (every bundled and every known consumer document already
+complies), and belong before the first public release, after which such a change would need a version.
+`metadata/vectors/panels/` pins the refusals and which command each side reads, including which key
+wins.
 
 ### Pack view types, `bind`, `settingDefaults` (1.22, ADR-0045)
 

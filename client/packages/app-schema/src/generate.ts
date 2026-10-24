@@ -5,6 +5,7 @@
  *   - a pack view's `bind` (its slots; non-empty column ids; required slots present), `config` (its
  *     options, values by their rule) and `settingDefaults` (its settings, values by their declaration);
  *   - a core view's `settingDefaults` keys (the settings its type consumes) and no `bind`;
+ *   - a form view's command, named in `config.command` or at the top level (#287);
  *   - a `settings[]` entry's `default`, by type only, for the types publish checks.
  *
  * Below 1.22 publish refuses `bind`, `settingDefaults` and pack types outright, and the settings check is
@@ -76,6 +77,18 @@ function packViewRule(vt: ViewTypeDeclaration): Schema {
   };
 }
 
+/**
+ * A form view names its command in `config.command` or at the top level (#287): publish refuses one where
+ * both read empty, and neither can read non-empty unless its key is present, so requiring ONE of the two
+ * keys is never stricter (a present-but-blank or non-string one is publish's to refuse, not this).
+ */
+const FORM_COMMAND: { readonly anyOf: readonly Schema[] } = {
+  anyOf: [
+    { required: ['command'] },
+    { required: ['config'], properties: { config: { required: ['command'] } } },
+  ],
+};
+
 function coreViewRule(type: string, consumed: readonly string[]): Schema {
   return {
     if: when('type', type),
@@ -86,6 +99,7 @@ function coreViewRule(type: string, consumed: readonly string[]): Schema {
         settingDefaults: closed(Object.fromEntries(consumed.map((id) => [id, true]))),
       },
       not: { required: ['bind'] },
+      ...(type === 'form' ? FORM_COMMAND : {}),
     },
   };
 }

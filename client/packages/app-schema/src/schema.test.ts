@@ -18,7 +18,7 @@ interface VectorCase {
   name: string;
   packs?: unknown[];
   metadata?: unknown;
-  server?: { valid?: boolean };
+  server?: { valid?: boolean; errorsContain?: string[] };
 }
 
 /** Every vector case with a full document, by file. */
@@ -221,6 +221,46 @@ describe('the closures reject what the server rejects, where it does', () => {
       expect(errors.map((e) => e.instancePath)).toContain(CLAIMED[c.name]);
     });
   }
+});
+
+/**
+ * A form view's command (#287). The panels/panels.json cases the server refuses with "a form view
+ * requires a 'command'" and that name NEITHER key are rejected at the view; the blank-command case names
+ * the key, so it is publish's alone (the schema stays looser). The accepted cases are in the corpus.
+ */
+describe('a form view needs a command (#287)', () => {
+  const FORM_CLAIMED: Record<string, string> = {
+    'a form view with no command: server rejects; the client has no command to render (#287)':
+      '/panels/0/layout/children/0/view',
+    'a form view with no command is refused inside a split too, and a table view needs none (#287)':
+      '/panels/0/layout/children/1/view',
+    'single-view shorthand: a form view with no command is refused there too (#287)':
+      '/panels/0/view',
+  };
+  const cases = vectorCases().filter(({ file }) => file === 'panels/panels.json');
+
+  it('every claimed case exists, and the server refuses it for the missing command', () => {
+    const byName = new Map(cases.map(({ c }) => [c.name, c]));
+    for (const name of Object.keys(FORM_CLAIMED)) {
+      const c = byName.get(name);
+      expect(c?.server?.valid, name).toBe(false);
+      expect(c?.server?.errorsContain, name).toContain("a form view requires a 'command'");
+    }
+  });
+
+  for (const { c } of cases.filter(({ c }) => Object.hasOwn(FORM_CLAIMED, c.name))) {
+    it(c.name, () => {
+      expect(validate(c.metadata, []).map((e) => e.instancePath)).toContain(FORM_CLAIMED[c.name]);
+    });
+  }
+
+  it('the table view beside it is not asked for one', () => {
+    const c = cases.find(({ c }) =>
+      c.name.startsWith('a form view with no command is refused inside')
+    );
+    const paths = validate(c?.c.metadata, []).map((e) => e.instancePath);
+    expect(paths.filter((p) => p.startsWith('/panels/0/layout/children/0'))).toEqual([]);
+  });
 });
 
 describe('settings[].default by type: never stricter than SettingValues.checkDefault', () => {
