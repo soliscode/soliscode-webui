@@ -8,13 +8,11 @@ import { readCatalog } from '../dist/catalog.js';
 import { appDefinitionSchema } from '../dist/index.js';
 
 const dist = join(import.meta.dirname, '..', 'dist');
-const { coreConsumedSettings, packs } = readCatalog(
-  join(import.meta.dirname, '..', '..', '..', '..')
-);
-const catalog = { coreConsumedSettings, packs };
+const catalog = readCatalog(join(import.meta.dirname, '..', '..', '..', '..'));
 writeFileSync(join(dist, 'catalog.json'), JSON.stringify(catalog, null, 2) + '\n');
+// The core view types only: no pack is installed by default (ADR-0046 D8).
 writeFileSync(
   join(dist, 'app-definition.schema.json'),
-  JSON.stringify(appDefinitionSchema(catalog), null, 2) + '\n'
+  JSON.stringify(appDefinitionSchema({ ...catalog, packs: [] }), null, 2) + '\n'
 );
-console.log(`app-definition.schema.json: core + ${String(packs.length)} first-party pack(s)`);
+console.log('app-definition.schema.json: the core view types');

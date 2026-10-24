@@ -84,29 +84,36 @@ if [ -z "${JAR}" ]; then
   echo "SC_E2E_SKIP_BUILD (a previous build may have failed and removed it)." >&2
   exit 1
 fi
-# Operator panel packs (ADR-0045 D10, #275), for the dev-harness suite only (profiles exactly `dev`):
-# the probe, BUILT HERE with the SDK's preset as a third party's pack would be, plus the static fixtures.
+# Panel packs (ADR-0045 D10, #275; ADR-0046), for the dev-harness suite only (profiles exactly `dev`):
+# the probe and the finance pack, both BUILT HERE with the SDK's preset as a third party's pack would be
+# (no pack is compiled into the shell, so finance renders only if installed), plus the static fixtures.
 # Built before the JVM starts and before Playwright's next web server (the preview, whose root build
 # would otherwise race this one): Playwright starts web servers one at a time, each awaited.
 # Installed into a FRESH temporary directory, so a pack from an earlier run cannot linger.
 # SC_E2E_SKIP_BUILD / CI use the probe's existing dist, the same stated trade as the jar above, and
-# refuse to start without one. (When CI returns, its integration job needs the probe dist as an artifact.)
+# refuse to start without one. (When CI returns, its integration job needs both dists as artifacts.)
 PACKS_ARGS=()
 if [ "${PROFILES}" = "dev" ]; then
   PROBE=client/fixtures/packs/probe
+  FINANCE=client/packs/finance
   if [ "${SC_E2E_SKIP_BUILD:-0}" != "1" ] && [ -z "${CI:-}" ]; then
-    echo "› building the probe panel pack…"
-    pnpm --silent turbo run build --filter=@soliscode/fixture-pack-probe --output-logs=errors-only
+    echo "› building the probe and finance panel packs…"
+    pnpm --silent turbo run build --filter=@soliscode/fixture-pack-probe --filter=@soliscode/pack-finance \
+      --output-logs=errors-only
   fi
-  if [ ! -f "${PROBE}/dist/pack-index.json" ]; then
-    echo "no built probe pack in ${PROBE}/dist — run this script without SC_E2E_SKIP_BUILD." >&2
-    exit 1
-  fi
+  for built in "${PROBE}" "${FINANCE}"; do
+    if [ ! -f "${built}/dist/pack-index.json" ]; then
+      echo "no built pack in ${built}/dist — run this script without SC_E2E_SKIP_BUILD." >&2
+      exit 1
+    fi
+  done
   # `exec` below leaves no cleanup hook, so the previous runs' directories go here instead.
   rm -rf "${TMPDIR:-/tmp}"/webui-e2e-packs.*
   PACKS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/webui-e2e-packs.XXXXXX")"
   mkdir -p "${PACKS_DIR}/probe"
   cp "${PROBE}"/dist/* "${PACKS_DIR}/probe/"
+  mkdir -p "${PACKS_DIR}/finance"
+  cp "${FINANCE}"/dist/* "${PACKS_DIR}/finance/"
   cp -R client/fixtures/static-packs/stale "${PACKS_DIR}/stale"
   rm -f "${PACKS_DIR}/stale/README.md"
   echo "› panel packs → ${PACKS_DIR}"

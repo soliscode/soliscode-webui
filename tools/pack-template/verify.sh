@@ -310,8 +310,9 @@ rule = next((r for r in rules if r.get("if", {}).get("properties", {}).get("type
 bind = (rule or {}).get("then", {}).get("properties", {}).get("bind", {})
 ok = rule is not None and bind.get("additionalProperties") is False and bind.get("required") == ["label"]
 examples = schema["$defs"]["view"]["properties"]["type"].get("examples", [])
-ok = ok and "example.list" in examples and "finance.candlestick" in examples
-print("  ok    the CLI ran with no React or antd resolvable; the schema names example.list, its bind closed with label required, beside the first-party packs" if ok
+# Exactly the core types plus this pack: no pack is built in, finance included (ADR-0046 D8).
+ok = ok and examples == ["table", "chart", "form", "record", "example.list"]
+print("  ok    the CLI ran with no React or antd resolvable; the schema names the core types and example.list (no built-in pack), its bind closed with label required" if ok
       else f"  FAIL  the schema's example.list rule is {rule!r}; view types {examples!r}")
 sys.exit(0 if ok else 1)
 PY
