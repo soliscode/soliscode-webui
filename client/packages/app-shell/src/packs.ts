@@ -1,11 +1,11 @@
 /**
- * The panel packs this shell can render (ADR-0045 D1, #273).
+ * The panel packs this shell can render (ADR-0045 D1/D10, ADR-0046).
  *
- * FIRST-PARTY packs are compiled in: each entry carries its declaration EAGERLY (so the interpreter's
- * output, the settings menu and the slot checks have it synchronously) and its mount code as a LAZY
- * `import()` chunk, loaded only when a panel of one of its types mounts. OPERATOR packs arrive when the
- * window's `/packs/index.json` settles (#275): their declarations are registered then, and each bundle
- * is imported on its first mount.
+ * Nothing is compiled in: every pack, finance included, is installed into the server's
+ * `webui.packs.dir` (ADR-0046 D1). The registry starts EMPTY; a pack's declaration is registered when the
+ * window's `/packs/index.json` settles (#275), and its bundle is imported on the first mount of one of its
+ * types. So a pack view always waits for the index, and a problem for a pack is known before any of its
+ * views mounts: no problem can arrive after one has.
  *
  * The registry is the one place a pack's module is checked against its declaration: a module whose id,
  * version or contract differs from the declaration it was registered with, or that lacks a mount for a
@@ -21,16 +21,9 @@ import {
   type PanelProblem,
   type ViewTypeDeclaration,
 } from '@soliscode/panel-sdk';
-import financeDeclaration from '@soliscode/pack-finance/pack.json';
 import type { SettingDeclaration } from '@soliscode/settings';
 
 import { BUNDLE_URL, PACK_INDEX_URL, fetchPackIndex, type IndexResult } from './pack-index.js';
-
-/** A compiled-in pack: its raw `pack.json` and a lazy loader for its module. */
-export interface PackEntry {
-  readonly declaration: unknown;
-  readonly load: () => Promise<PackModule>;
-}
 
 type LoadedView = { readonly mount: MountPanel } | { readonly problem: PanelProblem };
 
@@ -44,8 +37,8 @@ export interface PackRegistry {
   /** The declaration of a pack view type, or undefined when no registered pack declares it. */
   viewType(type: string): ViewTypeDeclaration | undefined;
   /**
-   * A problem known for a pack view type WITHOUT loading it: a first-party pack whose version the server
-   * disagrees with, or an operator pack the server cannot serve. Undefined when there is none.
+   * A problem known for a pack view type WITHOUT loading it: a pack the server cannot serve (it named no
+   * bundle). Undefined when there is none. Known from the moment the index settles, never later.
    */
   problem(type: string): PanelProblem | undefined;
   /** The mount for a pack view type, after loading (and checking) its pack's module once. */
@@ -58,7 +51,7 @@ export interface PackRegistry {
   indexState(): IndexState;
   /** Resolves once the index has settled, either way. */
   whenSettled(): Promise<void>;
-  /** Called after the registry changes: the index settled (types added, problems found). */
+  /** Called after the registry changes: the index settled (types added). */
   onChange(cb: () => void): () => void;
   /** Apply the window's index result. Only the first call counts. */
   applyIndex(result: IndexResult): void;
@@ -71,29 +64,18 @@ export interface RegistryOptions {
   readonly importBundle?: (url: string) => Promise<unknown>;
 }
 
-/**
- * The compiled-in first-party packs: every `client/packs/*` (a test pins the two equal, and the server
- * reads the same `pack.json` files from its classpath). Never an app-supplied list: a pack an application
- * could register in client code would defeat "panels from metadata alone".
- */
-export const FIRST_PARTY_PACKS: readonly PackEntry[] = [
-  {
-    declaration: financeDeclaration,
-    load: () => import('@soliscode/pack-finance').then((m) => m.default),
-  },
-];
-
 interface Registered {
   readonly declaration: PackDeclaration;
-  readonly firstParty: boolean;
   load(): Promise<PackModule>;
-  problem: PanelProblem | undefined;
+  readonly problem: PanelProblem | undefined;
 }
 
-export function createPackRegistry(
-  entries: readonly PackEntry[],
-  options: RegistryOptions = {}
-): PackRegistry {
+/**
+ * A registry with no packs until `applyIndex`. There is deliberately no way to register a pack from
+ * client code: a pack an application could register would defeat "panels from metadata alone", and a
+ * pack registered before the index could be contradicted by it after its views mounted.
+ */
+export function createPackRegistry(options: RegistryOptions = {}): PackRegistry {
   const packs = new Map<string, Registered>();
   const types = new Map<string, { pack: string; declaration: ViewTypeDeclaration }>();
   const add = (declaration: PackDeclaration, pack: Omit<Registered, 'declaration'>): void => {
@@ -102,18 +84,6 @@ export function createPackRegistry(
       types.set(type, { pack: declaration.id, declaration: vt });
     }
   };
-  for (const entry of entries) {
-    const parsed = parsePackDeclaration(entry.declaration);
-    if (parsed.declaration === undefined) {
-      // A first-party declaration is a build input: an invalid one is a defect in this build, and the
-      // server (which reads the same file) refuses to boot on it. Fail loudly here too.
-      throw new Error(`invalid compiled-in pack declaration: ${JSON.stringify(parsed.errors)}`);
-    }
-    if (packs.has(parsed.declaration.id)) {
-      throw new Error(`two compiled-in packs declare the id '${parsed.declaration.id}'`);
-    }
-    add(parsed.declaration, { firstParty: true, load: entry.load, problem: undefined });
-  }
   const loads = new Map<string, Promise<PackModule | PanelProblem>>();
   const listeners = new Set<() => void>();
   let state: IndexState = { state: 'pending' };
@@ -160,7 +130,6 @@ export function createPackRegistry(
       console.info(`[soliscode] the panel pack index is unavailable: ${result.reason}`);
     } else {
       state = { state: 'settled' };
-      const listed = new Map(result.index.firstParty.map((p) => [p.id, p.version]));
       for (const entry of result.index.operator) {
         const parsed = parsePackDeclaration(entry.declaration);
         if (parsed.declaration === undefined) {
@@ -168,16 +137,15 @@ export function createPackRegistry(
           continue;
         }
         const declaration = parsed.declaration;
-        const compiledIn = packs.get(declaration.id);
-        if (compiledIn !== undefined) {
-          // An OLDER server lacking this first-party pack accepted an operator pack with its id: the
-          // documents were validated against THAT declaration, not the compiled-in one (N±1 skew).
-          listed.set(declaration.id, `${declaration.version} (installed as an operator pack)`);
+        if (packs.has(declaration.id)) {
+          // The server refuses two packs with one id at boot; an index that lists one twice is not its.
+          console.info(
+            `[soliscode] ignored a second operator pack with the id '${declaration.id}'`
+          );
           continue;
         }
         const bundle = entry.bundle;
         add(declaration, {
-          firstParty: false,
           problem:
             bundle === null
               ? {
@@ -188,28 +156,10 @@ export function createPackRegistry(
           load: operatorLoad(bundle ?? ''),
         });
       }
-      for (const pack of packs.values()) {
-        if (!pack.firstParty) {
-          continue;
-        }
-        const { id, version } = pack.declaration;
-        const server = listed.get(id);
-        if (server === undefined) {
-          pack.problem = {
-            title: `The panel pack '${id}' is not installed on the server.`,
-            detail: `This shell has ${id}@${version}; the server validated your application without it.`,
-          };
-        } else if (server !== version) {
-          pack.problem = {
-            title: `The panel pack '${id}' differs between the server and this shell.`,
-            detail: `The server has ${id}@${server}, this shell has ${id}@${version}. Reload once both are upgraded.`,
-          };
-        }
-      }
     }
     settle();
-    // Every listener runs, whatever another one does: a skipped one could be a mounted panel's switch
-    // to its skew problem, which would leave it rendering against a declaration the server never saw.
+    // Every listener runs, whatever another one does: a skipped one could be a settings service that
+    // never learns the operator packs' settings.
     for (const cb of [...listeners]) {
       try {
         cb();
@@ -277,11 +227,11 @@ export function importModule(url: string): Promise<unknown> {
 }
 
 /**
- * This window's packs: the compiled-in ones, plus the operator ones once its index settles. Operator
- * bundles share the shell's React, antd, ECharts and SDK through the lazily loaded registry
- * (`shared-modules.ts`), fetched only when an operator pack's panel first mounts.
+ * This window's packs: the installed ones, once its index settles. Their bundles share the shell's
+ * React, antd, ECharts and SDK through the lazily loaded registry (`shared-modules.ts`), fetched only
+ * when a pack's panel first mounts.
  */
-export const windowPacks: PackRegistry = createPackRegistry(FIRST_PARTY_PACKS, {
+export const windowPacks: PackRegistry = createPackRegistry({
   sharedModules: () =>
     import('./shared-modules.js').then((m) => {
       m.installSharedModules();

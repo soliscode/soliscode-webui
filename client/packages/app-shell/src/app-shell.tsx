@@ -395,8 +395,8 @@ export interface AppShellProps {
   builtinEventLog?: boolean;
   /**
    * Where this window reads the installed panel packs (ADR-0045 D10, #275): `/packs/index.json` on the
-   * page's own origin by default. `false` for an embedding with no `/packs` route: operator-pack panels
-   * then say the index is unavailable, and compiled-in packs render as always.
+   * page's own origin by default. `false` for an embedding with no `/packs` route: pack panels then say
+   * the index is unavailable (no pack is compiled in, ADR-0046), and core panels render as always.
    */
   packIndex?: string | false;
 }

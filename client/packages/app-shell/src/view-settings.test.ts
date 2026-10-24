@@ -124,25 +124,33 @@ describe('consumed settings (ADR-0045 D6/D7, #273)', () => {
   });
 
   it("a pack type consumes its declaration's settings, and its panel lists them", () => {
-    const packs = createPackRegistry([
-      {
-        declaration: {
-          id: 'probe',
-          version: '1.0.0',
-          contract: 1,
-          viewTypes: [
-            {
-              name: 'bars',
-              title: 'Bars',
-              data: { mode: 'rows' },
-              slots: { a: { types: ['string'] } },
-              settings: [{ id: 'probe.upColor', type: 'color', scopes: ['panel'] }],
+    // Registered as every pack is: from the window's index (ADR-0046 D6).
+    const packs = createPackRegistry();
+    packs.applyIndex({
+      ok: true,
+      index: {
+        operator: [
+          {
+            bundle: null,
+            problem: null,
+            declaration: {
+              id: 'probe',
+              version: '1.0.0',
+              contract: 1,
+              viewTypes: [
+                {
+                  name: 'bars',
+                  title: 'Bars',
+                  data: { mode: 'rows' },
+                  slots: { a: { types: ['string'] } },
+                  settings: [{ id: 'probe.upColor', type: 'color', scopes: ['panel'] }],
+                },
+              ],
             },
-          ],
-        },
-        load: () => Promise.reject(new Error('unused')),
+          },
+        ],
       },
-    ]);
+    });
     expect(consumedSettings('probe.bars', packs)).toEqual(['probe.upColor']);
     expect(panelSettingApplies('probe.upColor', new Set(['probe.bars']), packs)).toBe(true);
     expect(panelSettingApplies('probe.upColor', new Set(['table']), packs)).toBe(false);

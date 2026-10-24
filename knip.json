@@ -11,6 +11,7 @@
       "project": ["src/**/*.{ts,tsx}", "!src/gen/**"]
     },
     "client/packs/*": {
+      "entry": ["src/index.ts"],
       "project": ["src/**/*.{ts,tsx}"]
     },
     "client/apps/demo": {

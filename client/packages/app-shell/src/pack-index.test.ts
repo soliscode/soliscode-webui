@@ -13,12 +13,15 @@ const FIXTURE = JSON.parse(
     join(import.meta.dirname, '..', '..', '..', '..', 'metadata', 'vectors', 'packs', 'index.json'),
     'utf8'
   )
-) as { index: unknown; invalid: { name: string; body: unknown }[] };
+) as {
+  index: unknown;
+  invalid: { name: string; body: unknown }[];
+  tolerated: { name: string; body: unknown }[];
+};
 
 describe('the pack index shape (metadata/vectors/packs/index.json)', () => {
   it('parses the index the server emits', () => {
     const index = parsePackIndex(FIXTURE.index);
-    expect(index?.firstParty).toEqual([{ id: 'finance', version: '1.0.0' }]);
     expect(index?.operator.map((e) => [e.bundle, e.problem])).toEqual([
       ['/packs/probe/probe-abc123.js', null],
       [null, 'the bundle was built from version 0.9.0, the declaration is 1.0.0'],
@@ -28,6 +31,12 @@ describe('the pack index shape (metadata/vectors/packs/index.json)', () => {
   for (const bad of FIXTURE.invalid) {
     it(`refuses: ${bad.name}`, () => {
       expect(parsePackIndex(bad.body)).toBeUndefined();
+    });
+  }
+
+  for (const ok of FIXTURE.tolerated) {
+    it(`tolerates: ${ok.name}`, () => {
+      expect(parsePackIndex(ok.body)).toEqual({ operator: [] });
     });
   }
 });
@@ -89,14 +98,14 @@ describe('a failed index (D10): every way the answer can be unusable', () => {
 
 describe('the window registry and the index', () => {
   it('only the first index result counts', () => {
-    const registry = createPackRegistry([]);
+    const registry = createPackRegistry();
     registry.applyIndex({ ok: false, reason: 'first' });
-    registry.applyIndex({ ok: true, index: { firstParty: [], operator: [] } });
+    registry.applyIndex({ ok: true, index: { operator: [] } });
     expect(registry.indexState()).toEqual({ state: 'unavailable', reason: 'first' });
   });
 
   it('packIndex false settles with no request', async () => {
-    const registry = createPackRegistry([]);
+    const registry = createPackRegistry();
     const fetchFn = vi.fn();
     startPackIndex(false, registry, fetchFn);
     await registry.whenSettled();
@@ -105,7 +114,7 @@ describe('the window registry and the index', () => {
   });
 
   it("a settings service built BEFORE the index follows an operator pack's settings when it settles", () => {
-    const registry = createPackRegistry([]);
+    const registry = createPackRegistry();
     const service = new SettingsService();
     const off = followPackSettings(service, registry);
     expect(service.declarations().map((d) => d.id)).toEqual([]);
@@ -122,10 +131,8 @@ describe('the window registry and the index', () => {
 /** The fixture's index, its probe pack declaring one setting. */
 function withSetting(): unknown {
   const index = structuredClone(FIXTURE.index) as {
-    firstParty: unknown[];
     operator: { declaration: { viewTypes: Record<string, unknown>[] } }[];
   };
-  index.firstParty = [];
   index.operator = index.operator.slice(0, 1);
   const vt = index.operator[0]?.declaration.viewTypes[0];
   if (vt !== undefined) {
@@ -158,10 +165,7 @@ describe('a bundle URL is exactly what the server mints (#275 review)', () => {
     it(`refused: ${url}`, async () => {
       expect(BUNDLE_URL.test(url)).toBe(false);
       await expect(importModule(url)).rejects.toThrow('refusing to import a pack bundle');
-      const index = {
-        firstParty: [],
-        operator: [{ declaration: {}, bundle: url, problem: null }],
-      };
+      const index = { operator: [{ declaration: {}, bundle: url, problem: null }] };
       expect(parsePackIndex(index)).toBeUndefined();
     });
   }
@@ -169,14 +173,14 @@ describe('a bundle URL is exactly what the server mints (#275 review)', () => {
 
 describe('registry listeners are isolated from each other', () => {
   it('a throwing listener does not stop the ones after it', () => {
-    const registry = createPackRegistry([]);
+    const registry = createPackRegistry();
     const after = vi.fn();
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     registry.onChange(() => {
       throw new Error('boom');
     });
     registry.onChange(after);
-    registry.applyIndex({ ok: true, index: { firstParty: [], operator: [] } });
+    registry.applyIndex({ ok: true, index: { operator: [] } });
     expect(after).toHaveBeenCalledOnce();
     expect(error).toHaveBeenCalledOnce();
     error.mockRestore();
