@@ -18,16 +18,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.soliscode.webui.metadata.ViewTypeCatalog;
 
 /**
  * The panel packs the client loads at startup (ADR-0045 D10, #275).
  *
  * <p>{@code GET /packs/index.json} lists every OPERATOR pack with its full declaration (the one publish
  * validated against, so the client's slot check, options and settings read exactly it) and the URL of its
- * bundle, or the reason there is none. It also lists every FIRST-PARTY pack's id and version: those are
- * compiled into the shell, and the shell compares versions, because the server validated documents against
- * one declaration and the client would render against another.
+ * bundle, or the reason there is none. Every pack is an operator pack: none is compiled into the shell
+ * (ADR-0046), so the declaration and the bundle always come from one installed directory.
  *
  * <p>{@code GET /packs/<id>/<file>} serves one file of an operator pack. The file name is one path segment
  * with no leading dot, and its real path must stay under the pack's real directory, so neither {@code ..}
@@ -40,23 +38,15 @@ public final class PacksController {
     private static final String NOSNIFF = "nosniff";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final ViewTypeCatalog catalog;
     private final OperatorPacks operatorPacks;
 
-    public PacksController(final ViewTypeCatalog viewTypes, final OperatorPacks installed) {
-        this.catalog = viewTypes;
+    public PacksController(final OperatorPacks installed) {
         this.operatorPacks = installed;
     }
 
     @GetMapping("/packs/index.json")
     public ResponseEntity<String> index() throws JsonProcessingException {
         final Map<String, OperatorPacks.Pack> operator = operatorPacks.packs();
-        final List<Map<String, Object>> firstParty = new ArrayList<>();
-        for (final String id : catalog.packIds()) {
-            if (!operator.containsKey(id)) {
-                firstParty.add(Map.of("id", id, "version", catalog.pack(id).version()));
-            }
-        }
         final List<Map<String, Object>> installed = new ArrayList<>();
         for (final OperatorPacks.Pack pack : operator.values()) {
             final Map<String, Object> entry = new LinkedHashMap<>();
@@ -66,7 +56,6 @@ public final class PacksController {
             installed.add(entry);
         }
         final Map<String, Object> body = new LinkedHashMap<>();
-        body.put("firstParty", firstParty);
         body.put("operator", installed);
         // Written with OUR (Jackson 2) mapper: the declarations are its JsonNodes, which the web layer's
         // own Jackson would serialise as beans.

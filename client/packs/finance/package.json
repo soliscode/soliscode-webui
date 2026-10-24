@@ -1,15 +1,9 @@
 {
   "name": "@soliscode/pack-finance",
   "version": "0.1.0",
-  "description": "The first-party finance panel pack (ADR-0045 D9): the finance.candlestick view type (OHLC bars with an optional volume pane), built on the public panel contract (@soliscode/panel-sdk) and the shared modules only. Compiled into @soliscode/app-shell; pack.json is the declaration the server validates documents against.",
+  "description": "The finance panel pack (ADR-0045 D9, ADR-0046): the finance.candlestick view type (OHLC bars with an optional volume pane), built on the public panel contract only. An OPERATOR-INSTALLED pack: dist/ is the install directory (copy it to <webui.packs.dir>/finance); pack.json is the declaration the server validates documents against.",
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
     "./pack.json": "./pack.json"
   },
   "files": [
@@ -17,18 +11,13 @@
     "pack.json"
   ],
   "scripts": {
-    "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
+    "build": "vite build",
     "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
-  "dependencies": {
-    "@soliscode/panel-sdk": "workspace:*"
-  },
-  "peerDependencies": {
-    "echarts": "^6.1.0"
-  },
   "devDependencies": {
+    "@soliscode/panel-sdk": "workspace:*",
     "@soliscode/settings": "workspace:*",
     "@types/node": "^25.9.3",
     "@vitest/coverage-v8": "^4.1.8",

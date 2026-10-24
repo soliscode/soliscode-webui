@@ -163,12 +163,12 @@ test('a source that cannot help THIS sink is refused where the click happened, w
   //
   // BOTH inert reasons are exercised, because ADR-0032 made them different facts and the intersection
   // is what separates them. `panel.tree` is a table, so since slice 2 it emits `chrome.panel.selection`
-  // — it is NOT silent; it simply speaks a language `panel.prices` does not consume. `panel.candle-chart`
+  // — it is NOT silent; it simply speaks a language `panel.prices` does not consume. `panel.price-chart`
   // is chart-only, and emits nothing at all. A single assertion on either one passes against a
   // predicate that ignores the sink entirely.
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await openPanels(page, 'panel.prices', 'panel.tree', 'panel.candle-chart', 'panel.watchlist');
+  await openPanels(page, 'panel.prices', 'panel.tree', 'panel.price-chart', 'panel.watchlist');
 
   await startPick(page, 'panel.prices');
   await clickPanelTab(page, 'panel.tree');
@@ -179,7 +179,7 @@ test('a source that cannot help THIS sink is refused where the click happened, w
   );
   await expect(page.getByTestId('pick-overlay')).toBeVisible();
 
-  await clickPanelTab(page, 'panel.candle-chart');
+  await clickPanelTab(page, 'panel.price-chart');
   await expect(page.getByTestId('pick-overlay')).toContainText('emits nothing to follow', {
     timeout: 15_000,
   });

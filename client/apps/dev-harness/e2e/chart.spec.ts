@@ -1,3 +1,7 @@
+import type { Page } from '@playwright/test';
+
+import { MONOLITH_BASE } from './gateway.js';
+
 import { expect, test, openPanels } from './fixtures';
 
 // Chart panels open keep-alive (they stay mounted when hidden — charts.md visibility gating), so across
@@ -81,17 +85,55 @@ test('opens a seriesKey fan-out chart that streams multiple series', async ({ pa
   await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
 });
 
-// #274 (ADR-0045 D9): the candlestick is the finance pack's `finance.candlestick`, declared from metadata
-// alone (type, table, bind, config) and mounted through the pack contract. The harness binds the
-// simulator's real `ohlc-bars` table (one row per symbol, its bar rolling over each interval), with volume,
-// so the pack draws its two panes. Proves the compiled-in pack's lazy chunk loads in a real build, mounts
-// without a problem state, and paints from the live feed.
-test('opens the finance pack candlestick with a volume pane that streams', async ({ page }) => {
+// #274 (ADR-0045 D9), ADR-0046: the candlestick is the finance pack's `finance.candlestick`, declared from
+// metadata alone (type, table, bind, config). The pack is INSTALLED, as an operator installs it:
+// tools/e2e-monolith.sh builds it with the SDK preset and copies its dist into webui.packs.dir, and the
+// shell loads it through /packs. The panel reaches the document through the dev-only extend endpoint,
+// because a bundled document never names a pack type (ADR-0046 D5). It binds the simulator's real
+// `ohlc-bars` table (one row per symbol, its bar rolling over each interval), with volume, so the pack
+// draws its two panes: it loads through /packs, mounts without a problem state, and paints from the feed.
+const CANDLE_PANEL = {
+  id: 'panel.candle-chart',
+  title: 'Candle + Volume (demo)',
+  view: {
+    type: 'finance.candlestick',
+    table: 'ohlc-bars',
+    bind: {
+      time: 'barStart',
+      open: 'open',
+      high: 'high',
+      low: 'low',
+      close: 'close',
+      volume: 'volume',
+    },
+    config: { historyDepth: 500 },
+  },
+};
+
+test('opens the finance pack candlestick with a volume pane that streams', async ({
+  page,
+  request,
+}) => {
   test.setTimeout(45_000);
+  const published = await request.post(`${MONOLITH_BASE}/dev/metadata/extend`, {
+    data: { panels: [CANDLE_PANEL] },
+  });
+  expect(published.status(), await published.text()).toBe(200);
+  try {
+    await openCandle(page);
+  } finally {
+    await request.post(`${MONOLITH_BASE}/dev/metadata/reset`);
+  }
+});
+
+async function openCandle(page: Page): Promise<void> {
+  const bundle = page.waitForResponse((r) => /\/packs\/finance\/finance-[^/]+\.js$/.test(r.url()));
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   await openPanels(page, 'panel.candle-chart');
+  const response = await bundle;
+  expect(response.headers()['content-type']).toContain('text/javascript');
 
   const view = page.locator('.sc-pack-view:visible');
   await expect(view).toBeVisible({ timeout: 15_000 });
@@ -107,7 +149,7 @@ test('opens the finance pack candlestick with a volume pane that streams', async
     canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
   const before = await snapshot();
   await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
-});
+}
 
 // M6.22 panel-visibility gating: a keep-alive chart stays mounted but stops painting while its panel is
 // hidden (its `data-sc-paints` flush counter freezes), then catches up on re-show.

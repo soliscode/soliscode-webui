@@ -19,10 +19,6 @@ export default defineConfig({
         '@soliscode/layout',
         // One copy of the panel contract and of the settings it re-exports, shared with every pack (ADR-0045 D10).
         '@soliscode/panel-sdk',
-        // The finance pack's MODULE stays a separate import, so the app's bundler splits it into the lazy
-        // chunk only a document naming finance.* loads. Its pack.json is not listed: the declaration is
-        // inlined, so this shell's declaration and its pack module always come from one install.
-        '@soliscode/pack-finance',
         /^echarts(\/.*)?$/,
         '@soliscode/settings',
         '@soliscode/theme',

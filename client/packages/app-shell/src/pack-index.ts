@@ -4,8 +4,8 @@
  * Fetched once per window. A FAILED index is any of: a non-200, a timeout or network error, a non-JSON
  * `Content-Type`, or a body that is not the index shape. The last case is the one that matters in
  * practice: a static host answering an unknown path with its `index.html` and a 200. A failure is not
- * an error the shell can do anything about, so it is logged once and every operator-pack panel shows
- * it; core and first-party panels never depend on the index.
+ * an error the shell can do anything about, so it is logged once and every pack panel shows it; core
+ * panels never depend on the index.
  *
  * The shape is pinned by `metadata/vectors/packs/index.json`, which the Java controller test reads too.
  */
@@ -20,7 +20,6 @@ interface PackIndexEntry {
 }
 
 export interface PackIndex {
-  readonly firstParty: readonly { readonly id: string; readonly version: string }[];
   readonly operator: readonly PackIndexEntry[];
 }
 
@@ -45,15 +44,9 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 /** The index, or undefined when `body` is not the index shape. */
 export function parsePackIndex(body: unknown): PackIndex | undefined {
-  if (!isObject(body) || !Array.isArray(body['firstParty']) || !Array.isArray(body['operator'])) {
+  // Other keys are ignored, as everywhere in the index (ADR-0046 D5 removed `firstParty`).
+  if (!isObject(body) || !Array.isArray(body['operator'])) {
     return undefined;
-  }
-  const firstParty: { id: string; version: string }[] = [];
-  for (const e of body['firstParty'] as unknown[]) {
-    if (!isObject(e) || typeof e['id'] !== 'string' || typeof e['version'] !== 'string') {
-      return undefined;
-    }
-    firstParty.push({ id: e['id'], version: e['version'] });
   }
   const operator: PackIndexEntry[] = [];
   for (const e of body['operator'] as unknown[]) {
@@ -72,7 +65,7 @@ export function parsePackIndex(body: unknown): PackIndex | undefined {
     }
     operator.push({ declaration: e['declaration'], bundle, problem });
   }
-  return { firstParty, operator };
+  return { operator };
 }
 
 /** Fetch and classify the index. Never throws. */

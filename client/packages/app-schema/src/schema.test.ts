@@ -64,7 +64,7 @@ const CORPUS = [
 ];
 
 const schemaFor = (packs: readonly unknown[]): Record<string, unknown> =>
-  appDefinitionSchema({ ...CATALOG, packs: [...CATALOG.packs, ...packs] });
+  appDefinitionSchema({ ...CATALOG, packs: [...packs] });
 
 /** strictTypes off: the described part uses `properties` without `type` on purpose (it constrains nothing). */
 const ajv = new Ajv2020({ allErrors: true, strictTypes: false });
@@ -350,31 +350,40 @@ describe('view rules apply only where publish validates a view (#277 review)', (
   });
 });
 
-describe('the first-party packs are the server’s', () => {
-  it('the catalog is client/packs/*/pack.json, the glob the monolith copies to its classpath', () => {
-    const pom = readFileSync(join(REPO, 'server/webui-monolith-app/pom.xml'), 'utf8');
-    // The resource block itself: this directory, exactly this include (a changed shape fails here).
-    expect(pom).toMatch(
-      /<directory>\$\{project\.basedir\}\/\.\.\/\.\.\/client\/packs<\/directory>\s*<includes>\s*<include>\*\/pack\.json<\/include>\s*<\/includes>/
-    );
-    expect(CATALOG.packDirs).toEqual(
-      readdirSync(join(REPO, 'client', 'packs')).filter((d) =>
-        readdirSync(join(REPO, 'client', 'packs', d)).includes('pack.json')
-      )
-    );
-    const ids = CATALOG.packs.map((p) => (p as { id: string }).id);
-    expect(ids).toEqual(CATALOG.packDirs);
+describe('no pack is built in; a deployment composes finance like any pack (ADR-0046 D8)', () => {
+  const FINANCE = JSON.parse(
+    readFileSync(join(REPO, 'client', 'packs', 'finance', 'pack.json'), 'utf8')
+  ) as unknown;
+  const candle = (bind: Doc): Doc => ({
+    metadataVersion: '1.22',
+    app: { id: 'a', version: '1' },
+    panels: [
+      {
+        id: 'p',
+        title: 'P',
+        view: {
+          type: 'finance.candlestick',
+          table: 'ohlc-bars',
+          bind,
+          config: { historyDepth: 500 },
+        },
+      },
+    ],
+  });
+  const BIND = { time: 'barStart', open: 'open', high: 'high', low: 'low', close: 'close' };
+
+  it('the published schema offers only the core view types', () => {
+    const view = (schemaFor([])['$defs'] as Record<string, Described>)['view'];
+    expect(view?.properties?.['type']?.examples).toEqual(['table', 'chart', 'form', 'record']);
   });
 
-  it('their view types are offered as examples', () => {
-    const view = (schemaFor([])['$defs'] as Record<string, Described>)['view'];
-    expect(view?.properties?.['type']?.examples).toEqual([
-      'table',
-      'chart',
-      'form',
-      'record',
-      'finance.candlestick',
-    ]);
+  it('composed with the checked-in finance declaration, it offers and checks the candlestick', () => {
+    const view = (schemaFor([FINANCE])['$defs'] as Record<string, Described>)['view'];
+    expect(view?.properties?.['type']?.examples).toContain('finance.candlestick');
+    expect(shown(validate(candle(BIND), [FINANCE]))).toBe('');
+    expect(
+      validate(candle({ ...BIND, nope: 'x' }), [FINANCE]).map((e) => e.instancePath)
+    ).toContain('/panels/0/view/bind');
   });
 });
 
@@ -397,10 +406,9 @@ describe('composing packs refuses what the server’s boot refuses', () => {
     expect(() => schemaFor([{ id: 'Bad', version: 'x' }])).toThrow(SchemaInputError);
   });
 
-  it('two packs with one id, including an operator pack reusing a first-party id', () => {
+  it('two packs with one id', () => {
     expect(() => schemaFor([pack('extra'), pack('extra')])).toThrow(
       "two panel packs declare the id 'extra'"
     );
-    expect(() => schemaFor([pack('finance')])).toThrow("two panel packs declare the id 'finance'");
   });
 });

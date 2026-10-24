@@ -26,7 +26,6 @@
     "@soliscode/data": "workspace:*",
     "@soliscode/expr": "workspace:*",
     "@soliscode/layout": "workspace:*",
-    "@soliscode/pack-finance": "workspace:*",
     "@soliscode/panel-sdk": "workspace:*",
     "@soliscode/protocol": "workspace:*",
     "@soliscode/settings": "workspace:*",

@@ -60,7 +60,7 @@ at startup. A production reverse proxy must forward `/packs` (doc 11).
 ## Editor support for applications that use the pack
 
 `pnpm schema` (after `pnpm build`) writes `dist/app-definition.schema.json`: the application-definition
-schema with this pack's view types added beside the core types and the first-party packs. An application
+schema with this pack's view types added beside the core types (no pack is built in). An application
 author names it in their document's `"$schema"` and their editor completes the pack's slots and options
 and flags a misspelt one, as publish would. A deployment with several operator packs composes one schema
 from all of them: `soliscode-app-schema --pack <dir> --pack <dir> --out <file>` (`@soliscode/app-schema`).

@@ -1,7 +1,6 @@
 {
-  "description": "The /packs/index.json shape (ADR-0045 D10, #275): produced by the Java PacksController, read by the TS index parser. The Java PacksIndexShapeTest asserts the controller emits exactly these keys and value kinds for an equivalent install; the TS parser accepts `index` and rejects every entry of `invalid`.",
+  "description": "The /packs/index.json shape (ADR-0045 D10, #275; ADR-0046 D5 removed `firstParty`: every pack is an operator pack): produced by the Java PacksController, read by the TS index parser. The Java PacksIndexShapeTest asserts the controller emits exactly these keys and value kinds for an equivalent install; the TS parser accepts `index` and rejects every entry of `invalid`.",
   "index": {
-    "firstParty": [{ "id": "finance", "version": "1.0.0" }],
     "operator": [
       {
         "declaration": {
@@ -12,8 +11,16 @@
             {
               "name": "list",
               "title": "List",
-              "data": { "mode": "rows", "window": 100 },
-              "slots": { "label": { "types": ["string"], "required": true } }
+              "data": {
+                "mode": "rows",
+                "window": 100
+              },
+              "slots": {
+                "label": {
+                  "types": ["string"],
+                  "required": true
+                }
+              }
             }
           ]
         },
@@ -29,8 +36,16 @@
             {
               "name": "list",
               "title": "List",
-              "data": { "mode": "rows", "window": 100 },
-              "slots": { "label": { "types": ["string"], "required": true } }
+              "data": {
+                "mode": "rows",
+                "window": 100
+              },
+              "slots": {
+                "label": {
+                  "types": ["string"],
+                  "required": true
+                }
+              }
             }
           ]
         },
@@ -40,29 +55,56 @@
     ]
   },
   "invalid": [
-    { "name": "not an object", "body": [] },
-    { "name": "no firstParty", "body": { "operator": [] } },
-    { "name": "no operator", "body": { "firstParty": [] } },
     {
-      "name": "firstParty entry without a version",
-      "body": { "firstParty": [{ "id": "finance" }], "operator": [] }
+      "name": "not an object",
+      "body": []
+    },
+    {
+      "name": "no operator",
+      "body": {}
     },
     {
       "name": "operator entry without a declaration",
-      "body": { "firstParty": [], "operator": [{ "bundle": null, "problem": null }] }
+      "body": {
+        "operator": [
+          {
+            "bundle": null,
+            "problem": null
+          }
+        ]
+      }
     },
     {
       "name": "bundle neither a string nor null",
       "body": {
-        "firstParty": [],
-        "operator": [{ "declaration": {}, "bundle": 7, "problem": null }]
+        "operator": [
+          {
+            "declaration": {},
+            "bundle": 7,
+            "problem": null
+          }
+        ]
       }
     },
     {
       "name": "a bundle outside /packs/",
       "body": {
+        "operator": [
+          {
+            "declaration": {},
+            "bundle": "https://evil.example/x.js",
+            "problem": null
+          }
+        ]
+      }
+    }
+  ],
+  "tolerated": [
+    {
+      "name": "an older server's empty firstParty list is ignored",
+      "body": {
         "firstParty": [],
-        "operator": [{ "declaration": {}, "bundle": "https://evil.example/x.js", "problem": null }]
+        "operator": []
       }
     }
   ]

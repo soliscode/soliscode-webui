@@ -204,17 +204,6 @@
       <resource>
         <directory>src/main/resources</directory>
       </resource>
-      <!-- The first-party panel packs' declarations (ADR-0045 D1): the SAME checked-in pack.json the shell
-           compiles in, copied to classpath:packs/<id>/pack.json, so the server boots without a client
-           build and validates documents against exactly what the shell renders (ViewTypeConfigurationTest
-           pins the two sets equal). -->
-      <resource>
-        <directory>${project.basedir}/../../client/packs</directory>
-        <includes>
-          <include>*/pack.json</include>
-        </includes>
-        <targetPath>packs</targetPath>
-      </resource>
     </resources>
     <plugins>
       <plugin>

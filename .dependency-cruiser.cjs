@@ -54,7 +54,7 @@ module.exports = {
       to: { path: '^(client/packages/panel-sdk/|@soliscode/panel-sdk$)' },
     },
     {
-      // ADR-0045 D9: a first-party pack is the PROOF that the public contract is enough for a real panel,
+      // ADR-0045 D9: an in-repo pack is the PROOF that the public contract is enough for a real panel,
       // so it may import only the contract and the shared modules (D4/D10) — never a private workspace
       // package. A building block it needs that is not SDK API is a contract gap: close it in the SDK.
       name: 'packs-use-only-the-public-contract',
@@ -71,6 +71,15 @@ module.exports = {
           '^(react|react-dom|antd|echarts)($|/)',
         ],
       },
+    },
+    {
+      // ADR-0046 D2: a pack is installed into webui.packs.dir and loaded through /packs, never compiled
+      // into anything. The bare name too: once the dependency is gone, a re-added import is recorded
+      // unresolved, by its package name.
+      name: 'nothing-imports-a-pack',
+      severity: 'error',
+      from: { path: '^client/(packages|apps|fixtures)/' },
+      to: { path: '^(client/packs/|@soliscode/pack-)' },
     },
     {
       name: 'only-apps-import-app-shell',

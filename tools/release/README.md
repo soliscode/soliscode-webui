@@ -6,6 +6,13 @@ published, then published, tagged `v0.1.N` on that commit, and recorded in [`REL
 How to *depend* on a release is in [`docs/consuming/README.md`](../../docs/consuming/README.md); this
 page is how to *make* one. The why is [ADR-0043](../../docs/design/decisions/adr-0043-pinned-releases.md).
 
+The Maven artifacts are the reactor's modules plus one **zip per panel pack**
+(`webui-pack-<id>`, ADR-0046 D3): `release.sh` zips each `client/packs/<id>/dist` from the same build
+(`release_lib.py pack-zip`), renders its pom from [`pack-pom.xml`](pack-pom.xml) (`pack-pom`, which
+refuses anything left uninterpolated, because `deploy:deploy-file` publishes a pom as it is) and deploys
+it into staging beside the modules. It is not a reactor module, so `mvn verify` never needs the client
+build.
+
 ## Making one
 
 ```bash
@@ -67,8 +74,9 @@ Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/con
 
 | check | the consumer it stands for |
 |---|---|
-| every module resolves at `0.1.N` through the BOM (or pinned, for the 13 it does not manage), with no SNAPSHOT anywhere in the graph | every Maven consumer |
+| every module resolves at `0.1.N` through the BOM (or pinned, for the 13 it does not manage), and every panel pack's zip (`webui-pack-<id>:zip`, ADR-0046) through the BOM with no version given, with no SNAPSHOT anywhere in the graph; `module-sets` refuses a BOM that misses a pack or manages anything that is neither a module nor a pack | every Maven consumer |
 | `webui-plugin-kafka:jar:plugin` declares its SPI version; every `webui-*` jar inside `webui-monolith-app` is `0.1.N` | market, which runs both |
 | `tools/plugin-template/verify.sh --released`, through the `webui-release` profile consumers copy | an out-of-repo plugin (simulator's shape) |
 | `tools/pack-template/verify.sh --tarballs <staged npm>`: the template installs the staged packages outside the repo, typechecks, passes the pack kit (and the kit's own selftest) and builds through the preset (#276) | an out-of-repo panel pack |
-| a scratch project installs every package (twelve: eleven libraries under `client/packages`, with `app-schema` from #277, plus the finance pack under `client/packs`, #274), with every optional peer (#276); every `exports` target exists; importing every entry point typechecks | an npm consumer |
+| a scratch project installs every package (twelve: eleven libraries under `client/packages`, with `app-schema` from #277, plus the finance pack under `client/packs`, #274), with every optional peer (#276); every `exports` target exists; importing every entry point typechecks; a pack's `dist/` is an install directory (its `pack-index.json` names a bundle present beside it, its `pack.json` is the declaration) | an npm consumer |
+| `tools/release/pack-install-check.sh`: every pack installs from staging by the EXACT `docs/consuming` recipe (`docs/consuming/pack-install/pom.xml`), twice (a reinstall must not leave an empty directory), and the staged UI server, with no profile, lists each in `/packs/index.json` with its bundle and serves it as a module with `nosniff` (ADR-0046 D9) | an operator installing a pack |

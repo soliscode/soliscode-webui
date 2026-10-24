@@ -121,7 +121,7 @@ export function mountPackView(
   if (viewType === undefined) {
     const index = deps.registry.indexState();
     if (index.state === 'pending') {
-      // An operator pack's type is unknown until the window's pack index settles (#275): wait for it,
+      // A pack's type is unknown until the window's pack index settles (#275, ADR-0046): wait for it,
       // showing that, then mount again against what the index said.
       renderLoading(container);
       let gone = false;
@@ -143,7 +143,7 @@ export function mountPackView(
       index.state === 'unavailable'
         ? {
             title: 'The panel pack index is unavailable (check the /packs route).',
-            detail: `'${view.type}' is not a compiled-in pack type, and the server's list of installed packs could not be read: ${index.reason}`,
+            detail: `The server's list of installed packs could not be read, so '${view.type}' cannot be loaded: ${index.reason}`,
           }
         : {
             title: `No installed panel pack provides the view type '${view.type}'.`,
@@ -228,8 +228,6 @@ export function mountPackView(
   };
   let mounting = false;
   let disposed = false;
-  /** A problem the registry learned AFTER this view started (first-party skew): it wins from then on. */
-  let blocked: PanelProblem | undefined;
 
   const showProblem = (problem: PanelProblem): void => {
     renderProblem(container, problem);
@@ -272,7 +270,7 @@ export function mountPackView(
     }
     // Mount only against the LATEST SUBSCRIBED: one that failed the check while the module loaded
     // has already shown its problem, and a pack must never run against columns it cannot read.
-    if (disposed || blocked !== undefined || !latest.ok || mounted !== undefined) {
+    if (disposed || !latest.ok || mounted !== undefined) {
       return;
     }
     if ('problem' in loaded) {
@@ -315,25 +313,11 @@ export function mountPackView(
     }
   };
 
-  // The ONE switch path for a panel already showing a pack: the registry gained a problem for its type
-  // (the index settled, naming a version this shell does not have). A view that starts after that reads
-  // the problem above, before mounting anything.
-  disposers.push(
-    deps.registry.onChange(() => {
-      const problem = deps.registry.problem(view.type);
-      if (problem !== undefined && blocked === undefined) {
-        blocked = problem;
-        unmountPack();
-        showProblem(problem);
-      }
-    })
-  );
+  // No switch path: a pack's problem is known when the index settles (ADR-0046 D6), and this view only
+  // got here after it did (it read `problem` above), so nothing can turn a mounted pack into a problem.
 
   channel.onSubscribed((info) => {
     store.commitResnapshot();
-    if (blocked !== undefined) {
-      return;
-    }
     const live = new Map<string, ColumnType>();
     for (const column of info.schema as readonly DecodedColumn[]) {
       const type = COLUMN_TYPE_BY_CODE.get(column.type);

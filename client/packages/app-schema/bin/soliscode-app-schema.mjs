@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // soliscode-app-schema [--pack <dir>]... --out <file>
 //
-// The application-definition schema for a deployment: the core view types, the first-party packs this
-// release ships, and each operator pack named (a directory holding its pack.json: the pack's root, or
-// its built dist/). Refuses, as the UI server's boot does, a declaration that does not parse and two
+// The application-definition schema for a deployment: the core view types and each pack it installs (a
+// directory holding its pack.json: an installed pack's directory, the pack's root, or its built dist/).
+// No pack is built in, finance included (ADR-0046 D8). Refuses, as the UI server's boot does, a declaration that does not parse and two
 // packs sharing an id (#277, ADR-0045 §S7). Unlike the boot, it does not require the directory to be
 // named by the pack's id, so it accepts a pack's dist/ directly.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -47,7 +47,7 @@ for (const dir of dirs) {
   }
 }
 try {
-  const schema = appDefinitionSchema({ ...catalog, packs: [...catalog.packs, ...operator] });
+  const schema = appDefinitionSchema({ ...catalog, packs: operator });
   writeFileSync(out, JSON.stringify(schema, null, 2) + '\n');
 } catch (error) {
   if (error instanceof SchemaInputError) {
@@ -57,5 +57,5 @@ try {
   throw error;
 }
 console.log(
-  `soliscode-app-schema: wrote ${out} (core, ${String(catalog.packs.length)} first-party, ${String(operator.length)} operator pack(s))`
+  `soliscode-app-schema: wrote ${out} (the core view types and ${String(operator.length)} pack(s))`
 );

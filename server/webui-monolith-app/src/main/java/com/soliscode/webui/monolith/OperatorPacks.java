@@ -16,12 +16,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
- * The operator-installed panel packs in {@code webui.packs.dir} (ADR-0045 D1/D10, #275).
+ * The installed panel packs in {@code webui.packs.dir} (ADR-0045 D10, #275): every pack, finance included
+ * (ADR-0046: nothing is on the classpath).
  *
  * <p>Each subdirectory {@code <dir>/<id>/} holds the pack's {@code pack.json} (the declaration publish
  * validates against) and the bundle its build produced, named by {@code pack-index.json}. The declaration
- * is read at boot and a bad one fails the boot, as a first-party one does: the boot publish could not
- * validate a document using its types anyway. The BUNDLE is never a boot failure (D1): a missing or
+ * is read at boot and a bad one fails the boot: the boot publish could not validate a document using its
+ * types anyway. The BUNDLE is never a boot failure (D1): a missing or
  * mismatched one is reported in {@code /packs/index.json}, and the client shows it in the pack's panels.
  *
  * <p>Blank or unset {@code webui.packs.dir} means no operator packs, which is the default.

@@ -3,6 +3,7 @@ package com.soliscode.webui.monolith;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,10 +42,10 @@ class OperatorPacksTest {
         final OperatorPacks.Pack probe = packs.packs().get("probe");
         assertEquals("probe-abc123.js", probe.bundle());
         assertNull(probe.problem());
-        final ViewTypeCatalog catalog =
-                ViewTypeConfiguration.load(ViewTypeConfiguration.FIRST_PARTY_PATTERN, packs);
+        final ViewTypeCatalog catalog = ViewTypeConfiguration.load(packs);
         assertNotNull(catalog.packType("probe.list"));
-        assertNotNull(catalog.packType("finance.candlestick"), "first-party packs stay installed");
+        // Nothing else: no pack is on the classpath (ADR-0046 D5).
+        assertEquals(List.of("probe"), List.copyOf(catalog.packIds()));
     }
 
     @Test
@@ -92,19 +93,7 @@ class OperatorPacksTest {
         Files.writeString(pack.resolve("pack.json"),
                 "{ \"id\": \"probe\", \"version\": \"1.0.0\", \"contract\": 9 }");
         final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> ViewTypeConfiguration.load(ViewTypeConfiguration.FIRST_PARTY_PATTERN,
-                        OperatorPacks.read(dir.toString())));
+                () -> ViewTypeConfiguration.load(OperatorPacks.read(dir.toString())));
         assertTrue(e.getMessage().contains("probe/pack.json"), e.getMessage());
-    }
-
-    @Test
-    void anOperatorPackCannotReplaceAFirstPartyOneAndTheFailureNamesBoth() throws IOException {
-        PackFixture.install(dir, "finance", "1.0.0");
-        final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> ViewTypeConfiguration.load(ViewTypeConfiguration.FIRST_PARTY_PATTERN,
-                        OperatorPacks.read(dir.toString())));
-        assertTrue(e.getMessage().contains("two panel packs declare the id 'finance'"), e.getMessage());
-        assertTrue(e.getMessage().contains("packs/finance/pack.json") && e.getMessage().contains(dir.toString()),
-                e.getMessage());
     }
 }

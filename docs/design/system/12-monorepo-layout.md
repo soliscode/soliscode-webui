@@ -62,7 +62,7 @@ soliscode-webui/
 │   │   ├── panel-sdk/               # the public panel contract (ADR-0045 D4); ./vite preset, ./testing kit
 │   │   ├── app-schema/              # the advisory application-definition JSON Schema + CLI (ADR-0045 §S7)
 │   │   └── app-shell/               # metadata interpreter, composition root
-│   ├── packs/                       # first-party panel packs, on panel-sdk ONLY (ADR-0045 D9)
+│   ├── packs/                       # in-repo panel packs, on panel-sdk ONLY, installed not compiled in (ADR-0046)
 │   │   └── finance/                 # finance.candlestick; pack.json is also the server's declaration
 │   └── apps/
 │       └── dev-harness/             # component playground / manual test app

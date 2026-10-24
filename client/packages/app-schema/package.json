@@ -1,7 +1,7 @@
 {
   "name": "@soliscode/app-schema",
   "version": "0.1.0",
-  "description": "The application-definition JSON Schema (doc 07, ADR-0045 D11 §S7): app-definition.schema.json for editors, covering the core view types and the first-party panel packs, and the generator and CLI that add operator packs' declarations.",
+  "description": "The application-definition JSON Schema (doc 07, ADR-0045 D11 §S7, ADR-0046 D8): app-definition.schema.json for editors, covering the core view types, and the generator and CLI that add an installed pack's declaration.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

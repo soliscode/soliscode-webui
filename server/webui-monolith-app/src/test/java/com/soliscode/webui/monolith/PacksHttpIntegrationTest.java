@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
@@ -79,14 +80,15 @@ class PacksHttpIntegrationTest {
     }
 
     @Test
-    void theIndexListsOperatorPacksInFullAndFirstPartyPacksByVersion() throws Exception {
+    void theIndexListsTheInstalledPacksInFullAndNothingElse() throws Exception {
         final HttpResponse<String> reply = get("/packs/index.json");
         assertEquals(200, reply.statusCode());
         assertTrue(reply.headers().firstValue("Content-Type").orElse("").startsWith("application/json"));
         assertEquals("nosniff", reply.headers().firstValue("X-Content-Type-Options").orElse(""));
         final JsonNode body = MAPPER.readTree(reply.body());
-        assertEquals("finance", body.path("firstParty").path(0).path("id").asText());
-        assertEquals("1.0.0", body.path("firstParty").path(0).path("version").asText());
+        // Only the installed packs: no pack is on the classpath, so nothing is listed beside them (ADR-0046).
+        assertEquals(List.of("operator"), PackFixture.fieldNames(body));
+        assertEquals(1, body.path("operator").size());
         final JsonNode probe = body.path("operator").path(0);
         assertEquals("probe", probe.path("declaration").path("id").asText());
         assertEquals("list", probe.path("declaration").path("viewTypes").path(0).path("name").asText());
@@ -137,7 +139,7 @@ class PacksHttpIntegrationTest {
             "/packs/probe/.hidden.js",             // a dot file
             "/packs/probe/notes.txt",              // not a type a pack serves
             "/packs/probe/missing.js",
-            "/packs/finance/pack.json",            // a first-party pack is compiled in, never served
+            "/packs/finance/pack.json",            // a pack this deployment does not install
             "/packs/nope/x.js",
         }) {
             final HttpResponse<String> reply = get(path);

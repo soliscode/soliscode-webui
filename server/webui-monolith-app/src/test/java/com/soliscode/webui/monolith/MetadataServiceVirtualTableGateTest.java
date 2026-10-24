@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MetadataServiceVirtualTableGateTest {
 
-    /** The shipped deployment's view types: the core ones plus the first-party packs (#274). */
-    private static final ViewTypeCatalog SHIPPED = new ViewTypeConfiguration().shippedCatalog();
+    /** The core view types, no pack: what a bundled document may use (ADR-0046 D5). */
+    private static final ViewTypeCatalog SHIPPED = ViewTypeCatalog.CORE;
 
     /** The shipped capability at its default binding. */
     private static final SessionClaims SUBJECT_ONLY =

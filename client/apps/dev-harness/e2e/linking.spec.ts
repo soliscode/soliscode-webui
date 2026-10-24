@@ -192,12 +192,12 @@ test('the by-name list disables a source this sink cannot use, and says which ki
   //
   // Both inert reasons appear at once, from one sink, which is what makes this an intersection test
   // rather than an "is it disabled" test. `Tree` is a table — since ADR-0032 it emits a framework
-  // panel event, so it is NOT silent; it emits nothing `Prices` consumes. `Candle + Volume` is
+  // panel event, so it is NOT silent; it emits nothing `Prices` consumes. `Price Chart` is
   // chart-only and emits nothing at all. A predicate that ignored the sink would enable Tree; one
   // that counted any emit would enable both.
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await openPanels(page, 'panel.prices', 'panel.tree', 'panel.candle-chart', 'panel.watchlist');
+  await openPanels(page, 'panel.prices', 'panel.tree', 'panel.price-chart', 'panel.watchlist');
 
   const pricesTab = page.locator('.sc-panel-tab', { hasText: 'Prices' });
   await pricesTab.locator('.dv-default-tab-content').click();
@@ -209,7 +209,7 @@ test('the by-name list disables a source this sink cannot use, and says which ki
 
   const item = (name: string) => page.getByRole('menuitem', { name, exact: false }).first();
   await expect(item('Tree (emits nothing this panel consumes)')).toBeVisible({ timeout: 15_000 });
-  await expect(item('Candle + Volume (demo) (emits nothing to follow)')).toBeVisible();
+  await expect(item('Price Chart (emits nothing to follow)')).toBeVisible();
   // …and the one that CAN help is offered plainly. Without this the suite would pass against a list
   // that disabled everything, which is the other way to get the reasons right and the feature wrong.
   await expect(item('Watchlist')).toBeVisible();

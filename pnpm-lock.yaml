@@ -188,9 +188,6 @@ importers:
       '@soliscode/layout':
         specifier: workspace:*
         version: link:../layout
-      '@soliscode/pack-finance':
-        specifier: workspace:*
-        version: link:../../packs/finance
       '@soliscode/panel-sdk':
         specifier: workspace:*
         version: link:../panel-sdk
@@ -552,11 +549,10 @@ importers:
         version: 4.1.8(@types/node@25.9.3)(@vitest/coverage-v8@4.1.8)(jsdom@29.1.1)(vite@8.3.4(@types/node@25.9.3)(esbuild@0.27.7)(jiti@2.7.0)(yaml@2.9.0))
 
   client/packs/finance:
-    dependencies:
+    devDependencies:
       '@soliscode/panel-sdk':
         specifier: workspace:*
         version: link:../../packages/panel-sdk
-    devDependencies:
       '@soliscode/settings':
         specifier: workspace:*
         version: link:../../packages/settings

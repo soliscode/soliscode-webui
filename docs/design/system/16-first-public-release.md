@@ -38,12 +38,16 @@
 - **G3. A published panel contract.** A versioned, documented contract for writing a panel type, in
   its own package. It comes with a pack template and a verification kit, the client counterpart of
   the data-source SPI, TCK and `tools/plugin-template`.
-- **G4. One first-party pack, built on the public contract.** The finance pack, starting with the
+- **G4. One first-party pack, built on the public contract.** The finance pack (written here, released
+  as its own artifact and installed like any operator pack, ADR-0046), starting with the
   candlestick moved out of core, and the new core view types (KPI tile, Markdown panel) are written
   against the public contract **only**. If they cannot be, the contract is not ready. The existing core
   views use an internal superset of it and prove nothing about it (ADR-0045 D4).
 - **G5. An example application from metadata alone.** The M7 market app (plan task 25), built only
-  from metadata and the finance pack, served by the **stock** shell entry. Today two things a served
+  from metadata and the finance pack, served by the **stock** shell entry. It ships as a document
+  file under `examples/<app>/metadata/`, run with `webui.metadata.bundled=file:…` and the finance pack
+  installed in `webui.packs.dir`: a bundled document never names a pack type (ADR-0046 D5), and
+  `ExampleDocumentsTest` checks it publishes. Today two things a served
   app needs are app code, and both move into metadata as release work:
   - the first-run layout (`DEFAULT_PANELS_BY_APP`, `apps/demo/src/shell.tsx:35`; doc 07 already
     names `defaultWorkspace`);

@@ -110,7 +110,8 @@ panels in the panel catalog, applies default workspace if none saved. Opening a 
 `layout` — a split tree of typed **views** the application arranges; each leaf view instantiates
 the component named by its `type` (`table | chart | form | editor | custom`; `editor` is reserved
 in the type set but ships in Phase 2, doc 02) with its config block. `custom` view types resolve
-from a **runtime view-type registry**: compiled-in registration for first-party/offline apps, plus
+from a **runtime view-type registry** *(superseded: ADR-0045 pack view types; ADR-0046 compiles no pack
+in, so every pack loads from `/packs`)*: compiled-in registration for first-party/offline apps, plus
 (Phase 3, ADR-0021) metadata-referenced, content-hashed ES-module **bundles** loaded by direct
 native dynamic `import()` (self-hosted / proxied same-origin by default; no runtime import-map
 mutation) and negotiated against the client's component-contract major before

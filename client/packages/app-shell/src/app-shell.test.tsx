@@ -2851,10 +2851,13 @@ describe('AppShell — pick mode, the windows that did NOT start it (ADR-0031 sl
       scope: 'dev-harness:default',
       pickId: 'p1',
     });
+    // Both inside the wait: the overlay leaves at the commit, but `inert` is cleared by the overlay
+    // effect's CLEANUP, a passive effect React may flush after that commit. Asserting it on the next
+    // line raced the flush and failed under a loaded parallel run.
     await waitFor(() => {
       expect(overlay()).toBeNull();
+      expect(document.querySelector<HTMLElement>('.sc-app-shell')?.inert).toBe(false);
     });
-    expect(document.querySelector<HTMLElement>('.sc-app-shell')?.inert).toBe(false);
   });
 
   it('a heartbeat still IN FLIGHT cannot resurrect a pick this window just cancelled', async () => {
