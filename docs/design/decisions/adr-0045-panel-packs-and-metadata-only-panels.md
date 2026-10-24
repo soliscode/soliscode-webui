@@ -65,6 +65,16 @@ The first public release (#270) needs three things decided here:
 
 ### D1. A pack is a declaration, a bundle, and an operator's choice to install it
 
+> **Amended by [ADR-0046](adr-0046-finance-pack-deployed-separately.md) (#291):** the compiled-in
+> first-party model below is removed. Every pack, finance included, is operator-installed. Every
+> first-party passage in this ADR is superseded the same way:
+> - this section;
+> - D4 (the registry's compiled-in entries);
+> - D9 (the proof);
+> - D10 and §S5 (the `firstParty` index, the skew check, the switch path);
+> - D11 §S6 (the template gate's finance assertion) and §S7 (the built-in schema catalog);
+> - S3's row in the Slices table.
+
 A **panel pack** has two parts that come from different builds.
 
 - **`pack.json`, the declaration.**
