@@ -39,8 +39,8 @@ POM and `package.json` name a version, never a location.
 ```
 
 then `<webui.version>0.1.N</webui.version>`. [`tools/plugin-template`](../../tools/plugin-template)'s
-`webui-release` profile is the same block with one difference: its repository id is
-`webui-plugin-release`. The release process builds the template through that profile before
+`webui-release` profile is the same block, except that its repository id is `webui-plugin-release`
+and it takes the URL from the `webui.release.repo` property. The release process builds the template through that profile before
 publishing, so this recipe is under test.
 
 **Keep repository ids distinct.** If your POM also declares a repository, give it an id of its own,

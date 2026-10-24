@@ -13,7 +13,9 @@
 #    (`webui-pack-install`) in `_remote.repositories`: "it installed" does not say from WHERE, and a
 #    ~/.m2/settings.xml repository or mirror is asked before the POM's (#292). So it refuses to start
 #    while ~/.m2 already holds <version>, which would be resolved from the cache instead
-#    (tools/release/release.sh purges first).
+#    (tools/release/release.sh purges immediately before calling it). ~/.m2 means $MAVEN_REPO_LOCAL or
+#    ~/.m2/repository, release.sh's convention; Maven itself does not read that variable, and a mismatch
+#    fails safe here ("nothing was resolved").
 # 2. Starts the jar with NO profile (what a consumer runs; its bundled document names no pack) on a free
 #    port, with that packs directory, and waits up to 120 s for /packs/index.json.
 # 3. Checks the index lists every pack with its bundle and no problem, and that each bundle is served as

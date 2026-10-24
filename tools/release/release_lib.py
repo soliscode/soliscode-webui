@@ -738,8 +738,8 @@ def resolved_from_problems(m2, version, repo_id):
     resolved is a problem too: a check that resolved nothing proved nothing.
     """
     base = os.path.join(m2, *GROUP.split("."))
-    dirs = sorted(d for d in (os.path.join(base, a, version) for a in (os.listdir(base) if os.path.isdir(base) else []))
-                  if os.path.isdir(d))
+    artifacts = os.listdir(base) if os.path.isdir(base) else []
+    dirs = sorted(d for d in (os.path.join(base, a, version) for a in artifacts) if os.path.isdir(d))
     if not dirs:
         return 0, [f"no {GROUP}:*:{version} in {m2}: nothing was resolved"]
     problems = []
