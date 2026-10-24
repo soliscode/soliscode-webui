@@ -1075,7 +1075,7 @@
       }
     },
     {
-      "name": "a form view with a blank command: server rejects, the client reads none (#287)",
+      "name": "a form view with an empty command: server rejects, the client reads none (#287)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1604,6 +1604,57 @@
       "client": {
         "viewIds": ["f"],
         "viewCommands": ["cmd.x"]
+      }
+    },
+    {
+      "name": "a whitespace command is a command on both sides, an unknown one: refused as unknown, not as missing (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "command": "  "
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown command"]
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": ["  "]
       }
     }
   ]
