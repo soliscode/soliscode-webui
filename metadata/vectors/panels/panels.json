@@ -1023,6 +1023,588 @@
         "viewIds": ["a", "b", "c"],
         "viewTitles": ["A", "B", null]
       }
+    },
+    {
+      "name": "a form view with no command: server rejects; the client has no command to render (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a form view requires a 'command'"]
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": [null]
+      }
+    },
+    {
+      "name": "a form view with a blank command: server rejects, the client reads none (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "command": ""
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a form view requires a 'command'"]
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": [null]
+      }
+    },
+    {
+      "name": "a form view's command in its config: accepted, both read it (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "config": {
+                      "command": "cmd.x"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": ["cmd.x"]
+      }
+    },
+    {
+      "name": "a form view's top-level command: accepted, both read it (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "command": "cmd.x"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": ["cmd.x"]
+      }
+    },
+    {
+      "name": "an empty config.command falls back to the top-level command on both sides (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "config": {
+                      "command": ""
+                    },
+                    "command": "cmd.x"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": ["cmd.x"]
+      }
+    },
+    {
+      "name": "a form view with no command is refused inside a split too, and a table view needs none (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "t",
+                    "type": "table",
+                    "table": "fixture.t"
+                  }
+                },
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a form view requires a 'command'"]
+      },
+      "client": {
+        "viewIds": ["t", "f"],
+        "viewCommands": [null, null]
+      }
+    },
+    {
+      "name": "single-view shorthand: a form view with no command is refused there too (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "id": "f",
+              "type": "form"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a form view requires a 'command'"]
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": [null]
+      }
+    },
+    {
+      "name": "config.command WINS over the top-level command on both sides: the top-level one is not even checked (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "config": {
+                      "command": "cmd.x"
+                    },
+                    "command": "cmd.nope"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": ["cmd.x"]
+      }
+    },
+    {
+      "name": "a non-string config.command: server rejects; the client's str() would skip it to the top-level command (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "config": {
+                      "command": true
+                    },
+                    "command": "cmd.x"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a view's command must be a string"]
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": ["cmd.x"]
+      }
+    },
+    {
+      "name": "a non-string top-level command: server rejects; the client reads none (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "command": 5
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a view's command must be a string"]
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": [null]
+      }
+    },
+    {
+      "name": "a null config.command is absent on both sides: the top-level command is read (#287)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "config": {
+                      "command": null
+                    },
+                    "command": "cmd.x"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["f"],
+        "viewCommands": ["cmd.x"]
+      }
     }
   ]
 }

@@ -36,6 +36,8 @@ interface PanelCase {
     catalog?: { id: string; icon?: string | { asset: string }; description?: string }[];
     /** Leaf DECLARED titles in depth-first order (#131); `null` encodes undeclared (no caption). */
     viewTitles?: (string | null)[];
+    /** Leaf view commands in depth-first order (#287); `null` encodes none (a form shows a placeholder). */
+    viewCommands?: (string | null)[];
   };
 }
 
@@ -48,6 +50,7 @@ interface Walked {
   directions: string[];
   sizes: number[];
   viewTitles: (string | null)[];
+  viewCommands: (string | null)[];
 }
 
 function walk(node: LayoutNode, out: Walked): void {
@@ -55,6 +58,7 @@ function walk(node: LayoutNode, out: Walked): void {
     out.viewIds.push(node.view.id);
     // `undefined` (declared nothing, or a blank/non-string the client drops) serializes as null.
     out.viewTitles.push(node.view.title ?? null);
+    out.viewCommands.push(node.view.command ?? null);
     return;
   }
   out.directions.push(node.direction);
@@ -73,7 +77,13 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
         const model = parseAppModel(JSON.stringify(c.metadata));
         const panel = [...model.panels.values()][0];
         expect(panel, 'the case must declare at least one panel').toBeDefined();
-        const out: Walked = { viewIds: [], directions: [], sizes: [], viewTitles: [] };
+        const out: Walked = {
+          viewIds: [],
+          directions: [],
+          sizes: [],
+          viewTitles: [],
+          viewCommands: [],
+        };
         if (panel !== undefined) {
           walk(panel.layout, out);
         }
@@ -88,6 +98,9 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
         }
         if (c.client.viewTitles !== undefined) {
           expect(out.viewTitles, 'viewTitles').toEqual(c.client.viewTitles);
+        }
+        if (c.client.viewCommands !== undefined) {
+          expect(out.viewCommands, 'viewCommands').toEqual(c.client.viewCommands);
         }
         if (c.client.catalog !== undefined) {
           expect(

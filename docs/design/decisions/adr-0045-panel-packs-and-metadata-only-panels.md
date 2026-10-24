@@ -1069,6 +1069,7 @@ with an impossibility for the hand-written part and an enumeration for the rest.
   | a pack view's `config` keys = its options; values by `SettingValues.matches` (`ViewBindings.java:115-128`) | **closed** |
   | a view's `settingDefaults` keys = the settings its type consumes (`ViewBindings.java:131-159`) | **closed** (keys; values only for a pack's own settings, whose declaration the schema can see) |
   | `bind` on a core view type refused (`ViewBindings.java:59-60`) | **closed** |
+  | a form view's command, `config.command` or top-level, non-empty (`MetadataValidator.validateViewContent`, un-gated, added by #287 after S7) | **key presence only** (one of the two keys), since a present-but-blank one is publish's to refuse |
   | `settings[].default` by `SettingValues.matches`, for its `COVERED_TYPES` only, null/absent skipped (`SettingValues.java:83-96`, un-gated) | **type only, and not for `enum`**: the bounds and enum members are SIBLINGS of `default`, and JSON Schema cannot compare against a sibling. Typing an enum default (say as a string) would refuse `values: [1, 2]` with `default: 1`, so it stays open |
   | `format` object keys (`ColumnFormats.java:449-454`), `format.intl` keys (`:285-315`) | open: closing them would hold (publish refuses `format` below 1.13), but the key sets are a third copy of locale-dependent lists; publish names a bad one |
   | a paramMap value is `ref` or `literal` (`ParamMap.java:139-142`) | open: always safe; not worth a copy |
@@ -1104,6 +1105,7 @@ description.**
   declaration publish reads:
   - pack views from `pack.json` through `parsePackDeclaration`;
   - core types' `settingDefaults` keys from `consumed-settings.json`;
+  - a form view's command key (#287), a fixed rule with no declaration;
   - `settings[].default` by type for `COVERED_TYPES` except `enum`, allowing `null`.
 
   Single-subschema closures use `additionalProperties: false`, which every draft and editor supports.

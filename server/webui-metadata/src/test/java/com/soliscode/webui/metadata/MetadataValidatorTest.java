@@ -727,8 +727,10 @@ class MetadataValidatorTest {
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
                   "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "commands": [ { "id": "cmd.x", "title": "X", "source": "fixture.src", "timeoutMs": 5000,
+                      "unknownOutcomeGuidance": "Check first.", "params": [] } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "form", "table": "nope",
-                    "linking": { "emits": [ { "type": "fdc3.instrument",
+                    "command": "cmd.x", "linking": { "emits": [ { "type": "fdc3.instrument",
                       "fields": { "id.ticker": "sym" } } ] } } } ] }
                 """,
                 "linking references unknown table: nope");
