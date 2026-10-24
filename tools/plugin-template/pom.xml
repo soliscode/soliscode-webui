@@ -212,12 +212,15 @@
   </build>
   <profiles>
     <!-- Resolve framework RELEASES (-P webui-release). Copy this into your own project, or into a
-         ~/.m2/settings.xml profile. Releases only: a release repository never serves a SNAPSHOT. -->
+         ~/.m2/settings.xml profile. Releases only: a release repository never serves a SNAPSHOT.
+         The repository has its OWN id: a ~/.m2/settings.xml repository with the same id (the framework's
+         docs/consuming tells you to create a `webui-release` one) REPLACES a POM's, so -Dwebui.release.repo
+         and the property above would be silently ignored (#292). -->
     <profile>
       <id>webui-release</id>
       <repositories>
         <repository>
-          <id>webui-release</id>
+          <id>webui-plugin-release</id>
           <url>${webui.release.repo}</url>
           <releases><enabled>true</enabled></releases>
           <snapshots><enabled>false</enabled></snapshots>

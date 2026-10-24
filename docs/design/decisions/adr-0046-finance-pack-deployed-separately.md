@@ -245,7 +245,8 @@ The kit test (#276) stays as it is.
       then GitLab, then Central; doc 16), under its OWN repository id, `webui-pack-install`. A
       `~/.m2/settings.xml` repository with the same id would replace it and silently ignore the
       property, and `docs/consuming` tells consumers to create a `webui-release` one (found by
-      running; #292 for the plugin template);
+      running; #292 fixed the plugin template the same way, and made both checks assert where each
+      artifact was resolved from);
     - it pins `maven-dependency-plugin`, because the command's `-DoverWriteReleases` spelling is
       that goal's (`unpack-dependencies`; `mdep.overWriteReleases` belongs to `unpack`, and the wrong
       spelling left a reinstall EMPTY).

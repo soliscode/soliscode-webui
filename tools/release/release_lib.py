@@ -17,6 +17,7 @@ so it can be selftested (`release_lib.py selftest`) instead of living in shell o
     maven-publish STAGING REPO V  D6: copy */V only, MERGE maven-metadata.xml (+ checksums)
     pack-zip PACKDIR OUT          ADR-0046 D3: zip a built pack's dist/ as <id>/..., reproducibly
     pack-pom ID V OUT             ADR-0046 D3: render tools/release/pack-pom.xml; refuse anything uninterpolated
+    resolved-from M2 V REPO_ID    #292: every com.soliscode.webui:*:V in the local repo M2 came from REPO_ID
     issues FROM TO                D8: the issues merged in FROM..TO, from first-parent merge subjects
     selftest
 """
@@ -727,6 +728,44 @@ def issues(log):
     return out
 
 
+def resolved_from_problems(m2, version, repo_id):
+    """(count, problems): the com.soliscode.webui:*:V directories in the local repository M2, and every file
+    in them that Maven's `_remote.repositories` records as fetched from a repository other than REPO_ID.
+
+    A check that resolves from a repository it was GIVEN must prove that repository was asked. A
+    ~/.m2/settings.xml repository with the same id REPLACES a POM's (#292), and a settings repository or
+    mirror is asked first, so "it built" proves nothing about where the artifacts came from. Nothing
+    resolved is a problem too: a check that resolved nothing proved nothing.
+    """
+    base = os.path.join(m2, *GROUP.split("."))
+    dirs = sorted(d for d in (os.path.join(base, a, version) for a in (os.listdir(base) if os.path.isdir(base) else []))
+                  if os.path.isdir(d))
+    if not dirs:
+        return 0, [f"no {GROUP}:*:{version} in {m2}: nothing was resolved"]
+    problems = []
+    for d in dirs:
+        artifact = os.path.basename(os.path.dirname(d))
+        try:
+            with open(os.path.join(d, "_remote.repositories"), encoding="utf-8") as f:
+                records = [line.strip() for line in f if ">" in line and not line.startswith("#")]
+        except FileNotFoundError:
+            records = []
+        if not records:
+            problems.append(f"{artifact}: no _remote.repositories record (installed locally, not resolved)")
+        for record in records:
+            if record.split(">", 1)[1].rstrip("=") != repo_id:
+                problems.append(record)
+    return len(dirs), problems
+
+
+def cmd_resolved_from(m2, version, repo_id):
+    count, problems = resolved_from_problems(m2, version, repo_id)
+    for p in problems:
+        print(f"    {p}")
+    print(f"    {count} artifact(s) checked; each must record the repository {repo_id}")
+    return 1 if problems else 0
+
+
 def cmd_issues(frm, to):
     rng = f"{frm}..{to}" if frm else to
     log = subprocess.run(["git", "log", "--first-parent", "--merges", "--format=%s", rng],
@@ -892,6 +931,25 @@ def selftest():
         except SystemExit:
             refused = True
         check("a DIFFERENT artifact at the same version is refused", refused, True)
+    # #292
+    with tempfile.TemporaryDirectory() as m2:
+        check("nothing resolved is a problem", len(resolved_from_problems(m2, "0.1.3", "r")[1]), 1)
+        def resolved(art, *records):
+            d = os.path.join(m2, "com", "soliscode", "webui", art, "0.1.3")
+            os.makedirs(d)
+            if records:
+                with open(os.path.join(d, "_remote.repositories"), "w") as f:
+                    f.write("#NOTE: internal\n#Sat Oct 24 2026\n" + "".join(f"{r}\n" for r in records))
+        resolved("webui-a", "webui-a-0.1.3.jar>r=", "webui-a-0.1.3.pom>r=")
+        resolved("webui-b", "webui-b-0.1.3.pom>r=")
+        os.makedirs(os.path.join(m2, "com", "soliscode", "webui", "webui-a", "0.1.2"))  # another version
+        check("every record naming the repository passes", resolved_from_problems(m2, "0.1.3", "r"), (2, []))
+        resolved("webui-c", "webui-c-0.1.3.jar>r=", "webui-c-0.1.3.pom>webui-release=")
+        check("one file from another repository fails, by name",
+              resolved_from_problems(m2, "0.1.3", "r")[1], ["webui-c-0.1.3.pom>webui-release="])
+        resolved("webui-d")
+        check("an artifact with no record (installed, not resolved) fails",
+              len(resolved_from_problems(m2, "0.1.3", "r")[1]), 2)
     # D8
     log = ("Merge branch 'feat/m5.249-knip-redundant-entries' into 'main'\nM5.249 (2/2): x\n"
            "Merge branch 'feat/m5.247-sast-timeout' into 'main'\n")
@@ -914,7 +972,7 @@ def main(argv):
         "npm-check-staging": (cmd_npm_check_staging, 3), "npm-consumer": (cmd_npm_consumer, 3),
         "npm-check-installed": (cmd_npm_check_installed, 2), "maven-publish": (cmd_maven_publish, 3),
         "issues": (cmd_issues, 2), "tsc-check": (cmd_tsc_check, 1), "selftest": (selftest, 0),
-        "pack-zip": (cmd_pack_zip, 2), "pack-pom": (cmd_pack_pom, 3),
+        "pack-zip": (cmd_pack_zip, 2), "pack-pom": (cmd_pack_pom, 3), "resolved-from": (cmd_resolved_from, 3),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
         print(__doc__, file=sys.stderr)

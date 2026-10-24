@@ -38,6 +38,13 @@
 #   offline Maven refuses a file:// repository. The same exact counts and by-name check apply. It
 #   refuses to run while ~/.m2 already holds com.soliscode.webui:*:0.1.N, because the build would then
 #   resolve the cache and prove nothing about the repository; tools/release/release.sh purges first.
+#   Afterwards every com.soliscode.webui:*:0.1.N in ~/.m2 must name the template's repository id
+#   (`webui-plugin-release`) in `_remote.repositories`. That is what proves <url> was asked: a
+#   ~/.m2/settings.xml repository with the SAME id replaces a POM's, and the documented one
+#   (docs/consuming, `webui-release`) did exactly that, so <url> was ignored (#292). Its own id is not
+#   the whole answer: measured, a settings repository is asked BEFORE the POM's, so one that already held
+#   0.1.N would supply it. A release cannot meet that (release.sh refuses a V the final repository has),
+#   and this check fails rather than passes if it ever does, or if a settings mirror takes the request.
 set -uo pipefail
 
 RELEASED=""
@@ -100,6 +107,9 @@ else
 fi
 
 note "== 2. building the template"
+# Reports from an EARLIER build would otherwise satisfy step 3 when this one fails before its tests run
+# (it did, on an unresolvable dependency: three "ok" lines under a red build).
+rm -rf "$TEMPLATE/target"
 BUILD_OK=1
 mvn "${MVN_ARGS[@]}" -f "$TEMPLATE/pom.xml" clean verify > "$LOG" 2>&1 || BUILD_OK=0
 if [ "$BUILD_OK" -eq 1 ]; then
@@ -161,6 +171,18 @@ else
     fail "subscribedRowsBelongToTheScopeAskedFor did not run — the template is one of only three"
     fail "  suites with a non-empty scopeParams(), so skipping it leaves scoped conformance"
     fail "  unexercised for every out-of-repo author"
+fi
+
+if [ -n "$RELEASED" ]; then
+    note "== 4. every webui $RELEASED artifact came from $REPO (the template's repository id)"
+    if python3 -I "$ROOT/tools/release/release_lib.py" resolved-from \
+            "${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}" "$RELEASED" webui-plugin-release
+    then
+        pass "each one records the repository webui-plugin-release, i.e. $REPO"
+    else
+        fail "some webui $RELEASED artifact came from another repository (listed above), so the"
+        fail "  build did not prove $REPO; a ~/.m2/settings.xml repository or mirror may shadow it"
+    fi
 fi
 
 note ""
