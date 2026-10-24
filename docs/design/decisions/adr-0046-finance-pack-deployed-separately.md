@@ -278,8 +278,8 @@ The kit test (#276) stays as it is.
 
 - **`ViewTypeConfiguration`** builds the catalog from the core types plus `OperatorPacks`.
   - `FIRST_PARTY_PATTERN`, the pom's classpath copy and the first-party collision go.
-  - The catalog's duplicate-id check stays as defensive code. It is unreachable now, because each
-    pack directory is named by its id.
+  - The catalog's duplicate-id check goes. `OperatorPacks.packs()` is a map keyed by the directory,
+    which must be named by the id, so two packs with one id cannot reach the catalog.
 - **`GET /packs/index.json`** returns `{ "operator": [ … ] }`.
   - `metadata/vectors/packs/index.json` loses `firstParty`. `PacksIndexShapeTest` and the TS parser
     follow it.
@@ -303,8 +303,9 @@ The kit test (#276) stays as it is.
   - **The rule for such documents.** A checked-in document meant to run with packs must still
     publish, so a test validates it against the core types plus the checked-in `client/packs/*`
     declarations, the way D8 composes the schema.
-  - **Location.** It lives under `examples/<app>/`, and the test scans that directory, so a new
-    example is covered without being listed. G5's work creates it.
+  - **Location.** It lives under `examples/<app>/metadata/`, and `ExampleDocumentsTest`
+    (webui-metadata) scans for that, so a new example is covered without being listed. G5's work
+    creates it.
   - **Until then,** the test asserts the directory is empty or absent, so it starts covering the
     first file that appears.
 

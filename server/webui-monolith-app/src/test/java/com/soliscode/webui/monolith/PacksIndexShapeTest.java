@@ -30,14 +30,14 @@ class PacksIndexShapeTest {
         Files.writeString(broken.resolve("pack-index.json"),
                 "{ \"bundle\": \"broken-abc123.js\", \"version\": \"0.9.0\" }");
         final OperatorPacks packs = OperatorPacks.read(dir.toString());
-        final PacksController controller = new PacksController(
-                ViewTypeConfiguration.load(ViewTypeConfiguration.FIRST_PARTY_PATTERN, packs), packs);
+        final PacksController controller = new PacksController(packs);
 
         final ObjectMapper mapper = new ObjectMapper();
         final JsonNode emitted = mapper.readTree(controller.index().getBody());
         final JsonNode expected = mapper.readTree(FIXTURE.toFile()).path("index");
         // Directory order is sorted, the fixture lists probe first: compare per entry by id.
-        assertEquals(expected.path("firstParty"), emitted.path("firstParty"));
+        // Exactly the fixture's top-level keys: `firstParty` went with the compiled-in model (ADR-0046 D5).
+        assertEquals(PackFixture.fieldNames(expected), PackFixture.fieldNames(emitted));
         assertEquals(2, emitted.path("operator").size());
         for (final JsonNode want : expected.path("operator")) {
             final String id = want.path("declaration").path("id").asText();

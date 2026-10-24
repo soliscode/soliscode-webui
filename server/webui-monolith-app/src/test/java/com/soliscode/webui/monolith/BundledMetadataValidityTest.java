@@ -3,12 +3,16 @@ package com.soliscode.webui.monolith;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -33,13 +37,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class BundledMetadataValidityTest {
 
-    /** The shipped deployment's view types: the core ones plus the first-party packs (#274). */
-    private static final ViewTypeCatalog SHIPPED = new ViewTypeConfiguration().shippedCatalog();
+    /**
+     * The view types a bundled document may use: the CORE ones only. A bundled document is validated at boot,
+     * and a deployment may install no pack, so one naming a pack type is a server that will not start
+     * (ADR-0046 D5). `BundledDocumentsTest` (webui-metadata) pins the same rule.
+     */
+    private static final ViewTypeCatalog SHIPPED = ViewTypeCatalog.CORE;
 
     private final MetadataValidator validator = new MetadataValidator();
 
+    /** Every bundled document, by directory: a new one is covered without being listed. */
+    static Stream<String> bundled() throws IOException {
+        try (Stream<Path> files = Files.list(Path.of("src", "main", "resources", "metadata"))) {
+            final List<String> names = files.map(f -> f.getFileName().toString())
+                    .filter(n -> n.endsWith(".json")).map(n -> n.substring(0, n.length() - ".json".length()))
+                    .sorted().toList();
+            assertFalse(names.isEmpty(), "no bundled documents found");
+            return names.stream();
+        }
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"demo", "demo-system", "dev-harness"})
+    @MethodSource("bundled")
     void bundledDefinitionValidatesClean(final String name) throws IOException {
         final String json = readResource("/metadata/" + name + ".json");
         // With the compiled virtual-table schemas, exactly as MetadataService publishes it (#272): a
@@ -56,7 +75,7 @@ class BundledMetadataValidityTest {
      * above covers only one of the two gates a bundled document meets at boot. The other was covered
      * by three unrelated accidents — one profile booted by the default test contexts, one by its own
      * profile test, one parsed directly by a derived-tables test — which is not the same as being
-     * covered by a list: the next string added to the `@ValueSource` above would get half the gate
+     * covered by a list: a document added beside the others would get half the gate
      * automatically and the other half only if someone remembered.
      *
      * <p>It matters more than an ordinary regression because of WHO consumes the failure. A bundled
@@ -66,7 +85,7 @@ class BundledMetadataValidityTest {
      * test that says so before the edit ships.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"demo", "demo-system", "dev-harness"})
+    @MethodSource("bundled")
     void bundledDefinitionPassesTheVirtualParse(final String name) throws IOException {
         final String json = readResource("/metadata/" + name + ".json");
         assertDoesNotThrow(() -> VirtualTableSpecParser.parse(new ObjectMapper().readTree(json)),

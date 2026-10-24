@@ -35,7 +35,8 @@ webui:
   packs:
     # Operator-installed panel packs (ADR-0045 D10, doc 11 §Panel packs): one subdirectory per pack, named
     # by its id, holding the @soliscode/panel-sdk/vite build output. Read at boot; served under /packs.
-    # Blank or unset ⇒ none (first-party packs are compiled into the shell and need nothing here).
+    # Blank or unset ⇒ none. Every pack, finance included, is installed here (ADR-0046): a document naming
+    # a pack type this directory does not hold fails publish.
     dir: ${WEBUI_PACKS_DIR:}
   oidc:
     # issuer: https://idp.example/realms/webui

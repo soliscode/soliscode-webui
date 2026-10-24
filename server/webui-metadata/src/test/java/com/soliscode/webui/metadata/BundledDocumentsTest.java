@@ -3,6 +3,7 @@ package com.soliscode.webui.metadata;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DynamicTest;
@@ -38,10 +39,10 @@ final class BundledDocumentsTest {
         assertFalse(documents.isEmpty(), "no bundled documents found under " + METADATA_DIR);
         return documents.stream().map(document -> DynamicTest.dynamicTest(
                 String.valueOf(document.getFileName()), () -> {
-                    // With the checked-in packs installed, as the monolith installs them (dev-harness names
-                    // finance.candlestick, #274).
-                    final List<MetadataError> errors =
-                            validator.validate(Files.readString(document), CheckedInPacks.SOURCE_ONLY);
+                    // With NO pack installed: a bundled document is validated at boot, and a deployment may
+                    // install none, so one naming a pack type is a server that will not start (ADR-0046 D5).
+                    final List<MetadataError> errors = validator.validate(Files.readString(document),
+                            new ValidationInputs(Map.of(), ViewTypeCatalog.CORE));
                     assertTrue(errors.isEmpty(), () -> document.getFileName() + " does not publish: " + errors);
                 }));
     }

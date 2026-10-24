@@ -13,10 +13,9 @@ import com.fasterxml.jackson.databind.JsonNode;
  * The view types a deployment can render (ADR-0045 D6, #273): the core types and every installed pack's.
  *
  * <p>Built once per boot from the pack declarations the server can see and carried into each publish
- * through {@link ValidationInputs}. In this release only FIRST-PARTY declarations are installed (the
- * monolith's classpath, copied there from {@code client/packs/<id>/pack.json}): an operator pack
- * directory is read only once the client can load operator packs (S5), because a pack type the server
- * accepts and no client can load would publish clean and render nothing.
+ * through {@link ValidationInputs}. The monolith builds it from the packs installed in
+ * {@code webui.packs.dir} (ADR-0046 D5): no pack is on the classpath, and {@link #CORE} is a deployment
+ * with none installed, the catalog a bundled document is validated against.
  */
 public final class ViewTypeCatalog {
 

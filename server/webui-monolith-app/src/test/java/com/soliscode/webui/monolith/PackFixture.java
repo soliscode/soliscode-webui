@@ -3,6 +3,10 @@ package com.soliscode.webui.monolith;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import com.fasterxml.jackson.databind.JsonNode;
 
 /** Writes operator pack directories for the {@code webui.packs.dir} tests (#275). */
 final class PackFixture {
@@ -28,5 +32,12 @@ final class PackFixture {
         Files.writeString(pack.resolve("pack-index.json"),
                 "{ \"bundle\": \"" + id + "-abc123.js\", \"version\": \"" + version + "\" }");
         return pack;
+    }
+
+    /** A JSON object's top-level keys, in order. */
+    static List<String> fieldNames(final JsonNode node) {
+        final List<String> names = new ArrayList<>();
+        node.fieldNames().forEachRemaining(names::add);
+        return names;
     }
 }

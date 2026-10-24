@@ -6,8 +6,9 @@ import { expect, test, openPanels } from './fixtures';
 
 // Operator panel packs loaded at startup from /packs (ADR-0045 D10, §S5; #275).
 //
-// tools/e2e-monolith.sh installs two packs into the monolith's webui.packs.dir for this suite: the
-// `probe`, built with @soliscode/panel-sdk/vite exactly as a third party's pack would be, and the static
+// tools/e2e-monolith.sh installs three packs into the monolith's webui.packs.dir for this suite: the
+// `probe`, built with @soliscode/panel-sdk/vite exactly as a third party's pack would be; `finance`, built
+// the same way (ADR-0046: no pack is compiled into the shell, chart.spec covers it); and the static
 // `stale` fixture, whose install the server itself refuses to serve. Their panels reach the document
 // through the dev-only extend endpoint: the bundled dev-harness.json never names them, so a server
 // started WITHOUT the packs directory still boots.
@@ -108,11 +109,8 @@ test('a pack the SERVER cannot serve shows the reason the server gave', async ({
   );
 });
 
-/** Hold the index until `release()`, then answer it with `edit` applied to the server's real one. */
-function holdIndex(
-  page: Page,
-  edit: (index: { firstParty: { id: string; version: string }[] }) => void = () => undefined
-): Promise<{ release: () => void }> {
+/** Hold the index until `release()`, then answer it with the server's real one. */
+function holdIndex(page: Page): Promise<{ release: () => void }> {
   let release: () => void = () => undefined;
   const released = new Promise<void>((resolve) => {
     release = resolve;
@@ -120,21 +118,10 @@ function holdIndex(
   return page
     .route('**/packs/index.json', async (route: Route) => {
       await released;
-      const real = await route.fetch();
-      const index = (await real.json()) as { firstParty: { id: string; version: string }[] };
-      edit(index);
-      await route.fulfill({ response: real, json: index });
+      await route.fulfill({ response: await route.fetch() });
     })
     .then(() => ({ release }));
 }
-
-const skewFinance = (index: { firstParty: { id: string; version: string }[] }): void => {
-  for (const p of index.firstParty) {
-    if (p.id === 'finance') {
-      p.version = '0.0.1';
-    }
-  }
-};
 
 test('an operator panel says it is loading while the index is held, and mounts on release', async ({
   page,
@@ -146,40 +133,6 @@ test('an operator panel says it is loading while the index is held, and mounts o
   await expect(page.getByTestId('probe-widget')).toHaveCount(0);
   release();
   await expect(page.getByTestId('probe-widget')).toBeVisible({ timeout: 15_000 });
-});
-
-test('a MOUNTED first-party panel switches to the problem when a skewed index arrives after it', async ({
-  page,
-}) => {
-  const { release } = await holdIndex(page, skewFinance);
-  await boot(page);
-  await openPanels(page, 'panel.candle-chart');
-  // First-party panels never wait for the index: it renders while the index is still held.
-  await expect(page.locator('.sc-pack-view:visible canvas').first()).toBeVisible({
-    timeout: 15_000,
-  });
-  release();
-  await expect(problemTitles(page)).toHaveText(
-    ["The panel pack 'finance' differs between the server and this shell."],
-    { timeout: 15_000 }
-  );
-  await expect(page.locator('.sc-panel-problem__detail:visible')).toContainText('finance@0.0.1');
-});
-
-test('a first-party panel opened after a skewed index mounts straight into the problem', async ({
-  page,
-}) => {
-  const { release } = await holdIndex(page, skewFinance);
-  release();
-  const answered = page.waitForResponse(/\/packs\/index\.json$/);
-  await boot(page);
-  await answered; // the index has settled before the panel opens
-  await openPanels(page, 'panel.candle-chart');
-  await expect(problemTitles(page)).toHaveText(
-    ["The panel pack 'finance' differs between the server and this shell."],
-    { timeout: 15_000 }
-  );
-  await expect(page.locator('.sc-pack-view:visible canvas')).toHaveCount(0);
 });
 
 test('an index that is an HTML page: operator panels name the /packs route', async ({ page }) => {
