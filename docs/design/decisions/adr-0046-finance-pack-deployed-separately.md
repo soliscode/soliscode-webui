@@ -241,8 +241,14 @@ The kit test (#276) stays as it is.
   - **What it contains:**
     - it imports `webui-bom` at `${webui.version}`;
     - it depends on `webui-pack-finance` with `<type>zip</type>` and no version;
-    - it carries the release repository through the same `webui-release` profile `docs/consuming`
-      already documents (`file://` today, then GitLab, then Central; doc 16).
+    - it names the release repository through the `webui.release.repo` property (`file://` today,
+      then GitLab, then Central; doc 16), under its OWN repository id, `webui-pack-install`. A
+      `~/.m2/settings.xml` repository with the same id would replace it and silently ignore the
+      property, and `docs/consuming` tells consumers to create a `webui-release` one (found by
+      running; #292 for the plugin template);
+    - it pins `maven-dependency-plugin`, because the command's `-DoverWriteReleases` spelling is
+      that goal's (`unpack-dependencies`; `mdep.overWriteReleases` belongs to `unpack`, and the wrong
+      spelling left a reinstall EMPTY).
   - **Why not `dependency:unpack -Dartifact=…`:** that goal has no `remoteRepositories` parameter
     (only `get` has one), so it would ignore the repository. And its markers would make a re-run of
     the same version skip the unpack.

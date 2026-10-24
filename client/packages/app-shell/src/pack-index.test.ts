@@ -171,6 +171,25 @@ describe('a bundle URL is exactly what the server mints (#275 review)', () => {
   }
 });
 
+describe('an index that lists one pack id twice (no server writes one)', () => {
+  it('keeps the first entry and ignores the second, saying so', () => {
+    const registry = createPackRegistry();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const index = parsePackIndex(withSetting());
+    const first = index?.operator[0];
+    if (first === undefined) {
+      throw new Error('fixture has no pack');
+    }
+    const second = { ...first, bundle: null, problem: 'the second copy' };
+    registry.applyIndex({ ok: true, index: { operator: [first, second] } });
+    expect(registry.problem('probe.list')).toBeUndefined(); // the first copy's (no problem), not the second's
+    expect(info).toHaveBeenCalledWith(
+      "[soliscode] ignored a second operator pack with the id 'probe'"
+    );
+    info.mockRestore();
+  });
+});
+
 describe('registry listeners are isolated from each other', () => {
   it('a throwing listener does not stop the ones after it', () => {
     const registry = createPackRegistry();

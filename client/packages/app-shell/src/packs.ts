@@ -138,7 +138,8 @@ export function createPackRegistry(options: RegistryOptions = {}): PackRegistry 
         }
         const declaration = parsed.declaration;
         if (packs.has(declaration.id)) {
-          // The server refuses two packs with one id at boot; an index that lists one twice is not its.
+          // The server cannot list one id twice (OperatorPacks keys packs by their directory, which must
+          // be named by the id), so an index that does was not written by it.
           console.info(
             `[soliscode] ignored a second operator pack with the id '${declaration.id}'`
           );

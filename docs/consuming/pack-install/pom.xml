@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Installs the SolisCode panel packs a deployment uses into webui.packs.dir (ADR-0046 D3).
-  docs/consuming/README.md §Panel packs shows how to run it; the release runs it, as written there,
+  docs/consuming/README.md §6 (Install panel packs) shows how to run it; the release runs it, as written there,
   against every release before publishing (tools/release/pack-install-check.sh).
 
     rm -rf /opt/webui/packs/finance
@@ -57,4 +57,18 @@
       <type>zip</type>
     </dependency>
   </dependencies>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <!-- Pinned: the command's -DoverWriteReleases is THIS goal's spelling in this version (unpack
+             spells it mdep.overWriteReleases); without it a reinstall leaves an empty directory. -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-dependency-plugin</artifactId>
+          <version>3.9.0</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+  </build>
 </project>

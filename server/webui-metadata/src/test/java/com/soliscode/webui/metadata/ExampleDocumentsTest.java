@@ -38,16 +38,24 @@ final class ExampleDocumentsTest {
     @TestFactory
     Stream<DynamicTest> exampleDocumentsPublishWithTheCheckedInPacks() throws IOException {
         final List<Path> documents = new ArrayList<>();
+        final List<Path> anyJson = new ArrayList<>();
         final Path examples = REPO.resolve("examples");
         if (Files.isDirectory(examples)) {
             try (Stream<Path> files = Files.walk(examples)) {
-                files.filter(f -> f.getParent() != null && "metadata".equals(f.getParent().getFileName().toString())
-                        && f.toString().endsWith(".json")).sorted().forEach(documents::add);
+                files.filter(f -> f.toString().endsWith(".json") && !inBuildOutput(examples.relativize(f)))
+                        .sorted().forEach(f -> {
+                            anyJson.add(f);
+                            if ("metadata".equals(f.getParent().getFileName().toString())) {
+                                documents.add(f);
+                            }
+                        });
             }
         }
         if (documents.isEmpty()) {
+            // Not vacuous: a document put anywhere but examples/<app>/metadata/ would be checked by nothing,
+            // so until one exists there, examples/ may hold no JSON at all.
             return Stream.of(DynamicTest.dynamicTest("no example documents yet", () ->
-                    assertTrue(!Files.isDirectory(examples) || documents.isEmpty())));
+                    assertTrue(anyJson.isEmpty(), () -> "JSON under examples/ outside <app>/metadata/: " + anyJson)));
         }
         final ValidationInputs inputs = new ValidationInputs(Map.of(), checkedInPacks());
         return documents.stream().map(document -> DynamicTest.dynamicTest(String.valueOf(REPO.relativize(document)),
@@ -55,6 +63,17 @@ final class ExampleDocumentsTest {
                     final List<MetadataError> errors = validator.validate(Files.readString(document), inputs);
                     assertTrue(errors.isEmpty(), () -> document + " does not publish: " + errors);
                 }));
+    }
+
+    /** An example's dependencies and build output are not its documents. */
+    private static boolean inBuildOutput(final Path relative) {
+        for (final Path part : relative) {
+            final String name = part.toString();
+            if ("node_modules".equals(name) || "target".equals(name) || "dist".equals(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The core types plus every checked-in pack: what an example may be run with. */

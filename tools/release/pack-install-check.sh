@@ -40,9 +40,27 @@ ids=()
 for d in "$root"/client/packs/*/; do [[ -f "$d/pack.json" ]] && ids+=("$(basename "$d")"); done
 [[ ${#ids[@]} -gt 0 ]] || fail "no packs under client/packs"
 
+# The command below must BE the documented one: its goal and every -D flag name must appear in the
+# README's command, and vice versa (values differ: paths, the version, the repository). Otherwise an edit
+# to the README would leave this check passing on a recipe nobody is told to run.
+INSTALL_FLAGS="dependency:unpack-dependencies -Dwebui.version -DincludeTypes -DoutputDirectory -DoverWriteReleases"
+python3 -I - "$root/docs/consuming/README.md" $INSTALL_FLAGS <<'PY' || fail "the documented install command is not the one this check runs"
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+# A backslash-newline continues the command; tried FIRST, or `[^\n]` eats the backslash and stops there.
+m = re.search(r"mvn -f pack-install/pom\.xml((?:\\\n|[^\n])*)", text)
+if not m:
+    sys.exit("docs/consuming/README.md shows no `mvn -f pack-install/pom.xml` command")
+words = m.group(1).replace("\\\n", " ").split()
+documented = sorted(w.split("=")[0] for w in words if w.startswith("-D") or ":" in w)
+expected = sorted(sys.argv[2:])
+if documented != expected:
+    sys.exit(f"documented {documented}, this check runs {expected}")
+PY
+
 install() {
   for id in "${ids[@]}"; do rm -rf "${PACKS:?}/$id"; done
-  # docs/consuming/README.md §Panel packs, verbatim but for the paths and -Dwebui.release.repo.
+  # docs/consuming/README.md §6 (Install panel packs), verbatim but for the paths and -Dwebui.release.repo.
   mvn -B -q -f "$WORK/pom.xml" -Dwebui.version="$VERSION" -Dwebui.release.repo="$REPO" \
       dependency:unpack-dependencies -DincludeTypes=zip -DoutputDirectory="$PACKS" -DoverWriteReleases=true \
       > "$WORK/install-$1.log" 2>&1 || { tail -20 "$WORK/install-$1.log" >&2; fail "install run $1 failed"; }
@@ -61,7 +79,7 @@ PID=$!
 BASE="http://127.0.0.1:$PORT"
 for _ in $(seq 1 120); do
   kill -0 "$PID" 2>/dev/null || { tail -30 "$WORK/server.log" >&2; fail "the UI server exited during startup"; }
-  curl -fsS -o "$WORK/index.json" "$BASE/packs/index.json" 2>/dev/null && break
+  curl -fsS --max-time 5 -o "$WORK/index.json" "$BASE/packs/index.json" 2>/dev/null && break
   sleep 1
 done
 [[ -s "$WORK/index.json" ]] || { tail -30 "$WORK/server.log" >&2; fail "no /packs/index.json within 120 s"; }
@@ -84,7 +102,7 @@ if problems:
 PY
 )" || fail "the index does not serve every pack"
 while read -r bundle; do
-  headers="$(curl -fsS -D - -o /dev/null "$BASE$bundle")" || fail "GET $bundle failed"
+  headers="$(curl -fsS --max-time 10 -D - -o /dev/null "$BASE$bundle")" || fail "GET $bundle failed"
   grep -qi '^content-type: text/javascript' <<<"$headers" || fail "$bundle is not served as text/javascript"
   grep -qi '^x-content-type-options: nosniff' <<<"$headers" || fail "$bundle is served without nosniff"
 done <<<"$bundles"
