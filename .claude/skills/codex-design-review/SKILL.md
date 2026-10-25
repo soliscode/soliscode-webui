@@ -9,6 +9,8 @@ argument-hint: "[issue number or extra context]"
 The design gate, run through the Codex CLI in a read-only sandbox. Its brief is the body of
 `.claude/agents/design-reviewer.md`, so Codex and the fallback agent hold one standard.
 
+Keep `-s read-only`; never add `--dangerously-bypass-approvals-and-sandbox` or another sandbox override.
+
 1. **Write the design first**: the `docs/design/` edits (and an ADR for a hard-to-reverse decision),
    with each structural claim carrying the command that proves it (CLAUDE.md, "Before designing a
    change").

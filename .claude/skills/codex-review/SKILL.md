@@ -10,6 +10,10 @@ Codex runs through its CLI. The `codex mcp-server` MCP route was removed from co
 configure it. Codex reads `AGENTS.md`, which points it at `CLAUDE.md`, `.claude/rules/` and
 `.claude/review-discipline.md`, so it reviews to the same standard.
 
+Never add `--dangerously-bypass-approvals-and-sandbox` or a sandbox override (`-s`, `-c sandbox_mode=`);
+the review needs read-only access only. (For that reason the project settings do not pre-approve
+`codex` commands: a wildcard rule would approve those flags too.)
+
 1. **Commit everything first.** Codex reviews committed changes against the base (default `main`).
 2. **Run it in the background** (a review takes about 4–15 minutes at xhigh effort; wait for the
    completion notification rather than polling):

@@ -38,7 +38,7 @@ Run these before opening or merging an MR; all must be green.
   `pnpm format:check` · `pnpm arch` · `pnpm knip` · `pnpm lint:selftest` · `pnpm sast` ·
   `pnpm sast:test` · `pnpm csp:test`.
 - **The full list** is [`tools/release/gates.list`](tools/release/gates.list); `tools/release/gates.sh
-  <gate>…` runs gates from it one at a time (never run two concurrently: both sides' builds run
+  <gate>…` runs gates from it one at a time on a clean, committed tree (never run two concurrently: both sides' builds run
   `buf generate` with `clean: true`). `/gates` picks the set from what changed.
 - **When you change a published surface**, also run its out-of-repo template gate:
   - `webui-datasource-spi` / `webui-datasource-tck` main sources → `tools/plugin-template/verify.sh`
@@ -102,7 +102,8 @@ issue `#N` is task `N`. Resume by reading open issues; don't mirror the plan loc
    note that a retroactive Codex review is owed. Post findings and their resolutions to the MR
    (`glab mr note`).
 5. **Merge** once the gates are green and the review is resolved:
-   `glab mr merge <N> --yes --auto-merge=false`. Without `--auto-merge=false`, glab only schedules
+   `glab mr merge <N> --yes --auto-merge=false --sha <reviewed HEAD>` (push review fixes first; `--sha`
+   refuses to merge anything else). Without `--auto-merge=false`, glab only schedules
    the merge while a pipeline is running, and a pending auto-merge then blocks a direct merge with
    `405`; cancel it (`glab api --method POST
    "projects/soliscode%2Fsoliscode-webui/merge_requests/<N>/cancel_merge_when_pipeline_succeeds"`)

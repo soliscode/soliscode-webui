@@ -1,8 +1,5 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "permissions": {
-    "allow": ["Bash(codex review *)", "Bash(codex exec -s read-only *)"]
-  },
   "hooks": {
     "PreToolUse": [
       {

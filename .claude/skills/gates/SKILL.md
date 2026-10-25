@@ -7,9 +7,10 @@ argument-hint: "[all | <gate>…]"
 # Run the gates for this branch
 
 The gate set is `tools/release/gates.list`, and `tools/release/gates.sh <gate>…` runs gates from it
-one at a time. Serial matters: Maven and the client build both run `buf generate`, whose
-`clean: true` deletes the other's output mid-build. Never run two gate commands concurrently. On a
-committed, clean tree `gates.sh` also records each pass, and a release reuses that evidence.
+one at a time, on a committed, clean tree. Serial matters: Maven and the client build both run
+`buf generate`, whose `clean: true` deletes the other's output mid-build, so never run two gate
+commands concurrently. `gates.sh` also records each pass for the tree, and a release reuses that
+evidence.
 
 1. **What changed**: `git diff --name-only main...HEAD` plus uncommitted files. With `all`, run
    `tools/release/gates.sh` with no arguments, which runs everything not yet recorded for this tree.
@@ -34,8 +35,10 @@ committed, clean tree `gates.sh` also records each pass, and a release reuses th
    | UI behaviour, server runtime, bundled metadata | `e2e-dev-harness`; `e2e-demo` / `e2e-demo-system` when those apps or their documents change |
    | markdown, `.claude/**` only | `client-format` |
 
-3. **Run** `tools/release/gates.sh <selected…>` in the background with output to the scratchpad, and
-   wait for the notification. Before an e2e gate, kill anything on 8080/4173/4174
+3. **Run** them in the background with output to the scratchpad, and wait for the notification.
+   `gates.sh` refuses a dirty working copy, so commit first and run
+   `tools/release/gates.sh <selected…>`. To check uncommitted work, run each selected gate's command
+   (the second column of `gates.list`) directly, one at a time; nothing is recorded then. Before an e2e gate, kill anything on 8080/4173/4174
    (`lsof -ti:8080,4173,4174 | xargs kill 2>/dev/null`).
 4. **Report** each gate green or red with its first failing lines. Re-run a failure once
    (`gates.sh <gate>`); if it then passes, report it as flaky with the failure, never as green.

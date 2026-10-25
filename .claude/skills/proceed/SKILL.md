@@ -25,9 +25,11 @@ The project's standard loop for one issue. `CLAUDE.md` holds the conventions; th
    stating the defect, the fix, what was measured, the verification and the mutations, and ending with
    the Claude Code attribution line.
 8. **Review**: `/codex-review <MR>`. Verify each finding against the code, fix or answer it, re-run
-   the affected gates, and post the findings and resolutions to the MR.
-9. **Merge**: `glab mr merge <MR> --yes --auto-merge=false`, then confirm `glab mr view <MR>` shows
-   `state: merged` before going on (glab otherwise only schedules the merge while a pipeline runs).
+   the affected gates, commit and push the fixes, and post the findings and resolutions to the MR.
+   Re-run the review when the fixes were substantive.
+9. **Merge** the reviewed commit: `git status` is clean and pushed, then
+   `glab mr merge <MR> --yes --auto-merge=false --sha $(git rev-parse HEAD)`, then confirm
+   `glab mr view <MR>` shows    `state: merged` before going on (glab otherwise only schedules the merge while a pipeline runs).
    Then `git checkout main && git pull --ff-only`, comment the MR and a one-paragraph summary on the
    issue, and close it (`glab issue close <N>`). File follow-up
    issues for anything found but out of scope.
