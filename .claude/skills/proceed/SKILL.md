@@ -27,12 +27,12 @@ The project's standard loop for one issue. `CLAUDE.md` holds the conventions; th
 8. **Review**: `/codex-review <MR>`. Verify each finding against the code, fix or answer it, re-run
    the affected gates, commit and push the fixes, and post the findings and resolutions to the MR.
    Re-run the review when the fixes were substantive.
-9. **Merge** the reviewed commit: `git status` is clean and pushed, then
-   `glab mr merge <MR> --yes --auto-merge=false --sha $(git rev-parse HEAD)`, then confirm
-   `glab mr view <MR>` shows    `state: merged` before going on (glab otherwise only schedules the merge while a pipeline runs).
-   Then `git checkout main && git pull --ff-only`, comment the MR and a one-paragraph summary on the
-   issue, and close it (`glab issue close <N>`). File follow-up
-   issues for anything found but out of scope.
+9. **Merge** the reviewed commit. With `git status` clean and everything pushed, run
+   `glab mr merge <MR> --yes --auto-merge=false --sha $(git rev-parse HEAD)` and confirm
+   `glab mr view <MR>` shows `state: merged` (otherwise glab only schedules the merge while a
+   pipeline runs). Then `git checkout main && git pull --ff-only`, comment the MR and a one-paragraph
+   summary on the issue, and close it (`glab issue close <N>`). File follow-up issues for anything
+   found but out of scope.
 10. **Memory**: record only lessons that are non-obvious and reusable, in the relevant topic file
     (not a per-issue record; GitLab holds that).
 11. **Report** to the user, outcome first: what shipped, what running found that review could not,
