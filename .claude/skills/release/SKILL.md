@@ -29,9 +29,18 @@ Verdaccio registry, and nothing leaves the machine:
 6. **Park the Release commit off `main`.** `release.sh` tags `v0.1.N` on the gated commit, which is
    already on `origin/main`, and then adds a `Release 0.1.N` commit (the RELEASES.md entry) on local
    `main`. Left there, it breaks the MR workflow's `git pull --ff-only` and the next release's
-   "HEAD is on origin/main" check. So:
-   `git branch release/0.1.N && git fetch -q origin main && git reset -q --keep origin/main`.
-   The tag stays local; the next release still numbers from it.
+   "HEAD is on origin/main" check. So, in a form that can be re-run after a failure:
+
+   ```
+   git rev-parse -q --verify release/0.1.N >/dev/null || git branch release/0.1.N
+   [ "$(git log -1 --format=%s release/0.1.N)" = "Release 0.1.N" ] || echo "STOP: release/0.1.N is not the Release commit"
+   git fetch -q origin main && git reset -q --keep origin/main
+   ```
+
+   On the STOP line, stop instead of resetting. The tag stays local; the next release still numbers
+   from it.
 7. Report the version, the local repository and registry it reached, and the RELEASES.md entry, and
-   say what exists only locally: tag `v0.1.N` and branch `release/0.1.N`. Pushing them later
-   (`git push origin v0.1.N`, and the RELEASES.md entry through an MR) is the user's decision.
+   say what exists only locally: tag `v0.1.N` and branch `release/0.1.N`. Publishing them later is
+   the user's decision, and ADR-0043's order applies: the RELEASES.md record must be merged into
+   `origin/main` and confirmed there before the tag is pushed, so no public tag ever points at an
+   unrecorded release.
