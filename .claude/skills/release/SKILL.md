@@ -35,7 +35,7 @@ Verdaccio registry, and nothing leaves the machine:
    the next release still numbers from it.
 7. Report the version, the local repository and registry it reached, and the RELEASES.md entry, and
    say what exists only locally: tag `v0.1.N` and branch `release/0.1.N`, plus any earlier parked
-   releases (`git branch --list 'release/*'`). Publishing is the user's decision, and ADR-0043's
+   releases (`git branch --list 'release/*'`). Publishing is the user's decision, and ADR-0047's
    order applies to every parked release, oldest first: its RELEASES.md record is merged into
    `origin/main` and confirmed there before its tag is pushed. Each parked branch holds only its own
    entry, so publishing a later release alone would drop the earlier ones from RELEASES.md.

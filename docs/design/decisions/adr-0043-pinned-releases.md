@@ -1,6 +1,7 @@
 # ADR-0043: pinned releases (0.1.N) to a local registry, with a tested path to GitLab
 
-**Status**: Accepted (design gate: 2 rounds + confirmation, stand-in reviewer)
+**Status**: Accepted (design gate: 2 rounds + confirmation, stand-in reviewer; amended by
+[ADR-0047](adr-0047-releases-published-locally-for-now.md): published locally only, for now)
 **Issue**: [#248](https://gitlab.com/soliscode/soliscode-webui/-/issues/248)
 **Ported from**: `~/aidev/market` T-0263 (`scripts/release/{system-suite,release}.sh`, `RELEASES.md`)
 **Keeps**: [ADR-0015](adr-0015-versioning-and-compatibility.md): one lockstep version for every Maven
@@ -320,12 +321,10 @@ After publishing:
 
    A rejected push leaves no public tag pointing at an unrecorded release.
 
-   > **Local-only releases (owner decision, 2026-10-25):** for now `/release` never passes `--push`.
-   > The tag stays local and the `Release 0.1.N` commit is parked on a local `release/0.1.N` branch
-   > (`.claude/skills/release/park.sh`), with `main` reset to `origin/main` so the MR workflow and the
-   > next release's preconditions hold. Until published, a release is recorded only on its parked
-   > branch. Publishing later keeps step 4's order for every parked release, oldest first: merge its
-   > record into `main`, confirm it there, then push its tag.
+
+   **Amended by [ADR-0047](adr-0047-releases-published-locally-for-now.md):** for now a release is
+   made without `--push`; its record is parked on a local `release/0.1.N` branch and published later,
+   oldest first, record before tag.
 
 **Preconditions, each refused with a message:**
 - on `main`;
