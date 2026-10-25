@@ -1,0 +1,28 @@
+---
+paths:
+  - "tools/release/**"
+  - "RELEASES.md"
+  - "docs/consuming/**"
+  - "server/webui-bom/**"
+---
+
+# Releases (ADR-0043, ADR-0046)
+
+- All Maven modules and npm packages release together as `0.1.N`. How to cut one is in
+  `tools/release/README.md`: start the local registries, run `gates.sh`, merge that same tree, then
+  `release.sh` (`--push` to publish the tag).
+- Releases go to a local `file://` Maven repository and a local Verdaccio registry today. For
+  consumers, moving to GitLab changes only the URLs; the release side needs ADR-0043 D10 first
+  (token support, two GitLab settings, and an HTTP publish path that keeps immutability).
+- Checks that run inside `release.sh` must be tested in the release's ORDER, not just standalone. In
+  #292 a new guard passed every standalone run and would have stopped every release, because the step
+  before it fills `~/.m2`. Reproduce the preceding step in miniature before trusting a change.
+- A `~/.m2/settings.xml` repository with the same id as a POM's REPLACES it, and settings repositories
+  are asked before POM ones. Give every repository a check resolves from its own id, and assert where
+  artifacts came from (`release_lib.py resolved-from`) rather than inferring it from a green build.
+  That check reads the repository id, not its URL, so a settings repository reusing the id still
+  passes it (#293).
+- Each release check has a selftest; keep checks out of shell one-liners. `release_lib.py selftest`
+  covers the library; `lock_selftest.sh` covers the release lock; `registry.sh selftest` covers the
+  registry's immutability on a throwaway instance. Run the one for what you changed (`/gates` maps
+  them).
