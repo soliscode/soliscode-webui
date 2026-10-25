@@ -320,6 +320,13 @@ After publishing:
 
    A rejected push leaves no public tag pointing at an unrecorded release.
 
+   > **Local-only releases (owner decision, 2026-10-25):** for now `/release` never passes `--push`.
+   > The tag stays local and the `Release 0.1.N` commit is parked on a local `release/0.1.N` branch
+   > (`.claude/skills/release/park.sh`), with `main` reset to `origin/main` so the MR workflow and the
+   > next release's preconditions hold. Until published, a release is recorded only on its parked
+   > branch. Publishing later keeps step 4's order for every parked release, oldest first: merge its
+   > record into `main`, confirm it there, then push its tag.
+
 **Preconditions, each refused with a message:**
 - on `main`;
 - clean (D4's definition);

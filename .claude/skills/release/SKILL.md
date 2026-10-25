@@ -34,7 +34,8 @@ Verdaccio registry, and nothing leaves the machine:
    this release's commit, and is safe to re-run. If it refuses, stop and report. The tag stays local;
    the next release still numbers from it.
 7. Report the version, the local repository and registry it reached, and the RELEASES.md entry, and
-   say what exists only locally: tag `v0.1.N` and branch `release/0.1.N`. Publishing them later is
-   the user's decision, and ADR-0043's order applies: the RELEASES.md record must be merged into
-   `origin/main` and confirmed there before the tag is pushed, so no public tag ever points at an
-   unrecorded release.
+   say what exists only locally: tag `v0.1.N` and branch `release/0.1.N`, plus any earlier parked
+   releases (`git branch --list 'release/*'`). Publishing is the user's decision, and ADR-0043's
+   order applies to every parked release, oldest first: its RELEASES.md record is merged into
+   `origin/main` and confirmed there before its tag is pushed. Each parked branch holds only its own
+   entry, so publishing a later release alone would drop the earlier ones from RELEASES.md.
