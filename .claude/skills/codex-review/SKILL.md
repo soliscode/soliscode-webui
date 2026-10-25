@@ -15,10 +15,11 @@ configure it. Codex reads `AGENTS.md`, which points it at `CLAUDE.md`, `.claude/
    completion notification rather than polling):
 
    ```
-   codex review --base <base> > "<scratchpad>/codex-review-<branch>.md" 2> "<scratchpad>/codex-review-<branch>.log"
+   codex review --base <base> > "<scratchpad>/codex-review-<branch-slug>.md" 2> "<scratchpad>/codex-review-<branch-slug>.log"
    ```
 
-   Stdout holds only the final review; stderr is the transcript, useful only if the run failed.
+   `<branch-slug>` is the branch name with `/` replaced by `-` (a slash would name a directory that does
+   not exist, and the redirect fails before Codex starts). Stdout holds only the final review; stderr is the transcript, useful only if the run failed.
    For a merged MR, check out its last commit in a scratch worktree (`git worktree add`) and pass the
    MR's merge base as `--base`.
 3. **Verify every finding** against the code before acting; Codex can be wrong. Fix it, or answer it

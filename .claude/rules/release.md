@@ -19,5 +19,9 @@ paths:
 - A `~/.m2/settings.xml` repository with the same id as a POM's REPLACES it, and settings repositories
   are asked before POM ones. Give every repository a check resolves from its own id, and assert where
   artifacts came from (`release_lib.py resolved-from`) rather than inferring it from a green build.
-- Every check that a release rests on lives in `release_lib.py` with a selftest
-  (`python3 tools/release/release_lib.py selftest`), not in shell one-liners.
+  That check reads the repository id, not its URL, so a settings repository reusing the id still
+  passes it (#293).
+- Each release check has a selftest; keep checks out of shell one-liners. `release_lib.py selftest`
+  covers the library; `lock_selftest.sh` covers the release lock; `registry.sh selftest` covers the
+  registry's immutability on a throwaway instance. Run the one for what you changed (`/gates` maps
+  them).

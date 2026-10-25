@@ -15,14 +15,14 @@ The design gate, run through the Codex CLI in a read-only sandbox. Its brief is 
 2. **Run it in the background** (minutes; wait for the notification):
 
    ```
-   codex exec -s read-only -o "<scratchpad>/codex-design-<branch>-r<round>.md" \
+   codex exec -s read-only -o "<scratchpad>/codex-design-<branch-slug>-r<round>.md" \
      "You are the design reviewer described in .claude/agents/design-reviewer.md: its body, below the
       frontmatter, is your brief. Review the design change on this branch: git diff main...HEAD -- docs/
       plus uncommitted changes under docs/. Context: <issue number, what the change is for, and
-      anything the previous round raised>." 2> "<scratchpad>/codex-design-<branch>-r<round>.log"
+      anything the previous round raised>." 2> "<scratchpad>/codex-design-<branch-slug>-r<round>.log"
    ```
 
-   `-o` writes Codex's final message, the review, to the named file.
+   `<branch-slug>` is the branch name with `/` replaced by `-`. `-o` writes Codex's final message, the review, to the named file.
 3. **Address each finding** in the docs (verify it first), then run the next round until the verdict is
    ALL CLEAR. Round 1 returning Blockers means the design wasn't ready; look for the claim that was
    asserted rather than checked.

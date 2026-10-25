@@ -7,6 +7,15 @@ paths:
   - "tools/csp/**"
   - "tools/pack-template/**"
   - "tools/client-version/**"
+  - "tools/eslint-security/**"
+  - "package.json"
+  - "pnpm-lock.yaml"
+  - "pnpm-workspace.yaml"
+  - "turbo.json"
+  - "eslint.config.mjs"
+  - "knip.json"
+  - ".dependency-cruiser.cjs"
+  - "tsconfig*.json"
 ---
 
 # Client (TypeScript, pnpm + Turbo)

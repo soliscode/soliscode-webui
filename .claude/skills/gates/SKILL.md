@@ -1,29 +1,41 @@
 ---
 name: gates
-description: Run the build and quality gates that apply to the current branch's changes (server, client, template gates, release selftest, e2e) and report green or the failures. Use before opening or merging an MR.
-argument-hint: "[all]"
+description: Run the build and quality gates that apply to the current branch's changes and report green or the failures. Use before opening or merging an MR.
+argument-hint: "[all | <gate>…]"
 ---
 
 # Run the gates for this branch
 
-1. **What changed**: `git diff --name-only main...HEAD` plus uncommitted changes. With `all`, run
-   everything below.
-2. **Pick the gates**:
+The gate set is `tools/release/gates.list`, and `tools/release/gates.sh <gate>…` runs gates from it
+one at a time. Serial matters: Maven and the client build both run `buf generate`, whose
+`clean: true` deletes the other's output mid-build. Never run two gate commands concurrently. On a
+committed, clean tree `gates.sh` also records each pass, and a release reuses that evidence.
 
-   | Changed | Run |
+1. **What changed**: `git diff --name-only main...HEAD` plus uncommitted files. With `all`, run
+   `tools/release/gates.sh` with no arguments, which runs everything not yet recorded for this tree.
+   With gate names, run those.
+2. **Select gates** (a path can select several rows):
+
+   | Changed | Gates (names from `gates.list`) |
    |---|---|
-   | `server/**`, any `pom.xml` | `mvn verify` (whole reactor; a single module can miss downstream breakage) |
-   | `client/**`, `metadata/**`, `protocol/**` | `pnpm format:check`, `typecheck`, `lint`, `build`, `test`, `arch`, `knip`, `lint:selftest`, `sast`, `csp:test` |
-   | `webui-datasource-spi` or `webui-datasource-tck` main sources | `tools/plugin-template/verify.sh` |
-   | `client/packages/panel-sdk` main sources | `tools/pack-template/verify.sh` |
-   | the `ban-native-deps` enforcer rule | `tools/enforcer-selftest/selftest.sh` (after `mvn verify`) |
-   | `tools/release/**` | `python3 tools/release/release_lib.py selftest` |
-   | UI behaviour, server runtime, metadata documents | dev-harness e2e |
-   | docs only | none; say so |
+   | `server/**`, `config/**`, any `pom.xml` | `server-verify` |
+   | any `pom.xml` (dependencies) | `server-license` |
+   | `protocol/**`, `metadata/**` (shared by both languages) | `server-verify` and every `client-*` gate |
+   | `client/**`, root `package.json`, `pnpm-lock.yaml`, `turbo.json`, `eslint.config.mjs`, `tsconfig*.json`, prettier config | `client-build client-typecheck client-lint client-test client-format client-arch client-knip security-lint-selftest security-sast security-csp` |
+   | `tools/eslint-security/**` | `security-lint-selftest client-lint` |
+   | `tools/semgrep/**` | `security-sast security-sast-test` |
+   | `tools/csp/**` | `security-csp` |
+   | `tools/client-version/**` | `client-version-test` |
+   | `webui-datasource-spi` / `webui-datasource-tck` main sources, `tools/plugin-template/**` | `plugin-template` |
+   | `client/packages/panel-sdk` main sources, `tools/pack-template/**` | `pack-template` |
+   | the `ban-native-deps` rule, `tools/enforcer-selftest/**` | `enforcer-selftest` (after `server-verify`) |
+   | `tools/release/**` | `release-selftest release-lock-selftest`; also `tools/release/registry.sh selftest` for `registry.sh` or `tools/release/verdaccio/**` (not in `gates.list`) |
+   | `tools/e2e-monolith.sh`, `tools/monolith-jar*` | `monolith-jar-selftest` |
+   | UI behaviour, server runtime, bundled metadata | `e2e-dev-harness`; `e2e-demo` / `e2e-demo-system` when those apps or their documents change |
+   | markdown, `.claude/**` only | `client-format` |
 
-3. **Run them** in the background, logging to the scratchpad, and filter the logs
-   (`grep -E "Tests run|BUILD|ERROR|error|✗"`). Client gates and `mvn verify` can run in parallel.
-   E2E must not overlap `mvn`: run it last, after
-   `lsof -ti:8080,4173,4174 | xargs kill 2>/dev/null`.
-4. **Report** each gate as green or red with the first failing lines. A flaky failure is re-run once
-   and reported as flaky, never silently retried until green.
+3. **Run** `tools/release/gates.sh <selected…>` in the background with output to the scratchpad, and
+   wait for the notification. Before an e2e gate, kill anything on 8080/4173/4174
+   (`lsof -ti:8080,4173,4174 | xargs kill 2>/dev/null`).
+4. **Report** each gate green or red with its first failing lines. Re-run a failure once
+   (`gates.sh <gate>`); if it then passes, report it as flaky with the failure, never as green.
