@@ -52,8 +52,9 @@ template is in no reactor and has no parent by design (it is shaped like an out-
 - It asserts EXACT executed-test counts and that `subscribedRowsBelongToTheScopeAskedFor` ran. A
   comfortable floor hid a skipped case once. If a kit change legitimately moves a count, check which
   case stopped running before updating the number.
-- `--released 0.1.N --repo <url>` builds against a release and asserts every framework artifact came
-  from `<url>` (#292).
+- `--released 0.1.N --repo <url>` builds against a release and asserts every framework artifact
+  records the template's repository id, `webui-plugin-release` (#292). That proves `<url>` only while
+  no `~/.m2/settings.xml` repository reuses the id (#293).
 
 ## Repository facts
 

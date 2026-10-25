@@ -20,9 +20,9 @@ evidence.
    | Changed | Gates (names from `gates.list`) |
    |---|---|
    | `server/**`, `config/**`, any `pom.xml` | `server-verify` |
-   | any `pom.xml` (dependencies) | `server-license` |
-   | `protocol/**`, `metadata/**` (shared by both languages) | `server-verify` and every `client-*` gate |
-   | `client/**`, root `package.json`, `pnpm-lock.yaml`, `turbo.json`, `eslint.config.mjs`, `tsconfig*.json`, prettier config | `client-build client-typecheck client-lint client-test client-format client-arch client-knip security-lint-selftest security-sast security-csp` |
+   | any `pom.xml` (dependencies), `tools/license-check/**` | `server-license` |
+   | `protocol/**`, `metadata/**`, `buf.gen.yaml`, `buf.yaml` (shared by both languages) | `server-verify` and every `client-*` gate |
+   | `client/**`, root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `turbo.json`, `eslint.config.mjs`, `knip.json`, `.dependency-cruiser.cjs`, `tsconfig*.json`, prettier config | `client-build client-typecheck client-lint client-test client-format client-arch client-knip security-lint-selftest security-sast security-csp` |
    | `tools/eslint-security/**` | `security-lint-selftest client-lint` |
    | `tools/semgrep/**` | `security-sast security-sast-test` |
    | `tools/csp/**` | `security-csp` |
@@ -34,6 +34,7 @@ evidence.
    | `tools/e2e-monolith.sh`, `tools/monolith-jar*` | `monolith-jar-selftest` |
    | UI behaviour, server runtime, bundled metadata | `e2e-dev-harness`; `e2e-demo` / `e2e-demo-system` when those apps or their documents change |
    | markdown, `.claude/**` only | `client-format` |
+   | anything no row matches | say so, and run `server-verify` plus the `client-*` gates rather than nothing |
 
 3. **Run** them in the background with output to the scratchpad, and wait for the notification.
    `gates.sh` refuses a dirty working copy, so commit first and run
