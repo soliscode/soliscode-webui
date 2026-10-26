@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -62,10 +63,21 @@ import com.soliscode.webui.plugin.spi.ActionPlugin;
  * <p>It also serves an {@code ohlc-bars} table (issue #55): a real candlestick source that aggregates
  * each symbol's ticks into a current OHLC bar per {@code barIntervalMs} bucket (open/high/low/close/volume).
  *
+ * <p>And it serves {@code book} and {@code trades} (#294): one simulated limit order book per instrument
+ * ({@link OrderBookMarket}), streamed by one {@link MarketFeed}. Both tables derive from that one model
+ * and converge on it; delivery is not atomic across the two. They share it only when one source serves
+ * both, and it is separate from {@code prices} and {@code ohlc-bars} (#302). Design:
+ * docs/design/modules/server-apps-and-plugins.md, "Order-book and trade tables".
+ *
  * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50),
  * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42), {@code fillsPerOrder}
  * (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default 60000, the OHLC bucket),
- * {@code maxBlotterOrders} (default 500, the bounded blotter retention).
+ * {@code maxBlotterOrders} (default 500, the bounded blotter retention), and for the order book
+ * {@code bookInstruments} (default min(count, 100): the book models the first N symbols),
+ * {@code bookDepth} (default 10, clamped to [1, 50]), {@code tradeHistory} (default 50, clamped to
+ * [1, 1000]), {@code bookEventsPerTick} (default 10, clamped to [1, 1000]) and {@code tickSize}
+ * (default 0.01; a malformed one refuses {@code init}). A book over its row, event-rate or
+ * row-evaluation budget refuses {@code init} ({@link #checkBookBudget}).
  */
 public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlugin {
 
@@ -101,7 +113,33 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     public static final String COL_OHLC_CLOSE = "close";
     public static final String COL_OHLC_VOLUME = "volume";
 
+    /** The order-book tables (#294): one row per price level, and the recent trades as a ring. */
+    public static final String BOOK_TABLE = "book";
+    public static final String TRADES_TABLE = "trades";
+
     private static final int DEFAULT_BAR_INTERVAL_MS = 60_000;
+
+    private static final int DEFAULT_BOOK_DEPTH = 10;
+    private static final int MAX_BOOK_DEPTH = 50;
+    private static final int DEFAULT_TRADE_HISTORY = 50;
+    private static final int MAX_TRADE_HISTORY = 1000;
+    private static final int DEFAULT_BOOK_EVENTS_PER_TICK = 10;
+    private static final int MAX_BOOK_EVENTS_PER_TICK = 1000;
+    private static final BigDecimal DEFAULT_TICK_SIZE = new BigDecimal("0.01");
+    private static final int DEFAULT_BOOK_INSTRUMENTS = 100;
+    /** The book's widest window per symbol: both sides plus the widest spread's gap rows (5 - 1). */
+    private static final int MAX_GAP_ROWS = 4;
+    /** Budget for the book's retained entries: book rows, trades and volume-at-price, over every symbol. */
+    private static final long MAX_BOOK_ROWS = 250_000L;
+    /** The book ticks at most this often, whatever {@code ticksPerSecond} the prices table uses. */
+    private static final int MAX_BOOK_TICKS_PER_SECOND = 1000;
+    /** Budget for the book's events per second. */
+    private static final long MAX_BOOK_EVENTS_PER_SECOND = 100_000L;
+    /**
+     * Budget for book rows built and compared per second: each event rebuilds its symbol's window of
+     * {@code 2 x bookDepth + 4} rows. Measured at about 1.3M per second on one thread, saturated (#294).
+     */
+    private static final long MAX_BOOK_ROW_EVALS_PER_SECOND = 600_000L;
 
     /** The order command this demo plugin applies its position-limit rule to. */
     private static final String ORDER_COMMAND_ID = "cmd.order";
@@ -187,6 +225,16 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     // OHLC bar bucket width (issue #55). Read at init (not hot-patchable): each ohlc-bars subscription
     // captures it, so a mid-bar interval change would split bars inconsistently — a restart is cleaner.
     private int barIntervalMs;
+    private int bookDepth;
+    private int tradeHistory;
+    private int bookEventsPerTick;
+    private int bookInstruments;
+    private int bookTicksPerSecond;
+    private BigDecimal tickSize;
+    // Built on the first book/trades subscription, not at init: a load config of 10k instruments that
+    // never reads the book should not hold one. Guarded by marketLock.
+    private final Object marketLock = new Object();
+    private MarketFeed marketFeed;
 
     /** Table ids this instance serves that are keyed by {@link #COL_SYMBOL}; populated by subscribe. */
     private final Set<String> symbolKeyedTables = ConcurrentHashMap.newKeySet();
@@ -240,6 +288,94 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 Math.max(1, context.config().getInt("maxBlotterOrders", DEFAULT_MAX_BLOTTER_ORDERS));
         this.barIntervalMs =
                 Math.max(1, context.config().getInt("barIntervalMs", DEFAULT_BAR_INTERVAL_MS));
+        this.bookDepth = clamp(context.config().getInt("bookDepth", DEFAULT_BOOK_DEPTH), MAX_BOOK_DEPTH);
+        this.tradeHistory =
+                clamp(context.config().getInt("tradeHistory", DEFAULT_TRADE_HISTORY), MAX_TRADE_HISTORY);
+        this.bookEventsPerTick = clamp(context.config().getInt("bookEventsPerTick",
+                DEFAULT_BOOK_EVENTS_PER_TICK), MAX_BOOK_EVENTS_PER_TICK);
+        this.tickSize = tickSize(context.config().getString("tickSize").orElse(null));
+        this.bookInstruments = Math.max(1, Math.min(instrumentCount,
+                context.config().getInt("bookInstruments", Math.min(instrumentCount, DEFAULT_BOOK_INSTRUMENTS))));
+        this.bookTicksPerSecond = Math.min(ticksPerSecond, MAX_BOOK_TICKS_PER_SECOND);
+        checkBookBudget(bookInstruments, bookDepth, tradeHistory, bookTicksPerSecond, bookEventsPerTick);
+    }
+
+    /**
+     * Refuse a book whose combined size or rate is over budget (#294). Each key is clamped on its own,
+     * but the products are what cost memory and CPU: retained entries are {@code bookInstruments × (2 ×
+     * bookDepth + 4 + tradeHistory + 20 × bookDepth + 1)} (book rows, the trade ring, and volume-at-price
+     * within 10 × bookDepth ticks of the mid), and events per second are the book's tick rate times
+     * {@code bookEventsPerTick}.
+     * The inputs are already clamped ints, so the long products cannot overflow.
+     */
+    static void checkBookBudget(final int instruments, final int depth, final int history, final int ticks,
+            final int eventsPerTick) {
+        final long rows = (long) instruments
+                * (2L * depth + MAX_GAP_ROWS + history + OrderBookMarket.maxVolumeEntries(depth));
+        if (rows > MAX_BOOK_ROWS) {
+            throw new IllegalArgumentException("the order book would retain " + rows + " rows and volume"
+                    + " entries (bookInstruments " + instruments + " x (2 x bookDepth " + depth
+                    + " + 4 + tradeHistory " + history + " + 20 x bookDepth + 1)), over the budget of "
+                    + MAX_BOOK_ROWS);
+        }
+        final long events = (long) ticks * eventsPerTick;
+        if (events > MAX_BOOK_EVENTS_PER_SECOND) {
+            throw new IllegalArgumentException("the order book would run " + events + " events/s ("
+                    + ticks + " ticks/s x bookEventsPerTick " + eventsPerTick + "), over the budget of "
+                    + MAX_BOOK_EVENTS_PER_SECOND);
+        }
+        final long evals = events * (2L * depth + MAX_GAP_ROWS);
+        if (evals > MAX_BOOK_ROW_EVALS_PER_SECOND) {
+            throw new IllegalArgumentException("the order book would build " + evals + " row evaluations/s ("
+                    + events + " events/s x (2 x bookDepth " + depth + " + 4)), over the budget of "
+                    + MAX_BOOK_ROW_EVALS_PER_SECOND);
+        }
+    }
+
+    int bookDepth() {
+        return bookDepth;
+    }
+
+    int tradeHistory() {
+        return tradeHistory;
+    }
+
+    int bookEventsPerTick() {
+        return bookEventsPerTick;
+    }
+
+    int bookInstruments() {
+        return bookInstruments;
+    }
+
+    private static int clamp(final int value, final int max) {
+        return Math.max(1, Math.min(max, value));
+    }
+
+    /**
+     * The book's tick: a decimal in (0, 1] that is a multiple of 0.01, the price scale. A malformed tick
+     * has no sensible value to clamp to, so it refuses {@code init} (the source does not start).
+     *
+     * <p>The sign and bound checks come before the scale check, and each is cheap on any BigDecimal, so
+     * a hostile value such as {@code 1E-2000000000} or {@code 1E+2000000000} is refused without
+     * expanding it.
+     */
+    static BigDecimal tickSize(final String configured) {
+        if (configured == null) {
+            return DEFAULT_TICK_SIZE;
+        }
+        final BigDecimal tick;
+        try {
+            tick = new BigDecimal(configured.trim());
+        } catch (final NumberFormatException e) {
+            throw new IllegalArgumentException("tickSize is not a decimal: '" + configured + "'", e);
+        }
+        if (tick.signum() <= 0 || tick.compareTo(BigDecimal.ONE) > 0
+                || tick.stripTrailingZeros().scale() > PRICE_SCALE) {
+            throw new IllegalArgumentException(
+                    "tickSize must be in (0, 1] and a multiple of 0.01: '" + configured + "'");
+        }
+        return tick.setScale(PRICE_SCALE);
     }
 
     @Override
@@ -249,6 +385,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
     @Override
     public void stop() {
+        synchronized (marketLock) {
+            if (marketFeed != null) {
+                marketFeed.stop();
+                marketFeed = null;
+            }
+        }
         for (final SimSubscription subscription : active) {
             subscription.close();
         }
@@ -339,7 +481,26 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         if (OHLC_TABLE.equals(table.tableId())) {
             return subscribeOhlc(listener);
         }
+        if (BOOK_TABLE.equals(table.tableId())) {
+            return marketFeed().subscribe(MarketFeed.Table.BOOK, listener);
+        }
+        if (TRADES_TABLE.equals(table.tableId())) {
+            return marketFeed().subscribe(MarketFeed.Table.TRADES, listener);
+        }
         return subscribePrices(listener);
+    }
+
+    /** The order-book feed, built on the first book or trades subscription. */
+    private MarketFeed marketFeed() {
+        synchronized (marketLock) {
+            if (marketFeed == null) {
+                final OrderBookMarket market = new OrderBookMarket(bookInstruments, bookDepth, tradeHistory,
+                        tickSize, seed, MarketSimulatorPlugin::nowMicros);
+                marketFeed = new MarketFeed(market, ctx.scheduler(),
+                        Duration.ofNanos(1_000_000_000L / bookTicksPerSecond), bookEventsPerTick, ctx.logger());
+            }
+            return marketFeed;
+        }
     }
 
     private Subscription subscribePrices(final SubscriptionListener listener) {
@@ -677,8 +838,10 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         return next.compareTo(MIN_PRICE) < 0 ? MIN_PRICE : next;
     }
 
-    private static String symbol(final int index) {
-        return String.format("SIM%05d", index);
+    static String symbol(final int index) {
+        // Locale.ROOT: the default locale's digits would change the symbol, and with it every key and
+        // link (under ar-EG, "%05d" renders Arabic-Indic digits).
+        return String.format(Locale.ROOT, "SIM%05d", index);
     }
 
     private static long nowMicros() {
