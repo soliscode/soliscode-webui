@@ -140,7 +140,7 @@ non-recursively; the `-plugin` classifier is a build convention, not a load rule
 **One market model per plugin instance.** `book` and `trades` are two projections of one model. They
 share it only when **one source serves both tables**: each metadata `dataSource` is its own plugin
 instance. `prices` and `ohlc-bars` keep their own per-subscription walks and do not match the book
-today; moving them onto the model is a follow-up.
+today; moving them onto the model is #302.
 
 **The two tables converge; they are not atomic together.** Each event's changes are emitted under one
 lock, in subscription order, so each table on its own always ends a tick equal to the model. But the
@@ -191,7 +191,8 @@ and never grows (unlike the blotter before #93). A new trade overwrites its slot
 |---|---|---|
 | `symbol` | string | instrument |
 | `slot` | int64 | ring position |
-| `seq` | int64 | per-symbol trade sequence, from 1; the order to sort by, since `time` can tie |
+| `seq` | int64 | per-symbol trade sequence, from 1 |
+| `tradeId` | int64 | plugin-wide trade sequence, from 1, increasing across every symbol: the order to sort by, linked or not (`time` can tie, and `seq` restarts per symbol) |
 | `time` | int64 | epoch microseconds, wall clock (declared `timestamp` in metadata, as `lastUpdate` is) |
 | `price` | decimal | trade price, at scale 2 |
 | `size` | int64 | traded size |
@@ -201,7 +202,8 @@ and never grows (unlike the blotter before #93). A new trade overwrites its slot
 that one row has exactly one identity: a book key is `symbol|price` and a trade key is
 `symbol#slot`, where `symbol` is the fixed-format `SIM%05d`, `price` is the scale-2
 `toPlainString()` (never an exponent, so `1.0` and `1.00` cannot both occur), and `slot` is a decimal
-integer.
+integer. `SIM%05d` is formatted with `Locale.ROOT`: under the default locale, `ar-EG` renders
+Arabic-Indic digits, which would change every symbol, key and link.
 
 **Delivery.** A new subscriber is registered under the model's lock and synced on the next tick,
 never inside `subscribe`, so a listener that throws on its first callback (the TCK's
@@ -219,18 +221,20 @@ are unscoped, so a clear is allowed (#241 refuses it only on scoped tables).
 one-instrument panel narrows by linking with `resubscribe` on `symbol`, as the candlestick does on
 `ohlc-bars`. The tables carry every modelled symbol.
 
-**Consumers.** A pack view's rows mode subscribes one window, sorted by one column
-(`pack-view.ts`, `subscribeSpec`), of at most 10,000 rows (`panel-sdk` `MAX_WINDOW`). With the
-symbol narrowed by linking:
+**Consumers.** A pack view's rows mode subscribes one window, sorted by one column fixed in its
+declaration (`pack-view.ts`, `subscribeSpec`), of at most 10,000 rows (`panel-sdk` `MAX_WINDOW`).
+Linking narrows the subscription by `symbol`, but `PanelContext` tells the panel nothing about
+whether it is linked (`contract.ts`). So each panel's behaviour must follow from its rows alone:
 
-| Panel | Table | Slots it needs | Sort | Window that holds one symbol | Unlinked |
+| Panel | Table | Slots | Sort | Window that holds one symbol | Unlinked |
 |---|---|---|---|---|---|
-| #295 order book | `book` | `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 4` (104 at most) | every symbol's rows mixed: the panel must show a "select an instrument" state rather than a merged book |
-| #296 depth chart | `book` | `price`, `bidSize`, `askSize` | `price desc` | as above | as above |
-| #297 time and sales | `trades` | `time`, `price`, `size`, `side` (+ `seq`) | `seq desc` | `tradeHistory` (1,000 at most) | the newest trades of all symbols; a valid tape, but `seq` is per symbol, so the panel should sort by `time` there or require a link |
-| #298 depth ladder | `book` | `price`, `bidSize`, `askSize`, `volume`, `last` | `price desc` | as the order book | as the order book |
+| #295 order book | `book` | `symbol`, `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 4` (104 at most) | rows of several symbols: the panel shows "select an instrument" whenever its rows hold more than one distinct `symbol` |
+| #296 depth chart | `book` | `symbol`, `price`, `bidSize`, `askSize` | `price desc` | as above | as above |
+| #297 time and sales | `trades` | `tradeId`, `time`, `price`, `size`, `side` (+ `symbol`) | `tradeId desc` | `tradeHistory` (1,000 at most) | a valid mixed tape: the newest trades of every symbol, in true order, since `tradeId` is global |
+| #298 depth ladder | `book` | `symbol`, `price`, `bidSize`, `askSize`, `volume`, `last` | `price desc` | as the order book | as the order book |
 
-The panels' own issues settle the unlinked behaviour; the tables need nothing more for it.
+So the unlinked case needs no link state and no panel-SDK change: the book panels detect a mixed
+window from the `symbol` slot, and the tape is meaningful mixed. The panels' issues carry these rules.
 
 **Config**, validated at `init`:
 
@@ -250,4 +254,5 @@ Each key is clamped on its own, but the products cost memory and CPU, so two bud
 The inputs are clamped ints, so the products are computed in `long` and cannot overflow. A refused
 `init` takes the whole source down, as a malformed `tickSize` does: a mis-sized book is an operator
 error to fix, not one to run degraded. (`prices` has its own unbounded `ticksPerSecond`: above
-10⁹ its tick period is zero. That predates this change and is filed as a follow-up.)
+10⁹ its tick period is zero, and `scheduleAtFixedRate` refuses it. That predates this change and is
+#303.)

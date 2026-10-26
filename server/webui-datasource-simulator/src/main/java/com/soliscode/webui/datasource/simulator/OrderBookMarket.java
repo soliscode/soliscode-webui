@@ -35,6 +35,7 @@ final class OrderBookMarket {
     static final String COL_LAST = "last";
     static final String COL_SLOT = "slot";
     static final String COL_SEQ = "seq";
+    static final String COL_TRADE_ID = "tradeId";
     static final String COL_TIME = "time";
     static final String COL_SIZE = "size";
     static final String COL_SIDE = "side";
@@ -73,6 +74,8 @@ final class OrderBookMarket {
     private final long[] lastTick;
     private final long[] seq;
     private final FieldMap[][] ring;
+    /** The plugin-wide trade counter: increasing across every symbol, so a mixed tape sorts by it. */
+    private long tradeId;
     private final Map<Long, Long>[] volume;
 
     /** One event's outcome: the symbol it touched, and the trade it printed, if any. */
@@ -160,6 +163,7 @@ final class OrderBookMarket {
                     .string(COL_SYMBOL, symbols[i])
                     .int64(COL_SLOT, slot)
                     .int64(COL_SEQ, n)
+                    .int64(COL_TRADE_ID, ++tradeId)
                     .int64(COL_TIME, clockMicros.getAsLong())
                     .decimal(COL_PRICE, price(price))
                     .int64(COL_SIZE, qty)

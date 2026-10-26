@@ -145,6 +145,7 @@ class OrderBookMarketTest {
         final int history = 7;
         final OrderBookMarket m = market(2, 5, history, CENT, 11L);
         final long[] seen = new long[2];
+        long lastTradeId = 0;
         for (int e = 0; e < 3_000; e++) {
             final OrderBookMarket.Event event = m.step();
             if (event.trade() == null) {
@@ -154,6 +155,8 @@ class OrderBookMarketTest {
             final FieldMap trade = event.trade();
             final long seq = trade.getLong(OrderBookMarket.COL_SEQ);
             assertEquals(++seen[event.symbol()], seq, "per-symbol sequence from 1, no gaps");
+            assertEquals(++lastTradeId, trade.getLong(OrderBookMarket.COL_TRADE_ID),
+                    "one sequence across every symbol, from 1, no gaps: a mixed tape sorts by it");
             final long slot = trade.getLong(OrderBookMarket.COL_SLOT);
             assertEquals((seq - 1) % history, slot);
             assertEquals(OrderBookMarket.tradeKey(MarketSimulatorPlugin.symbol(event.symbol()), slot),

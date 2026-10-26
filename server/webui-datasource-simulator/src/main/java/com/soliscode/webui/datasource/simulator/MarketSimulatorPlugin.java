@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -63,10 +64,10 @@ import com.soliscode.webui.plugin.spi.ActionPlugin;
  * each symbol's ticks into a current OHLC bar per {@code barIntervalMs} bucket (open/high/low/close/volume).
  *
  * <p>And it serves {@code book} and {@code trades} (#294): one simulated limit order book per instrument
- * ({@link OrderBookMarket}), streamed by one {@link MarketFeed} so the two tables always agree. They are
- * a separate model from {@code prices} and {@code ohlc-bars}, and agree with each other only when one
- * source serves both. Design: docs/design/modules/server-apps-and-plugins.md, "Order-book and trade
- * tables".
+ * ({@link OrderBookMarket}), streamed by one {@link MarketFeed}. Both tables derive from that one model
+ * and converge on it; delivery is not atomic across the two. They share it only when one source serves
+ * both, and it is separate from {@code prices} and {@code ohlc-bars} (#302). Design:
+ * docs/design/modules/server-apps-and-plugins.md, "Order-book and trade tables".
  *
  * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50),
  * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42), {@code fillsPerOrder}
@@ -823,7 +824,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     }
 
     static String symbol(final int index) {
-        return String.format("SIM%05d", index);
+        // Locale.ROOT: the default locale's digits would change the symbol, and with it every key and
+        // link (under ar-EG, "%05d" renders Arabic-Indic digits).
+        return String.format(Locale.ROOT, "SIM%05d", index);
     }
 
     private static long nowMicros() {
