@@ -1,0 +1,116 @@
+package com.soliscode.webui.datasource.simulator;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
+import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The order-book config keys (#294): clamped counts, and a tick size that refuses init when malformed. */
+class MarketSimulatorBookConfigTest {
+
+    private final VirtualThreadScheduler scheduler = new VirtualThreadScheduler();
+
+    @AfterEach
+    void tearDown() {
+        scheduler.close();
+    }
+
+    @Test
+    void tickSizeDefaultsToOneCent() {
+        assertEquals(new BigDecimal("0.01"), MarketSimulatorPlugin.tickSize(null));
+    }
+
+    @Test
+    void aValidTickSizeIsKeptAtThePriceScale() {
+        assertEquals(new BigDecimal("0.05"), MarketSimulatorPlugin.tickSize("0.05"));
+        assertEquals(new BigDecimal("0.25"), MarketSimulatorPlugin.tickSize(" 0.250 "));
+        assertEquals(new BigDecimal("1.00"), MarketSimulatorPlugin.tickSize("1"));
+    }
+
+    @Test
+    void aMalformedTickSizeRefusesInit() {
+        for (final String bad : List.of("", "abc", "0", "-0.01", "0.001", "1.01", "2", "NaN", "0x10")) {
+            assertThrows(IllegalArgumentException.class, () -> MarketSimulatorPlugin.tickSize(bad), bad);
+        }
+        final MarketSimulatorPlugin plugin = new MarketSimulatorPlugin();
+        final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                () -> plugin.init(new SimplePluginContext("book", Map.of("tickSize", "0.005"), scheduler)));
+        assertTrue(refused.getMessage().contains("tickSize"), refused.getMessage());
+    }
+
+    /** Hostile exponents are refused by cheap checks, never expanded (measured: well under the bound). */
+    @Test
+    void aHostileTickSizeIsRefusedQuickly() {
+        assertTimeoutPreemptively(Duration.ofMillis(500), () -> {
+            for (final String bad : List.of("1E-2000000000", "1E+2000000000", "-1E+2000000000",
+                    "0." + "0".repeat(100_000) + "1")) {
+                assertThrows(IllegalArgumentException.class, () -> MarketSimulatorPlugin.tickSize(bad));
+            }
+        });
+    }
+
+    @Test
+    void outOfRangeCountsAreClamped() {
+        final MarketSimulatorPlugin low = init(Map.of("bookDepth", "0", "tradeHistory", "-5",
+                "bookEventsPerTick", "0"));
+        assertEquals(1, low.bookDepth());
+        assertEquals(1, low.tradeHistory());
+        assertEquals(1, low.bookEventsPerTick());
+        final MarketSimulatorPlugin high = init(Map.of("bookDepth", "1000000000", "tradeHistory", "2147483647",
+                "bookEventsPerTick", "99999"));
+        assertEquals(50, high.bookDepth());
+        assertEquals(1000, high.tradeHistory());
+        assertEquals(1000, high.bookEventsPerTick());
+        final MarketSimulatorPlugin unset = init(Map.of());
+        assertEquals(10, unset.bookDepth());
+        assertEquals(50, unset.tradeHistory());
+        assertEquals(10, unset.bookEventsPerTick());
+    }
+
+    @Test
+    void theBookModelsTheFirstHundredSymbolsByDefault() {
+        assertEquals(100, init(Map.of("instrumentCount", "10000")).bookInstruments(),
+                "the bundled 10k-instrument configs get a 100-symbol book");
+        assertEquals(8, init(Map.of("instrumentCount", "8")).bookInstruments(), "never more than exist");
+        assertEquals(8, init(Map.of("instrumentCount", "8", "bookInstruments", "500")).bookInstruments());
+        assertEquals(1, init(Map.of("bookInstruments", "-3")).bookInstruments());
+    }
+
+    /** The budgets: each boundary is accepted, one over it is refused, and the worst case cannot overflow. */
+    @Test
+    void aBookOverItsRowOrRateBudgetRefusesInit() {
+        // 2,500 symbols x (2 x 48 + 4 + 0) = 250,000 rows: on the budget.
+        MarketSimulatorPlugin.checkBookBudget(2_500, 48, 0, 1, 1);
+        assertThrows(IllegalArgumentException.class,
+                () -> MarketSimulatorPlugin.checkBookBudget(2_501, 48, 0, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> init(Map.of("instrumentCount", "10000",
+                "bookInstruments", "10000", "tradeHistory", "1000")));
+        // The largest clamped inputs: no overflow, a refusal.
+        assertThrows(IllegalArgumentException.class, () -> MarketSimulatorPlugin.checkBookBudget(
+                Integer.MAX_VALUE, 50, 1000, 1000, 1000));
+        MarketSimulatorPlugin.checkBookBudget(1, 1, 1, 100, 1000);
+        assertThrows(IllegalArgumentException.class,
+                () -> MarketSimulatorPlugin.checkBookBudget(1, 1, 1, 101, 1000));
+        final IllegalArgumentException rate = assertThrows(IllegalArgumentException.class,
+                () -> init(Map.of("ticksPerSecond", "2000000000", "bookEventsPerTick", "1000")));
+        assertTrue(rate.getMessage().contains("1000 ticks/s"), "the book's tick rate is capped: " + rate);
+        init(Map.of("ticksPerSecond", "2000000000", "bookEventsPerTick", "100"));
+    }
+
+    private MarketSimulatorPlugin init(final Map<String, String> config) {
+        final MarketSimulatorPlugin plugin = new MarketSimulatorPlugin();
+        plugin.init(new SimplePluginContext("book", config, scheduler));
+        return plugin;
+    }
+}

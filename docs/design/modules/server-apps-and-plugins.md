@@ -137,76 +137,117 @@ non-recursively; the `-plugin` classifier is a build convention, not a load rule
 `MarketSimulatorPlugin` (the built simulator; the sketch above is the target) serves fixed table ids:
 `prices`, `blotter`, `ohlc-bars`, and, for the finance panels (#295–#298), `book` and `trades`.
 
-**One market model per plugin instance.** `book` and `trades` are two projections of one model, so
-the ladder's last-trade row, the tape and the book always agree. They agree only when **one source
-serves both tables**: each metadata `dataSource` is its own plugin instance. `prices` and `ohlc-bars`
-keep their own per-subscription walks. They do not match the book today; moving them onto the model
-is a follow-up.
+**One market model per plugin instance.** `book` and `trades` are two projections of one model. They
+share it only when **one source serves both tables**: each metadata `dataSource` is its own plugin
+instance. `prices` and `ohlc-bars` keep their own per-subscription walks and do not match the book
+today; moving them onto the model is a follow-up.
+
+**The two tables converge; they are not atomic together.** Each event's changes are emitted under one
+lock, in subscription order, so each table on its own always ends a tick equal to the model. But the
+host gives each table its own cache, publisher and subscription, and a listener being resynced lags
+until the next tick, so a client can briefly see a trade before the book row that marks it `last`, or
+the reverse. No panel needs both tables at once (each panel has one subscription), so nothing relies
+on cross-table atomicity.
 
 - The model is deterministic in `seed`: the event sequence depends only on the seed, not on when
-  anyone subscribes. It ticks at `ticksPerSecond`, `bookEventsPerTick` events per tick, only while a
-  `book` or `trades` subscription is open; it pauses when the last one closes and resumes from where
-  it stopped.
+  anyone subscribes. It models the first `bookInstruments` symbols of the universe (`SIM00000`
+  onward), and ticks `min(ticksPerSecond, 1000)` times a second, `bookEventsPerTick` events per tick,
+  only while a `book` or `trades` subscription is open. It pauses when the last one closes and resumes
+  where it stopped.
 - Prices are integer multiples of `tickSize`. A symbol's book holds `bookDepth` levels per side,
   contiguous from the best bid down and the best ask up. The spread is at least one tick.
 - An event picks a symbol, then either:
   - **a trade**: an aggressor side, and a size taken from the opposite best level. A depleted level
-    leaves the book and the next level becomes best. With probability ½ the other side follows by one
-    tick, so the mid moves rather than only the spread widening;
+    leaves the book and the next level becomes best, widening the spread;
   - **a book change**: a level's size and order count are redrawn, never to zero (only a trade
     empties a level).
-- A spread wider than one tick is narrowed by a level entering inside it: with probability ⅓ per
-  event, and always once it exceeds five ticks. Near the price floor the aggressor is forced to buy, so
-  no price reaches zero.
+- A spread wider than one tick is narrowed by a level entering inside it, on a random side: with
+  probability ⅓ per event, and always once it exceeds five ticks. That is what moves the mid: a
+  depletion widens the spread, and the narrowing closes it from either side. Without the five-tick
+  cap, the spread passed five ticks 505 times in 5,000,000 events on seed 1, reaching nine.
+- Near the price floor the aggressor is forced to buy, so no price reaches zero.
 
 **`book`**: one row per price from the deepest bid to the deepest ask, gap prices included, so a
-ladder gets contiguous rows. Key `symbol|price` (key columns `symbol`, `price`).
+ladder gets contiguous rows: at most `2 × bookDepth + 4` rows per symbol (104 at the maximum depth).
 
 | Column | Type | Meaning |
 |---|---|---|
 | `symbol` | string | instrument |
-| `price` | decimal | the level's price, a multiple of `tickSize` |
+| `price` | decimal | the level's price, a multiple of `tickSize`, always at scale 2 |
 | `bidSize`, `askSize` | int64 | resting size; 0 on the side that has no order at this price |
 | `bidOrders`, `askOrders` | int64 | order count; 0 with a zero size |
 | `volume` | int64 | traded volume at this price, kept for prices within 10 × `bookDepth` ticks of the mid |
 | `last` | bool | true on exactly the row at the last trade's price, when that price is in the book |
 
 A price leaving the window is deleted, and one entering is inserted. Changes are emitted as a
-per-symbol diff against the rows already sent, so the stream always equals the model.
+per-symbol diff against the rows already sent.
 
-**`trades`**: the last `tradeHistory` trades per symbol, as a ring. Key `symbol#slot` (key columns
-`symbol`, `slot`), where `slot = (seq − 1) mod tradeHistory`, so the table holds at most
-`instrumentCount × tradeHistory` rows and never grows (unlike the blotter before #93).
+**`trades`**: the last `tradeHistory` trades per symbol, as a ring, where
+`slot = (seq − 1) mod tradeHistory`. The table holds at most `bookInstruments × tradeHistory` rows
+and never grows (unlike the blotter before #93). A new trade overwrites its slot with a full row
+(`onRecord`).
 
 | Column | Type | Meaning |
 |---|---|---|
 | `symbol` | string | instrument |
 | `slot` | int64 | ring position |
-| `seq` | int64 | per-symbol trade sequence, from 1 |
+| `seq` | int64 | per-symbol trade sequence, from 1; the order to sort by, since `time` can tie |
 | `time` | int64 | epoch microseconds, wall clock (declared `timestamp` in metadata, as `lastUpdate` is) |
-| `price` | decimal | trade price |
+| `price` | decimal | trade price, at scale 2 |
 | `size` | int64 | traded size |
 | `side` | string | aggressor: `BUY` or `SELL` |
 
-A new trade overwrites its slot with a full row (`onRecord`).
+**Keys** are opaque: clients never parse them, and bind and sort by columns. They are canonical so
+that one row has exactly one identity: a book key is `symbol|price` and a trade key is
+`symbol#slot`, where `symbol` is the fixed-format `SIM%05d`, `price` is the scale-2
+`toPlainString()` (never an exponent, so `1.0` and `1.00` cannot both occur), and `slot` is a decimal
+integer.
 
-**Delivery.** A new subscriber is registered under the model's lock and receives the current rows on
-the next tick, never inside `subscribe`. That way a listener that throws on its first row (the TCK's
-`listenerExceptionDoesNotBreakTheStream`) cannot fail the subscribe call. Every emission runs under the
-lock, so a tick never interleaves with a subscribe or close, and nothing is delivered after `close`
-returns. A listener that throws is marked for resync. On the next tick it receives `onClear`, then the
-full current rows. Both tables are unscoped, so a clear is allowed (#241 refuses it only on scoped
-tables), and a lost delta cannot leave a stale row.
+**Delivery.** A new subscriber is registered under the model's lock and synced on the next tick,
+never inside `subscribe`, so a listener that throws on its first callback (the TCK's
+`listenerExceptionDoesNotBreakTheStream`) cannot fail the subscribe call. A sync is `onClear`, then
+every current row, and **every subscriber starts with one**, not only a failed one. The host's cache
+outlives a stream and a plugin instance (`SourceRuntime`: "the cache … outlive[s] the plugin
+instance"), and an unscoped release evicts nothing. So a new stream can face rows from an earlier one:
+book prices the market has since left (the book closed while `trades` kept the model moving), or
+trades that a restarted instance's empty ring no longer has. Every emission runs under the lock, so a
+tick never interleaves with a subscribe or close, and nothing is delivered after `close` returns. A
+listener that throws is synced again on the next tick, the whole clear-and-image sequence. Both tables
+are unscoped, so a clear is allowed (#241 refuses it only on scoped tables).
 
 **Not scoped by params.** A pack view may not declare `params` in this release (ADR-0045 D5), so a
 one-instrument panel narrows by linking with `resubscribe` on `symbol`, as the candlestick does on
-`ohlc-bars`. The tables carry every symbol.
+`ohlc-bars`. The tables carry every modelled symbol.
+
+**Consumers.** A pack view's rows mode subscribes one window, sorted by one column
+(`pack-view.ts`, `subscribeSpec`), of at most 10,000 rows (`panel-sdk` `MAX_WINDOW`). With the
+symbol narrowed by linking:
+
+| Panel | Table | Slots it needs | Sort | Window that holds one symbol | Unlinked |
+|---|---|---|---|---|---|
+| #295 order book | `book` | `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 4` (104 at most) | every symbol's rows mixed: the panel must show a "select an instrument" state rather than a merged book |
+| #296 depth chart | `book` | `price`, `bidSize`, `askSize` | `price desc` | as above | as above |
+| #297 time and sales | `trades` | `time`, `price`, `size`, `side` (+ `seq`) | `seq desc` | `tradeHistory` (1,000 at most) | the newest trades of all symbols; a valid tape, but `seq` is per symbol, so the panel should sort by `time` there or require a link |
+| #298 depth ladder | `book` | `price`, `bidSize`, `askSize`, `volume`, `last` | `price desc` | as the order book | as the order book |
+
+The panels' own issues settle the unlinked behaviour; the tables need nothing more for it.
 
 **Config**, validated at `init`:
 
 | Key | Default | Bound |
 |---|---|---|
+| `bookInstruments` | min(`instrumentCount`, 100) | clamped to [1, `instrumentCount`]; the bundled 10,000-instrument configs get a 100-symbol book |
 | `bookDepth` | 10 | clamped to [1, 50] |
 | `tradeHistory` | 50 | clamped to [1, 1000] |
 | `bookEventsPerTick` | 10 | clamped to [1, 1000] |
 | `tickSize` | `0.01` | a decimal in (0, 1] that is a multiple of 0.01 (the price scale); anything else **refuses `init`**, since there is no sensible value to clamp a malformed tick to |
+
+Each key is clamped on its own, but the products cost memory and CPU, so two budgets **refuse
+`init`** when exceeded:
+- rows: `bookInstruments × (2 × bookDepth + 4 + tradeHistory)` ≤ 250,000 (the defaults give 7,400);
+- events: `min(ticksPerSecond, 1000) × bookEventsPerTick` ≤ 100,000 a second (the defaults give 500).
+
+The inputs are clamped ints, so the products are computed in `long` and cannot overflow. A refused
+`init` takes the whole source down, as a malformed `tickSize` does: a mis-sized book is an operator
+error to fix, not one to run degraded. (`prices` has its own unbounded `ticksPerSecond`: above
+10⁹ its tick period is zero. That predates this change and is filed as a follow-up.)

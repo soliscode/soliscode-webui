@@ -1,0 +1,326 @@
+package com.soliscode.webui.datasource.simulator;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.spi.ScheduledHandle;
+import com.soliscode.webui.datasource.spi.Scheduler;
+import com.soliscode.webui.datasource.spi.Subscription;
+import com.soliscode.webui.datasource.spi.SubscriptionListener;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The feed's delivery contract (#294), with the tick driven by hand: what a subscriber holds after
+ * applying every delivery equals the model, including after its listener throws.
+ */
+class MarketFeedTest {
+
+    private static final int COUNT = 4;
+    private static final int DEPTH = 5;
+    private static final int HISTORY = 8;
+
+    private final ManualScheduler scheduler = new ManualScheduler();
+    private final OrderBookMarket market =
+            new OrderBookMarket(COUNT, DEPTH, HISTORY, new BigDecimal("0.01"), 21L, () -> 5L);
+    private final MarketFeed feed = new MarketFeed(market, scheduler, Duration.ofMillis(10), 25,
+            System.getLogger("test"));
+
+    @Test
+    void aSubscriberGetsItsRowsOnTheNextTickNotInsideSubscribe() {
+        final Replica replica = new Replica();
+        feed.subscribe(MarketFeed.Table.BOOK, replica);
+        assertEquals(0, replica.deliveries, "nothing is delivered inside subscribe");
+        assertEquals(1, scheduler.scheduled, "the first subscriber starts the tick");
+        feed.tick();
+        assertTrue(replica.deliveries >= COUNT * (2 * DEPTH), "the whole book arrives on the tick");
+        assertEquals(1, replica.clears, "after a clear");
+    }
+
+    @Test
+    void appliedDeliveriesEqualTheModel() {
+        final Replica book = new Replica();
+        final Replica trades = new Replica();
+        feed.subscribe(MarketFeed.Table.BOOK, book);
+        feed.subscribe(MarketFeed.Table.TRADES, trades);
+        for (int t = 0; t < 400; t++) {
+            feed.tick();
+            assertEquals(modelBook(), book.rows, "book after tick " + t);
+            assertEquals(modelTrades(), trades.rows, "trades after tick " + t);
+        }
+        assertTrue(book.patches > 0 && book.deletes > 0 && book.records > COUNT * 2 * DEPTH,
+                "the book moved: inserts, patches and deletes all happened");
+    }
+
+    /** The two tables agree: each symbol's last-trade row is at its newest trade's price. */
+    @Test
+    void theBookAndTheTapeAgree() {
+        final Replica book = new Replica();
+        final Replica trades = new Replica();
+        feed.subscribe(MarketFeed.Table.BOOK, book);
+        feed.subscribe(MarketFeed.Table.TRADES, trades);
+        for (int t = 0; t < 200; t++) {
+            feed.tick();
+            for (int i = 0; i < COUNT; i++) {
+                final String symbol = MarketSimulatorPlugin.symbol(i);
+                FieldMap newest = null;
+                for (final FieldMap trade : trades.rows.values()) {
+                    if (symbol.equals(trade.getString(OrderBookMarket.COL_SYMBOL)) && (newest == null
+                            || trade.getLong(OrderBookMarket.COL_SEQ) > newest.getLong(OrderBookMarket.COL_SEQ))) {
+                        newest = trade;
+                    }
+                }
+                for (final FieldMap level : book.rows.values()) {
+                    if (symbol.equals(level.getString(OrderBookMarket.COL_SYMBOL))
+                            && level.getBool(OrderBookMarket.COL_LAST)) {
+                        assertEquals(newest.getDecimal(OrderBookMarket.COL_PRICE),
+                                level.getDecimal(OrderBookMarket.COL_PRICE), symbol + " at tick " + t);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A new stream may face rows an earlier one left in the host's cache, which outlives streams and
+     * plugin instances: the first sync must remove them, not only upsert over them.
+     */
+    @Test
+    void aNewSubscriberStartsFromAClearNotOnTopOfStaleRows() {
+        final Replica stale = new Replica();
+        stale.rows.put("SIM00000|1.00", FieldMap.builder().string(OrderBookMarket.COL_SYMBOL, "SIM00000").build());
+        stale.rows.put(OrderBookMarket.tradeKey("SIM00000", HISTORY - 1), FieldMap.empty());
+        feed.subscribe(MarketFeed.Table.BOOK, stale);
+        feed.tick();
+        assertEquals(modelBook(), stale.rows, "no row from before the stream survives");
+    }
+
+    /** Close the book while the tape keeps the market moving, then reopen it over the old rows. */
+    @Test
+    void reopeningTheBookAfterTheMarketMovedLeavesNoStalePrices() {
+        final Replica book = new Replica();
+        final Subscription bookSub = feed.subscribe(MarketFeed.Table.BOOK, book);
+        feed.subscribe(MarketFeed.Table.TRADES, new Replica());
+        feed.tick();
+        bookSub.close();
+        for (int t = 0; t < 200; t++) {
+            feed.tick();
+        }
+        assertFalse(modelBook().keySet().containsAll(book.rows.keySet()),
+                "precondition: the market moved, so the old book holds prices it has left");
+        feed.subscribe(MarketFeed.Table.BOOK, book);
+        feed.tick();
+        assertEquals(modelBook(), book.rows);
+    }
+
+    @Test
+    void aListenerThatThrowsOnItsFirstRowIsResyncedAndConverges() {
+        final Replica replica = new Replica();
+        replica.failOn = 1;
+        feed.subscribe(MarketFeed.Table.BOOK, replica);
+        feed.tick();
+        assertEquals(0, replica.clears, "the first callback, the clear, threw");
+        feed.tick();
+        assertEquals(1, replica.clears, "the next tick retries the whole clear-and-image sequence");
+        assertEquals(modelBook(), replica.rows);
+        for (int t = 0; t < 50; t++) {
+            feed.tick();
+        }
+        assertEquals(modelBook(), replica.rows);
+    }
+
+    @Test
+    void aListenerThatThrowsMidStreamIsResyncedAndConverges() {
+        final Replica book = new Replica();
+        final Replica trades = new Replica();
+        book.failOn = 900;
+        trades.failOn = 40;
+        feed.subscribe(MarketFeed.Table.BOOK, book);
+        feed.subscribe(MarketFeed.Table.TRADES, trades);
+        for (int t = 0; t < 100; t++) {
+            feed.tick();
+        }
+        assertEquals(2, book.clears, "the initial sync, then the resync");
+        assertEquals(2, trades.clears, "the initial sync, then the resync");
+        assertEquals(modelBook(), book.rows);
+        assertEquals(modelTrades(), trades.rows);
+    }
+
+    @Test
+    void aFailingListenerDoesNotStarveTheOthers() {
+        final Replica broken = new Replica();
+        broken.failOn = 1;
+        broken.failAlways = true;
+        final Replica healthy = new Replica();
+        feed.subscribe(MarketFeed.Table.BOOK, broken);
+        feed.subscribe(MarketFeed.Table.BOOK, healthy);
+        for (int t = 0; t < 30; t++) {
+            feed.tick();
+        }
+        assertEquals(modelBook(), healthy.rows);
+    }
+
+    @Test
+    void closeStopsDeliveryAndTheLastCloseCancelsTheTick() {
+        final Replica a = new Replica();
+        final Replica b = new Replica();
+        final Subscription subA = feed.subscribe(MarketFeed.Table.BOOK, a);
+        final Subscription subB = feed.subscribe(MarketFeed.Table.TRADES, b);
+        feed.tick();
+        subA.close();
+        final int before = a.deliveries;
+        feed.tick();
+        assertEquals(before, a.deliveries, "nothing after close returns");
+        assertEquals(0, scheduler.cancelled);
+        subB.close();
+        subB.close();
+        assertEquals(1, scheduler.cancelled, "the last close cancels the tick, once");
+    }
+
+    /** A run in flight when the last subscriber closed must not advance the market. */
+    @Test
+    void theMarketDoesNotMoveWhileNobodyIsSubscribed() {
+        final Subscription sub = feed.subscribe(MarketFeed.Table.BOOK, new Replica());
+        feed.tick();
+        sub.close();
+        final Map<String, FieldMap> frozen = modelBook();
+        feed.tick();
+        assertEquals(frozen, modelBook());
+        final Replica later = new Replica();
+        feed.subscribe(MarketFeed.Table.BOOK, later);
+        assertEquals(2, scheduler.scheduled, "a new subscriber restarts the tick");
+        feed.tick();
+        assertEquals(modelBook(), later.rows);
+    }
+
+    @Test
+    void stopDropsEveryoneAndRefusesNewSubscribers() {
+        final Replica replica = new Replica();
+        feed.subscribe(MarketFeed.Table.BOOK, replica);
+        feed.tick();
+        feed.stop();
+        final int before = replica.deliveries;
+        feed.tick();
+        assertEquals(before, replica.deliveries);
+        assertEquals(1, scheduler.cancelled);
+        assertThrows(IllegalStateException.class, () -> feed.subscribe(MarketFeed.Table.BOOK, new Replica()));
+    }
+
+    private Map<String, FieldMap> modelBook() {
+        final Map<String, FieldMap> rows = new HashMap<>();
+        for (int i = 0; i < COUNT; i++) {
+            rows.putAll(market.bookRows(i));
+        }
+        return rows;
+    }
+
+    private Map<String, FieldMap> modelTrades() {
+        final Map<String, FieldMap> rows = new HashMap<>();
+        for (int i = 0; i < COUNT; i++) {
+            rows.putAll(market.tradeRows(i));
+        }
+        return rows;
+    }
+
+    /** A listener that applies every delivery, as a downstream cache would. */
+    private static final class Replica implements SubscriptionListener {
+
+        private final Map<String, FieldMap> rows = new HashMap<>();
+        private int deliveries;
+        private int records;
+        private int patches;
+        private int deletes;
+        private int clears;
+        /** Throw on this delivery (1-based); 0 never. */
+        private int failOn;
+        private boolean failAlways;
+
+        private void maybeFail() {
+            deliveries++;
+            if (failOn > 0 && (deliveries == failOn || failAlways && deliveries >= failOn)) {
+                throw new IllegalStateException("listener failure " + deliveries);
+            }
+        }
+
+        @Override
+        public void onRecord(final RecordKey key, final FieldMap fields) {
+            maybeFail();
+            records++;
+            rows.put(key.value(), fields);
+        }
+
+        @Override
+        public void onPatch(final RecordKey key, final FieldMap changed) {
+            maybeFail();
+            patches++;
+            assertTrue(rows.containsKey(key.value()), "a patch only for a held row: " + key);
+            assertFalse(changed.columns().isEmpty(), "a patch carries a change");
+            rows.merge(key.value(), changed, FieldMap::merge);
+        }
+
+        @Override
+        public void onDelete(final RecordKey key) {
+            maybeFail();
+            deletes++;
+            rows.remove(key.value());
+        }
+
+        @Override
+        public void onClear() {
+            maybeFail();
+            clears++;
+            rows.clear();
+        }
+    }
+
+    /** Records schedule and cancel calls; the test calls {@link MarketFeed#tick()} itself. */
+    private static final class ManualScheduler implements Scheduler {
+
+        private int scheduled;
+        private int cancelled;
+        private final List<Runnable> tasks = new ArrayList<>();
+
+        @Override
+        public void execute(final Runnable task) {
+            tasks.add(task);
+        }
+
+        @Override
+        public ScheduledHandle schedule(final Runnable task, final Duration delay) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ScheduledHandle scheduleAtFixedRate(final Runnable task, final Duration initialDelay,
+                final Duration period) {
+            scheduled++;
+            return new ScheduledHandle() {
+                private boolean done;
+
+                @Override
+                public void cancel() {
+                    if (!done) {
+                        done = true;
+                        cancelled++;
+                    }
+                }
+
+                @Override
+                public boolean isCancelled() {
+                    return done;
+                }
+            };
+        }
+    }
+}
