@@ -253,6 +253,11 @@ final class OrderBookMarket {
         return farthest;
     }
 
+    /** The most volume-at-price entries one symbol keeps: every price within the range of the mid. */
+    static long maxVolumeEntries(final int bookDepth) {
+        return 2L * VOLUME_RANGE_DEPTHS * bookDepth + 1;
+    }
+
     static String bookKey(final String symbol, final BigDecimal price) {
         return symbol + "|" + price.toPlainString();
     }

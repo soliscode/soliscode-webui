@@ -129,7 +129,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private static final int DEFAULT_BOOK_INSTRUMENTS = 100;
     /** The book's widest window per symbol: both sides plus the widest spread's gap rows (5 - 1). */
     private static final int MAX_GAP_ROWS = 4;
-    /** Budget for the book's retained rows: book levels plus trades, over every modelled symbol. */
+    /** Budget for the book's retained entries: book rows, trades and volume-at-price, over every symbol. */
     private static final long MAX_BOOK_ROWS = 250_000L;
     /** The book ticks at most this often, whatever {@code ticksPerSecond} the prices table uses. */
     private static final int MAX_BOOK_TICKS_PER_SECOND = 1000;
@@ -302,17 +302,21 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
     /**
      * Refuse a book whose combined size or rate is over budget (#294). Each key is clamped on its own,
-     * but the products are what cost memory and CPU: rows are {@code bookInstruments × (2 × bookDepth +
-     * 4 + tradeHistory)}, and events per second are the book's tick rate times {@code bookEventsPerTick}.
+     * but the products are what cost memory and CPU: retained entries are {@code bookInstruments × (2 ×
+     * bookDepth + 4 + tradeHistory + 20 × bookDepth + 1)} (book rows, the trade ring, and volume-at-price
+     * within 10 × bookDepth ticks of the mid), and events per second are the book's tick rate times
+     * {@code bookEventsPerTick}.
      * The inputs are already clamped ints, so the long products cannot overflow.
      */
     static void checkBookBudget(final int instruments, final int depth, final int history, final int ticks,
             final int eventsPerTick) {
-        final long rows = (long) instruments * (2L * depth + MAX_GAP_ROWS + history);
+        final long rows = (long) instruments
+                * (2L * depth + MAX_GAP_ROWS + history + OrderBookMarket.maxVolumeEntries(depth));
         if (rows > MAX_BOOK_ROWS) {
-            throw new IllegalArgumentException("the order book would hold " + rows + " rows (bookInstruments "
-                    + instruments + " x (2 x bookDepth " + depth + " + 4 + tradeHistory " + history
-                    + ")), over the budget of " + MAX_BOOK_ROWS);
+            throw new IllegalArgumentException("the order book would retain " + rows + " rows and volume"
+                    + " entries (bookInstruments " + instruments + " x (2 x bookDepth " + depth
+                    + " + 4 + tradeHistory " + history + " + 20 x bookDepth + 1)), over the budget of "
+                    + MAX_BOOK_ROWS);
         }
         final long events = (long) ticks * eventsPerTick;
         if (events > MAX_BOOK_EVENTS_PER_SECOND) {

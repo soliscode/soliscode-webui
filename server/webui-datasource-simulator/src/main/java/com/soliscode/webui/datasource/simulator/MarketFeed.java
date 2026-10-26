@@ -82,6 +82,9 @@ final class MarketFeed {
     void stop() {
         synchronized (lock) {
             stopped = true;
+            for (final Tap tap : taps) {
+                tap.closed = true;
+            }
             taps.clear();
             cancelTick();
         }
@@ -89,6 +92,9 @@ final class MarketFeed {
 
     private void close(final Tap tap) {
         synchronized (lock) {
+            // The lock is reentrant, so a listener may close from inside a callback: the flag stops the
+            // delivery loop reaching it again, and the loops iterate a copy, so removal cannot break them.
+            tap.closed = true;
             taps.remove(tap);
             if (taps.isEmpty()) {
                 cancelTick();
@@ -111,21 +117,24 @@ final class MarketFeed {
             if (stopped || taps.isEmpty()) {
                 return;
             }
-            for (final Tap tap : taps) {
-                if (!tap.synced) {
+            for (final Tap tap : List.copyOf(taps)) {
+                if (!tap.synced && !tap.closed) {
                     sync(tap);
                 }
             }
             for (int e = 0; e < eventsPerTick; e++) {
                 final OrderBookMarket.Event event = market.step();
                 final List<Delta> bookDeltas = diffBook(event.symbol());
-                for (final Tap tap : taps) {
-                    if (!tap.synced) {
+                for (final Tap tap : List.copyOf(taps)) {
+                    if (!tap.synced || tap.closed) {
                         continue;
                     }
                     try {
                         if (tap.table == Table.BOOK) {
                             for (final Delta delta : bookDeltas) {
+                                if (tap.closed) {
+                                    break;
+                                }
                                 delta.deliver(tap.listener);
                             }
                         } else if (event.trade() != null) {
@@ -156,6 +165,9 @@ final class MarketFeed {
             while (sent) {
                 sent = false;
                 for (final Iterator<Map.Entry<String, FieldMap>> rows : symbols) {
+                    if (tap.closed) {
+                        return;
+                    }
                     if (rows.hasNext()) {
                         final Map.Entry<String, FieldMap> row = rows.next();
                         tap.listener.onRecord(RecordKey.of(row.getKey()), row.getValue());
@@ -239,6 +251,7 @@ final class MarketFeed {
         private final SubscriptionListener listener;
         private boolean synced;
         private boolean warned;
+        private boolean closed;
 
         Tap(final Table subscribedTable, final SubscriptionListener subscriber) {
             this.table = subscribedTable;

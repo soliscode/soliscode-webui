@@ -265,6 +265,75 @@ class MarketFeedTest {
         assertTrue(checked[0] > 3 * count * 2 * depth, run + ": every delivery was checked: " + checked[0]);
     }
 
+    /**
+     * A listener may close its own subscription, or stop the feed, from inside a callback (the lock is
+     * reentrant): it gets nothing after that call returns, and every other subscriber still gets every
+     * delivery, during a sync and during a tick.
+     */
+    @Test
+    void aListenerClosingFromItsOwnCallbackGetsNothingMoreAndOthersAreUnaffected() {
+        closeFromCallback(1, false); // first callback of the sync (the clear)
+        closeFromCallback(5, false); // mid-sync
+        closeFromCallback(1, true); // the first delta of an event, in a tick after the sync
+        final Replica stopper = new Replica();
+        final Replica bystander = new Replica();
+        stopper.afterEach = () -> {
+            if (stopper.deliveries == 3) {
+                feed.stop();
+            }
+        };
+        feed.subscribe(MarketFeed.Table.BOOK, stopper);
+        feed.subscribe(MarketFeed.Table.BOOK, bystander);
+        feed.tick();
+        assertEquals(3, stopper.deliveries, "nothing after stop");
+        assertEquals(0, bystander.deliveries, "a stopped feed delivers to no one");
+    }
+
+    /** Close on the {@code nth} delivery, counted from the start or (if {@code inTick}) after the sync. */
+    private static void closeFromCallback(final int nth, final boolean inTick) {
+        final String run = "close on delivery " + nth + (inTick ? " of a tick" : " of the sync");
+        final MarketFeed closing = new MarketFeed(
+                new OrderBookMarket(COUNT, DEPTH, HISTORY, new BigDecimal("0.01"), 21L, () -> 5L),
+                new ManualScheduler(), Duration.ofMillis(10), 25, System.getLogger("test"));
+        final Replica other = new Replica();
+        final Replica quitter = new Replica();
+        final Replica tape = new Replica();
+        closing.subscribe(MarketFeed.Table.BOOK, other);
+        final Subscription[] own = new Subscription[1];
+        final int[] base = {inTick ? -1 : 0};
+        final int[] closedAt = {-1};
+        quitter.afterEach = () -> {
+            if (base[0] >= 0 && closedAt[0] < 0 && quitter.deliveries - base[0] == nth) {
+                own[0].close();
+                closedAt[0] = quitter.deliveries;
+            }
+        };
+        own[0] = closing.subscribe(MarketFeed.Table.BOOK, quitter);
+        closing.subscribe(MarketFeed.Table.TRADES, tape); // after the quitter: removal mid-loop must not skip it
+        closing.tick();
+        if (inTick) {
+            base[0] = quitter.deliveries;
+        }
+        final int tapeBefore = tape.records;
+        final long lastIdBefore = lastTradeId(tape);
+        for (int t = 0; t < 20; t++) {
+            closing.tick();
+        }
+        assertTrue(closedAt[0] > 0, run + ": the close ran");
+        assertEquals(closedAt[0], quitter.deliveries, run + ": nothing after close returned");
+        // tradeId is global and gap-free, so the tape must have received exactly one record per trade.
+        assertEquals(lastTradeId(tape) - lastIdBefore, tape.records - tapeBefore,
+                run + ": the subscriber after it got every trade");
+        final Replica fresh = new Replica();
+        closing.subscribe(MarketFeed.Table.BOOK, fresh);
+        closing.tick();
+        assertEquals(fresh.rows, other.rows, run + ": the other subscriber holds the whole book");
+    }
+
+    private static long lastTradeId(final Replica tape) {
+        return tape.rows.values().stream().mapToLong(r -> r.getLong(OrderBookMarket.COL_TRADE_ID)).max().orElse(0L);
+    }
+
     /** The positive control: with one instrument the rule passes once its book has arrived. */
     @Test
     void aSingleInstrumentBookLooksLikeOneBook() {

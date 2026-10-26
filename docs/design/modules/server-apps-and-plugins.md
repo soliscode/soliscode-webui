@@ -216,7 +216,10 @@ outlives a stream and a plugin instance (`SourceRuntime`: "the cache … outlive
 instance"), and an unscoped release evicts nothing. So a new stream can face rows from an earlier one:
 book prices the market has since left (the book closed while `trades` kept the model moving), or
 trades that a restarted instance's empty ring no longer has. Every emission runs under the lock, so a
-tick never interleaves with a subscribe or close, and nothing is delivered after `close` returns. A
+tick never interleaves with a subscribe or close, and nothing is delivered after `close` returns,
+including a `close` (or the plugin's `stop`) called from inside the subscriber's own callback: the lock
+is reentrant, so a closed subscriber is flagged and skipped before every callback, and the delivery
+loops iterate a copy of the subscribers, so the removal cannot skip the next one. A
 listener that throws is synced again on the next tick, the whole clear-and-image sequence. The image
 sends **one row per instrument in turn**, not one instrument's book then the next: the host applies
 each callback on its own and its conflation timer can flush a client between any two
@@ -307,7 +310,10 @@ The panels' issues carry these rules.
 
 Each key is clamped on its own, but the products cost memory and CPU, so three budgets **refuse
 `init`** when exceeded:
-- rows: `bookInstruments × (2 × bookDepth + 4 + tradeHistory)` ≤ 250,000 (the defaults give 7,400);
+- retained entries: `bookInstruments × (2 × bookDepth + 4 + tradeHistory + 20 × bookDepth + 1)`
+  ≤ 250,000, counting book rows, the trade ring and volume-at-price (kept within 10 × `bookDepth`
+  ticks of the mid); the defaults give 27,500. Round 7 found the volume maps uncounted: at depth 50
+  with one trade, 2,380 instruments passed while holding 2.38 million volume entries; now 226 do;
 - events: `min(ticksPerSecond, 1000) × bookEventsPerTick` ≤ 100,000 a second (the defaults give 500);
 - row evaluations: events a second × `(2 × bookDepth + 4)` ≤ 600,000, since every event rebuilds and
   diffs its symbol's whole window (the defaults give 12,000). Measured on one thread, saturated, at

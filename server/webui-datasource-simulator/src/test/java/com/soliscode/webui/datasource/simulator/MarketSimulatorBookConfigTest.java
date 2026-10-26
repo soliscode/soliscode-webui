@@ -99,16 +99,21 @@ class MarketSimulatorBookConfigTest {
     /** The budgets: each boundary is accepted, one over it is refused, and the worst case cannot overflow. */
     @Test
     void aBookOverItsRowOrRateBudgetRefusesInit() {
-        // 2,500 symbols x (2 x 48 + 4 + 0) = 250,000 rows: on the budget.
-        MarketSimulatorPlugin.checkBookBudget(2_500, 48, 0, 1, 1);
+        // 2,000 symbols x (2 x 5 + 4 + 10 trades + 20 x 5 + 1 volume) = 250,000 entries: on the budget.
+        MarketSimulatorPlugin.checkBookBudget(2_000, 5, 10, 1, 1);
         assertThrows(IllegalArgumentException.class,
-                () -> MarketSimulatorPlugin.checkBookBudget(2_501, 48, 0, 1, 1));
+                () -> MarketSimulatorPlugin.checkBookBudget(2_001, 5, 10, 1, 1));
+        // Volume counts: depth 50 with one trade is 1,106 an instrument, so 226 fit and 227 do not;
+        // without the volume term (105 each) 2,380 would.
+        MarketSimulatorPlugin.checkBookBudget(226, 50, 1, 1, 1);
+        assertThrows(IllegalArgumentException.class,
+                () -> MarketSimulatorPlugin.checkBookBudget(227, 50, 1, 1, 1));
         assertThrows(IllegalArgumentException.class, () -> init(Map.of("instrumentCount", "10000",
                 "bookInstruments", "10000", "tradeHistory", "1000")));
         // Exactly on, and one row over, the budget.
-        MarketSimulatorPlugin.checkBookBudget(1, 1, 249_994, 1, 1);
+        MarketSimulatorPlugin.checkBookBudget(1, 1, 249_973, 1, 1);
         assertThrows(IllegalArgumentException.class,
-                () -> MarketSimulatorPlugin.checkBookBudget(1, 1, 249_995, 1, 1));
+                () -> MarketSimulatorPlugin.checkBookBudget(1, 1, 249_974, 1, 1));
         // The largest instrument count at a low rate: refused for its ROWS, which an int product would
         // overflow to -1,104 and so admit.
         final IllegalArgumentException huge = assertThrows(IllegalArgumentException.class,
