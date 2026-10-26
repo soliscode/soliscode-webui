@@ -63,7 +63,10 @@ class MarketFeedTest {
                 "the book moved: inserts, patches and deletes all happened");
     }
 
-    /** The two tables agree: each symbol's last-trade row is at its newest trade's price. */
+    /**
+     * After each completed tick, every visible last-trade row matches the newest retained trade. (Not
+     * an atomic guarantee: within a tick, a client may briefly see one table ahead of the other.)
+     */
     @Test
     void theBookAndTheTapeAgree() {
         final Replica book = new Replica();

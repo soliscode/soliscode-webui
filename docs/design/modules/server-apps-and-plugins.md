@@ -134,8 +134,9 @@ non-recursively; the `-plugin` classifier is a build convention, not a load rule
 
 #### Order-book and trade tables (#294)
 
-`MarketSimulatorPlugin` (the built simulator; the sketch above is the target) serves fixed table ids:
-`prices`, `blotter`, `ohlc-bars`, and, for the finance panels (#295–#298), `book` and `trades`.
+`MarketSimulatorPlugin` (the built simulator; the sketch above is the target) serves the fixed table
+ids `blotter`, `ohlc-bars` and, for the finance panels (#295–#298), `book` and `trades`. Any other id
+is served as the prices table, whose id metadata chooses (`prices` in the bundled documents).
 
 **One market model per plugin instance.** `book` and `trades` are two projections of one model. They
 share it only when **one source serves both tables**: each metadata `dataSource` is its own plugin
@@ -228,13 +229,25 @@ whether it is linked (`contract.ts`). So each panel's behaviour must follow from
 
 | Panel | Table | Slots | Sort | Window that holds one symbol | Unlinked |
 |---|---|---|---|---|---|
-| #295 order book | `book` | `symbol`, `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 4` (104 at most) | rows of several symbols: the panel shows "select an instrument" whenever its rows hold more than one distinct `symbol` |
+| #295 order book | `book` | `symbol`, `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 4` (104 at most) | the panel shows "select an instrument" unless its rows are one symbol's whole book (rule below) |
 | #296 depth chart | `book` | `symbol`, `price`, `bidSize`, `askSize` | `price desc` | as above | as above |
 | #297 time and sales | `trades` | `tradeId`, `time`, `price`, `size`, `side` (+ `symbol`) | `tradeId desc` | `tradeHistory` (1,000 at most) | a valid mixed tape: the newest trades of every symbol, in true order, since `tradeId` is global |
 | #298 depth ladder | `book` | `symbol`, `price`, `bidSize`, `askSize`, `volume`, `last` | `price desc` | as the order book | as the order book |
 
-So the unlinked case needs no link state and no panel-SDK change: the book panels detect a mixed
-window from the `symbol` slot, and the tape is meaningful mixed. The panels' issues carry these rules.
+**The book panels' rule:** draw a book only when the window holds **exactly one distinct `symbol`
+AND the whole subscription fits in it** (`data.total() === data.rows().length`); otherwise show
+"select an instrument". `total()` is the server's `totalRows` for the whole filtered result
+(`PanelStore.total`, set from `delta.totalRows`), not the window's size. Both halves are needed: an
+unlinked window sorted by price can hold only the highest-priced symbol's rows (Codex reproduced
+this with two instruments, `bookDepth` 50, seed 1), so a distinct-symbol check alone would draw a
+fragment of one book as if linked. Unlinked over two or more symbols, `total()` exceeds the window
+or the window holds two symbols, so one half always fails. With a single modelled instrument
+(`bookInstruments` 1), the unlinked window is that instrument's whole book and the panel draws it,
+which is correct: there is no other instrument to choose. Each panel pins the reachable
+one-symbol-fragment case in its tests.
+
+So the unlinked case needs no link state and no panel-SDK change, and the tape is meaningful mixed.
+The panels' issues carry these rules.
 
 **Config**, validated at `init`:
 
