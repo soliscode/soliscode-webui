@@ -76,8 +76,8 @@ import com.soliscode.webui.plugin.spi.ActionPlugin;
  * {@code bookInstruments} (default min(count, 100): the book models the first N symbols),
  * {@code bookDepth} (default 10, clamped to [1, 50]), {@code tradeHistory} (default 50, clamped to
  * [1, 1000]), {@code bookEventsPerTick} (default 10, clamped to [1, 1000]) and {@code tickSize}
- * (default 0.01; a malformed one refuses {@code init}). A book over its row or event-rate budget
- * refuses {@code init} ({@link #checkBookBudget}).
+ * (default 0.01; a malformed one refuses {@code init}). A book over its row, event-rate or
+ * row-evaluation budget refuses {@code init} ({@link #checkBookBudget}).
  */
 public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlugin {
 
@@ -135,6 +135,11 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private static final int MAX_BOOK_TICKS_PER_SECOND = 1000;
     /** Budget for the book's events per second. */
     private static final long MAX_BOOK_EVENTS_PER_SECOND = 100_000L;
+    /**
+     * Budget for book rows built and compared per second: each event rebuilds its symbol's window of
+     * {@code 2 x bookDepth + 4} rows. Measured at about 1.3M per second on one thread, saturated (#294).
+     */
+    private static final long MAX_BOOK_ROW_EVALS_PER_SECOND = 600_000L;
 
     /** The order command this demo plugin applies its position-limit rule to. */
     private static final String ORDER_COMMAND_ID = "cmd.order";
@@ -314,6 +319,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
             throw new IllegalArgumentException("the order book would run " + events + " events/s ("
                     + ticks + " ticks/s x bookEventsPerTick " + eventsPerTick + "), over the budget of "
                     + MAX_BOOK_EVENTS_PER_SECOND);
+        }
+        final long evals = events * (2L * depth + MAX_GAP_ROWS);
+        if (evals > MAX_BOOK_ROW_EVALS_PER_SECOND) {
+            throw new IllegalArgumentException("the order book would build " + evals + " row evaluations/s ("
+                    + events + " events/s x (2 x bookDepth " + depth + " + 4)), over the budget of "
+                    + MAX_BOOK_ROW_EVALS_PER_SECOND);
         }
     }
 

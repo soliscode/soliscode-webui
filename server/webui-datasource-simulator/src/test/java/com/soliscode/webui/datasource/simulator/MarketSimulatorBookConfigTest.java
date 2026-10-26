@@ -77,7 +77,7 @@ class MarketSimulatorBookConfigTest {
         assertEquals(1, low.tradeHistory());
         assertEquals(1, low.bookEventsPerTick());
         final MarketSimulatorPlugin high = init(Map.of("bookDepth", "1000000000", "tradeHistory", "2147483647",
-                "bookEventsPerTick", "99999"));
+                "bookEventsPerTick", "99999", "ticksPerSecond", "5")); // 5,000 events x 104 rows: in budget
         assertEquals(50, high.bookDepth());
         assertEquals(1000, high.tradeHistory());
         assertEquals(1000, high.bookEventsPerTick());
@@ -117,10 +117,15 @@ class MarketSimulatorBookConfigTest {
         MarketSimulatorPlugin.checkBookBudget(1, 1, 1, 100, 1000);
         assertThrows(IllegalArgumentException.class,
                 () -> MarketSimulatorPlugin.checkBookBudget(1, 1, 1, 101, 1000));
+        // Depth 48 rebuilds 100 rows an event: 6,000 events/s is 600,000 evaluations, on the budget.
+        MarketSimulatorPlugin.checkBookBudget(1, 48, 1, 1, 6_000);
+        final IllegalArgumentException evals = assertThrows(IllegalArgumentException.class,
+                () -> MarketSimulatorPlugin.checkBookBudget(1, 48, 1, 1, 6_001));
+        assertTrue(evals.getMessage().contains("row evaluations"), evals.getMessage());
         final IllegalArgumentException rate = assertThrows(IllegalArgumentException.class,
                 () -> init(Map.of("ticksPerSecond", "2000000000", "bookEventsPerTick", "1000")));
         assertTrue(rate.getMessage().contains("1000 ticks/s"), "the book's tick rate is capped: " + rate);
-        init(Map.of("ticksPerSecond", "2000000000", "bookEventsPerTick", "100"));
+        init(Map.of("ticksPerSecond", "2000000000", "bookEventsPerTick", "25")); // 25,000 x 24: on budget
     }
 
     /** The book serves only its modelled symbols, whatever the universe size. */

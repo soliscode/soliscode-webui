@@ -228,24 +228,41 @@ class MarketFeedTest {
      */
     @Test
     void noObservableMultiInstrumentBookLooksLikeOneInstrument() {
+        // Two instruments is the tightest case (one emptied symbol would leave exactly one); depth 1 is
+        // the narrowest window, so every event moves the most of it.
+        for (final int count : new int[] {2, COUNT}) {
+            for (final int depth : new int[] {1, DEPTH}) {
+                for (long seed = 1; seed <= 5; seed++) {
+                    checkEveryDelivery(count, depth, seed);
+                }
+            }
+        }
+    }
+
+    private static void checkEveryDelivery(final int count, final int depth, final long seed) {
+        final MarketFeed market = new MarketFeed(
+                new OrderBookMarket(count, depth, HISTORY, new BigDecimal("0.01"), seed, () -> 5L),
+                new ManualScheduler(), Duration.ofMillis(10), 25, System.getLogger("test"));
+        final String run = count + " instruments, depth " + depth + ", seed " + seed;
         final Replica book = new Replica();
         final int[] checked = {0};
         book.afterEach = () -> {
             checked[0]++;
-            assertFalse(looksLikeOneBook(book.rows), "after delivery " + book.deliveries + ": " + book.rows.keySet());
+            assertFalse(looksLikeOneBook(book.rows),
+                    run + ", after delivery " + book.deliveries + ": " + book.rows.keySet());
         };
-        final Subscription first = feed.subscribe(MarketFeed.Table.BOOK, book);
+        final Subscription first = market.subscribe(MarketFeed.Table.BOOK, book);
         for (int t = 0; t < 100; t++) {
-            feed.tick();
+            market.tick();
         }
         first.close();
-        feed.subscribe(MarketFeed.Table.BOOK, book);
+        market.subscribe(MarketFeed.Table.BOOK, book);
         book.failOn = book.deliveries + 7;
         for (int t = 0; t < 100; t++) {
-            feed.tick();
+            market.tick();
         }
-        assertTrue(book.clears >= 3, "first sync, resubscribe and the post-failure resync all ran: " + book.clears);
-        assertTrue(checked[0] > 3 * COUNT * 2 * DEPTH, "every delivery was checked: " + checked[0]);
+        assertTrue(book.clears >= 3, run + ": first sync, resubscribe and post-failure resync ran: " + book.clears);
+        assertTrue(checked[0] > 3 * count * 2 * depth, run + ": every delivery was checked: " + checked[0]);
     }
 
     /** The positive control: with one instrument the rule passes once its book has arrived. */

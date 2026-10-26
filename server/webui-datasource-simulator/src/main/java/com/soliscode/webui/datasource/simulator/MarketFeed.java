@@ -184,17 +184,21 @@ final class MarketFeed {
         final Map<String, FieldMap> before = book.get(i);
         final Map<String, FieldMap> after = market.bookRows(i);
         final List<Delta> deltas = new ArrayList<>();
-        for (final String key : before.keySet()) {
-            if (!after.containsKey(key)) {
-                deltas.add(new Delta(key, null, null));
-            }
-        }
         for (final Map.Entry<String, FieldMap> row : after.entrySet()) {
             final FieldMap old = before.get(row.getKey());
             if (old == null) {
                 deltas.add(new Delta(row.getKey(), row.getValue(), null));
             } else if (!old.equals(row.getValue())) {
                 deltas.add(new Delta(row.getKey(), null, changed(old, row.getValue())));
+            }
+        }
+        // Deletes last: mid-event the symbol holds the union of its old and new rows, never fewer, so
+        // it cannot vanish from a client's view and leave another symbol looking like the only book.
+        // Defence in depth, not pinned by a test: today a best price moves at most one tick an event,
+        // so the old and new windows always share a row (deletes first also passes MarketFeedTest).
+        for (final String key : before.keySet()) {
+            if (!after.containsKey(key)) {
+                deltas.add(new Delta(key, null, null));
             }
         }
         book.set(i, after);

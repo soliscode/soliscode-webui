@@ -144,7 +144,9 @@ instance. `prices` and `ohlc-bars` keep their own per-subscription walks and do 
 today; moving them onto the model is #302.
 
 **The two tables converge; they are not atomic together.** Each event's changes are emitted under one
-lock, in subscription order, so each table on its own always ends a tick equal to the model. But the
+lock, in subscription order, so each table on its own always ends a tick equal to the model (as the
+plugin emits it; an `inboundThrottle` on the source delays or, with `coalesce: false`, drops deltas, so
+a book source should run unthrottled). But the
 host gives each table its own cache, publisher and subscription, and a listener being resynced lags
 until the next tick, so a client can briefly see a trade before the book row that marks it `last`, or
 the reverse. No panel needs both tables at once (each panel has one subscription), so nothing relies
@@ -234,7 +236,7 @@ whether it is linked (`contract.ts`). So each panel's behaviour must follow from
 |---|---|---|---|---|---|
 | #295 order book | `book` | `symbol`, `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 4` (104 at most) | the panel shows "select an instrument" unless its rows are one symbol's whole book (rule below) |
 | #296 depth chart | `book` | `symbol`, `price`, `bidSize`, `askSize` | `price desc` | as above | as above |
-| #297 time and sales | `trades` | `tradeId`, `time`, `price`, `size`, `side` (+ `symbol`) | `tradeId desc` | `tradeHistory` (1,000 at most) | a valid mixed tape: the newest trades of every symbol, in true order, since `tradeId` is global |
+| #297 time and sales | `trades` | `tradeId`, `time`, `price`, `size`, `side` (+ `symbol`) | `tradeId desc` | `tradeHistory` (1,000 at most) | a mixed tape in true order, since `tradeId` is global; each symbol retains only its last `tradeHistory` trades, so a deep window can show a quiet symbol's older trades where a busy symbol's were evicted |
 | #298 depth ladder | `book` | `symbol`, `price`, `bidSize`, `askSize`, `volume`, `last` | `price desc` | as the order book | as the order book |
 
 **The book panels' rule:** draw a book only when the window holds **exactly one distinct `symbol`,
@@ -244,15 +246,39 @@ level and an ask level** (some row with `bidSize > 0` and some with `askSize > 0
 (`PanelStore.total`, set from `delta.totalRows`), not the window's size. Both halves are needed: an
 unlinked window sorted by price can hold only the highest-priced symbol's rows (Codex reproduced
 this with two instruments, `bookDepth` 50, seed 1), so a distinct-symbol check alone would draw a
-fragment of one book as if linked. Unlinked over two or more symbols, the rule fails at every point a
-client can observe. Settled, `total()` exceeds the window or the window holds two symbols. During a
+fragment of one book as if linked. **When the host applies the plugin's callbacks in the order it
+sent them**, which is the monolith's in-process transport with no `inboundThrottle` on the source,
+an unlinked book over two or more symbols fails the rule at every point a client can observe. Settled, `total()` exceeds the window or the window holds two symbols. During a
 sync (first, resubscribe, or after a listener failure), the interleaved image means every prefix
 holds two symbols or is a single row; that first row is a symbol's deepest ask, with no bid, which the
 bid-and-ask condition refuses (design round 4 found that one symbol's book sent whole was otherwise
-indistinguishable from a single-instrument book). Between syncs, an event changes one symbol's rows
-and never removes all of another's. `MarketFeedTest.noObservableMultiInstrumentBookLooksLikeOneInstrument`
-checks the rule after every delivery across syncs, ticks and a failure; it goes red with the
-sequential sync, and with the bid-and-ask condition dropped. With a single modelled instrument
+indistinguishable from a single-instrument book); the empty state just after `onClear` has no symbol
+and fails too. Between syncs, an event changes only its own symbol's rows, and that symbol keeps at
+least one row throughout: its inserts and patches are sent before its deletes, and in any case a best
+price moves at most one tick an event, so the old and new windows share a row. `MarketFeedTest.noObservableMultiInstrumentBookLooksLikeOneInstrument`
+checks the rule after every delivery across syncs, ticks and a failure, at two instruments (the
+tightest case: one vanished symbol would leave exactly one) and four, depth 1 and 5, five seeds each;
+it goes red with the sequential sync, and with the bid-and-ask condition dropped.
+
+**Two-tier mode does not keep that order.** The transport SPI promises per-key order only
+(`RecordHandler`: "cross-key is not"), and Kafka spreads keys over four partitions and applies a
+poll's records partition by partition, so a client can see one partition's slice of a sync rather than
+a prefix. Measured by emulating the key hash over random two-instrument books: some partition's slice
+alone passes the rule in about 6% of states at `bookDepth` 1 or 2, and none of 20,000 at depth 5 or
+10. No two-tier UI server exists yet; rows alone cannot close this, which needs link state in
+`PanelContext` or an atomic batch in the transport. That is #304. The Kafka transport's `Clear`
+assumes a quiescent source, which a sync (clear, then the image at once) is not; that suspected
+defect is #305.
+
+**A linked book with no rows** (`total() === 0`: the selected symbol is outside `bookInstruments`,
+as most of `demo.json`'s 10,000 are) shows "no order book for this instrument", not "select an
+instrument"; the tape shows "no trades for this instrument".
+
+**One rule, one copy.** The rule above is written once, as a helper in `client/packs/finance` that
+#295, #296 and #298 all use, pinned by a shared vector of observable states (the two-instrument sync
+prefixes, a settled two-instrument window, a single-instrument book, an empty result) with expected
+verdicts. #295 adds the helper and the vector, and `MarketFeedTest` then reads the vector instead of
+its own copy of the rule. With a single modelled instrument
 (`bookInstruments` 1), the unlinked window is that instrument's whole book and the panel draws it,
 which is correct: there is no other instrument to choose. Each panel pins the reachable
 one-symbol-fragment case in its tests.
@@ -270,10 +296,14 @@ The panels' issues carry these rules.
 | `bookEventsPerTick` | 10 | clamped to [1, 1000] |
 | `tickSize` | `0.01` | a decimal in (0, 1] that is a multiple of 0.01 (the price scale); anything else **refuses `init`**, since there is no sensible value to clamp a malformed tick to |
 
-Each key is clamped on its own, but the products cost memory and CPU, so two budgets **refuse
+Each key is clamped on its own, but the products cost memory and CPU, so three budgets **refuse
 `init`** when exceeded:
 - rows: `bookInstruments × (2 × bookDepth + 4 + tradeHistory)` ≤ 250,000 (the defaults give 7,400);
-- events: `min(ticksPerSecond, 1000) × bookEventsPerTick` ≤ 100,000 a second (the defaults give 500).
+- events: `min(ticksPerSecond, 1000) × bookEventsPerTick` ≤ 100,000 a second (the defaults give 500);
+- row evaluations: events a second × `(2 × bookDepth + 4)` ≤ 600,000, since every event rebuilds and
+  diffs its symbol's whole window (the defaults give 12,000). Measured on one thread, saturated, at
+  about 1.3 million a second (63,600 events/s at depth 10, 12,800 at depth 50); the events budget
+  alone would admit 100,000 events/s at depth 50, which cannot run in real time.
 
 The inputs are clamped ints, so the products are computed in `long` and cannot overflow. A refused
 `init` takes the whole source down, as a malformed `tickSize` does: a mis-sized book is an operator
