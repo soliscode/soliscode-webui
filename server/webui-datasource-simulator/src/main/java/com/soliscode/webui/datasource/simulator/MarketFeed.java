@@ -123,6 +123,11 @@ final class MarketFeed {
                 }
             }
             for (int e = 0; e < eventsPerTick; e++) {
+                // Again before every event: the last subscriber may have closed (or stopped the feed)
+                // from inside a callback of this tick, and the market must pause the moment it does.
+                if (stopped || taps.isEmpty()) {
+                    return;
+                }
                 final OrderBookMarket.Event event = market.step();
                 final List<Delta> bookDeltas = diffBook(event.symbol());
                 for (final Tap tap : List.copyOf(taps)) {

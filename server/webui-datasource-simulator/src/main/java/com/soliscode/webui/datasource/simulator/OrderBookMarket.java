@@ -76,6 +76,7 @@ final class OrderBookMarket {
     private final FieldMap[][] ring;
     /** The plugin-wide trade counter: increasing across every symbol, so a mixed tape sorts by it. */
     private long tradeId;
+    private long steps;
     private final Map<Long, Long>[] volume;
 
     /** One event's outcome: the symbol it touched, and the trade it printed, if any. */
@@ -129,6 +130,7 @@ final class OrderBookMarket {
      * a wide spread. Returns what changed.
      */
     Event step() {
+        steps++;
         final int i = rnd.nextInt(count);
         String tradeKey = null;
         FieldMap trade = null;
@@ -256,6 +258,11 @@ final class OrderBookMarket {
     /** The most volume-at-price entries one symbol keeps: every price within the range of the mid. */
     static long maxVolumeEntries(final int bookDepth) {
         return 2L * VOLUME_RANGE_DEPTHS * bookDepth + 1;
+    }
+
+    /** How many events the market has run. */
+    long steps() {
+        return steps;
     }
 
     static String bookKey(final String symbol, final BigDecimal price) {

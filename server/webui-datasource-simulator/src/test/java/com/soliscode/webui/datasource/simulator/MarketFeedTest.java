@@ -334,6 +334,53 @@ class MarketFeedTest {
         return tape.rows.values().stream().mapToLong(r -> r.getLong(OrderBookMarket.COL_TRADE_ID)).max().orElse(0L);
     }
 
+    /**
+     * When the only subscriber closes from inside a callback, the market pauses at once, not at the end
+     * of the tick: in the sync (no event runs that tick) and mid-tick (the tick's remaining events do
+     * not run). A later subscriber resumes from exactly that state.
+     */
+    @Test
+    void theMarketPausesTheMomentItsOnlySubscriberClosesFromACallback() {
+        final int perTick = 25;
+        for (final boolean inTick : new boolean[] {false, true}) {
+            final OrderBookMarket model =
+                    new OrderBookMarket(COUNT, DEPTH, HISTORY, new BigDecimal("0.01"), 21L, () -> 5L);
+            final MarketFeed solo = new MarketFeed(model, new ManualScheduler(), Duration.ofMillis(10), perTick,
+                    System.getLogger("test"));
+            final Replica only = new Replica();
+            final Subscription[] own = new Subscription[1];
+            final boolean[] armed = {!inTick};
+            only.afterEach = () -> {
+                if (armed[0]) {
+                    armed[0] = false;
+                    own[0].close();
+                }
+            };
+            own[0] = solo.subscribe(MarketFeed.Table.BOOK, only);
+            solo.tick();
+            final long expected;
+            if (inTick) {
+                assertEquals(perTick, model.steps(), "the first tick ran all its events");
+                armed[0] = true; // close on the first delta of the next tick's first event
+                solo.tick();
+                expected = perTick + 1;
+            } else {
+                expected = 0;
+            }
+            assertEquals(expected, model.steps(), "paused at the close (inTick " + inTick + ")");
+            for (int t = 0; t < 5; t++) {
+                solo.tick();
+            }
+            assertEquals(expected, model.steps(), "no subscriber, no events (inTick " + inTick + ")");
+            final OrderBookMarket reference =
+                    new OrderBookMarket(COUNT, DEPTH, HISTORY, new BigDecimal("0.01"), 21L, () -> 5L);
+            for (long e = 0; e < expected; e++) {
+                reference.step();
+            }
+            assertEquals(reference.step(), model.step(), "resumes from exactly the paused state");
+        }
+    }
+
     /** The positive control: with one instrument the rule passes once its book has arrived. */
     @Test
     void aSingleInstrumentBookLooksLikeOneBook() {

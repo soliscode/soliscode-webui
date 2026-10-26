@@ -155,8 +155,9 @@ on cross-table atomicity.
 - The model is deterministic in `seed`: the event sequence depends only on the seed, not on when
   anyone subscribes. It models the first `bookInstruments` symbols of the universe (`SIM00000`
   onward), and ticks `min(ticksPerSecond, 1000)` times a second, `bookEventsPerTick` events per tick,
-  only while a `book` or `trades` subscription is open. It pauses when the last one closes and resumes
-  where it stopped.
+  only while a `book` or `trades` subscription is open. It pauses the moment the last one closes,
+  even mid-tick from inside that subscriber's own callback (the feed rechecks before every event), and
+  resumes where it stopped.
 - Prices are integer multiples of `tickSize`. A symbol's book holds `bookDepth` levels per side,
   contiguous from the best bid down and the best ask up. The spread is at least one tick.
 - An event picks a symbol, then either:
