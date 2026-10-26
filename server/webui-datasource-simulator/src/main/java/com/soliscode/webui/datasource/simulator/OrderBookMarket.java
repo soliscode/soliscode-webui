@@ -157,7 +157,6 @@ final class OrderBookMarket {
             final long slot = (n - 1) % history;
             lastTick[i] = price;
             volume[i].merge(price, qty, Long::sum);
-            pruneVolume(i);
             tradeKey = tradeKey(symbols[i], slot);
             trade = FieldMap.builder()
                     .string(COL_SYMBOL, symbols[i])
@@ -188,6 +187,9 @@ final class OrderBookMarket {
                 pushAsk(i);
             }
         }
+        // Last, after the spread may have narrowed: narrowing moves the mid, so pruning earlier can leave
+        // a price outside the range (design round 4 found 21 ticks at depth 2).
+        pruneVolume(i);
         return new Event(i, tradeKey, trade);
     }
 
@@ -239,6 +241,16 @@ final class OrderBookMarket {
     /** How many prices hold a volume-at-price entry for symbol {@code i} (bounded; see pruneVolume). */
     int volumePrices(final int i) {
         return volume[i].size();
+    }
+
+    /** The largest distance in ticks from symbol {@code i}'s mid to a price holding volume, or 0. */
+    long volumeFarthestFromMid(final int i) {
+        final long mid = (bestBid[i] + bestAsk[i]) / 2;
+        long farthest = 0;
+        for (final long price : volume[i].keySet()) {
+            farthest = Math.max(farthest, Math.abs(price - mid));
+        }
+        return farthest;
     }
 
     static String bookKey(final String symbol, final BigDecimal price) {

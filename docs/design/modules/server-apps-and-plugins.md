@@ -177,7 +177,7 @@ ladder gets contiguous rows: at most `2 × bookDepth + 4` rows per symbol (104 a
 | `price` | decimal | the level's price, a multiple of `tickSize`, always at scale 2 |
 | `bidSize`, `askSize` | int64 | resting size; 0 on the side that has no order at this price |
 | `bidOrders`, `askOrders` | int64 | order count; 0 with a zero size |
-| `volume` | int64 | traded volume at this price, kept for prices within 10 × `bookDepth` ticks of the mid |
+| `volume` | int64 | traded volume at this price, kept for prices within 10 × `bookDepth` ticks of the mid (pruned at the end of every event, after the spread may narrow) |
 | `last` | bool | true on exactly the row at the last trade's price, when that price is in the book |
 
 A price leaving the window is deleted, and one entering is inserted. Changes are emitted as a
@@ -215,7 +215,10 @@ instance"), and an unscoped release evicts nothing. So a new stream can face row
 book prices the market has since left (the book closed while `trades` kept the model moving), or
 trades that a restarted instance's empty ring no longer has. Every emission runs under the lock, so a
 tick never interleaves with a subscribe or close, and nothing is delivered after `close` returns. A
-listener that throws is synced again on the next tick, the whole clear-and-image sequence. Both tables
+listener that throws is synced again on the next tick, the whole clear-and-image sequence. The image
+sends **one row per instrument in turn**, not one instrument's book then the next: the host applies
+each callback on its own and its conflation timer can flush a client between any two
+(`MaterializedTable`, `ConflationScheduler`), so a client may see any prefix of a sync. Both tables
 are unscoped, so a clear is allowed (#241 refuses it only on scoped tables).
 
 **Not scoped by params.** A pack view may not declare `params` in this release (ADR-0045 D5), so a
@@ -234,14 +237,22 @@ whether it is linked (`contract.ts`). So each panel's behaviour must follow from
 | #297 time and sales | `trades` | `tradeId`, `time`, `price`, `size`, `side` (+ `symbol`) | `tradeId desc` | `tradeHistory` (1,000 at most) | a valid mixed tape: the newest trades of every symbol, in true order, since `tradeId` is global |
 | #298 depth ladder | `book` | `symbol`, `price`, `bidSize`, `askSize`, `volume`, `last` | `price desc` | as the order book | as the order book |
 
-**The book panels' rule:** draw a book only when the window holds **exactly one distinct `symbol`
-AND the whole subscription fits in it** (`data.total() === data.rows().length`); otherwise show
+**The book panels' rule:** draw a book only when the window holds **exactly one distinct `symbol`,
+the whole subscription fits in it** (`data.total() === data.rows().length`), **and it holds a bid
+level and an ask level** (some row with `bidSize > 0` and some with `askSize > 0`); otherwise show
 "select an instrument". `total()` is the server's `totalRows` for the whole filtered result
 (`PanelStore.total`, set from `delta.totalRows`), not the window's size. Both halves are needed: an
 unlinked window sorted by price can hold only the highest-priced symbol's rows (Codex reproduced
 this with two instruments, `bookDepth` 50, seed 1), so a distinct-symbol check alone would draw a
-fragment of one book as if linked. Unlinked over two or more symbols, `total()` exceeds the window
-or the window holds two symbols, so one half always fails. With a single modelled instrument
+fragment of one book as if linked. Unlinked over two or more symbols, the rule fails at every point a
+client can observe. Settled, `total()` exceeds the window or the window holds two symbols. During a
+sync (first, resubscribe, or after a listener failure), the interleaved image means every prefix
+holds two symbols or is a single row; that first row is a symbol's deepest ask, with no bid, which the
+bid-and-ask condition refuses (design round 4 found that one symbol's book sent whole was otherwise
+indistinguishable from a single-instrument book). Between syncs, an event changes one symbol's rows
+and never removes all of another's. `MarketFeedTest.noObservableMultiInstrumentBookLooksLikeOneInstrument`
+checks the rule after every delivery across syncs, ticks and a failure; it goes red with the
+sequential sync, and with the bid-and-ask condition dropped. With a single modelled instrument
 (`bookInstruments` 1), the unlinked window is that instrument's whole book and the panel draws it,
 which is correct: there is no other instrument to choose. Each panel pins the reachable
 one-symbol-fragment case in its tests.

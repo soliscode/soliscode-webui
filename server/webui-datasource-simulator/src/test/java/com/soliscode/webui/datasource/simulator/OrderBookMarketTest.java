@@ -227,6 +227,8 @@ class OrderBookMarketTest {
             m.step();
             assertTrue(m.volumePrices(0) <= 2 * 10 * depth + 1,
                     "volume kept only within 10 x depth ticks of the mid: " + m.volumePrices(0));
+            assertTrue(m.volumeFarthestFromMid(0) <= 10L * depth,
+                    "event " + e + ": a volume price " + m.volumeFarthestFromMid(0) + " ticks from the mid");
         }
     }
 }

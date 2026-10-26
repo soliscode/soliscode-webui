@@ -2,6 +2,7 @@ package com.soliscode.webui.datasource.simulator;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -138,14 +139,28 @@ final class MarketFeed {
         }
     }
 
-    /** Clear the subscriber, then send it every current row. */
+    /**
+     * Clear the subscriber, then send it every current row, one row per instrument in turn. The host may
+     * show a client any prefix of this, so instruments are interleaved: with two or more, every prefix
+     * holds two symbols or is a single ask row, and never looks like one instrument's whole book.
+     */
     private void sync(final Tap tap) {
         try {
             tap.listener.onClear();
+            final List<Iterator<Map.Entry<String, FieldMap>>> symbols = new ArrayList<>();
             for (int i = 0; i < market.instrumentCount(); i++) {
                 final Map<String, FieldMap> rows = tap.table == Table.BOOK ? book.get(i) : market.tradeRows(i);
-                for (final Map.Entry<String, FieldMap> row : rows.entrySet()) {
-                    tap.listener.onRecord(RecordKey.of(row.getKey()), row.getValue());
+                symbols.add(rows.entrySet().iterator());
+            }
+            boolean sent = true;
+            while (sent) {
+                sent = false;
+                for (final Iterator<Map.Entry<String, FieldMap>> rows : symbols) {
+                    if (rows.hasNext()) {
+                        final Map.Entry<String, FieldMap> row = rows.next();
+                        tap.listener.onRecord(RecordKey.of(row.getKey()), row.getValue());
+                        sent = true;
+                    }
                 }
             }
             tap.synced = true;

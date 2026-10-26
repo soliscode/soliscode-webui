@@ -220,6 +220,55 @@ class MarketFeedTest {
         assertThrows(IllegalStateException.class, () -> feed.subscribe(MarketFeed.Table.BOOK, new Replica()));
     }
 
+    /**
+     * The book panels' unlinked rule (one symbol, the whole subscription in the window, a bid and an
+     * ask) must not pass on a multi-instrument book at ANY point a client could observe, since the host
+     * may flush between any two deliveries: during every sync (first, resubscribe, and after a listener
+     * failure) and every tick. The replica holds the whole result, the worst case for the window check.
+     */
+    @Test
+    void noObservableMultiInstrumentBookLooksLikeOneInstrument() {
+        final Replica book = new Replica();
+        final int[] checked = {0};
+        book.afterEach = () -> {
+            checked[0]++;
+            assertFalse(looksLikeOneBook(book.rows), "after delivery " + book.deliveries + ": " + book.rows.keySet());
+        };
+        final Subscription first = feed.subscribe(MarketFeed.Table.BOOK, book);
+        for (int t = 0; t < 100; t++) {
+            feed.tick();
+        }
+        first.close();
+        feed.subscribe(MarketFeed.Table.BOOK, book);
+        book.failOn = book.deliveries + 7;
+        for (int t = 0; t < 100; t++) {
+            feed.tick();
+        }
+        assertTrue(book.clears >= 3, "first sync, resubscribe and the post-failure resync all ran: " + book.clears);
+        assertTrue(checked[0] > 3 * COUNT * 2 * DEPTH, "every delivery was checked: " + checked[0]);
+    }
+
+    /** The positive control: with one instrument the rule passes once its book has arrived. */
+    @Test
+    void aSingleInstrumentBookLooksLikeOneBook() {
+        final MarketFeed single = new MarketFeed(
+                new OrderBookMarket(1, DEPTH, HISTORY, new BigDecimal("0.01"), 21L, () -> 5L),
+                new ManualScheduler(), Duration.ofMillis(10), 25, System.getLogger("test"));
+        final Replica book = new Replica();
+        single.subscribe(MarketFeed.Table.BOOK, book);
+        single.tick();
+        assertTrue(looksLikeOneBook(book.rows));
+    }
+
+    /** The panel rule, on the whole result (so total() === rows().length holds). */
+    private static boolean looksLikeOneBook(final Map<String, FieldMap> rows) {
+        final long symbols =
+                rows.values().stream().map(r -> r.getString(OrderBookMarket.COL_SYMBOL)).distinct().count();
+        final boolean bid = rows.values().stream().anyMatch(r -> r.getLong(OrderBookMarket.COL_BID_SIZE) > 0);
+        final boolean ask = rows.values().stream().anyMatch(r -> r.getLong(OrderBookMarket.COL_ASK_SIZE) > 0);
+        return symbols == 1 && bid && ask;
+    }
+
     private Map<String, FieldMap> modelBook() {
         final Map<String, FieldMap> rows = new HashMap<>();
         for (int i = 0; i < COUNT; i++) {
@@ -248,6 +297,8 @@ class MarketFeedTest {
         /** Throw on this delivery (1-based); 0 never. */
         private int failOn;
         private boolean failAlways;
+        /** Called with the held rows after every delivery is applied. */
+        private Runnable afterEach = () -> { };
 
         private void maybeFail() {
             deliveries++;
@@ -261,6 +312,7 @@ class MarketFeedTest {
             maybeFail();
             records++;
             rows.put(key.value(), fields);
+            afterEach.run();
         }
 
         @Override
@@ -270,6 +322,7 @@ class MarketFeedTest {
             assertTrue(rows.containsKey(key.value()), "a patch only for a held row: " + key);
             assertFalse(changed.columns().isEmpty(), "a patch carries a change");
             rows.merge(key.value(), changed, FieldMap::merge);
+            afterEach.run();
         }
 
         @Override
@@ -277,6 +330,7 @@ class MarketFeedTest {
             maybeFail();
             deletes++;
             rows.remove(key.value());
+            afterEach.run();
         }
 
         @Override
@@ -284,6 +338,7 @@ class MarketFeedTest {
             maybeFail();
             clears++;
             rows.clear();
+            afterEach.run();
         }
     }
 
