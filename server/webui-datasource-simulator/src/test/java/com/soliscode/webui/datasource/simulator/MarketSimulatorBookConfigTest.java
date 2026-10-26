@@ -4,10 +4,19 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.spi.Subscription;
+import com.soliscode.webui.datasource.spi.SubscriptionListener;
+import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 
@@ -96,9 +105,15 @@ class MarketSimulatorBookConfigTest {
                 () -> MarketSimulatorPlugin.checkBookBudget(2_501, 48, 0, 1, 1));
         assertThrows(IllegalArgumentException.class, () -> init(Map.of("instrumentCount", "10000",
                 "bookInstruments", "10000", "tradeHistory", "1000")));
-        // The largest clamped inputs: no overflow, a refusal.
-        assertThrows(IllegalArgumentException.class, () -> MarketSimulatorPlugin.checkBookBudget(
-                Integer.MAX_VALUE, 50, 1000, 1000, 1000));
+        // Exactly on, and one row over, the budget.
+        MarketSimulatorPlugin.checkBookBudget(1, 1, 249_994, 1, 1);
+        assertThrows(IllegalArgumentException.class,
+                () -> MarketSimulatorPlugin.checkBookBudget(1, 1, 249_995, 1, 1));
+        // The largest instrument count at a low rate: refused for its ROWS, which an int product would
+        // overflow to -1,104 and so admit.
+        final IllegalArgumentException huge = assertThrows(IllegalArgumentException.class,
+                () -> MarketSimulatorPlugin.checkBookBudget(Integer.MAX_VALUE, 50, 1000, 1, 1));
+        assertTrue(huge.getMessage().contains("rows"), huge.getMessage());
         MarketSimulatorPlugin.checkBookBudget(1, 1, 1, 100, 1000);
         assertThrows(IllegalArgumentException.class,
                 () -> MarketSimulatorPlugin.checkBookBudget(1, 1, 1, 101, 1000));
@@ -106,6 +121,44 @@ class MarketSimulatorBookConfigTest {
                 () -> init(Map.of("ticksPerSecond", "2000000000", "bookEventsPerTick", "1000")));
         assertTrue(rate.getMessage().contains("1000 ticks/s"), "the book's tick rate is capped: " + rate);
         init(Map.of("ticksPerSecond", "2000000000", "bookEventsPerTick", "100"));
+    }
+
+    /** The book serves only its modelled symbols, whatever the universe size. */
+    @Test
+    void theBookServesOnlyTheFirstBookInstrumentsSymbols() throws InterruptedException {
+        final MarketSimulatorPlugin plugin = init(Map.of("instrumentCount", "300", "ticksPerSecond", "50"));
+        plugin.start();
+        final Set<String> symbols = ConcurrentHashMap.newKeySet();
+        final CountDownLatch eventsBegan = new CountDownLatch(1);
+        final Subscription sub = plugin.subscribe(TableSpec.of(MarketSimulatorPlugin.BOOK_TABLE,
+                List.of(OrderBookMarket.COL_SYMBOL, OrderBookMarket.COL_PRICE)), new SubscriptionListener() {
+                    @Override
+                    public void onRecord(final RecordKey key, final FieldMap fields) {
+                        symbols.add(fields.getString(OrderBookMarket.COL_SYMBOL));
+                    }
+
+                    @Override
+                    public void onPatch(final RecordKey key, final FieldMap changed) {
+                        eventsBegan.countDown();   // the sync (the whole image) is done before any event
+                    }
+
+                    @Override
+                    public void onDelete(final RecordKey key) {
+                        eventsBegan.countDown();
+                    }
+
+                    @Override
+                    public void onClear() {
+                    }
+                });
+        try {
+            assertTrue(eventsBegan.await(5, TimeUnit.SECONDS));
+            assertEquals(100, symbols.size());
+            assertTrue(symbols.contains("SIM00099") && !symbols.contains("SIM00100"), "the first 100");
+        } finally {
+            sub.close();
+            plugin.stop();
+        }
     }
 
     private MarketSimulatorPlugin init(final Map<String, String> config) {
