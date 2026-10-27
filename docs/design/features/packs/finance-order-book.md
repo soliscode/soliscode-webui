@@ -123,7 +123,9 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   hears. So text, attributes and those properties are compared before they are written; inline
   styles are written through `style.setProperty`, which by CSSOM makes no mutation for an unchanged
   value (measured in Chromium: 0 mutations for same-value writes, 1 for a change). A repaint with
-  unchanged data makes NO DOM mutation, pinned by a `MutationObserver` test, and an unchanged price,
+  unchanged data makes NO DOM mutation except the host's `data-sc-paints` counter (read by the
+  browser spec to tell a live feed from a mount; outside the book's content), pinned by a
+  `MutationObserver` test over the whole host, and an unchanged price,
   size or count keeps a selection across paints. Rows are added or
   removed only at the TAIL when the depth changes, so the rows above stay the same nodes. A cell's
   meaning is its position (side, level index): a click selects the level shown there at the moment of

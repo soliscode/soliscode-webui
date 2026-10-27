@@ -538,18 +538,17 @@ describe('finance.order-book: selection', () => {
     expect(document.activeElement).toBe(levelButton(h, 'bid', 0));
   });
 
-  it('a repaint with unchanged data makes no DOM mutation at all (Codex !484 design r6)', async () => {
+  it('a repaint with unchanged data makes no DOM mutation but its paint counter (Codex !484)', async () => {
     const h = harness();
     h.rows.push(...book('X'));
     orderBookMount()(h.element, h.ctx);
     runFrames();
     mouseClick(h.element.querySelector('.sc-fin-ob__price--bid'));
     runFrames();
-    const book0 = h.element.querySelector('.sc-fin-ob');
-    expect(book0).not.toBeNull();
+    // The whole host, not just the book: an absence claim needs its instrument over all of it.
     const records: MutationRecord[] = [];
     const observer = new MutationObserver((r) => records.push(...r));
-    observer.observe(book0 as Node, {
+    observer.observe(h.element, {
       subtree: true,
       childList: true,
       attributes: true,
@@ -560,7 +559,12 @@ describe('finance.order-book: selection', () => {
     await Promise.resolve();
     records.push(...observer.takeRecords());
     observer.disconnect();
-    expect(records.map((r) => `${r.type}:${r.attributeName ?? ''}`)).toEqual([]);
+    // The one intended write: the host's `data-sc-paints` counter, which the browser spec reads to
+    // tell a live feed from a mount. It is on the host, not in the book's content.
+    expect(records.map((r) => `${r.type}:${r.attributeName ?? ''}`)).toEqual([
+      'attributes:data-sc-paints',
+    ]);
+    expect(records[0]?.target).toBe(h.element);
   });
 
   it('a resync keeps the selection: no null through select/empty, revalidated on the next book', () => {
