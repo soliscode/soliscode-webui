@@ -1,4 +1,4 @@
-# Panel pack type: `finance.orderBook`
+# Panel pack type: `finance.order-book`
 
 **Phase:** first public release (#295, ADR-0045 D9). **Pack:** `finance` (`client/packs/finance`,
 installed into `webui.packs.dir` like any pack, ADR-0046). The first of the finance pack's book
@@ -10,14 +10,14 @@ table (#294) or any table of the same shape.
 The bid and ask levels of ONE instrument, side by side, best levels at the top: bids on the left
 (orders, size, price, best = highest), asks on the right (price, size, orders, best = lowest), one row
 per level index, so the best bid and best ask share the first row. Between the header and the levels
-is the spread (best ask − best bid, computed exactly on the decimal strings). Each size cell carries a
-bar behind it; a level can be clicked to select it.
+is the spread (best ask − best bid, below). Each size cell carries a bar behind it; a level can be
+selected with the mouse or the keyboard.
 
 ## Metadata
 
 ```json
 "view": {
-  "type": "finance.orderBook",
+  "type": "finance.order-book",
   "table": "book",
   "bind": { "symbol": "symbol", "price": "price", "bidSize": "bidSize", "askSize": "askSize",
             "bidOrders": "bidOrders", "askOrders": "askOrders" },
@@ -79,8 +79,17 @@ server-side proof about which states are reachable and the client's verdict on t
 - Levels: the bids are the rows with `bidSize > 0`, the asks those with `askSize > 0`; a row with
   both zero (a gap price inside the spread) is not a level. A row with a missing or non-numeric size
   counts as zero. At most `levels` per side are shown.
-- Selection: clicking a level reports that row through `ctx.selection` (for linking); clicking it
-  again clears it.
+- Spread: best ask − best bid, exact. A decimal price is used as sent; an `int64` or `float64` price
+  is read through its shortest decimal form (`String(n)`). Both are scaled to the larger of their two
+  scales as integers and subtracted, so the spread shows that scale (`100.10 − 100.0` is `0.10`, never a
+  float artefact). A price that is not a plain decimal (an exponent form such as `1e21`, or anything
+  non-numeric) leaves the spread blank. The check is a single character scan, not a regex, since the
+  price comes from the feed; a 400,000-character near-miss is measured to stay linear.
+- Selection: clicking a level, or pressing Enter or Space on its price cell, reports that row through
+  `ctx.selection` (for linking); doing it again clears it. Each level's price cell is a toggle button
+  (`tabindex="0"`, `role="button"`, `aria-pressed`, `aria-label` "Bid 100.01"), so Tab reaches every
+  level and the browser's focus ring shows where. Because a paint rebuilds the table (many times a
+  second on a live book), the paint puts focus back on the same level's button.
 - Paints are deferred to an animation frame and skipped while the panel is hidden, as the candlestick
   does; a paint that throws is reported as the panel's problem and painting stops.
 - Rendering is plain DOM inside the panel element, styled with the theme's CSS variables, so a theme
@@ -90,9 +99,12 @@ server-side proof about which states are reachable and the client's verdict on t
 ## Tests
 
 - `book-state.test.ts` runs the shared vector.
-- `order-book.test.ts`: levels and their order, `levels` cap, spread on decimal strings of different
-  scales, each `sizeBar` mode, gap rows, the three states, selection and its toggle, colours from
-  settings then tokens, hidden-panel gating, a throwing paint.
+- `order-book-model.test.ts`: the spread on decimal strings of different scales and on numbers, the
+  plain-decimal check and its hostile-input timing, levels, each `sizeBar` mode.
+- `order-book.test.ts`: the layout (a level-index row holds the nth bid and the nth ask), the order
+  columns, bars and their edge, the `levels` cap, the three states and a link change between books,
+  mouse and keyboard selection with `aria-pressed`, focus kept across a repaint, colours from settings
+  then tokens, hidden-panel gating, a series feed, a throwing paint, dispose.
 - `pack.test.ts`: the kit (`checkPack`) runs every case of every type on the shipped module.
 - e2e (dev harness): the panel, from metadata alone, on a single-instrument `book` source draws live
   levels without a problem state. `dev-harness.json` gains a `book-sim` data source

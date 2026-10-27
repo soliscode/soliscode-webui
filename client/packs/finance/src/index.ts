@@ -1,5 +1,5 @@
 /**
- * The finance panel pack (ADR-0045 D9): `finance.candlestick`.
+ * The finance panel pack (ADR-0045 D9): `finance.candlestick` and `finance.order-book`.
  *
  * Imports only `@soliscode/panel-sdk` and the shared modules (ECharts here). That restriction is the
  * point: the pack is the proof that the public contract is enough for a real panel, so a building block
@@ -12,10 +12,11 @@
 import { definePack } from '@soliscode/panel-sdk';
 
 import { candlestickMount } from './candlestick.js';
+import { orderBookMount } from './order-book.js';
 
 export default definePack({
   id: 'finance',
   version: '1.0.0',
   contract: 1,
-  views: { candlestick: candlestickMount() },
+  views: { candlestick: candlestickMount(), 'order-book': orderBookMount() },
 });
