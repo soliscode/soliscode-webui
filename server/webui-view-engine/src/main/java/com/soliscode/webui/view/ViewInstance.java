@@ -259,12 +259,14 @@ public final class ViewInstance extends SubscriptionView {
         }
         final long newRank = isMember ? tree.rank(new Row(key, current)) : Long.MAX_VALUE;
 
-        differ.emitTotalIfChanged(tree.size());
         // Boundary-only emission: recompute the window slice only when the change touches it. A
         // change entirely below the viewport leaves the visible rows unchanged (the O(log n) rank
-        // check replaces an O(window) recompute on the dominant out-of-viewport path — M1 SLO).
+        // check replaces an O(window) recompute on the dominant out-of-viewport path — M1 SLO). That
+        // path emits at most TotalRows, one delta, so it needs no bracket (#306).
         if (oldRank < windowEnd || newRank < windowEnd) {
-            recomputeWindow();
+            emitWindow();
+        } else {
+            differ.emitTotalIfChanged(tree.size());
         }
     }
 
@@ -306,15 +308,17 @@ public final class ViewInstance extends SubscriptionView {
         tree.delete(new Row(key, fields));
     }
 
+    /** The total and the window as ONE batch, so no flush can show one without the other (#306). */
     private void emitWindow() {
-        differ.emitTotalIfChanged(tree.size());
-        recomputeWindow();
-    }
-
-    private void recomputeWindow() {
-        final int size = tree.size();
-        final int from = Math.min(viewport.offset(), size);
-        final int to = (int) Math.min((long) viewport.offset() + viewport.limit(), size);
-        differ.emitWindow(from, tree.range(from, to));
+        differ.beginBatch();
+        try {
+            differ.emitTotalIfChanged(tree.size());
+            final int size = tree.size();
+            final int from = Math.min(viewport.offset(), size);
+            final int to = (int) Math.min((long) viewport.offset() + viewport.limit(), size);
+            differ.emitWindow(from, tree.range(from, to));
+        } finally {
+            differ.endBatch();
+        }
     }
 }

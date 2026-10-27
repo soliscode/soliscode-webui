@@ -158,15 +158,27 @@ Per client subscription, pinned to its table's shard set:
    it must not close it early. `WindowDiffer` counts depth and opens or closes the sink's bracket only
    at the outermost level, so a sink sees balanced, non-nested pairs.
 
-   The guarantee ends where the frame does, and three things carry it to the screen: one flush
-   encodes one `DELTA` frame (`ResumableSession.onConflatedFlush`); the client applies every pending
-   frame before it notifies (`PanelStore.flush`, one per animation frame); and the frame-size cap of
-   the conflation spec is not implemented. When it is, it must not split one `acceptAll` across
-   frames, or must split it only where the client cannot render in between.
+   **What is guaranteed is the frame**: every `DELTA` frame carries a window the view held, because
+   one flush encodes one frame (`ResumableSession.onConflatedFlush`) and the frame-size cap of the
+   conflation spec is not implemented. That cap cannot simply keep a batch whole, since `acceptAll`
+   boundaries vanish into the conflated per-key state and one operation can exceed the cap alone; it
+   needs a multi-frame transaction first (#307).
 
-   `ViewFrameAtomicityTest` models a client flushable at every point outside a bracket and asserts
-   each operation shows only its before or after window; it fails on every path above without the
-   brackets.
+   How each client consumer reads frames (`rg -n "\.onDelta\(" client/apps client/packages/app-shell/src`):
+   `table-view`, `chart-view`, `pack-view`, `bound-toggle`, the record view's feed and the dev harness
+   hand each frame to a `PanelStore`, which applies every pending frame before it notifies
+   (`PanelStore.flush`, once per animation frame), so they render whole frames. `chart-history`
+   accumulates a one-shot history load and renders nothing per frame. The record view's subscription
+   renders early from the frame's own `totalRows` (whole, from one frame) and takes the row from its
+   store on the next animation frame, by design (#260); it can show the new state with the previous
+   frame's row value for one frame, never a half-applied frame.
+
+   `ViewFrameAtomicityTest` models a client flushable at every point outside a bracket, and refuses
+   a nested `beginBatch`. Each operation must show only its before or after window: filter, sort and
+   full-state updates, scrolls, ingest that shifts the window, delete, clear, seed, tree expansion,
+   sort, scroll and ingest, and a reseed (exactly one frame). A counting sink pins the hot path: a
+   change below the viewport emits one delta with no bracket. Mutations, each red: either view's
+   bracket removed, `WindowDiffer` without depth counting, and a bracket on the below-window path.
 
 ### Memory accounting and cost model
 

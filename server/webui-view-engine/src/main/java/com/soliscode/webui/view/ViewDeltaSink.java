@@ -18,16 +18,19 @@ public interface ViewDeltaSink {
     void onViewDelta(ViewDelta delta);
 
     /**
-     * Begin an atomic reseed batch (#45): between this and {@link #endBatch()} the deltas of a
-     * whole {@link MaterializedTable} reseed are emitted, and a batching sink should buffer them and
-     * deliver the set atomically (as one conflated batch) so a downstream flush can't observe a partial
-     * reseed. The default is a no-op — a non-batching sink keeps delivering per delta.
+     * Begin an atomic batch: between this and {@link #endBatch()} come the deltas of one view operation
+     * (an applied record, a filter, sort or viewport change, a seed, a clear: #306) or of a whole
+     * {@link MaterializedTable} reseed (#45). A batching sink buffers them and delivers the set atomically
+     * (as one conflated batch), so a downstream flush never observes a window the view did not hold.
+     * Calls are balanced and never nested: the view counts nesting and passes on only the outermost
+     * pair. A record change below the viewport emits at most one delta, unbracketed. The default is a
+     * no-op — a non-batching sink keeps delivering per delta.
      */
     default void beginBatch() {
         // non-batching sinks deliver each delta as it arrives
     }
 
-    /** End the atomic reseed batch — a batching sink flushes the buffered deltas as one batch here. */
+    /** End the atomic batch — a batching sink hands over the buffered deltas as one batch here. */
     default void endBatch() {
         // paired with beginBatch(); no-op for a non-batching sink
     }

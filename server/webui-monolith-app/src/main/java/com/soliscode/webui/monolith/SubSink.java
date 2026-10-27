@@ -14,19 +14,19 @@ import com.soliscode.webui.view.ViewDeltaSink;
  * atomically and then forwards subsequent deltas live — guarding the window between view creation and
  * conflation registration so nothing is lost and the seed is never split.
  *
- * <p>During an atomic virtual-table reseed (#45) the owning table brackets the view's whole reseed diff with
+ * <p>Every multi-delta view operation (#306), and a virtual-table reseed as a whole (#45), is bracketed with
  * {@link #beginBatch}/{@link #endBatch}; this sink re-buffers those deltas and hands them to the scheduler as
  * ONE {@link ConflationScheduler#acceptAll} — conflated by key, atomic against a concurrent flush — so a
- * client never observes a partial reseed frame. Reseed deltas are isolated in their own buffer regardless of
- * activation state: if a reseed straddles activation, {@link #activate} still flushes the seed while the
- * reseed lands separately at {@link #endBatch}, so neither can be split by a flush.
+ * client never observes a window the view did not hold. Batched deltas are isolated in their own buffer
+ * regardless of activation state: if a batch straddles activation, {@link #activate} still flushes the seed
+ * while the batch lands separately at {@link #endBatch}, so neither can be split by a flush.
  */
 final class SubSink implements ViewDeltaSink {
 
     private final ConflationScheduler scheduler;
     private final int subId;
     private final List<ViewDelta> buffer = new ArrayList<>();      // pre-activation view seed
-    private final List<ViewDelta> reseedBatch = new ArrayList<>(); // an in-flight reseed's deltas
+    private final List<ViewDelta> batch = new ArrayList<>();       // an open bracket's deltas
     private ViewDeltaSink liveSink;
     private boolean live;
     private boolean batching;
@@ -39,7 +39,7 @@ final class SubSink implements ViewDeltaSink {
     @Override
     public synchronized void onViewDelta(final ViewDelta delta) {
         if (batching) {
-            reseedBatch.add(delta); // isolate a reseed's deltas (regardless of activation) — see endBatch()
+            batch.add(delta); // isolate a bracket's deltas (regardless of activation) — see endBatch()
         } else if (live) {
             liveSink.onViewDelta(delta);
         } else {
@@ -54,14 +54,18 @@ final class SubSink implements ViewDeltaSink {
 
     @Override
     public synchronized void endBatch() {
-        if (live) {
-            // Hand the whole reseed diff to the scheduler atomically (conflated to the net visible frame).
-            scheduler.acceptAll(subId, reseedBatch);
-        } else {
-            // Not activated yet: fold the reseed into the seed buffer so activate() flushes both as one batch.
-            buffer.addAll(reseedBatch);
+        if (batch.isEmpty()) {
+            batching = false; // an operation that changed nothing visible
+            return;
         }
-        reseedBatch.clear();
+        if (live) {
+            // Hand the whole bracket to the scheduler atomically (conflated to the net visible frame).
+            scheduler.acceptAll(subId, batch);
+        } else {
+            // Not activated yet: fold the batch into the seed buffer so activate() flushes both as one batch.
+            buffer.addAll(batch);
+        }
+        batch.clear();
         batching = false;
     }
 

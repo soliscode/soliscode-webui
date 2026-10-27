@@ -115,6 +115,51 @@ class ViewFrameAtomicityTest {
         client.op("ingest", () -> upsert("c0", node("child-0", "r1")));
     }
 
+    /** Creating a view seeds it: the seed is one frame too. */
+    @Test
+    void aSeedIsOneFrame() {
+        seedBooks();
+        client.op("create a flat view", () -> table.createView(RowFilter.all(), List.of(SortKey.desc("price")),
+                Viewport.of(0, 12), client));
+        assertEquals(1, client.lastOpPoints, "the seed reaches the client once");
+    }
+
+    /**
+     * The hot path is unchanged: a change below the viewport emits at most TotalRows, one delta, with no
+     * bracket (a bracket would cost two extra sink calls per record on the dominant ingest path).
+     */
+    @Test
+    void aChangeBelowTheViewportIsOneDeltaWithoutABracket() {
+        seedBooks();
+        final int[] calls = new int[3]; // deltas, begins, ends
+        final ViewDeltaSink counting = new ViewDeltaSink() {
+            @Override
+            public void onViewDelta(final ViewDelta delta) {
+                calls[0]++;
+            }
+
+            @Override
+            public void beginBatch() {
+                calls[1]++;
+            }
+
+            @Override
+            public void endBatch() {
+                calls[2]++;
+            }
+        };
+        table.createView(RowFilter.all(), List.of(SortKey.desc("price")), Viewport.of(0, 4), counting);
+        calls[0] = 0;
+        calls[1] = 0;
+        calls[2] = 0;
+        upsert("B|1", level("B", 1)); // a new lowest price: below the 4-row window, total 20 → 21
+        assertEquals(1, calls[0], "one delta, TotalRows");
+        assertEquals(0, calls[1] + calls[2], "no bracket on the below-window path");
+        upsert("B|1", level("B", 2)); // moves, still below the window, total unchanged
+        assertEquals(1, calls[0], "nothing visible changed, nothing emitted");
+        assertEquals(0, calls[1] + calls[2], "still no bracket");
+    }
+
     /** A reseed nests every view's per-row brackets inside its own: still exactly one frame. */
     @Test
     void aReseedIsStillOneFrame() {
@@ -151,6 +196,9 @@ class ViewFrameAtomicityTest {
 
         @Override
         public void beginBatch() {
+            // The sink contract: never nested (SubSink keeps one flag, so a nested close would end the
+            // outer batch early). The view counts nesting and passes on only the outermost pair.
+            assertEquals(0, depth, "beginBatch nested inside an open batch");
             depth++;
         }
 
