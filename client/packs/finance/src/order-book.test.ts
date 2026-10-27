@@ -538,6 +538,65 @@ describe('finance.order-book: selection', () => {
     expect(document.activeElement).toBe(levelButton(h, 'bid', 0));
   });
 
+  it('a repaint with unchanged data makes no DOM mutation at all (Codex !484 design r6)', async () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    mouseClick(h.element.querySelector('.sc-fin-ob__price--bid'));
+    runFrames();
+    const book0 = h.element.querySelector('.sc-fin-ob');
+    expect(book0).not.toBeNull();
+    const records: MutationRecord[] = [];
+    const observer = new MutationObserver((r) => records.push(...r));
+    observer.observe(book0 as Node, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    h.change();
+    runFrames();
+    await Promise.resolve();
+    records.push(...observer.takeRecords());
+    observer.disconnect();
+    expect(records.map((r) => `${r.type}:${r.attributeName ?? ''}`)).toEqual([]);
+  });
+
+  it('a resync keeps the selection: no null through select/empty, revalidated on the next book', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    mouseClick(h.element.querySelector('.sc-fin-ob__price--bid'));
+    // The resync's clear: an empty frame, then a partial image (select), then the whole book.
+    h.rows.splice(0, h.rows.length);
+    h.change();
+    runFrames();
+    expect(state(h)).toBe('empty');
+    h.rows.push(book('X')[0] as SlotRow);
+    h.change();
+    runFrames();
+    expect(state(h)).toBe('select');
+    h.rows.splice(0, h.rows.length, ...book('X'));
+    h.change();
+    runFrames();
+    expect(state(h)).toBe('book');
+    expect(h.selections.map((r) => r?.key ?? null)).toEqual(['X|100.01']);
+    expect(levelButton(h, 'bid')?.getAttribute('aria-pressed')).toBe('true');
+    // A second resync whose image no longer holds the selected level: cleared when the book returns.
+    h.rows.splice(0, h.rows.length);
+    h.change();
+    runFrames();
+    h.rows.push(
+      row('X|100.03', { symbol: 'X', price: '100.03', bidSize: 0, askSize: 100 }),
+      row('X|99.99', { symbol: 'X', price: '99.99', bidSize: 300, askSize: 0 })
+    );
+    h.change();
+    runFrames();
+    expect(h.selections.map((r) => r?.key ?? null)).toEqual(['X|100.01', null]);
+  });
+
   it('a text selection inside a cell survives a repaint with unchanged data', () => {
     const h = harness();
     h.rows.push(...book('X'));

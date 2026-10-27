@@ -57,17 +57,19 @@ describe('decimalDiff: exact on decimal strings', () => {
     expect(decimalDiff('1', `${atLimit}0`)).toBeUndefined();
   });
 
-  it('hostile feed values cost linear time: the scans grow ~8x for 8x the input, not 64x (measured)', () => {
-    // A ratio, not a wall-clock bound: the full parallel suite slows everything ~400x (a 3 ms scan took
-    // 1.2 s there), but slows both sizes alike. Each size takes the fastest of five runs.
-    const fastest = (f: () => void): number => {
-      let best = Infinity;
-      for (let r = 0; r < 5; r++) {
-        const t = performance.now();
-        f();
-        best = Math.min(best, performance.now() - t);
-      }
-      return best;
+  it('hostile feed values cost linear time: the scans grow ~32x for 32x the input, not ~1000x (measured)', () => {
+    // A ratio, not an absolute bound: the full parallel suite slows everything ~400x (a 3 ms scan took
+    // 1.2 s there). The bound (180x) sits ~5x above linear (32x) and ~5x below the quadratic mutant
+    // (`s.slice(0, i).includes(...)` in isPlainDecimal: 263x measured for 16x the input, so ~1000x
+    // here). A wall-clock 24x bound on 8x the input flaked at 50x under load (!484). Small and large runs
+    // alternate, so a load spike lands on both, and each size takes its fastest of seven.
+    // CPU time, not wall time: under load a short run fits in one time slice while a long one is
+    // preempted many times, which skewed a wall-clock ratio to 230x for linear code (!484).
+    const time = (f: () => void): number => {
+      const t = process.cpuUsage();
+      f();
+      const used = process.cpuUsage(t);
+      return (used.user + used.system) / 1000;
     };
     const scans = (n: number): (() => void) => {
       const nearMiss = `${'1'.repeat(n / 2)}.${'2'.repeat(n / 2)}x`;
@@ -80,9 +82,15 @@ describe('decimalDiff: exact on decimal strings', () => {
         expect(decimalDiff(nearMiss, '1')).toBeUndefined(); // the length cap answers first
       };
     };
-    const small = fastest(scans(50_000));
-    const large = fastest(scans(400_000));
-    expect(large).toBeLessThan(24 * small + 5);
+    const smallRun = scans(12_500);
+    const largeRun = scans(400_000);
+    let small = Infinity;
+    let large = Infinity;
+    for (let r = 0; r < 7; r++) {
+      small = Math.min(small, time(smallRun));
+      large = Math.min(large, time(largeRun));
+    }
+    expect(large).toBeLessThan(180 * small + 5);
   });
 });
 
@@ -169,6 +177,20 @@ describe('bookModel', () => {
       NONE
     );
     expect(m.asks[0]?.sizeText).toMatch(/^0[.,]0004$/);
+  });
+
+  it('a float64 size below 1e-20 is shown in scientific notation, never as "0" (Codex !484)', () => {
+    const m = bookModel(
+      [
+        row('a', { symbol: 'X', price: '2', bidSize: 0, askSize: 1e-21 }),
+        row('b', { symbol: 'X', price: '1', bidSize: 1.5e-7, askSize: 0 }),
+      ],
+      10,
+      'level',
+      NONE
+    );
+    expect(m.asks[0]?.sizeText).toMatch(/^1E-21$/);
+    expect(m.bids[0]?.sizeText).toMatch(/^1[.,]5E-7$/);
   });
 
   it('a size that overflows a number keeps its level and text, and turns the bars off', () => {

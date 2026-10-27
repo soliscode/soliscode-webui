@@ -94,7 +94,9 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   underflow to 0 or overflow to Infinity; a number is above zero by `>`. A missing or non-numeric size
   is no level. The same check is the draw rule's "a bid level and an ask level". At most `levels` per
   side are shown.
-- Sizes are shown as sent when decimal (exact), and formatted for the locale when a number. Bars are
+- Sizes are shown as sent when decimal (exact), and formatted for the locale when a number: fixed
+  notation from the number's shortest decimal form, or scientific notation for a non-zero size below
+  1e-6 (a fixed format with 20 fraction digits would show a positive `1e-21` as "0"). Bars are
   drawn from `Number()` of each size, approximate as a bar may be; a size that overflows to a
   non-finite number turns every bar off for that paint rather than draw a wrong scale. An `int64` size
   beyond 2^53 arrives already rounded by the shell's decoder: its level is still decided correctly
@@ -106,16 +108,23 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   non-numeric) leaves the spread blank, and so does a price longer than 64 characters
   (`MAX_PRICE_LENGTH`): no price is that long, and BigInt parsing grows faster than linear (measured
   at ~150 ms for 400,000 digits). The checks are single character scans, not regexes, since the values
-  come from the feed. Their cost is pinned as a growth ratio, not a wall-clock bound (the full parallel
-  suite slowed a 3 ms scan to 1.2 s and failed a 1 s bound): 8× the input must cost under 24× the
-  time, fastest of five runs, where a quadratic scan (mutated in, measured at ~5× per doubling) fails.
+  come from the feed. Their cost is pinned as a growth ratio of CPU time, not a wall-clock bound
+  (the full parallel suite slowed a 3 ms scan to 1.2 s and failed a 1 s bound, and under load a
+  wall-clock ratio skews too, since a long run is preempted more often than a short one): 32× the
+  input must cost under 180× the CPU time, fastest of seven alternating runs. Linear code measures
+  ~32×; a quadratic scan (mutated in) measures ~900× and fails.
 - **Rendering in place** (design round 3). A live book paints about ten times a second (the shell's
   100 ms cadence). Rebuilding the table on each paint lost real mouse clicks (a press whose mousedown
   and mouseup straddle a paint lands on two different elements), moved focus, re-announced to screen
   readers and defeated text selection. So the table is built once when the state becomes **book**,
   its level rows persist, and a paint only changes their text and attributes, and only those that
-  changed: writing even the same text collapses a selection inside it and notifies a screen reader's
-  buffer, so an unchanged price, size or count keeps a selection across paints. Rows are added or
+  changed: writing even the same text collapses a selection inside it, and writing the same attribute
+  (including `hidden`, `tabindex` and `data-state`) is still a DOM mutation a screen reader's buffer
+  hears. So text, attributes and those properties are compared before they are written; inline
+  styles are written through `style.setProperty`, which by CSSOM makes no mutation for an unchanged
+  value (measured in Chromium: 0 mutations for same-value writes, 1 for a change). A repaint with
+  unchanged data makes NO DOM mutation, pinned by a `MutationObserver` test, and an unchanged price,
+  size or count keeps a selection across paints. Rows are added or
   removed only at the TAIL when the depth changes, so the rows above stay the same nodes. A cell's
   meaning is its position (side, level index): a click selects the level shown there at the moment of
   the click, which on a moving book is the one under the pointer.
@@ -130,7 +139,9 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   one merely pushed beyond the `levels` cap stays selected, since it is still a level. While no book
   is drawn (the **select** and **empty** states) the selection is kept, not cleared: a resync passes
   through an empty frame between its clear and its image, and clearing there would drop the user's
-  selection on every resync. It is checked again when a book is next drawn.
+  selection on every resync. It is checked again when a book is next drawn (pinned: selected →
+  empty → select → book reports nothing, and a resync whose image lacks the level reports `null`
+  once the book returns).
 - **Keyboard**: each level's price cell holds a real `<button type="button">` (a `<td>` keeps its cell
   role) with `aria-pressed` and an `aria-label` such as "Bid 100.01". The buttons are ONE tab stop (a
   roving `tabindex`, as the core grid has one focused cell, tables.md T23): Tab enters the book at the

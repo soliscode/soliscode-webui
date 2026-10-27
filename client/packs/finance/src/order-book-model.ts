@@ -85,13 +85,23 @@ export function decimalDiff(a: string, b: string): string | undefined {
 
 // Every fraction digit a float64 carries: the default (3) would show a positive 0.0004 as "0" on a level.
 const sizeFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 20 });
+// Below 1e-6 a fixed format grows long, and below 1e-20 it shows a positive size as "0": scientific.
+const tinySizeFormat = new Intl.NumberFormat(undefined, {
+  notation: 'scientific',
+  maximumSignificantDigits: 17,
+});
+const TINY_SIZE = 1e-6;
+
+function formatSize(n: number): string {
+  return n !== 0 && Math.abs(n) < TINY_SIZE ? tinySizeFormat.format(n) : sizeFormat.format(n);
+}
 
 /** A size as text: a decimal string as sent (exact), a number formatted for the locale. */
 function sizeText(value: SlotValue | undefined): string {
   if (typeof value === 'string') {
     return value;
   }
-  return typeof value === 'number' ? sizeFormat.format(value) : '';
+  return typeof value === 'number' ? formatSize(value) : '';
 }
 
 /**

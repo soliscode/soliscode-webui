@@ -288,8 +288,8 @@ assumes a quiescent source, which a sync (clear, then the image at once) is not;
 defect is #305.
 
 **A linked book with no rows** (`total() === 0`: the selected symbol is outside `bookInstruments`,
-as most of `demo.json`'s 10,000 are) shows "no order book for this instrument", not "select an
-instrument"; the tape shows "no trades for this instrument".
+as most of `demo.json`'s 10,000 are) shows "No order book to show" (the panel's `EMPTY_TEXT`), not
+"Select an instrument"; the tape shows "no trades for this instrument".
 
 **One rule, two copies, one fixture.** The rule is written once for the panels, as `bookState` in
 `client/packs/finance/src/book-state.ts`, which #295, #296 and #298 all use. The simulator's proof

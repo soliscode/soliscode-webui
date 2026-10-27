@@ -61,6 +61,17 @@ function setText(node: HTMLElement, text: string): void {
   }
 }
 
+/** Set or remove an attribute only when it differs (`undefined` removes it). */
+function setAttr(node: HTMLElement, name: string, value: string | undefined): void {
+  if (value === undefined) {
+    if (node.hasAttribute(name)) {
+      node.removeAttribute(name);
+    }
+  } else if (node.getAttribute(name) !== value) {
+    node.setAttribute(name, value);
+  }
+}
+
 function sizeBarOption(value: unknown): SizeBar {
   return value === 'cumulative' || value === 'none' ? value : 'level';
 }
@@ -244,44 +255,43 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
   /** Fill one side's cells from a level, or blank them when that side has no level at this index. */
   const fill = (cells: SideCells, side: Side, level: Level | undefined, color: string): void => {
     const key = level?.row.key;
-    // Every write only on change: writing even the same text collapses a selection in the node and
-    // notifies a screen reader's buffer, ten times a second on a live book.
+    // Every write only on change: writing even the same text collapses a selection in the node, and
+    // writing the same attribute (or `hidden`, `tabIndex`) is still a DOM mutation a screen reader's
+    // buffer hears, ten times a second on a live book. Inline styles need no guard: CSSOM's
+    // setProperty makes no mutation when the value is unchanged (pinned by the no-mutation test).
     setText(cells.button, level?.price ?? '');
-    cells.button.hidden = level === undefined;
-    cells.button.style.display = level === undefined ? 'none' : 'inline-block';
-    cells.price.style.color = color;
+    if (cells.button.hidden !== (level === undefined)) {
+      cells.button.hidden = level === undefined;
+    }
+    cells.button.style.setProperty('display', level === undefined ? 'none' : 'inline-block');
+    cells.price.style.setProperty('color', color);
     const sizeText = level?.sizeText ?? '';
     if (cells.sizeText.data !== sizeText) {
       cells.sizeText.data = sizeText;
     }
     const width = level && level.bar > 0 ? `${(level.bar * 100).toFixed(1)}%` : '0';
-    cells.bar.style.width = width;
-    cells.bar.style.backgroundColor = color; // CSSOM, a colour property only: never injected
-    cells.bar.dataset['bar'] = width;
+    cells.bar.style.setProperty('width', width);
+    cells.bar.style.setProperty('background-color', color); // CSSOM, a colour property only: never injected
+    setAttr(cells.bar, 'data-bar', width);
     if (cells.orders) {
       setText(cells.orders, level?.orders === undefined ? '' : ordersFormat.format(level.orders));
     }
     const isSelected = key !== undefined && key === selected;
     for (const cell of [cells.price, cells.size, ...(cells.orders ? [cells.orders] : [])]) {
-      cell.style.background = isSelected ? 'var(--sc-color-selected, rgba(0,0,0,0.08))' : '';
-      cell.classList.toggle('sc-fin-ob__cell--selected', isSelected);
-      cell.style.cursor = level ? 'pointer' : '';
-      if (key === undefined) {
-        delete cell.dataset['key'];
-      } else {
-        cell.dataset['key'] = key;
-      }
-    }
-    if (key === undefined) {
-      cells.button.removeAttribute('aria-pressed');
-      cells.button.removeAttribute('aria-label');
-    } else {
-      cells.button.setAttribute('aria-pressed', String(isSelected));
-      cells.button.setAttribute(
-        'aria-label',
-        `${side === 'bid' ? 'Bid' : 'Ask'} ${level?.price ?? ''}`
+      cell.style.setProperty(
+        'background',
+        isSelected ? 'var(--sc-color-selected, rgba(0,0,0,0.08))' : ''
       );
+      cell.classList.toggle('sc-fin-ob__cell--selected', isSelected); // no mutation when unchanged
+      cell.style.setProperty('cursor', level ? 'pointer' : '');
+      setAttr(cell, 'data-key', key);
     }
+    setAttr(cells.button, 'aria-pressed', key === undefined ? undefined : String(isSelected));
+    setAttr(
+      cells.button,
+      'aria-label',
+      key === undefined ? undefined : `${side === 'bid' ? 'Bid' : 'Ask'} ${level?.price ?? ''}`
+    );
   };
 
   /** The button at a side and index, if a level is there. */
@@ -369,7 +379,10 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
         settleCursor();
         for (const [i, row] of rowsOut.entries()) {
           for (const side of SIDES) {
-            row[side].button.tabIndex = side === cursor.side && i === cursor.index ? 0 : -1;
+            const tabIndex = side === cursor.side && i === cursor.index ? 0 : -1;
+            if (row[side].button.tabIndex !== tabIndex) {
+              row[side].button.tabIndex = tabIndex;
+            }
           }
         }
         // Focus was inside the book but its button emptied or was removed: keep it on the cursor's
@@ -385,7 +398,7 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
           buttonAt(cursor.side, cursor.index)?.focus({ preventScroll: true });
         }
       }
-      root.dataset['state'] = state.kind;
+      setAttr(root, 'data-state', state.kind);
       // A paint counter, read by the dev-harness browser spec to tell a live feed from a mount.
       element.dataset['scPaints'] = String(Number(element.dataset['scPaints'] ?? '0') + 1);
     } catch (error) {
