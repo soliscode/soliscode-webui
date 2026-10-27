@@ -91,7 +91,7 @@
           "required": true
         },
         "price": {
-          "types": ["decimal", "float64", "int64"],
+          "types": ["decimal", "float64"],
           "required": true
         },
         "bidSize": {

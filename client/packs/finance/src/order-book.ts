@@ -88,7 +88,7 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
   }
   const levels = levelsOption(ctx.options['levels']);
   const sizeBar = sizeBarOption(ctx.options['sizeBar']);
-  const ordersBound = ctx.bound('bidOrders') && ctx.bound('askOrders');
+  const ordersBound = { bid: ctx.bound('bidOrders'), ask: ctx.bound('askOrders') };
   const root = el('div', 'sc-fin-ob');
   root.setAttribute('style', ROOT_STYLE);
   element.append(root);
@@ -108,7 +108,7 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
     const cells: HTMLElement[] = [];
     const price = el('td', `sc-fin-ob__price sc-fin-ob__price--${side}`, level?.price ?? '');
     price.style.color = color;
-    const size = el('td', 'sc-fin-ob__size', level ? sizeFormat.format(level.size) : '');
+    const size = el('td', 'sc-fin-ob__size', level?.sizeText ?? '');
     size.style.position = 'relative';
     if (level && level.bar > 0) {
       const bar = el('span', 'sc-fin-ob__bar');
@@ -121,7 +121,7 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
       );
       size.prepend(bar);
     }
-    const orders = ordersBound
+    const orders = ordersBound[side]
       ? el(
           'td',
           'sc-fin-ob__orders',
@@ -192,12 +192,12 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
         const head = el('thead', 'sc-fin-ob__head');
         const headRow = el('tr', '');
         const labels = [
-          ...(ordersBound ? ['Orders'] : []),
+          ...(ordersBound.bid ? ['Orders'] : []),
           'Size',
           'Bid',
           'Ask',
           'Size',
-          ...(ordersBound ? ['Orders'] : []),
+          ...(ordersBound.ask ? ['Orders'] : []),
         ];
         for (const label of labels) {
           const th = el('th', 'sc-fin-ob__label', label);

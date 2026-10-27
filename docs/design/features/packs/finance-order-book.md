@@ -36,9 +36,9 @@ instrument" rather than a truncated book.
 | Slot | Column types | Required | Meaning |
 |---|---|---|---|
 | `symbol` | `string` | yes | the instrument; the draw rule reads it |
-| `price` | `decimal`, `float64`, `int64` | yes | the level's price (displayed as sent: a decimal keeps its scale) |
-| `bidSize`, `askSize` | `int64`, `float64`, `decimal` | yes | size resting at that price; 0 means no level on that side |
-| `bidOrders`, `askOrders` | `int64` | no | order count at that price, shown as a column when bound |
+| `price` | `decimal`, `float64` | yes | the level's price (displayed as sent: a decimal keeps its scale). Not `int64`: the shell decodes an int64 to a JavaScript number, so one beyond 2^53 arrives rounded and two prices could collapse into one |
+| `bidSize`, `askSize` | `int64`, `float64`, `decimal` | yes | size resting at that price; above zero means a level on that side, decided exactly (below) |
+| `bidOrders`, `askOrders` | `int64` | no | order count at that price; each side shows its column when its own slot is bound |
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
@@ -68,18 +68,30 @@ interleaves instruments row by row, so the only one-symbol prefix is a single de
 bid-and-ask clause refuses it); a link change reaches the client as one frame (#306), so no mixed
 window is shown in between. In two-tier mode cross-key order is not kept (#304).
 
-**One rule, one fixture.** `metadata/vectors/packs/finance-book-state.json` lists observable states
-and their verdicts: the prefixes of a two-instrument interleaved sync, a settled two-instrument
-window, the price-sorted one-symbol fragment, a single-instrument book, an empty result, gap rows.
-The TypeScript helper runs it, and so does the simulator's `MarketFeedTest` oracle (Java), so the
-server-side proof about which states are reachable and the client's verdict on them cannot drift.
+**Two copies, one fixture.** `metadata/vectors/packs/finance-book-state.json` lists observable
+states and their verdicts: the prefixes of a two-instrument interleaved sync, a settled two-instrument
+window, the price-sorted one-symbol fragment, a single-instrument book, an empty result, gap rows,
+missing values. Two implementations run it: `book-state.test.ts` (this helper) and the simulator's
+`BookStateOracleVectorTest` (its Java `BookStateOracle`, which `MarketFeedTest` asks after every
+delivery). So the server-side proof about which states are reachable and the client's verdict on them
+cannot drift. The vector's sizes are int64; exact decimal-size handling is pinned on the TypeScript
+side only (`book-state.test.ts`), since the simulator's sizes are int64.
 
 ## Behaviour
 
-- Levels: the bids are the rows with `bidSize > 0`, the asks those with `askSize > 0`; a row with
-  both zero (a gap price inside the spread) is not a level. A row with a missing or non-numeric size
-  counts as zero. At most `levels` per side are shown.
-- Spread: best ask − best bid, exact. A decimal price is used as sent; an `int64` or `float64` price
+- Levels: the bids are the rows whose `bidSize` is above zero, the asks those whose `askSize` is; a
+  row with both zero (a gap price inside the spread) is not a level. "Above zero" is decided EXACTLY:
+  a decimal size is a string and is judged on its digits (a plain decimal, not negative, with a non-zero
+  digit), so a tiny positive size is a level and a huge one is not lost, where `Number()` would
+  underflow to 0 or overflow to Infinity; a number is above zero by `>`. A missing or non-numeric size
+  is no level. The same check is the draw rule's "a bid level and an ask level". At most `levels` per
+  side are shown.
+- Sizes are shown as sent when decimal (exact), and formatted for the locale when a number. Bars are
+  drawn from `Number()` of each size, approximate as a bar may be; a size that overflows to a
+  non-finite number turns every bar off for that paint rather than draw a wrong scale. An `int64` size
+  beyond 2^53 arrives already rounded by the shell's decoder: its level is still decided correctly
+  (it is above zero), only its digits shown are approximate.
+- Spread: best ask − best bid, exact. A decimal price is used as sent; a `float64` price
   is read through its shortest decimal form (`String(n)`). Both are scaled to the larger of their two
   scales as integers and subtracted, so the spread shows that scale (`100.10 − 100.0` is `0.10`, never a
   float artefact). A price that is not a plain decimal (an exponent form such as `1e21`, or anything
@@ -92,8 +104,10 @@ server-side proof about which states are reachable and the client's verdict on t
   second on a live book), the paint puts focus back on the same level's button.
 - Paints are deferred to an animation frame and skipped while the panel is hidden, as the candlestick
   does; a paint that throws is reported as the panel's problem and painting stops.
-- Rendering is plain DOM inside the panel element, styled with the theme's CSS variables, so a theme
-  change restyles it without a repaint; the two colour settings are re-read on change.
+- Rendering is plain DOM inside the panel element. Text, borders and the selection colour use the
+  theme's CSS variables; the bid and ask colours are resolved values (a setting, else the theme's
+  up/down token), so a theme change or a colour-setting change schedules a repaint, which re-reads
+  them.
 - A shell that hands it a series feed is a contract defect, reported, not thrown.
 
 ## Tests

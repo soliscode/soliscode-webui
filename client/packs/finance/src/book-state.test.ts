@@ -50,6 +50,32 @@ describe('the shared book draw rule (metadata/vectors/packs/finance-book-state.j
     expect(bookState(rows, c.total).kind).toBe(c.expect);
   });
 
+  it('decimal sizes decide a side exactly (TS-only: the Java oracle reads int64 sizes)', () => {
+    const tiny = `0.${'0'.repeat(400)}1`;
+    const huge = '9'.repeat(400);
+    expect(
+      bookState(
+        [
+          slotRow('a', { symbol: 'X', askSize: tiny }),
+          slotRow('b', { symbol: 'X', bidSize: huge }),
+        ],
+        2
+      ).kind
+    ).toBe('book');
+    for (const notASize of ['0', '0.000', '-1', '-0.5', 'abc', '1e3', '']) {
+      expect(
+        bookState(
+          [
+            slotRow('a', { symbol: 'X', askSize: notASize }),
+            slotRow('b', { symbol: 'X', bidSize: 1 }),
+          ],
+          2
+        ).kind,
+        notASize
+      ).toBe('select');
+    }
+  });
+
   it('names the symbol it draws', () => {
     const rows = [
       slotRow('a', { symbol: 'X', askSize: 1 }),

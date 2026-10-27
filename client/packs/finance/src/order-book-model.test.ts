@@ -26,6 +26,9 @@ const BOOK = [
   row('b2', { symbol: 'X', price: '100.00', bidSize: 500, askSize: 0, bidOrders: 5 }),
 ];
 
+const BOTH = { bid: true, ask: true };
+const NONE = { bid: false, ask: false };
+
 describe('decimalDiff: exact on decimal strings', () => {
   it.each([
     ['100.03', '100.01', '0.02'],
@@ -67,7 +70,7 @@ describe('priceText', () => {
 
 describe('bookModel', () => {
   it('puts the best levels first on each side, skips gap rows, and computes the spread', () => {
-    const m = bookModel(BOOK, 10, 'level', true);
+    const m = bookModel(BOOK, 10, 'level', BOTH);
     expect(m.bids.map((l) => l.price)).toEqual(['100.01', '100.00']);
     expect(m.asks.map((l) => l.price)).toEqual(['100.03', '100.04', '100.05']);
     expect(m.spread).toBe('0.02');
@@ -76,27 +79,27 @@ describe('bookModel', () => {
   });
 
   it('keeps at most `levels` per side', () => {
-    const m = bookModel(BOOK, 1, 'level', false);
+    const m = bookModel(BOOK, 1, 'level', NONE);
     expect(m.bids.map((l) => l.price)).toEqual(['100.01']);
     expect(m.asks.map((l) => l.price)).toEqual(['100.03']);
     expect(m.asks[0]?.orders).toBeUndefined();
   });
 
   it('level bars scale each size to the largest shown on either side', () => {
-    const m = bookModel(BOOK, 10, 'level', false);
+    const m = bookModel(BOOK, 10, 'level', NONE);
     expect(m.bids.map((l) => l.bar)).toEqual([0.8, 1]);
     expect(m.asks.map((l) => l.bar)).toEqual([0.2, 0.4, 0.6]);
   });
 
   it('cumulative bars run from the best level outward', () => {
-    const m = bookModel(BOOK, 10, 'cumulative', false);
+    const m = bookModel(BOOK, 10, 'cumulative', NONE);
     // bids 400, 900; asks 100, 300, 600: the largest is 900.
     expect(m.bids.map((l) => l.bar)).toEqual([400 / 900, 1]);
     expect(m.asks.map((l) => l.bar)).toEqual([100 / 900, 300 / 900, 600 / 900]);
   });
 
   it('no bars when they are off', () => {
-    const m = bookModel(BOOK, 10, 'none', false);
+    const m = bookModel(BOOK, 10, 'none', NONE);
     expect([...m.bids, ...m.asks].every((l) => l.bar === 0)).toBe(true);
   });
 
@@ -108,8 +111,44 @@ describe('bookModel', () => {
       ],
       10,
       'level',
-      false
+      NONE
     );
     expect(m.spread).toBe('2');
+  });
+
+  it('decimal sizes are judged exactly: a tiny one is a level, shown as sent', () => {
+    const tiny = `0.${'0'.repeat(400)}1`;
+    const m = bookModel(
+      [
+        row('a', { symbol: 'X', price: '2', bidSize: '0', askSize: tiny }),
+        row('b', { symbol: 'X', price: '1', bidSize: '0.5', askSize: '0.000' }),
+      ],
+      10,
+      'level',
+      NONE
+    );
+    expect(m.asks.map((l) => l.sizeText)).toEqual([tiny]);
+    expect(m.bids.map((l) => l.sizeText)).toEqual(['0.5']);
+  });
+
+  it('a size that overflows a number keeps its level and text, and turns the bars off', () => {
+    const huge = '9'.repeat(400);
+    const m = bookModel(
+      [
+        row('a', { symbol: 'X', price: '2', bidSize: '0', askSize: huge }),
+        row('b', { symbol: 'X', price: '1', bidSize: '3', askSize: '0' }),
+      ],
+      10,
+      'level',
+      NONE
+    );
+    expect(m.asks.map((l) => l.sizeText)).toEqual([huge]);
+    expect([...m.bids, ...m.asks].map((l) => l.bar)).toEqual([0, 0]);
+  });
+
+  it('each side reads its own order slot', () => {
+    const m = bookModel(BOOK, 10, 'level', { bid: true, ask: false });
+    expect(m.bids.map((l) => l.orders)).toEqual([4, 5]);
+    expect(m.asks.every((l) => l.orders === undefined)).toBe(true);
   });
 });

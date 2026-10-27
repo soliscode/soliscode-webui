@@ -194,7 +194,22 @@ describe('finance.order-book: what it draws', () => {
     expect(h.problems).toEqual([]);
   });
 
-  it('no order columns unless both order slots are bound', () => {
+  it('each side shows its order column when its own order slot is bound', () => {
+    const bidOnly = harness({ bound: ['symbol', 'price', 'bidSize', 'askSize', 'bidOrders'] });
+    bidOnly.rows.push(...book('X'));
+    orderBookMount()(bidOnly.element, bidOnly.ctx);
+    runFrames();
+    expect(text(bidOnly, '.sc-fin-ob__label')).toEqual(['Orders', 'Size', 'Bid', 'Ask', 'Size']);
+    expect(text(bidOnly, '.sc-fin-ob__orders')).toEqual(['4']);
+    const askOnly = harness({ bound: ['symbol', 'price', 'bidSize', 'askSize', 'askOrders'] });
+    askOnly.rows.push(...book('X'));
+    orderBookMount()(askOnly.element, askOnly.ctx);
+    runFrames();
+    expect(text(askOnly, '.sc-fin-ob__label')).toEqual(['Size', 'Bid', 'Ask', 'Size', 'Orders']);
+    expect(text(askOnly, '.sc-fin-ob__orders')).toEqual(['1']);
+  });
+
+  it('no order columns when neither order slot is bound', () => {
     const h = harness({ bound: ['symbol', 'price', 'bidSize', 'askSize'] });
     h.rows.push(...book('X'));
     orderBookMount()(h.element, h.ctx);
@@ -380,6 +395,19 @@ describe('finance.order-book: colours, visibility, lifecycle', () => {
     runFrames();
     expect(h.element.querySelector<HTMLElement>('.sc-fin-ob__price--bid')?.style.color).toBe(
       'rgb(18, 52, 86)'
+    );
+  });
+
+  it('a theme change repaints with the new up/down tokens', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    h.tokens.set('--sc-chart-up', '#0000ff');
+    h.themeChanged();
+    runFrames();
+    expect(h.element.querySelector<HTMLElement>('.sc-fin-ob__price--bid')?.style.color).toBe(
+      'rgb(0, 0, 255)'
     );
   });
 
