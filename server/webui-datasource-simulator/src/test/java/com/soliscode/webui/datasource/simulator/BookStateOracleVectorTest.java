@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The simulator's oracle agrees with the finance panels' draw rule on every case of the shared vector
@@ -33,14 +34,17 @@ class BookStateOracleVectorTest {
             final List<FieldMap> rows = new ArrayList<>();
             for (final JsonNode r : c.get("rows")) {
                 final FieldMap.Builder row = FieldMap.builder();
+                // Strict, never coerced (asText/asLong would silently turn a future decimal or a
+                // mis-typed value into something else): a value of another type fails the case.
                 if (r.has("symbol")) {
-                    row.string(OrderBookMarket.COL_SYMBOL, r.get("symbol").asText());
+                    assertTrue(r.get("symbol").isTextual(), "symbol is a string in: " + c.get("name"));
+                    row.string(OrderBookMarket.COL_SYMBOL, r.get("symbol").textValue());
                 }
-                if (r.has("bidSize")) {
-                    row.int64(OrderBookMarket.COL_BID_SIZE, r.get("bidSize").asLong());
-                }
-                if (r.has("askSize")) {
-                    row.int64(OrderBookMarket.COL_ASK_SIZE, r.get("askSize").asLong());
+                for (final String size : List.of(OrderBookMarket.COL_BID_SIZE, OrderBookMarket.COL_ASK_SIZE)) {
+                    if (r.has(size)) {
+                        assertTrue(r.get(size).isIntegralNumber(), size + " is an integer in: " + c.get("name"));
+                        row.int64(size, r.get(size).longValue());
+                    }
                 }
                 rows.add(row.build());
             }

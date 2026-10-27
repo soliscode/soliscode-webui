@@ -1,5 +1,5 @@
 {
-  "description": "The finance book panels' draw rule (#295; #294 design): from a rows-mode window and the subscription's total, is it one instrument's whole book? Run by client/packs/finance/src/book-state.test.ts and by the simulator's MarketFeedTest oracle (Java). Rows are in the window's order (price desc). Sizes are numbers; a missing size counts as 0.",
+  "description": "The finance book panels' draw rule (#295; #294 design): from a rows-mode window and the subscription's total, is it one instrument's whole book? Run by client/packs/finance/src/book-state.test.ts and by the simulator's BookStateOracleVectorTest (Java). Rows are in the window's order (price desc). Sizes are int64 numbers; a missing size is no level on that side. Exact decimal sizes are pinned on the TypeScript side only (book-state.test.ts).",
   "cases": [
     {
       "name": "an empty result: linked to a symbol with no book",
@@ -11,10 +11,26 @@
       "name": "a single-instrument book, whole in the window",
       "total": 4,
       "rows": [
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 200 },
-        { "symbol": "SIM00000", "bidSize": 400, "askSize": 0 },
-        { "symbol": "SIM00000", "bidSize": 100, "askSize": 0 }
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 200
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 400,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 100,
+          "askSize": 0
+        }
       ],
       "expect": "book"
     },
@@ -22,11 +38,31 @@
       "name": "gap rows inside the spread do not change the verdict",
       "total": 5,
       "rows": [
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 0 },
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 0 },
-        { "symbol": "SIM00000", "bidSize": 400, "askSize": 0 },
-        { "symbol": "SIM00000", "bidSize": 100, "askSize": 0 }
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 400,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 100,
+          "askSize": 0
+        }
       ],
       "expect": "book"
     },
@@ -34,10 +70,26 @@
       "name": "the price-sorted fragment: one symbol fills the window, the rest are below it",
       "total": 8,
       "rows": [
-        { "symbol": "SIM00001", "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00001", "bidSize": 0, "askSize": 200 },
-        { "symbol": "SIM00001", "bidSize": 400, "askSize": 0 },
-        { "symbol": "SIM00001", "bidSize": 100, "askSize": 0 }
+        {
+          "symbol": "SIM00001",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00001",
+          "bidSize": 0,
+          "askSize": 200
+        },
+        {
+          "symbol": "SIM00001",
+          "bidSize": 400,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00001",
+          "bidSize": 100,
+          "askSize": 0
+        }
       ],
       "expect": "select"
     },
@@ -45,29 +97,75 @@
       "name": "a settled two-instrument window, whole",
       "total": 8,
       "rows": [
-        { "symbol": "SIM00001", "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00001", "bidSize": 0, "askSize": 200 },
-        { "symbol": "SIM00001", "bidSize": 400, "askSize": 0 },
-        { "symbol": "SIM00001", "bidSize": 100, "askSize": 0 },
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 200 },
-        { "symbol": "SIM00000", "bidSize": 400, "askSize": 0 },
-        { "symbol": "SIM00000", "bidSize": 100, "askSize": 0 }
+        {
+          "symbol": "SIM00001",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00001",
+          "bidSize": 0,
+          "askSize": 200
+        },
+        {
+          "symbol": "SIM00001",
+          "bidSize": 400,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00001",
+          "bidSize": 100,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 200
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 400,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 100,
+          "askSize": 0
+        }
       ],
       "expect": "select"
     },
     {
       "name": "sync prefix 1 of a two-instrument interleaved image: one deepest-ask row",
       "total": 1,
-      "rows": [{ "symbol": "SIM00000", "bidSize": 0, "askSize": 300 }],
+      "rows": [
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 300
+        }
+      ],
       "expect": "select"
     },
     {
       "name": "sync prefix 2: one row of each symbol",
       "total": 2,
       "rows": [
-        { "symbol": "SIM00001", "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 300 }
+        {
+          "symbol": "SIM00001",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 300
+        }
       ],
       "expect": "select"
     },
@@ -75,12 +173,36 @@
       "name": "sync prefix 6: three rows of each, both sides present for each",
       "total": 6,
       "rows": [
-        { "symbol": "SIM00001", "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00001", "bidSize": 0, "askSize": 200 },
-        { "symbol": "SIM00001", "bidSize": 400, "askSize": 0 },
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 200 },
-        { "symbol": "SIM00000", "bidSize": 400, "askSize": 0 }
+        {
+          "symbol": "SIM00001",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00001",
+          "bidSize": 0,
+          "askSize": 200
+        },
+        {
+          "symbol": "SIM00001",
+          "bidSize": 400,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 200
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 400,
+          "askSize": 0
+        }
       ],
       "expect": "select"
     },
@@ -88,8 +210,16 @@
       "name": "one symbol, whole, but only asks so far (a single-instrument sync prefix)",
       "total": 2,
       "rows": [
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00000", "bidSize": 0, "askSize": 200 }
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 200
+        }
       ],
       "expect": "select"
     },
@@ -97,8 +227,16 @@
       "name": "one symbol, whole, only bids",
       "total": 2,
       "rows": [
-        { "symbol": "SIM00000", "bidSize": 400, "askSize": 0 },
-        { "symbol": "SIM00000", "bidSize": 100, "askSize": 0 }
+        {
+          "symbol": "SIM00000",
+          "bidSize": 400,
+          "askSize": 0
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 100,
+          "askSize": 0
+        }
       ],
       "expect": "select"
     },
@@ -106,8 +244,14 @@
       "name": "a row with a missing size counts as zero on that side",
       "total": 2,
       "rows": [
-        { "symbol": "SIM00000", "askSize": 300 },
-        { "symbol": "SIM00000", "bidSize": 400 }
+        {
+          "symbol": "SIM00000",
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 400
+        }
       ],
       "expect": "book"
     },
@@ -115,8 +259,62 @@
       "name": "a row with no symbol is not one instrument",
       "total": 2,
       "rows": [
-        { "bidSize": 0, "askSize": 300 },
-        { "symbol": "SIM00000", "bidSize": 400, "askSize": 0 }
+        {
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 400,
+          "askSize": 0
+        }
+      ],
+      "expect": "select"
+    },
+    {
+      "name": "every row lacks a symbol, both sides present: not one instrument",
+      "total": 2,
+      "rows": [
+        {
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "bidSize": 400,
+          "askSize": 0
+        }
+      ],
+      "expect": "select"
+    },
+    {
+      "name": "one symbol, but the only bid row's size is missing: no bid level",
+      "total": 2,
+      "rows": [
+        {
+          "symbol": "SIM00000",
+          "bidSize": 0,
+          "askSize": 300
+        },
+        {
+          "symbol": "SIM00000",
+          "askSize": 0
+        }
+      ],
+      "expect": "select"
+    },
+    {
+      "name": "one symbol, the only ask row's size is missing: no ask level",
+      "total": 2,
+      "rows": [
+        {
+          "symbol": "SIM00000",
+          "bidSize": 400
+        },
+        {
+          "symbol": "SIM00000",
+          "bidSize": 100,
+          "askSize": 0
+        }
       ],
       "expect": "select"
     }

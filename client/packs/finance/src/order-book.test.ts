@@ -167,6 +167,18 @@ function harness(
   };
 }
 
+/** A real mouse click (detail 1): a keyboard activation of a button has detail 0 and is ignored. */
+const mouseClick = (node: Element | null | undefined): void => {
+  node?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+};
+const key = (node: Element | null | undefined, k: string): KeyboardEvent => {
+  const event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+  node?.dispatchEvent(event);
+  return event;
+};
+const levelButton = (h: Harness, side: 'bid' | 'ask', index = 0): HTMLButtonElement | undefined =>
+  h.element.querySelectorAll<HTMLButtonElement>(`.sc-fin-ob__price--${side} button`)[index];
+
 const state = (h: Harness): string | undefined =>
   h.element.querySelector<HTMLElement>('.sc-fin-ob')?.dataset['state'];
 const text = (h: Harness, selector: string): string[] =>
@@ -252,7 +264,23 @@ describe('finance.order-book: what it draws', () => {
     h.rows.push(...book('X'));
     orderBookMount()(h.element, h.ctx);
     runFrames();
-    expect(h.element.querySelectorAll('.sc-fin-ob__bar')).toHaveLength(0);
+    const bars = [...h.element.querySelectorAll<HTMLElement>('.sc-fin-ob__bar')];
+    expect(bars.map((b) => b.dataset['bar'])).toEqual(['0', '0']);
+  });
+
+  it('a hostile colour setting cannot inject declarations into the bar', () => {
+    const h = harness();
+    h.settings.set(BID_COLOR, 'red;position:fixed;inset:0;z-index:9999');
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    const bar = h.element
+      .querySelector<HTMLElement>('.sc-fin-ob__price--bid')
+      ?.closest('tr')
+      ?.querySelector<HTMLElement>('.sc-fin-ob__bar');
+    expect(bar?.style.position).toBe('absolute');
+    expect(bar?.style.zIndex).toBe('');
+    expect(bar?.style.background).toBe('');
   });
 
   it('the `levels` option caps each side', () => {
@@ -288,7 +316,7 @@ describe('finance.order-book: the three states', () => {
     expect(state(h)).toBe('select');
   });
 
-  it('an empty subscription: "no order book for this instrument"', () => {
+  it('an empty subscription: "no order book to show"', () => {
     const h = harness();
     orderBookMount()(h.element, h.ctx);
     runFrames();
@@ -318,49 +346,139 @@ describe('finance.order-book: selection', () => {
     h.rows.push(...book('X'));
     orderBookMount()(h.element, h.ctx);
     runFrames();
-    const bidPrice = h.element.querySelector<HTMLElement>('.sc-fin-ob__price--bid');
-    bidPrice?.click();
+    mouseClick(h.element.querySelector('.sc-fin-ob__price--bid'));
     expect(h.selections.map((r) => r?.key)).toEqual(['X|100.01']);
     runFrames();
     expect(h.element.querySelectorAll('.sc-fin-ob__cell--selected').length).toBeGreaterThan(0);
-    h.element.querySelector<HTMLElement>('.sc-fin-ob__price--bid')?.click();
+    mouseClick(h.element.querySelector('.sc-fin-ob__size'));
     expect(h.selections.at(-1)).toBeNull();
   });
 
-  it('the keyboard selects too: Enter and Space toggle, and aria-pressed follows', () => {
+  it('a mouse press that spans a repaint still clicks: the level cells persist', () => {
     const h = harness();
     h.rows.push(...book('X'));
     orderBookMount()(h.element, h.ctx);
     runFrames();
-    const button = (): HTMLElement | null =>
-      h.element.querySelector<HTMLElement>('.sc-fin-ob__price--ask[role="button"]');
-    expect(button()?.tabIndex).toBe(0);
-    expect(button()?.getAttribute('aria-pressed')).toBe('false');
-    expect(button()?.getAttribute('aria-label')).toBe('Ask 100.03');
-    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-    button()?.dispatchEvent(enter);
-    expect(enter.defaultPrevented).toBe(true);
-    expect(h.selections.map((r) => r?.key)).toEqual(['X|100.03']);
+    const cell = h.element.querySelector('.sc-fin-ob__price--bid');
+    // mousedown here … a live paint lands … mouseup and click on the SAME node.
+    h.rows.splice(0, h.rows.length, ...book('X'));
+    h.change();
     runFrames();
-    expect(button()?.getAttribute('aria-pressed')).toBe('true');
-    button()?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(h.element.querySelector('.sc-fin-ob__price--bid')).toBe(cell);
+    expect(cell?.isConnected).toBe(true);
+    mouseClick(cell);
+    expect(h.selections.map((r) => r?.key)).toEqual(['X|100.01']);
+  });
+
+  it('a selection whose level leaves the book is cleared and reported', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    mouseClick(h.element.querySelector('.sc-fin-ob__price--bid'));
+    h.rows.splice(
+      0,
+      h.rows.length,
+      row('X|100.03', { symbol: 'X', price: '100.03', bidSize: 0, askSize: 100 }),
+      row('X|99.99', { symbol: 'X', price: '99.99', bidSize: 300, askSize: 0 })
+    );
+    h.change();
+    runFrames();
+    expect(h.selections.map((r) => r?.key ?? null)).toEqual(['X|100.01', null]);
+    expect(h.element.querySelectorAll('.sc-fin-ob__cell--selected')).toHaveLength(0);
+  });
+
+  it('a selected level pushed past the `levels` cap stays selected: it is still in the book', () => {
+    const h = harness({ options: { levels: 1 } });
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    mouseClick(h.element.querySelector('.sc-fin-ob__price--bid'));
+    // A better bid arrives: 100.01 is now the second bid, beyond levels=1, but still a level.
+    h.rows.splice(
+      2,
+      0,
+      row('X|100.02b', { symbol: 'X', price: '100.02', bidSize: 50, askSize: 0 })
+    );
+    h.change();
+    runFrames();
+    expect(h.selections.map((r) => r?.key ?? null)).toEqual(['X|100.01']);
+  });
+
+  it('the keyboard: real buttons, one tab stop, Enter and Space toggle, aria-pressed follows', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    const bid = levelButton(h, 'bid');
+    const ask = levelButton(h, 'ask');
+    expect(bid?.tagName).toBe('BUTTON');
+    expect([bid?.tabIndex, ask?.tabIndex]).toEqual([0, -1]);
+    expect(ask?.getAttribute('aria-pressed')).toBe('false');
+    expect(ask?.getAttribute('aria-label')).toBe('Ask 100.03');
+    expect(key(ask, 'Enter').defaultPrevented).toBe(true);
+    expect(h.selections.map((r) => r?.key)).toEqual(['X|100.03']);
+    // The button's own click from that activation (detail 0) does not toggle a second time.
+    ask?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+    expect(h.selections).toHaveLength(1);
+    runFrames();
+    expect(ask?.getAttribute('aria-pressed')).toBe('true');
+    expect([bid?.tabIndex, ask?.tabIndex]).toEqual([-1, 0]);
+    key(ask, ' ');
     expect(h.selections.at(-1)).toBeNull();
-    const other = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true });
-    button()?.dispatchEvent(other);
-    expect(other.defaultPrevented).toBe(false);
+    expect(key(ask, 'a').defaultPrevented).toBe(false);
     expect(h.selections).toHaveLength(2);
   });
 
-  it('keyboard focus stays on the same level across repaints', () => {
+  it('arrow keys move the one tab stop between levels and sides', () => {
     const h = harness();
-    h.rows.push(...book('X'));
+    h.rows.push(
+      row('a2', { symbol: 'X', price: '3', bidSize: 0, askSize: 1 }),
+      row('a1', { symbol: 'X', price: '2', bidSize: 0, askSize: 1 }),
+      row('b1', { symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
+      row('b2', { symbol: 'X', price: '0.5', bidSize: 1, askSize: 0 })
+    );
     orderBookMount()(h.element, h.ctx);
     runFrames();
-    h.element.querySelector<HTMLElement>('.sc-fin-ob__price--bid')?.focus();
+    levelButton(h, 'bid', 0)?.focus();
+    expect(key(document.activeElement, 'ArrowDown').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(levelButton(h, 'bid', 1));
+    key(document.activeElement, 'ArrowRight');
+    expect(document.activeElement).toBe(levelButton(h, 'ask', 1));
+    key(document.activeElement, 'ArrowUp');
+    expect(document.activeElement).toBe(levelButton(h, 'ask', 0));
+    key(document.activeElement, 'ArrowUp'); // no level above: stays
+    expect(document.activeElement).toBe(levelButton(h, 'ask', 0));
+    key(document.activeElement, 'ArrowLeft');
+    expect(document.activeElement).toBe(levelButton(h, 'bid', 0));
+    const tabStops = [...h.element.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (b) => b.tabIndex === 0
+    );
+    expect(tabStops).toEqual([levelButton(h, 'bid', 0)]);
+  });
+
+  it('focus stays on the same button across repaints, and moves to a level that exists when its own goes', () => {
+    const h = harness();
+    h.rows.push(
+      row('a1', { symbol: 'X', price: '2', bidSize: 0, askSize: 1 }),
+      row('b1', { symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
+      row('b2', { symbol: 'X', price: '0.5', bidSize: 1, askSize: 0 })
+    );
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    levelButton(h, 'bid', 0)?.focus();
+    key(document.activeElement, 'ArrowDown');
+    const focused = document.activeElement;
+    expect(focused).toBe(levelButton(h, 'bid', 1));
     h.change();
     runFrames();
-    expect(document.activeElement?.getAttribute('data-key')).toBe('X|100.01');
-    expect(document.activeElement?.classList.contains('sc-fin-ob__price--bid')).toBe(true);
+    expect(document.activeElement).toBe(focused); // same node: nothing re-announced, no scroll
+    // The second bid level goes: that row is removed, and focus lands on the last bid level.
+    h.rows.splice(2, 1);
+    h.change();
+    runFrames();
+    expect(document.activeElement).toBe(levelButton(h, 'bid', 0));
+    expect(levelButton(h, 'bid', 0)?.tabIndex).toBe(0);
   });
 
   it('a click outside a level selects nothing', () => {
@@ -368,7 +486,7 @@ describe('finance.order-book: selection', () => {
     h.rows.push(...book('X'));
     orderBookMount()(h.element, h.ctx);
     runFrames();
-    h.element.querySelector<HTMLElement>('.sc-fin-ob__spread')?.click();
+    mouseClick(h.element.querySelector('.sc-fin-ob__spread'));
     expect(h.selections).toEqual([]);
   });
 });

@@ -295,9 +295,9 @@ needs it in Java, so a second copy, `BookStateOracle` (simulator tests), is what
 `MarketFeedTest.noObservableMultiInstrumentBookLooksLikeOneInstrument` asks. Both run the same
 vector, `metadata/vectors/packs/finance-book-state.json` (`book-state.test.ts` and
 `BookStateOracleVectorTest`): the two-instrument sync prefixes, a settled two-instrument window, the
-price-sorted fragment, a single-instrument book, an empty result, gap rows and missing values. A
-change to either copy that the other does not share fails the vector (#295;
-features/packs/finance-order-book.md). With a single modelled instrument
+price-sorted fragment, a single-instrument book, an empty result, gap rows, missing sizes and missing
+symbols. A change to a clause the vector pins fails one side (#295, which mutated each clause in both
+languages; features/packs/finance-order-book.md). With a single modelled instrument
 (`bookInstruments` 1), the unlinked window is that instrument's whole book and the panel draws it,
 which is correct: there is no other instrument to choose. Each panel pins the reachable
 one-symbol-fragment case in its tests.

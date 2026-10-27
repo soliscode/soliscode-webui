@@ -72,9 +72,24 @@ async function openBook(page: Page): Promise<void> {
   const before = await snapshot();
   await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
 
-  // The keyboard reaches a level and selects it.
-  const bestBid = book.locator('.sc-fin-ob__price--bid').first();
-  await bestBid.focus();
+  // A mouse press held across live paints still selects: the level cells are updated in place, so
+  // mousedown and mouseup land on the same element (design round 3). A deep level, so trades at the
+  // touch do not take it away mid-press.
+  const deepCell = book.locator('.sc-fin-ob__price--ask').nth(3);
+  const box = await deepCell.boundingBox();
+  expect(box).not.toBeNull();
+  if (box) {
+    const paintsBefore = await paints();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect.poll(paints, { timeout: 5_000 }).toBeGreaterThan(paintsBefore + 2);
+    await page.mouse.up();
+  }
+  await expect(book.locator('button[aria-pressed="true"]')).toHaveCount(1);
+
+  // The keyboard reaches a level and selects it (one tab stop; Enter toggles).
+  const deepBid = book.locator('.sc-fin-ob__price--bid button').nth(2);
+  await deepBid.focus();
   await page.keyboard.press('Enter');
-  await expect(book.locator('.sc-fin-ob__price--bid[aria-pressed="true"]')).toHaveCount(1);
+  await expect(book.locator('.sc-fin-ob__price--bid button[aria-pressed="true"]')).toHaveCount(1);
 }

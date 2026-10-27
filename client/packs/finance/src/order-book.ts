@@ -3,13 +3,15 @@
  * spread and a size bar per level (#295; docs/design/features/packs/finance-order-book.md).
  *
  * Built on the public contract only. Whether the rows are one instrument's whole book is the shared
- * draw rule (`bookState`), since a pack panel has no link state. Rendering is plain DOM styled with the
- * theme's CSS variables, so a theme change restyles it with no repaint; the colour settings and the
- * theme's up/down tokens are re-read on change.
+ * draw rule (`bookState`), since a pack panel has no link state. Rendering is plain DOM, UPDATED IN
+ * PLACE: the level rows persist across paints and only their text and attributes change, so a mouse
+ * press that spans a paint still clicks, focus stays put, and a screen reader is not re-announced
+ * (design round 3). The bid and ask colours are resolved values, re-read on every paint, which a
+ * theme or colour-setting change schedules.
  */
 import type { MountPanel, PanelContext, PanelInstance, SlotRow } from '@soliscode/panel-sdk';
 
-import { bookState } from './book-state.js';
+import { bookState, hasSize } from './book-state.js';
 import { bookModel, type Level, type SizeBar } from './order-book-model.js';
 
 export const BID_COLOR = 'finance.orderBook.bidColor';
@@ -18,7 +20,7 @@ const FALLBACK_BID = '#1ea672';
 const FALLBACK_ASK = '#dc2626';
 
 export const SELECT_TEXT = 'Select an instrument';
-export const EMPTY_TEXT = 'No order book for this instrument';
+export const EMPTY_TEXT = 'No order book to show';
 
 /** The bid and ask colours: a setting when set, else the theme's chart up/down tokens. */
 export function bookColors(ctx: PanelContext): { bid: string; ask: string } {
@@ -51,8 +53,6 @@ function levelsOption(value: unknown): number {
     : 10;
 }
 
-const sizeFormat = new Intl.NumberFormat();
-
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className: string,
@@ -69,7 +69,6 @@ function el<K extends keyof HTMLElementTagNameMap>(
 const ROOT_STYLE = [
   'height:100%',
   'overflow:auto',
-  'font-family:var(--sc-font-family, inherit)',
   'font-size:var(--sc-font-size, 13px)',
   'color:var(--sc-color-text, inherit)',
   'font-variant-numeric:tabular-nums',
@@ -79,6 +78,31 @@ const ROOT_STYLE = [
 export function orderBookMount(): MountPanel {
   return (element, ctx) => mount(element, ctx);
 }
+
+type Side = 'bid' | 'ask';
+const SIDES: readonly Side[] = ['bid', 'ask'];
+const ordersFormat = new Intl.NumberFormat();
+
+/** One side of one level row: its cells, persistent across paints. */
+interface SideCells {
+  readonly price: HTMLTableCellElement;
+  readonly button: HTMLButtonElement;
+  readonly size: HTMLTableCellElement;
+  readonly sizeText: Text;
+  readonly bar: HTMLSpanElement;
+  readonly orders: HTMLTableCellElement | undefined;
+}
+
+interface LevelRow {
+  readonly tr: HTMLTableRowElement;
+  readonly bid: SideCells;
+  readonly ask: SideCells;
+}
+
+const CELL_STYLE = 'padding:0 6px;text-align:right;height:var(--sc-row-height, 22px)';
+const BUTTON_STYLE =
+  'all:unset;cursor:pointer;display:inline-block;min-width:100%;text-align:inherit;' +
+  'font:inherit;color:inherit';
 
 function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
   const data = ctx.data;
@@ -93,72 +117,171 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
   root.setAttribute('style', ROOT_STYLE);
   element.append(root);
 
+  /** The selected level's row key; cleared (and reported) when that level leaves the book. */
   let selected: string | undefined;
+  /** The keyboard's position: the one tab stop among the level buttons (roving tabindex). */
+  let cursor: { side: Side; index: number } = { side: 'bid', index: 0 };
   let frame: number | undefined;
   let stale = true;
   let visible = ctx.visibility.visible;
   let disposed = false;
   let failed = false;
 
-  const levelCell = (
-    level: Level | undefined,
-    side: 'bid' | 'ask',
-    color: string
-  ): HTMLElement[] => {
-    const cells: HTMLElement[] = [];
-    const price = el('td', `sc-fin-ob__price sc-fin-ob__price--${side}`, level?.price ?? '');
-    price.style.color = color;
-    const size = el('td', 'sc-fin-ob__size', level?.sizeText ?? '');
+  // The book view, built once and kept while the state is 'book'.
+  let table: HTMLTableElement | undefined;
+  let spreadCell: HTMLTableCellElement | undefined;
+  let body: HTMLTableSectionElement | undefined;
+  const rowsOut: LevelRow[] = [];
+  /** The rows painted at each button, by side and index: what a click or a key selects. */
+  const painted: Record<Side, (SlotRow | undefined)[]> = { bid: [], ask: [] };
+
+  const sideCells = (side: Side): SideCells => {
+    const price = el('td', `sc-fin-ob__price sc-fin-ob__price--${side}`);
+    price.setAttribute('style', CELL_STYLE);
+    const button = el('button', 'sc-fin-ob__level-button');
+    button.type = 'button';
+    button.setAttribute('style', BUTTON_STYLE);
+    button.tabIndex = -1;
+    button.dataset['side'] = side;
+    price.append(button);
+    const size = el('td', 'sc-fin-ob__size');
+    size.setAttribute('style', CELL_STYLE);
     size.style.position = 'relative';
-    if (level && level.bar > 0) {
-      const bar = el('span', 'sc-fin-ob__bar');
-      const pct = `${(level.bar * 100).toFixed(1)}%`;
-      bar.dataset['bar'] = pct;
-      bar.setAttribute(
+    const bar = el('span', 'sc-fin-ob__bar');
+    bar.setAttribute(
+      'style',
+      `position:absolute;top:1px;bottom:1px;${side === 'bid' ? 'right' : 'left'}:0;width:0;` +
+        'opacity:0.18;pointer-events:none'
+    );
+    const sizeText = document.createTextNode('');
+    size.append(bar, sizeText);
+    let orders: HTMLTableCellElement | undefined;
+    if (ordersBound[side]) {
+      orders = el('td', 'sc-fin-ob__orders');
+      orders.setAttribute('style', CELL_STYLE);
+    }
+    return { price, button, size, sizeText, bar, orders };
+  };
+
+  const addRow = (): LevelRow => {
+    const tr = el('tr', 'sc-fin-ob__level');
+    const bid = sideCells('bid');
+    const ask = sideCells('ask');
+    tr.append(
+      ...(bid.orders ? [bid.orders] : []),
+      bid.size,
+      bid.price,
+      ask.price,
+      ask.size,
+      ...(ask.orders ? [ask.orders] : [])
+    );
+    const row = { tr, bid, ask };
+    rowsOut.push(row);
+    body?.append(tr);
+    return row;
+  };
+
+  const buildTable = (): void => {
+    table = el('table', 'sc-fin-ob__table');
+    table.setAttribute('style', 'width:100%;border-collapse:collapse');
+    const head = el('thead', 'sc-fin-ob__head');
+    const headRow = el('tr', '');
+    const labels = [
+      ...(ordersBound.bid ? ['Orders'] : []),
+      'Size',
+      'Bid',
+      'Ask',
+      'Size',
+      ...(ordersBound.ask ? ['Orders'] : []),
+    ];
+    for (const label of labels) {
+      const th = el('th', 'sc-fin-ob__label', label);
+      th.setAttribute(
         'style',
-        `position:absolute;top:1px;bottom:1px;${side === 'bid' ? 'right' : 'left'}:0;width:${pct};` +
-          `background:${color};opacity:0.18;pointer-events:none`
+        'padding:0 6px;text-align:right;font-weight:normal;' +
+          'color:var(--sc-color-text-muted, inherit);' +
+          'border-bottom:1px solid var(--sc-color-border-subtle, #ddd)'
       );
-      size.prepend(bar);
+      headRow.append(th);
     }
-    const orders = ordersBound[side]
-      ? el(
-          'td',
-          'sc-fin-ob__orders',
-          level?.orders === undefined ? '' : sizeFormat.format(level.orders)
-        )
-      : undefined;
-    for (const cell of [price, size, orders]) {
-      if (cell) {
-        cell.style.padding = '0 6px';
-        cell.style.textAlign = 'right';
-        cell.style.height = 'var(--sc-row-height, 22px)';
+    head.append(headRow);
+    const spreadRow = el('tr', 'sc-fin-ob__spread-row');
+    spreadCell = el('td', 'sc-fin-ob__spread');
+    spreadCell.colSpan = labels.length;
+    spreadCell.setAttribute(
+      'style',
+      'padding:2px 6px;text-align:center;color:var(--sc-color-text-muted, inherit)'
+    );
+    spreadRow.append(spreadCell);
+    head.append(spreadRow);
+    body = el('tbody', 'sc-fin-ob__levels');
+    rowsOut.length = 0;
+    table.append(head, body);
+    root.replaceChildren(table);
+  };
+
+  /** Fill one side's cells from a level, or blank them when that side has no level at this index. */
+  const fill = (cells: SideCells, side: Side, level: Level | undefined, color: string): void => {
+    const key = level?.row.key;
+    cells.button.textContent = level?.price ?? '';
+    cells.button.hidden = level === undefined;
+    cells.price.style.color = color;
+    cells.sizeText.data = level?.sizeText ?? '';
+    const width = level && level.bar > 0 ? `${(level.bar * 100).toFixed(1)}%` : '0';
+    cells.bar.style.width = width;
+    cells.bar.style.background = color; // CSSOM: an invalid colour is dropped, never injected
+    cells.bar.dataset['bar'] = width;
+    if (cells.orders) {
+      cells.orders.textContent =
+        level?.orders === undefined ? '' : ordersFormat.format(level.orders);
+    }
+    const isSelected = key !== undefined && key === selected;
+    for (const cell of [cells.price, cells.size, ...(cells.orders ? [cells.orders] : [])]) {
+      cell.style.background = isSelected ? 'var(--sc-color-selected, rgba(0,0,0,0.08))' : '';
+      cell.classList.toggle('sc-fin-ob__cell--selected', isSelected);
+      cell.style.cursor = level ? 'pointer' : '';
+      if (key === undefined) {
+        delete cell.dataset['key'];
+      } else {
+        cell.dataset['key'] = key;
       }
     }
-    if (side === 'bid') {
-      cells.push(...(orders ? [orders] : []), size, price);
+    if (key === undefined) {
+      cells.button.removeAttribute('aria-pressed');
+      cells.button.removeAttribute('aria-label');
     } else {
-      cells.push(price, size, ...(orders ? [orders] : []));
+      cells.button.setAttribute('aria-pressed', String(isSelected));
+      cells.button.setAttribute(
+        'aria-label',
+        `${side === 'bid' ? 'Bid' : 'Ask'} ${level?.price ?? ''}`
+      );
     }
-    if (level) {
-      for (const cell of cells) {
-        cell.dataset['key'] = level.row.key;
-        cell.style.cursor = 'pointer';
-        if (level.row.key === selected) {
-          cell.style.background = 'var(--sc-color-selected, rgba(0,0,0,0.08))';
-          cell.classList.add('sc-fin-ob__cell--selected');
-        }
+  };
+
+  /** The button at a side and index, if a level is there. */
+  const buttonAt = (side: Side, index: number): HTMLButtonElement | undefined => {
+    const row = rowsOut[index];
+    const cells = row?.[side];
+    return cells && !cells.button.hidden ? cells.button : undefined;
+  };
+
+  /** Clamp the cursor to a level that exists: same side, else the other; same index, else the last. */
+  const settleCursor = (): void => {
+    for (const side of [cursor.side, cursor.side === 'bid' ? 'ask' : 'bid'] as const) {
+      const count = painted[side].filter((r) => r !== undefined).length;
+      if (count > 0) {
+        cursor = { side, index: Math.min(cursor.index, count - 1) };
+        return;
       }
-      // The keyboard's way in: the price cell is a toggle button (Tab to it, Enter or Space selects).
-      price.tabIndex = 0;
-      price.setAttribute('role', 'button');
-      price.setAttribute('aria-pressed', String(level.row.key === selected));
-      price.setAttribute('aria-label', `${side === 'bid' ? 'Bid' : 'Ask'} ${level.price}`);
     }
-    return cells;
+    cursor = { side: 'bid', index: 0 };
   };
 
   const message = (text: string, kind: string): void => {
+    table = undefined;
+    spreadCell = undefined;
+    body = undefined;
+    rowsOut.length = 0;
     const note = el('div', `sc-fin-ob__message sc-fin-ob__message--${kind}`, text);
     note.setAttribute(
       'style',
@@ -166,9 +289,6 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
     );
     root.replaceChildren(note);
   };
-
-  /** The rows by key, as last painted: what a click selects. */
-  let painted = new Map<string, SlotRow>();
 
   const paint = (): void => {
     frame = undefined;
@@ -179,77 +299,64 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
     try {
       const rows = data.rows();
       const state = bookState(rows, data.total());
-      painted = new Map();
-      if (state.kind === 'empty') {
-        message(EMPTY_TEXT, 'empty');
-      } else if (state.kind === 'select') {
-        message(SELECT_TEXT, 'select');
+      painted.bid = [];
+      painted.ask = [];
+      if (state.kind !== 'book') {
+        if (root.dataset['state'] !== state.kind) {
+          message(state.kind === 'empty' ? EMPTY_TEXT : SELECT_TEXT, state.kind);
+        }
       } else {
+        if (table === undefined) {
+          buildTable();
+        }
         const model = bookModel(rows, levels, sizeBar, ordersBound);
+        const stillALevel = (r: SlotRow): boolean =>
+          r.key === selected && (hasSize(r, 'bidSize') || hasSize(r, 'askSize'));
+        if (selected !== undefined && !rows.some(stillALevel)) {
+          // The selected level left the BOOK (traded away, or a link change), not merely the levels
+          // shown (it may sit beyond the `levels` cap): the selection goes too.
+          selected = undefined;
+          ctx.selection.report(null);
+        }
         const colors = bookColors(ctx);
-        const table = el('table', 'sc-fin-ob__table');
-        table.setAttribute('style', 'width:100%;border-collapse:collapse');
-        const head = el('thead', 'sc-fin-ob__head');
-        const headRow = el('tr', '');
-        const labels = [
-          ...(ordersBound.bid ? ['Orders'] : []),
-          'Size',
-          'Bid',
-          'Ask',
-          'Size',
-          ...(ordersBound.ask ? ['Orders'] : []),
-        ];
-        for (const label of labels) {
-          const th = el('th', 'sc-fin-ob__label', label);
-          th.setAttribute(
-            'style',
-            'padding:0 6px;text-align:right;font-weight:normal;' +
-              'color:var(--sc-color-text-muted, inherit);' +
-              'border-bottom:1px solid var(--sc-color-border-subtle, #ddd)'
-          );
-          headRow.append(th);
-        }
-        head.append(headRow);
-        const spreadRow = el('tr', 'sc-fin-ob__spread-row');
-        const spreadCell = el(
-          'td',
-          'sc-fin-ob__spread',
-          model.spread === undefined ? '' : `Spread ${model.spread}`
-        );
-        spreadCell.colSpan = labels.length;
-        spreadCell.setAttribute(
-          'style',
-          'padding:2px 6px;text-align:center;color:var(--sc-color-text-muted, inherit)'
-        );
-        spreadRow.append(spreadCell);
-        head.append(spreadRow);
-        const body = el('tbody', 'sc-fin-ob__levels');
         const depth = Math.max(model.bids.length, model.asks.length);
+        // Rows change only at the tail, so the rows a user is pressing or focused on stay in place.
+        while (rowsOut.length < depth) {
+          addRow();
+        }
+        const focusedSide = focusedButton();
+        while (rowsOut.length > depth) {
+          rowsOut.pop()?.tr.remove();
+        }
         for (let i = 0; i < depth; i++) {
-          const tr = el('tr', 'sc-fin-ob__level');
-          const bid = model.bids[i];
-          const ask = model.asks[i];
-          tr.append(...levelCell(bid, 'bid', colors.bid), ...levelCell(ask, 'ask', colors.ask));
-          body.append(tr);
-          for (const level of [bid, ask]) {
-            if (level) {
-              painted.set(level.row.key, level.row);
-            }
+          const row = rowsOut[i];
+          if (row) {
+            fill(row.bid, 'bid', model.bids[i], colors.bid);
+            fill(row.ask, 'ask', model.asks[i], colors.ask);
+          }
+          painted.bid[i] = model.bids[i]?.row;
+          painted.ask[i] = model.asks[i]?.row;
+        }
+        if (spreadCell) {
+          spreadCell.textContent = model.spread === undefined ? '' : `Spread ${model.spread}`;
+        }
+        settleCursor();
+        for (const [i, row] of rowsOut.entries()) {
+          for (const side of SIDES) {
+            row[side].button.tabIndex = side === cursor.side && i === cursor.index ? 0 : -1;
           }
         }
-        table.append(head, body);
-        // A paint replaces the DOM, many times a second: put keyboard focus back on the same level.
-        const focused =
-          document.activeElement instanceof HTMLElement && root.contains(document.activeElement)
-            ? document.activeElement.dataset['key']
-            : undefined;
-        root.replaceChildren(table);
-        if (focused !== undefined) {
-          for (const button of root.querySelectorAll<HTMLElement>('[role="button"]')) {
-            if (button.dataset['key'] === focused) {
-              button.focus();
-            }
-          }
+        // Focus was inside the book but its button emptied or was removed: keep it on the cursor's
+        // button (without scrolling the panel), never let it fall to the page.
+        if (
+          focusedSide !== undefined &&
+          !(
+            document.activeElement instanceof HTMLButtonElement &&
+            root.contains(document.activeElement) &&
+            !document.activeElement.hidden
+          )
+        ) {
+          buttonAt(cursor.side, cursor.index)?.focus({ preventScroll: true });
         }
       }
       root.dataset['state'] = state.kind;
@@ -264,6 +371,14 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
     }
   };
 
+  /** The side of the level button that has focus, if focus is in the book. */
+  const focusedButton = (): Side | undefined => {
+    const active = document.activeElement;
+    return active instanceof HTMLButtonElement && root.contains(active)
+      ? (active.dataset['side'] as Side | undefined)
+      : undefined;
+  };
+
   const schedule = (): void => {
     stale = true;
     if (frame === undefined && !disposed) {
@@ -271,24 +386,95 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
     }
   };
 
-  const toggle = (target: EventTarget | null): boolean => {
-    const cell = target instanceof Element ? target.closest('[data-key]') : null;
-    const key = cell instanceof HTMLElement ? cell.dataset['key'] : undefined;
-    const row = key === undefined ? undefined : painted.get(key);
-    if (key === undefined || row === undefined) {
+  /** Select (or clear) the level at a side and index, as painted. */
+  const toggleAt = (side: Side, index: number): boolean => {
+    const row = painted[side][index];
+    if (row === undefined) {
       return false;
     }
-    selected = selected === key ? undefined : key;
+    selected = selected === row.key ? undefined : row.key;
     ctx.selection.report(selected === undefined ? null : row);
     schedule();
     return true;
   };
-  const onClick = (event: MouseEvent): void => {
-    toggle(event.target);
+
+  /** Where a cell sits: its side and level index, from the persistent row it belongs to. */
+  const positionOf = (target: EventTarget | null): { side: Side; index: number } | undefined => {
+    if (!(target instanceof Element)) {
+      return undefined;
+    }
+    const tr = target.closest('tr.sc-fin-ob__level');
+    const index = rowsOut.findIndex((r) => r.tr === tr);
+    if (index < 0) {
+      return undefined;
+    }
+    const row = rowsOut[index];
+    if (!row) {
+      return undefined;
+    }
+    for (const side of SIDES) {
+      const cells = row[side];
+      if ([cells.price, cells.size, cells.orders].some((c) => c?.contains(target))) {
+        return { side, index };
+      }
+    }
+    return undefined;
   };
+
+  const onClick = (event: MouseEvent): void => {
+    if (event.detail === 0) {
+      return; // a keyboard activation of a button: onKey handled it
+    }
+    const at = positionOf(event.target);
+    if (at && toggleAt(at.side, at.index)) {
+      cursor = at;
+    }
+  };
+
   const onKey = (event: KeyboardEvent): void => {
-    if ((event.key === 'Enter' || event.key === ' ') && toggle(event.target)) {
-      event.preventDefault(); // Space would otherwise scroll the panel
+    const at = positionOf(event.target);
+    if (!at) {
+      return;
+    }
+    const move = (side: Side, index: number): void => {
+      const button = buttonAt(side, index);
+      if (button) {
+        cursor = { side, index };
+        for (const row of rowsOut) {
+          for (const s of SIDES) {
+            row[s].button.tabIndex = -1;
+          }
+        }
+        button.tabIndex = 0;
+        button.focus();
+      }
+    };
+    switch (event.key) {
+      case 'Enter':
+      case ' ':
+        // A button's own Enter/Space would click; handle it here once and stop the default.
+        event.preventDefault();
+        cursor = at;
+        toggleAt(at.side, at.index);
+        return;
+      case 'ArrowDown':
+        event.preventDefault();
+        move(at.side, at.index + 1);
+        return;
+      case 'ArrowUp':
+        event.preventDefault();
+        move(at.side, at.index - 1);
+        return;
+      case 'ArrowLeft':
+        event.preventDefault();
+        move('bid', at.index);
+        return;
+      case 'ArrowRight':
+        event.preventDefault();
+        move('ask', at.index);
+        return;
+      default:
+        return;
     }
   };
   root.addEventListener('click', onClick);

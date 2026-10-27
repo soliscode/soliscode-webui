@@ -7,8 +7,8 @@ import com.soliscode.webui.common.field.FieldMap;
 /**
  * The Java copy of the finance book panels' draw rule ({@code client/packs/finance/src/book-state.ts}),
  * used by {@link MarketFeedTest} to prove which states the simulator can show a client. Both copies run
- * {@code metadata/vectors/packs/finance-book-state.json} ({@link BookStateOracleVectorTest}), so they
- * cannot drift (#295).
+ * {@code metadata/vectors/packs/finance-book-state.json} ({@link BookStateOracleVectorTest}), so a
+ * change to a clause the vector pins fails one side or the other (#295).
  */
 final class BookStateOracle {
 
@@ -42,7 +42,7 @@ final class BookStateOracle {
         return bid && ask ? BOOK : SELECT;
     }
 
-    /** A missing size counts as zero, as the panel's {@code sizeOf} does. */
+    /** A missing size is no level, as the panel's {@code hasSize} says (int64 sizes: above zero by {@code >}). */
     private static long size(final FieldMap row, final String column) {
         final Long value = row.getLong(column);
         return value == null ? 0 : value;

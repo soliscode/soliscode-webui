@@ -47,8 +47,8 @@ instrument" rather than a truncated book.
 
 | Setting | Type | Scopes | Default |
 |---|---|---|---|
-| `finance.orderBook.bidColor` | color | global, app, panel | the theme's `--sc-chart-up` (then `--sc-up`) |
-| `finance.orderBook.askColor` | color | global, app, panel | the theme's `--sc-chart-down` (then `--sc-down`) |
+| `finance.orderBook.bidColor` | color | global, app, panel | the theme's `--sc-chart-up`, then `--sc-up`, then `#1ea672` |
+| `finance.orderBook.askColor` | color | global, app, panel | the theme's `--sc-chart-down`, then `--sc-down`, then `#dc2626` |
 
 ## The draw rule (shared by #295, #296, #298)
 
@@ -56,8 +56,10 @@ A pack panel receives rows and a total, never link state (`PanelContext`). So wh
 one instrument's whole book is decided from them alone, by `bookState(rows, total)` in
 `client/packs/finance/src/book-state.ts`:
 
-- `total === 0` → **empty**: "No order book for this instrument" (linked to a symbol the source has
-  no book for, e.g. outside the simulator's `bookInstruments`);
+- `total === 0` → **empty**: "No order book to show". The wording is true in every case that gives a
+  zero total: linked to a symbol the source has no book for (e.g. outside the simulator's
+  `bookInstruments`), the moment after mount before the first frame, and between a resync's clear and
+  its image (#294: a client may see that state);
 - exactly one distinct `symbol`, `total === rows.length`, a row with `bidSize > 0` and a row with
   `askSize > 0` → **book**: draw it;
 - anything else → **select**: "Select an instrument".
@@ -69,13 +71,15 @@ bid-and-ask clause refuses it); a link change reaches the client as one frame (#
 window is shown in between. In two-tier mode cross-key order is not kept (#304).
 
 **Two copies, one fixture.** `metadata/vectors/packs/finance-book-state.json` lists observable
-states and their verdicts: the prefixes of a two-instrument interleaved sync, a settled two-instrument
-window, the price-sorted one-symbol fragment, a single-instrument book, an empty result, gap rows,
-missing values. Two implementations run it: `book-state.test.ts` (this helper) and the simulator's
-`BookStateOracleVectorTest` (its Java `BookStateOracle`, which `MarketFeedTest` asks after every
-delivery). So the server-side proof about which states are reachable and the client's verdict on them
-cannot drift. The vector's sizes are int64; exact decimal-size handling is pinned on the TypeScript
-side only (`book-state.test.ts`), since the simulator's sizes are int64.
+states and their verdicts: sync prefixes 1, 2 and 6 of a two-instrument interleaved image, a settled
+two-instrument window, the price-sorted one-symbol fragment, a single-instrument book, an empty
+result, gap rows, missing sizes on either side, and missing symbols. Two implementations run it:
+`book-state.test.ts` (this helper) and the simulator's `BookStateOracleVectorTest` (its Java
+`BookStateOracle`, which `MarketFeedTest` asks after every delivery). A change to a clause the vector
+pins (the total, one string symbol, a bid level and an ask level, a missing size being no level)
+fails one side; each was mutated in both languages and went red. The vector's sizes are int64 and the
+Java runner refuses any other value type (no coercion); exact decimal-size handling is pinned on the
+TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int64.
 
 ## Behaviour
 
@@ -97,17 +101,35 @@ side only (`book-state.test.ts`), since the simulator's sizes are int64.
   float artefact). A price that is not a plain decimal (an exponent form such as `1e21`, or anything
   non-numeric) leaves the spread blank. The check is a single character scan, not a regex, since the
   price comes from the feed; a 400,000-character near-miss is measured to stay linear.
-- Selection: clicking a level, or pressing Enter or Space on its price cell, reports that row through
-  `ctx.selection` (for linking); doing it again clears it. Each level's price cell is a toggle button
-  (`tabindex="0"`, `role="button"`, `aria-pressed`, `aria-label` "Bid 100.01"), so Tab reaches every
-  level and the browser's focus ring shows where. Because a paint rebuilds the table (many times a
-  second on a live book), the paint puts focus back on the same level's button.
+- **Rendering in place** (design round 3). A live book paints about ten times a second (the shell's
+  100 ms cadence). Rebuilding the table on each paint lost real mouse clicks (a press whose mousedown
+  and mouseup straddle a paint lands on two different elements), moved focus, re-announced to screen
+  readers and defeated text selection. So the table is built once when the state becomes **book**,
+  its level rows persist, and a paint only changes their text and attributes. Rows are added or
+  removed only at the TAIL when the depth changes, so the rows above stay the same nodes. A cell's
+  meaning is its position (side, level index): a click selects the level shown there at the moment of
+  the click, which on a moving book is the one under the pointer.
+- **Selection**: a mouse click on any cell of a level, or Enter or Space on its button, reports that
+  row through `ctx.selection` (for linking); doing it again clears it (`null`). A selection whose
+  level leaves the BOOK (traded away, or a link change) is cleared and `null` is reported; one merely
+  pushed beyond the `levels` cap stays selected, since it is still a level.
+- **Keyboard**: each level's price cell holds a real `<button>` (a `<td>` keeps its cell role) with
+  `aria-pressed` and an `aria-label` such as "Bid 100.01". The buttons are ONE tab stop (a roving
+  `tabindex`, as the core grid has one focused cell, tables.md T23): Tab enters the book at the
+  current position, Arrow Up and Down move between levels on a side, Arrow Left and Right switch
+  sides. Focus stays on its button across paints because the button persists. If its level goes (its
+  row removed, or its side emptied at that index), focus moves to the nearest level that exists (same
+  side, else the other; same index, else the last), with `preventScroll`, so it never falls to the
+  page and never scrolls the panel. A keyboard activation's synthetic click (`detail` 0) is ignored,
+  so a key toggles once.
 - Paints are deferred to an animation frame and skipped while the panel is hidden, as the candlestick
   does; a paint that throws is reported as the panel's problem and painting stops.
-- Rendering is plain DOM inside the panel element. Text, borders and the selection colour use the
-  theme's CSS variables; the bid and ask colours are resolved values (a setting, else the theme's
-  up/down token), so a theme change or a colour-setting change schedules a repaint, which re-reads
-  them.
+- Styling: text, borders and the selection colour use the theme's CSS variables; the bid and ask
+  colours are resolved values (a setting, else the theme's up/down token), so a theme change or a
+  colour-setting change schedules a paint, which re-reads them. A colour reaches the DOM only through
+  the CSSOM (`style.color`, `style.background`), never concatenated into a style string: a colour
+  setting is any string, and an app-scope value reaches every user, so a value such as
+  `red;position:fixed` must be dropped whole, not injected.
 - A shell that hands it a series feed is a contract defect, reported, not thrown.
 
 ## Tests
@@ -116,10 +138,14 @@ side only (`book-state.test.ts`), since the simulator's sizes are int64.
 - `order-book-model.test.ts`: the spread on decimal strings of different scales and on numbers, the
   plain-decimal check and its hostile-input timing, levels, each `sizeBar` mode.
 - `order-book.test.ts`: the layout (a level-index row holds the nth bid and the nth ask), the order
-  columns, bars and their edge, the `levels` cap, the three states and a link change between books,
-  mouse and keyboard selection with `aria-pressed`, focus kept across a repaint, colours from settings
-  then tokens, hidden-panel gating, a series feed, a throwing paint, dispose.
+  columns per side, bars and their edge, a hostile colour setting, the `levels` cap, the three states
+  and a link change between books; in-place rendering (a press spanning a paint still clicks: the same
+  node), selection and its clearing when the level leaves the book but not when it passes the cap,
+  the keyboard (real buttons, one tab stop, Enter and Space, arrows, the synthetic click ignored),
+  focus kept across paints and moved when its level goes; colours from settings then tokens, theme
+  and setting repaints, hidden-panel gating, a series feed, a throwing paint, dispose.
 - `pack.test.ts`: the kit (`checkPack`) runs every case of every type on the shipped module.
 - e2e (dev harness): the panel, from metadata alone, on a single-instrument `book` source draws live
-  levels without a problem state. `dev-harness.json` gains a `book-sim` data source
+  levels without a problem state; a mouse press held across several live paints selects; the keyboard
+  selects a level. `dev-harness.json` gains a `book-sim` data source
   (`instrumentCount` 1) and a `book` table on it, so one instrument's book draws unlinked.
