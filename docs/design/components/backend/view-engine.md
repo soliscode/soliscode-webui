@@ -144,6 +144,29 @@ Per client subscription, pinned to its table's shard set:
    membership (their descendants don't count toward `totalRows` shown); the expand set lives in
    the subscription, and toggling expansion is a membership batch-update for the subtree
    (computed via the children index, depth-bounded).
+5. **Frame atomicity (#306)** — a client is only ever shown a window the view actually held between
+   two operations, never a half-applied one. One operation (an applied record, a filter, sort or
+   full-state update, a scroll, an expansion change, a clear, a seed) can emit several deltas
+   (`TotalRows`, then Leaves, Enters, Moves, Patches), and the conflation timer can flush between any
+   two of them: a filter change from symbol A to symbol B could otherwise show B's total over A's
+   rows. So every view operation that can emit more than one delta brackets its whole emission with
+   `beginBatch`/`endBatch`, which the SWP seam (`SubSink`) hands to the scheduler as ONE `acceptAll`,
+   atomic against a flush. A record change below the viewport emits at most `TotalRows`, one delta,
+   and skips the bracket (the hot path stays one `accept`).
+
+   Brackets nest: a reseed (#45) brackets every view's whole diff, and the per-record brackets inside
+   it must not close it early. `WindowDiffer` counts depth and opens or closes the sink's bracket only
+   at the outermost level, so a sink sees balanced, non-nested pairs.
+
+   The guarantee ends where the frame does, and three things carry it to the screen: one flush
+   encodes one `DELTA` frame (`ResumableSession.onConflatedFlush`); the client applies every pending
+   frame before it notifies (`PanelStore.flush`, one per animation frame); and the frame-size cap of
+   the conflation spec is not implemented. When it is, it must not split one `acceptAll` across
+   frames, or must split it only where the client cannot render in between.
+
+   `ViewFrameAtomicityTest` models a client flushable at every point outside a bracket and asserts
+   each operation shows only its before or after window; it fails on every path above without the
+   brackets.
 
 ### Memory accounting and cost model
 

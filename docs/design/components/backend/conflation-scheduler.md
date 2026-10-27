@@ -61,7 +61,9 @@ and enqueues on the DATA lane. Empty dirty sets are skipped without encoding (id
 
 **Frame size caps and lanes.** Encoded DELTA frames are capped (default 256 KiB, gateway
 contract); an oversized flush splits into consecutive frames with the remainder re-marked dirty
-for the same tick. The scheduler writes only the DATA lane; SNAPSHOT chunks (from the
+for the same tick. (Not implemented yet. When it is, it must keep one `acceptAll` batch in one frame,
+or split it only where the client cannot render between the parts: view-engine.md, "Frame atomicity",
+#306.) The scheduler writes only the DATA lane; SNAPSHOT chunks (from the
 Subscription Manager) and COMMAND/CONTROL traffic ride their own lanes and always win the drain
 (D1) — data frames being size-capped bounds priority inversion to one frame.
 
