@@ -144,6 +144,41 @@ Per client subscription, pinned to its table's shard set:
    membership (their descendants don't count toward `totalRows` shown); the expand set lives in
    the subscription, and toggling expansion is a membership batch-update for the subtree
    (computed via the children index, depth-bounded).
+5. **Frame atomicity (#306)** — a client is only ever shown a window the view actually held between
+   two operations, never a half-applied one. One operation (an applied record, a filter, sort or
+   full-state update, a scroll, an expansion change, a clear, a seed) can emit several deltas
+   (`TotalRows`, then Leaves, Enters, Moves, Patches), and the conflation timer can flush between any
+   two of them: a filter change from symbol A to symbol B could otherwise show B's total over A's
+   rows. So every view operation that can emit more than one delta brackets its whole emission with
+   `beginBatch`/`endBatch`, which the SWP seam (`SubSink`) hands to the scheduler as ONE `acceptAll`,
+   atomic against a flush. A record change below the viewport emits at most `TotalRows`, one delta,
+   and skips the bracket (the hot path stays one `accept`).
+
+   Brackets nest: a reseed (#45) brackets every view's whole diff, and the per-record brackets inside
+   it must not close it early. `WindowDiffer` counts depth and opens or closes the sink's bracket only
+   at the outermost level, so a sink sees balanced, non-nested pairs.
+
+   **What is guaranteed is the frame**: every `DELTA` frame carries a window the view held, because
+   one flush encodes one frame (`ResumableSession.onConflatedFlush`) and the frame-size cap of the
+   conflation spec is not implemented. That cap cannot simply keep a batch whole, since `acceptAll`
+   boundaries vanish into the conflated per-key state and one operation can exceed the cap alone; it
+   needs a multi-frame transaction first (#307).
+
+   How each client consumer reads frames (`rg -n "\.onDelta\(" client/apps client/packages/app-shell/src`):
+   `table-view`, `chart-view`, `pack-view`, `bound-toggle`, the record view's feed and the dev harness
+   hand each frame to a `PanelStore`, which applies every pending frame before it notifies
+   (`PanelStore.flush`, once per animation frame), so they render whole frames. `chart-history`
+   accumulates a one-shot history load and renders nothing per frame. The record view's subscription
+   renders early from the frame's own `totalRows` (whole, from one frame) and takes the row from its
+   store on the next animation frame, by design (#260); it can show the new state with the previous
+   frame's row value for one frame, never a half-applied frame.
+
+   `ViewFrameAtomicityTest` models a client flushable at every point outside a bracket, and refuses
+   a nested `beginBatch`. Each operation must show only its before or after window: filter, sort and
+   full-state updates, scrolls, ingest that shifts the window, delete, clear, seed, tree expansion,
+   sort, scroll and ingest, and a reseed (exactly one frame). A counting sink pins the hot path: a
+   change below the viewport emits one delta with no bracket. Mutations, each red: either view's
+   bracket removed, `WindowDiffer` without depth counting, and a bracket on the below-window path.
 
 ### Memory accounting and cost model
 

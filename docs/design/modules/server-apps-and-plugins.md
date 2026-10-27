@@ -264,14 +264,16 @@ checks the rule after every delivery across syncs, ticks and a failure, at two i
 tightest case: one vanished symbol would leave exactly one) and four, depth 1 and 5, five seeds each;
 it goes red with the sequential sync, and with the bid-and-ask condition dropped.
 
-**A link change is not atomic today.** The proof above covers the rows the plugin sends under one
-filter. Linking re-scopes the view (`pack-view.ts` `onApplyFilter` → `updateFilter`), and
-`ViewInstance.rebuild` emits the new window as separate deltas (TotalRows, then Leaves, then Enters),
-which the conflation timer can flush between; a reseed is batched (`beginBatch`/`endBatch`), a
-re-scope is not. Codex found the counterexample: an unlinked window holding only the highest-priced
-symbol, then a link to a symbol of nearly the same row count, leaves a moment with the new total, one
-wrong symbol and both sides, so the rule passes on the wrong instrument. The fix belongs to the view
-engine (batch the re-scope, as the reseed is) and is #306, which blocks #295, #296 and #298.
+**A link change is one frame (#306).** The proof above covers the rows the plugin sends under one
+filter. Linking re-scopes the view (`pack-view.ts` `onApplyFilter` → `updateFilter`), and the
+re-scope emits a new total, Leaves and Enters. Before #306 those went out one by one and a flush
+could fall between them. Codex's counterexample was an unlinked window holding only the
+highest-priced symbol, then a link to a symbol of nearly the same row count: for a moment the client
+held the new total, one wrong symbol and both sides, so the rule passed on the wrong instrument. Every
+multi-delta view operation, a re-scope included, now reaches the client as one frame (view-engine.md,
+"Frame atomicity"), so a client sees the unlinked window or the linked one, never a mix. Each plugin
+callback is still its own operation, so the interleaved sync above is still what keeps the frames
+between callbacks safe.
 
 **Two-tier mode does not keep that order.** The transport SPI promises per-key order only
 (`RecordHandler`: "cross-key is not"), and Kafka spreads keys over four partitions and applies a

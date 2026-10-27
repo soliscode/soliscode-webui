@@ -56,7 +56,7 @@ class SubSinkTest {
         sink.onViewDelta(enter(0, "seed")); // pre-activation view seed → the seed buffer
 
         sink.beginBatch();
-        sink.onViewDelta(enter(1, "reseed")); // a reseed delta while NOT yet live → isolated in reseedBatch
+        sink.onViewDelta(enter(1, "reseed")); // a reseed delta while NOT yet live → isolated in the batch buffer
         sink.activate(scheduler.register(SUB)); // flushes the SEED via acceptAll; the reseed stays isolated
 
         // A flush right after activation, still mid-batch: it must carry the seed, never a partial reseed.
@@ -71,13 +71,13 @@ class SubSinkTest {
     @Test
     void aReseedCompletingBeforeActivationFoldsIntoTheSeedFrame() {
         // endBatch BEFORE activate: the reseed isn't dropped — it folds into the seed buffer so activate()
-        // flushes seed + reseed as ONE acceptAll. (Guards against a regression that dropped reseedBatch.)
+        // flushes seed + reseed as ONE acceptAll. (Guards against a regression that dropped the batch buffer.)
         final SubSink sink = new SubSink(scheduler, SUB);
         sink.onViewDelta(enter(0, "seed")); // pre-activation seed → buffer
 
         sink.beginBatch();
-        sink.onViewDelta(enter(1, "reseed")); // reseed while not live → reseedBatch
-        sink.endBatch(); // not live yet → folds reseedBatch into the seed buffer
+        sink.onViewDelta(enter(1, "reseed")); // reseed while not live → the batch buffer
+        sink.endBatch(); // not live yet → folds the batch into the seed buffer
 
         sink.activate(scheduler.register(SUB)); // one acceptAll of seed + reseed
         scheduler.flush(SUB);

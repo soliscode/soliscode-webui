@@ -22,19 +22,32 @@ final class WindowDiffer {
     private final ViewDeltaSink sink;
     private final Map<RecordKey, WinEntry> lastWindow = new HashMap<>();
     private long lastTotal = -1;
+    /** Open brackets: only the outermost opens and closes the sink's, so a sink sees no nesting (#306). */
+    private int batchDepth;
 
     WindowDiffer(final ViewDeltaSink deltaSink) {
         this.sink = Objects.requireNonNull(deltaSink, "deltaSink");
     }
 
-    /** Open an atomic reseed batch on the sink — buffered + delivered as one batch at {@link #endBatch()}. */
+    /**
+     * Open an atomic batch: everything emitted until the matching {@link #endBatch()} reaches a client in
+     * one frame. Brackets nest (a reseed wraps each view's per-operation brackets); only the outermost
+     * reaches the sink.
+     */
     void beginBatch() {
-        sink.beginBatch();
+        if (batchDepth++ == 0) {
+            sink.beginBatch();
+        }
     }
 
-    /** Close the reseed batch — the sink flushes the buffered window diff as one atomic batch. */
+    /** Close a batch; closing the outermost hands the buffered deltas to the sink as one batch. */
     void endBatch() {
-        sink.endBatch();
+        if (batchDepth <= 0) {
+            throw new IllegalStateException("endBatch without beginBatch");
+        }
+        if (--batchDepth == 0) {
+            sink.endBatch();
+        }
     }
 
     /** Emit a {@code TotalRows} delta only when the membership count changed since the last emit. */

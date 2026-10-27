@@ -139,13 +139,19 @@ public final class TreeViewInstance extends SubscriptionView {
         differ.endBatch();
     }
 
+    /** The total and the window as ONE batch, so no flush can show one without the other (#306). */
     private void emit() {
         final List<Row> visible = flatten();
-        differ.emitTotalIfChanged(visible.size());
-        final int size = visible.size();
-        final int from = Math.min(viewport.offset(), size);
-        final int to = (int) Math.min((long) viewport.offset() + viewport.limit(), size);
-        differ.emitWindow(from, visible.subList(from, to));
+        differ.beginBatch();
+        try {
+            differ.emitTotalIfChanged(visible.size());
+            final int size = visible.size();
+            final int from = Math.min(viewport.offset(), size);
+            final int to = (int) Math.min((long) viewport.offset() + viewport.limit(), size);
+            differ.emitWindow(from, visible.subList(from, to));
+        } finally {
+            differ.endBatch();
+        }
     }
 
     /** The visible rows in pre-order DFS, each enriched with depth + hasChildren. */
