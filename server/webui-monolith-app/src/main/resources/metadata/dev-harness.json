@@ -222,7 +222,7 @@
         },
         {
           "id": "last",
-          "type": "boolean"
+          "type": "bool"
         }
       ]
     }
