@@ -393,13 +393,12 @@ class MarketFeedTest {
         assertTrue(looksLikeOneBook(book.rows));
     }
 
-    /** The panel rule, on the whole result (so total() === rows().length holds). */
+    /**
+     * The panels' draw rule on the whole result, so {@code total() === rows().length} holds: the worst
+     * case for the window check. {@link BookStateOracle} is pinned to the panels' copy by the shared vector.
+     */
     private static boolean looksLikeOneBook(final Map<String, FieldMap> rows) {
-        final long symbols =
-                rows.values().stream().map(r -> r.getString(OrderBookMarket.COL_SYMBOL)).distinct().count();
-        final boolean bid = rows.values().stream().anyMatch(r -> r.getLong(OrderBookMarket.COL_BID_SIZE) > 0);
-        final boolean ask = rows.values().stream().anyMatch(r -> r.getLong(OrderBookMarket.COL_ASK_SIZE) > 0);
-        return symbols == 1 && bid && ask;
+        return BookStateOracle.BOOK.equals(BookStateOracle.verdict(rows.values(), rows.size()));
     }
 
     private Map<String, FieldMap> modelBook() {

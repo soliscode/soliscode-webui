@@ -57,6 +57,12 @@
       <version>${project.version}</version>
       <scope>test</scope>
     </dependency>
+    <!-- Reads the finance book panels' shared draw-rule vector (#295). Test scope: never in the plugin jar. -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>

@@ -40,6 +40,17 @@
         "updatesPerTick": "8",
         "barIntervalMs": "2000"
       }
+    },
+    {
+      "id": "book-sim",
+      "plugin": "soliscode.market-simulator",
+      "adapterGroup": "monolith",
+      "config": {
+        "instrumentCount": "1",
+        "ticksPerSecond": "20",
+        "bookDepth": "10",
+        "bookEventsPerTick": "5"
+      }
     }
   ],
   "tables": [
@@ -172,6 +183,46 @@
         {
           "id": "volume",
           "type": "int64"
+        }
+      ]
+    },
+    {
+      "id": "book",
+      "type": "source",
+      "source": "book-sim",
+      "key": ["symbol", "price"],
+      "columns": [
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "price",
+          "type": "decimal"
+        },
+        {
+          "id": "bidSize",
+          "type": "int64"
+        },
+        {
+          "id": "askSize",
+          "type": "int64"
+        },
+        {
+          "id": "bidOrders",
+          "type": "int64"
+        },
+        {
+          "id": "askOrders",
+          "type": "int64"
+        },
+        {
+          "id": "volume",
+          "type": "int64"
+        },
+        {
+          "id": "last",
+          "type": "bool"
         }
       ]
     }

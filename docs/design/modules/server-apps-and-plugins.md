@@ -172,7 +172,9 @@ on cross-table atomicity.
 - Near the price floor the aggressor is forced to buy, so no price reaches zero.
 
 **`book`**: one row per price from the deepest bid to the deepest ask, gap prices included, so a
-ladder gets contiguous rows: at most `2 × bookDepth + 4` rows per symbol (104 at the maximum depth).
+ladder gets contiguous rows: at most `2 × bookDepth + 4` rows per symbol between events (104 at the
+maximum depth), and one more for an instant mid-event, since an event's inserts are sent before its
+deletes (105; pinned by `OrderBookMarketTest`, #295).
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -238,7 +240,7 @@ whether it is linked (`contract.ts`). So each panel's behaviour must follow from
 
 | Panel | Table | Slots | Sort | Window that holds one symbol | Unlinked |
 |---|---|---|---|---|---|
-| #295 order book | `book` | `symbol`, `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 4` (104 at most) | the panel shows "select an instrument" unless its rows are one symbol's whole book (rule below) |
+| #295 order book | `book` | `symbol`, `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 5` (105 at most; the window must hold the mid-event row too) | the panel shows "select an instrument" unless its rows are one symbol's whole book (rule below) |
 | #296 depth chart | `book` | `symbol`, `price`, `bidSize`, `askSize` | `price desc` | as above | as above |
 | #297 time and sales | `trades` | `tradeId`, `time`, `price`, `size`, `side` (+ `symbol`) | `tradeId desc` | `tradeHistory` (1,000 at most) | a mixed tape in true order, since `tradeId` is global; each symbol retains only its last `tradeHistory` trades, so a deep window can show a quiet symbol's older trades where a busy symbol's were evicted |
 | #298 depth ladder | `book` | `symbol`, `price`, `bidSize`, `askSize`, `volume`, `last` | `price desc` | as the order book | as the order book |
@@ -286,14 +288,18 @@ assumes a quiescent source, which a sync (clear, then the image at once) is not;
 defect is #305.
 
 **A linked book with no rows** (`total() === 0`: the selected symbol is outside `bookInstruments`,
-as most of `demo.json`'s 10,000 are) shows "no order book for this instrument", not "select an
-instrument"; the tape shows "no trades for this instrument".
+as most of `demo.json`'s 10,000 are) shows "No order book to show" (the panel's `EMPTY_TEXT`), not
+"Select an instrument"; the tape shows "no trades for this instrument".
 
-**One rule, one copy.** The rule above is written once, as a helper in `client/packs/finance` that
-#295, #296 and #298 all use, pinned by a shared vector of observable states (the two-instrument sync
-prefixes, a settled two-instrument window, a single-instrument book, an empty result) with expected
-verdicts. #295 adds the helper and the vector, and `MarketFeedTest` then reads the vector instead of
-its own copy of the rule. With a single modelled instrument
+**One rule, two copies, one fixture.** The rule is written once for the panels, as `bookState` in
+`client/packs/finance/src/book-state.ts`, which #295, #296 and #298 all use. The simulator's proof
+needs it in Java, so a second copy, `BookStateOracle` (simulator tests), is what
+`MarketFeedTest.noObservableMultiInstrumentBookLooksLikeOneInstrument` asks. Both run the same
+vector, `metadata/vectors/packs/finance-book-state.json` (`book-state.test.ts` and
+`BookStateOracleVectorTest`): the two-instrument sync prefixes, a settled two-instrument window, the
+price-sorted fragment, a single-instrument book, an empty result, gap rows, missing sizes and missing
+symbols. A change to a clause the vector pins fails one side (#295, which mutated each clause in both
+languages; features/packs/finance-order-book.md). With a single modelled instrument
 (`bookInstruments` 1), the unlinked window is that instrument's whole book and the panel draws it,
 which is correct: there is no other instrument to choose. Each panel pins the reachable
 one-symbol-fragment case in its tests.

@@ -52,6 +52,75 @@
           "scopes": ["global", "app", "panel"]
         }
       ]
+    },
+    {
+      "name": "order-book",
+      "title": "Order book",
+      "data": {
+        "mode": "rows",
+        "window": 105,
+        "sort": {
+          "slot": "price",
+          "dir": "desc"
+        }
+      },
+      "slots": {
+        "symbol": {
+          "types": ["string"],
+          "required": true
+        },
+        "price": {
+          "types": ["decimal", "float64"],
+          "required": true
+        },
+        "bidSize": {
+          "types": ["int64", "float64", "decimal"],
+          "required": true
+        },
+        "askSize": {
+          "types": ["int64", "float64", "decimal"],
+          "required": true
+        },
+        "bidOrders": {
+          "types": ["int64"],
+          "required": false
+        },
+        "askOrders": {
+          "types": ["int64"],
+          "required": false
+        }
+      },
+      "options": [
+        {
+          "id": "levels",
+          "type": "integer",
+          "title": "Levels per side",
+          "default": 10,
+          "minimum": 1,
+          "maximum": 50
+        },
+        {
+          "id": "sizeBar",
+          "type": "enum",
+          "title": "Size bars",
+          "values": ["level", "cumulative", "none"],
+          "default": "level"
+        }
+      ],
+      "settings": [
+        {
+          "id": "finance.orderBook.bidColor",
+          "type": "color",
+          "title": "Bid colour",
+          "scopes": ["global", "app", "panel"]
+        },
+        {
+          "id": "finance.orderBook.askColor",
+          "type": "color",
+          "title": "Ask colour",
+          "scopes": ["global", "app", "panel"]
+        }
+      ]
     }
   ]
 }

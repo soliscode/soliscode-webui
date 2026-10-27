@@ -38,6 +38,9 @@ describe('the panel pack kit (#276)', () => {
       'finance.candlestick / every slot bound',
       'finance.candlestick / only the required slots bound',
       'finance.candlestick / every value absent',
+      'finance.order-book / every slot bound',
+      'finance.order-book / only the required slots bound',
+      'finance.order-book / every value absent',
     ]);
   });
 });
