@@ -99,8 +99,12 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   is read through its shortest decimal form (`String(n)`). Both are scaled to the larger of their two
   scales as integers and subtracted, so the spread shows that scale (`100.10 − 100.0` is `0.10`, never a
   float artefact). A price that is not a plain decimal (an exponent form such as `1e21`, or anything
-  non-numeric) leaves the spread blank. The check is a single character scan, not a regex, since the
-  price comes from the feed; a 400,000-character near-miss is measured to stay linear.
+  non-numeric) leaves the spread blank, and so does a price longer than 64 characters
+  (`MAX_PRICE_LENGTH`): no price is that long, and BigInt parsing grows faster than linear (measured
+  at ~150 ms for 400,000 digits). The checks are single character scans, not regexes, since the values
+  come from the feed. Their cost is pinned as a growth ratio, not a wall-clock bound (the full parallel
+  suite slowed a 3 ms scan to 1.2 s and failed a 1 s bound): 8× the input must cost under 24× the
+  time, fastest of five runs, where a quadratic scan (mutated in, measured at ~5× per doubling) fails.
 - **Rendering in place** (design round 3). A live book paints about ten times a second (the shell's
   100 ms cadence). Rebuilding the table on each paint lost real mouse clicks (a press whose mousedown
   and mouseup straddle a paint lands on two different elements), moved focus, re-announced to screen

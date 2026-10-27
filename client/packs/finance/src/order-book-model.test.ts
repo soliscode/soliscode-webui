@@ -1,7 +1,8 @@
 import type { SlotRow, SlotValue } from '@soliscode/panel-sdk';
 import { describe, expect, it } from 'vitest';
 
-import { bookModel, decimalDiff, priceText } from './order-book-model.js';
+import { isPlainDecimal, isPositiveDecimal } from './decimal.js';
+import { MAX_PRICE_LENGTH, bookModel, decimalDiff, priceText } from './order-book-model.js';
 
 function row(key: string, fields: Readonly<Record<string, SlotValue>>): SlotRow {
   return {
@@ -49,13 +50,39 @@ describe('decimalDiff: exact on decimal strings', () => {
     }
   });
 
-  it('a hostile price from the feed costs linear time (measured)', () => {
-    const long = '9'.repeat(200_000);
-    const nearMiss = `${'1'.repeat(200_000)}.${'2'.repeat(200_000)}x`;
-    const start = performance.now();
-    expect(decimalDiff(nearMiss, '1')).toBeUndefined();
-    expect(decimalDiff(`${long}.5`, '0.5')).toBe(`${long}.0`);
-    expect(performance.now() - start).toBeLessThan(1000);
+  it('a price longer than MAX_PRICE_LENGTH leaves the spread blank; at the limit it is computed', () => {
+    const atLimit = `1${'0'.repeat(MAX_PRICE_LENGTH - 1)}`;
+    expect(decimalDiff(atLimit, '1')).toBe('9'.repeat(MAX_PRICE_LENGTH - 1));
+    expect(decimalDiff(`${atLimit}0`, '1')).toBeUndefined();
+    expect(decimalDiff('1', `${atLimit}0`)).toBeUndefined();
+  });
+
+  it('hostile feed values cost linear time: the scans grow ~8x for 8x the input, not 64x (measured)', () => {
+    // A ratio, not a wall-clock bound: the full parallel suite slows everything ~400x (a 3 ms scan took
+    // 1.2 s there), but slows both sizes alike. Each size takes the fastest of five runs.
+    const fastest = (f: () => void): number => {
+      let best = Infinity;
+      for (let r = 0; r < 5; r++) {
+        const t = performance.now();
+        f();
+        best = Math.min(best, performance.now() - t);
+      }
+      return best;
+    };
+    const scans = (n: number): (() => void) => {
+      const nearMiss = `${'1'.repeat(n / 2)}.${'2'.repeat(n / 2)}x`;
+      const huge = '9'.repeat(n);
+      const zeros = '0'.repeat(n);
+      return () => {
+        expect(isPlainDecimal(nearMiss)).toBe(false);
+        expect(isPositiveDecimal(huge)).toBe(true);
+        expect(isPositiveDecimal(zeros)).toBe(false);
+        expect(decimalDiff(nearMiss, '1')).toBeUndefined(); // the length cap answers first
+      };
+    };
+    const small = fastest(scans(50_000));
+    const large = fastest(scans(400_000));
+    expect(large).toBeLessThan(24 * small + 5);
   });
 });
 

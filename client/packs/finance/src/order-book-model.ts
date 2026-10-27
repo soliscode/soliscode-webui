@@ -47,11 +47,19 @@ export function priceText(value: SlotValue | undefined): string | undefined {
   return undefined;
 }
 
+/** The longest price string the spread is computed for. */
+export const MAX_PRICE_LENGTH = 64;
+
 /**
  * `a - b` on decimal strings, exactly: both are scaled to the larger scale as BigInts, so `100.10` and
  * `100.0` give `0.10`, never a float artefact. Undefined unless both are plain decimals.
  */
 export function decimalDiff(a: string, b: string): string | undefined {
+  // A price is short. The scan is linear on any input, but BigInt parsing grows faster than linear
+  // (measured: ~150 ms at 400,000 digits), so a longer string is not a price and the spread is blank.
+  if (a.length > MAX_PRICE_LENGTH || b.length > MAX_PRICE_LENGTH) {
+    return undefined;
+  }
   if (!isPlainDecimal(a) || !isPlainDecimal(b)) {
     return undefined;
   }
