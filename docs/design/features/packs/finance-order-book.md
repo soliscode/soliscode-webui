@@ -109,25 +109,39 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   removed only at the TAIL when the depth changes, so the rows above stay the same nodes. A cell's
   meaning is its position (side, level index): a click selects the level shown there at the moment of
   the click, which on a moving book is the one under the pointer.
-- **Selection**: a mouse click on any cell of a level, or Enter or Space on its button, reports that
-  row through `ctx.selection` (for linking); doing it again clears it (`null`). A selection whose
-  level leaves the BOOK (traded away, or a link change) is cleared and `null` is reported; one merely
-  pushed beyond the `levels` cap stays selected, since it is still a level.
-- **Keyboard**: each level's price cell holds a real `<button>` (a `<td>` keeps its cell role) with
-  `aria-pressed` and an `aria-label` such as "Bid 100.01". The buttons are ONE tab stop (a roving
-  `tabindex`, as the core grid has one focused cell, tables.md T23): Tab enters the book at the
+- **Selection**: activating a level selects it and reports that row through `ctx.selection` (for
+  linking); activating it again clears it (`null`). There is ONE activation path, the click: a mouse
+  click on any cell of the level, or the level button's own click, which the browser fires for Enter
+  and Space and which a screen reader's press (VoiceOver, NVDA and JAWS browse mode) and voice control
+  also produce (all with `detail` 0, and no keydown reaches the page for the last three). So the panel
+  never handles Enter or Space itself, and never filters clicks by `detail`. A selection whose level
+  leaves the BOOK (traded away, or a link change to another book) is cleared and `null` is reported;
+  one merely pushed beyond the `levels` cap stays selected, since it is still a level. While no book
+  is drawn (the **select** and **empty** states) the selection is kept, not cleared: a resync passes
+  through an empty frame between its clear and its image, and clearing there would drop the user's
+  selection on every resync. It is checked again when a book is next drawn.
+- **Keyboard**: each level's price cell holds a real `<button type="button">` (a `<td>` keeps its cell
+  role) with `aria-pressed` and an `aria-label` such as "Bid 100.01". The buttons are ONE tab stop (a
+  roving `tabindex`, as the core grid has one focused cell, tables.md T23): Tab enters the book at the
   current position, Arrow Up and Down move between levels on a side, Arrow Left and Right switch
-  sides. Focus stays on its button across paints because the button persists. If its level goes (its
-  row removed, or its side emptied at that index), focus moves to the nearest level that exists (same
-  side, else the other; same index, else the last), with `preventScroll`, so it never falls to the
-  page and never scrolls the panel. A keyboard activation's synthetic click (`detail` 0) is ignored,
-  so a key toggles once.
+  sides, and focus that arrives any other way (a click, a screen reader) moves the tab stop with it.
+  The buttons' style resets are targeted (no `all:unset`, which would reset `outline` too), so the
+  browser's focus ring shows (WCAG 2.4.7, checked in the e2e). An empty level's button is
+  `display:none`, so it is neither rendered nor announced. Focus stays on its button across paints
+  because the button persists. If its level goes (its row removed, or its side emptied at that index),
+  focus moves to the nearest level that exists (same side, else the other; same index, else the last),
+  with `preventScroll`, so it stays in the book and never scrolls the panel. When the state leaves
+  **book** (to select or empty) the table is replaced by the message and focus falls back to the
+  document, as for any removed control.
 - Paints are deferred to an animation frame and skipped while the panel is hidden, as the candlestick
   does; a paint that throws is reported as the panel's problem and painting stops.
 - Styling: text, borders and the selection colour use the theme's CSS variables; the bid and ask
   colours are resolved values (a setting, else the theme's up/down token), so a theme change or a
   colour-setting change schedules a paint, which re-reads them. A colour reaches the DOM only through
-  the CSSOM (`style.color`, `style.background`), never concatenated into a style string: a colour
+  the CSSOM's colour properties (`style.color`, `style.backgroundColor`, never the `background`
+  shorthand, which would accept a `url()` or a gradient), never concatenated into a style string. A
+  setting that is not a colour (`CSS.supports('color', …)`) falls back to the theme, rather than leave
+  the previous colour on the persistent cells: a colour
   setting is any string, and an app-scope value reaches every user, so a value such as
   `red;position:fixed` must be dropped whole, not injected.
 - A shell that hands it a series feed is a contract defect, reported, not thrown.

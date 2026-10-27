@@ -42,7 +42,8 @@ class BookStateOracleVectorTest {
                 }
                 for (final String size : List.of(OrderBookMarket.COL_BID_SIZE, OrderBookMarket.COL_ASK_SIZE)) {
                     if (r.has(size)) {
-                        assertTrue(r.get(size).isIntegralNumber(), size + " is an integer in: " + c.get("name"));
+                        assertTrue(r.get(size).isIntegralNumber() && r.get(size).canConvertToLong(),
+                                size + " is an int64 in: " + c.get("name"));
                         row.int64(size, r.get(size).longValue());
                     }
                 }

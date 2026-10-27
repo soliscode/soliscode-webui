@@ -405,7 +405,7 @@ describe('finance.order-book: selection', () => {
     expect(h.selections.map((r) => r?.key ?? null)).toEqual(['X|100.01']);
   });
 
-  it('the keyboard: real buttons, one tab stop, Enter and Space toggle, aria-pressed follows', () => {
+  it('activation is the button click alone: Enter, Space, a screen-reader press (detail 0) toggle once', () => {
     const h = harness();
     h.rows.push(...book('X'));
     orderBookMount()(h.element, h.ctx);
@@ -413,21 +413,46 @@ describe('finance.order-book: selection', () => {
     const bid = levelButton(h, 'bid');
     const ask = levelButton(h, 'ask');
     expect(bid?.tagName).toBe('BUTTON');
+    expect(bid?.type).toBe('button');
     expect([bid?.tabIndex, ask?.tabIndex]).toEqual([0, -1]);
     expect(ask?.getAttribute('aria-pressed')).toBe('false');
     expect(ask?.getAttribute('aria-label')).toBe('Ask 100.03');
-    expect(key(ask, 'Enter').defaultPrevented).toBe(true);
-    expect(h.selections.map((r) => r?.key)).toEqual(['X|100.03']);
-    // The button's own click from that activation (detail 0) does not toggle a second time.
+    // The keydown itself does nothing (the browser turns Enter/Space on a button into its click) …
+    expect(key(ask, 'Enter').defaultPrevented).toBe(false);
+    expect(h.selections).toHaveLength(0);
+    // … and that click, like an assistive technology's press, has detail 0 and toggles once.
     ask?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
-    expect(h.selections).toHaveLength(1);
+    expect(h.selections.map((r) => r?.key)).toEqual(['X|100.03']);
     runFrames();
     expect(ask?.getAttribute('aria-pressed')).toBe('true');
     expect([bid?.tabIndex, ask?.tabIndex]).toEqual([-1, 0]);
-    key(ask, ' ');
+    ask?.click();
     expect(h.selections.at(-1)).toBeNull();
-    expect(key(ask, 'a').defaultPrevented).toBe(false);
-    expect(h.selections).toHaveLength(2);
+  });
+
+  it('an empty level has no rendered button', () => {
+    const h = harness();
+    h.rows.push(
+      row('a2', { symbol: 'X', price: '3', bidSize: 0, askSize: 1 }),
+      row('a1', { symbol: 'X', price: '2', bidSize: 0, askSize: 1 }),
+      row('b1', { symbol: 'X', price: '1', bidSize: 1, askSize: 0 })
+    );
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    const emptyBid = levelButton(h, 'bid', 1);
+    expect(emptyBid?.hidden).toBe(true);
+    expect(emptyBid?.style.display).toBe('none');
+    expect(emptyBid?.hasAttribute('aria-label')).toBe(false);
+    expect(levelButton(h, 'bid', 0)?.style.display).toBe('inline-block');
+  });
+
+  it('focus arriving any way moves the one tab stop with it', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    levelButton(h, 'ask')?.focus();
+    expect([levelButton(h, 'bid')?.tabIndex, levelButton(h, 'ask')?.tabIndex]).toEqual([-1, 0]);
   });
 
   it('arrow keys move the one tab stop between levels and sides', () => {
@@ -492,6 +517,14 @@ describe('finance.order-book: selection', () => {
 });
 
 describe('finance.order-book: colours, visibility, lifecycle', () => {
+  it('a colour setting that is not a colour falls back to the theme', () => {
+    const h = harness();
+    vi.stubGlobal('CSS', { supports: (_p: string, v: string) => v.startsWith('#') });
+    h.settings.set(BID_COLOR, 'url(/x)');
+    h.settings.set(ASK_COLOR, '#654321');
+    expect(bookColors(h.ctx)).toEqual({ bid: '#00aa00', ask: '#654321' });
+  });
+
   it('colours come from the settings, else the theme tokens, else a fallback', () => {
     const h = harness();
     expect(bookColors(h.ctx)).toEqual({ bid: '#00aa00', ask: '#aa0000' });

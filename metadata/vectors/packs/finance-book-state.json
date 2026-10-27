@@ -241,7 +241,7 @@
       "expect": "select"
     },
     {
-      "name": "a row with a missing size counts as zero on that side",
+      "name": "a missing size is no level on that side (each side still has a level elsewhere)",
       "total": 2,
       "rows": [
         {

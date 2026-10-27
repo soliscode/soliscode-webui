@@ -22,11 +22,22 @@ const FALLBACK_ASK = '#dc2626';
 export const SELECT_TEXT = 'Select an instrument';
 export const EMPTY_TEXT = 'No order book to show';
 
-/** The bid and ask colours: a setting when set, else the theme's chart up/down tokens. */
+/**
+ * Whether a string is a CSS colour. A setting that is not one falls back to the theme, rather than leave
+ * the previous colour on the persistent cells. Without `CSS.supports` (no CSSOM), it is accepted and the
+ * CSSOM assignment drops it.
+ */
+function isColor(value: string): boolean {
+  return typeof CSS === 'undefined' || typeof CSS.supports !== 'function'
+    ? true
+    : CSS.supports('color', value);
+}
+
+/** The bid and ask colours: a valid colour setting, else the theme's chart up/down tokens. */
 export function bookColors(ctx: PanelContext): { bid: string; ask: string } {
   const pick = (setting: string, tokens: readonly string[], fallback: string): string => {
     const set = ctx.settings.get<unknown>(setting);
-    if (typeof set === 'string' && set !== '') {
+    if (typeof set === 'string' && set !== '' && isColor(set)) {
       return set;
     }
     for (const name of tokens) {
@@ -100,9 +111,12 @@ interface LevelRow {
 }
 
 const CELL_STYLE = 'padding:0 6px;text-align:right;height:var(--sc-row-height, 22px)';
+// Targeted resets, never `all:unset`: that would also reset `outline` and remove the browser's focus
+// ring, which the keyboard design (one tab stop, arrows) depends on (WCAG 2.4.7). `display` is set per
+// paint, so an empty level's button is really gone (an inline display would override `hidden`).
 const BUTTON_STYLE =
-  'all:unset;cursor:pointer;display:inline-block;min-width:100%;text-align:inherit;' +
-  'font:inherit;color:inherit';
+  'background:none;border:0;padding:0;margin:0;cursor:pointer;min-width:100%;' +
+  'text-align:inherit;font:inherit;color:inherit';
 
 function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
   const data = ctx.data;
@@ -225,11 +239,12 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
     const key = level?.row.key;
     cells.button.textContent = level?.price ?? '';
     cells.button.hidden = level === undefined;
+    cells.button.style.display = level === undefined ? 'none' : 'inline-block';
     cells.price.style.color = color;
     cells.sizeText.data = level?.sizeText ?? '';
     const width = level && level.bar > 0 ? `${(level.bar * 100).toFixed(1)}%` : '0';
     cells.bar.style.width = width;
-    cells.bar.style.background = color; // CSSOM: an invalid colour is dropped, never injected
+    cells.bar.style.backgroundColor = color; // CSSOM, a colour property only: never injected
     cells.bar.dataset['bar'] = width;
     if (cells.orders) {
       cells.orders.textContent =
@@ -421,10 +436,9 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
     return undefined;
   };
 
+  // ONE activation path: the click. A mouse click on any cell of a level, and the button's own click
+  // from Enter, Space, a screen reader's press or voice control (all `detail` 0), land here.
   const onClick = (event: MouseEvent): void => {
-    if (event.detail === 0) {
-      return; // a keyboard activation of a button: onKey handled it
-    }
     const at = positionOf(event.target);
     if (at && toggleAt(at.side, at.index)) {
       cursor = at;
@@ -450,13 +464,6 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
       }
     };
     switch (event.key) {
-      case 'Enter':
-      case ' ':
-        // A button's own Enter/Space would click; handle it here once and stop the default.
-        event.preventDefault();
-        cursor = at;
-        toggleAt(at.side, at.index);
-        return;
       case 'ArrowDown':
         event.preventDefault();
         move(at.side, at.index + 1);
@@ -477,8 +484,21 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
         return;
     }
   };
+  /** Focus that arrives any way (Tab, a click, a screen reader) moves the one tab stop with it. */
+  const onFocusIn = (event: FocusEvent): void => {
+    const at = positionOf(event.target);
+    if (at && painted[at.side][at.index] !== undefined) {
+      cursor = at;
+      for (const row of rowsOut) {
+        for (const s of SIDES) {
+          row[s].button.tabIndex = row === rowsOut[at.index] && s === at.side ? 0 : -1;
+        }
+      }
+    }
+  };
   root.addEventListener('click', onClick);
   root.addEventListener('keydown', onKey);
+  root.addEventListener('focusin', onFocusIn);
 
   const offs = [
     data.onChange(schedule),
@@ -505,6 +525,7 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
       }
       root.removeEventListener('click', onClick);
       root.removeEventListener('keydown', onKey);
+      root.removeEventListener('focusin', onFocusIn);
       root.remove();
     },
   };

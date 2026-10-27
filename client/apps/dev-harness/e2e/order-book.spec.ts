@@ -60,9 +60,13 @@ async function openBook(page: Page): Promise<void> {
   await expect(book.locator('.sc-fin-ob__price--bid')).toHaveCount(5);
   await expect(book.locator('.sc-fin-ob__price--ask')).toHaveCount(5);
   await expect(book.locator('.sc-fin-ob__spread')).toHaveText(/^Spread 0\.\d\d$/);
-  const best = async (side: 'bid' | 'ask'): Promise<number> =>
-    Number(await book.locator(`.sc-fin-ob__price--${side}`).first().textContent());
-  expect(await best('ask')).toBeGreaterThan(await best('bid'));
+  // Both best prices from ONE read of the DOM: two reads would race the live book between them.
+  const [bestBid, bestAsk] = await book.evaluate((root) =>
+    ['bid', 'ask'].map((side) =>
+      Number(root.querySelector(`.sc-fin-ob__price--${side} button`)?.textContent ?? 'NaN')
+    )
+  );
+  expect(bestAsk).toBeGreaterThan(bestBid ?? Number.NaN);
 
   // Live: more than one paint, and the book's content changes.
   const paints = async (): Promise<number> =>
@@ -87,9 +91,20 @@ async function openBook(page: Page): Promise<void> {
   }
   await expect(book.locator('button[aria-pressed="true"]')).toHaveCount(1);
 
-  // The keyboard reaches a level and selects it (one tab stop; Enter toggles).
-  const deepBid = book.locator('.sc-fin-ob__price--bid button').nth(2);
-  await deepBid.focus();
+  // The keyboard reaches a level and selects it (one tab stop; arrows move; Enter toggles). A key
+  // press makes the focus keyboard-driven, so `:focus-visible` applies and the focus ring must show
+  // (WCAG 2.4.7): no style reset may remove it. (A scripted focus() after a mouse press is not
+  // focus-visible, so the ring is checked after an arrow key.)
+  await book.locator('.sc-fin-ob__price--bid button').nth(1).focus();
+  await page.keyboard.press('ArrowDown');
+  const focusedOutline = (): Promise<string> =>
+    page.evaluate(() =>
+      document.activeElement instanceof HTMLButtonElement
+        ? getComputedStyle(document.activeElement).outlineStyle
+        : 'no focused button'
+    );
+  expect(await focusedOutline()).not.toBe('none');
+  expect(await focusedOutline()).not.toBe('no focused button');
   await page.keyboard.press('Enter');
   await expect(book.locator('.sc-fin-ob__price--bid button[aria-pressed="true"]')).toHaveCount(1);
 }
