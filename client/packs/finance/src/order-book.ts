@@ -439,6 +439,9 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
   // ONE activation path: the click. A mouse click on any cell of a level, and the button's own click
   // from Enter, Space, a screen reader's press or voice control (all `detail` 0), land here.
   const onClick = (event: MouseEvent): void => {
+    if (event.detail > 1) {
+      return; // the second click of a double-click: one press of the level, one toggle
+    }
     const at = positionOf(event.target);
     if (at && toggleAt(at.side, at.index)) {
       cursor = at;

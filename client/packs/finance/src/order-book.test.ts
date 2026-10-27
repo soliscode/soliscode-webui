@@ -506,6 +506,17 @@ describe('finance.order-book: selection', () => {
     expect(levelButton(h, 'bid', 0)?.tabIndex).toBe(0);
   });
 
+  it('a double-click is one toggle, not a select then a clear', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    const cell = h.element.querySelector('.sc-fin-ob__price--bid');
+    mouseClick(cell);
+    cell?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    expect(h.selections.map((r) => r?.key)).toEqual(['X|100.01']);
+  });
+
   it('a click outside a level selects nothing', () => {
     const h = harness();
     h.rows.push(...book('X'));

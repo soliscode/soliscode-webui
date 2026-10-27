@@ -114,7 +114,8 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   click on any cell of the level, or the level button's own click, which the browser fires for Enter
   and Space and which a screen reader's press (VoiceOver, NVDA and JAWS browse mode) and voice control
   also produce (all with `detail` 0, and no keydown reaches the page for the last three). So the panel
-  never handles Enter or Space itself, and never filters clicks by `detail`. A selection whose level
+  never handles Enter or Space itself. The one click it ignores is the second of a double-click
+  (`detail` 2 or more): a double-click is one press of the level, not a select then a clear. A selection whose level
   leaves the BOOK (traded away, or a link change to another book) is cleared and `null` is reported;
   one merely pushed beyond the `levels` cap stays selected, since it is still a level. While no book
   is drawn (the **select** and **empty** states) the selection is kept, not cleared: a resync passes
@@ -155,7 +156,8 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   columns per side, bars and their edge, a hostile colour setting, the `levels` cap, the three states
   and a link change between books; in-place rendering (a press spanning a paint still clicks: the same
   node), selection and its clearing when the level leaves the book but not when it passes the cap,
-  the keyboard (real buttons, one tab stop, Enter and Space, arrows, the synthetic click ignored),
+  the keyboard (real buttons, one tab stop, arrows, activation through the click alone: a `detail` 0
+  click toggles once, a double-click's second click is ignored),
   focus kept across paints and moved when its level goes; colours from settings then tokens, theme
   and setting repaints, hidden-panel gating, a series feed, a throwing paint, dispose.
 - `pack.test.ts`: the kit (`checkPack`) runs every case of every type on the shipped module.
