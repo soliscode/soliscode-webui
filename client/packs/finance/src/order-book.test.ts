@@ -517,6 +517,74 @@ describe('finance.order-book: selection', () => {
     expect(h.selections.map((r) => r?.key)).toEqual(['X|100.01']);
   });
 
+  it('focus moves when its side empties at that index but the row stays (the other side is deeper)', () => {
+    const h = harness();
+    h.rows.push(
+      row('a3', { symbol: 'X', price: '4', bidSize: 0, askSize: 1 }),
+      row('a2', { symbol: 'X', price: '3', bidSize: 0, askSize: 1 }),
+      row('a1', { symbol: 'X', price: '2', bidSize: 0, askSize: 1 }),
+      row('b1', { symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
+      row('b2', { symbol: 'X', price: '0.5', bidSize: 1, askSize: 0 })
+    );
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    levelButton(h, 'bid', 0)?.focus();
+    key(document.activeElement, 'ArrowDown');
+    expect(document.activeElement).toBe(levelButton(h, 'bid', 1));
+    h.rows.splice(4, 1); // the second bid goes; its row stays for the third ask
+    h.change();
+    runFrames();
+    expect(levelButton(h, 'bid', 1)?.hidden).toBe(true);
+    expect(document.activeElement).toBe(levelButton(h, 'bid', 0));
+  });
+
+  it('a text selection inside a cell survives a repaint with unchanged data', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    const size = h.element.querySelector('.sc-fin-ob__size');
+    const text = [...(size?.childNodes ?? [])].find((n) => n.nodeType === Node.TEXT_NODE);
+    expect(text?.textContent).toBe('400');
+    const range = document.createRange();
+    range.setStart(text as Node, 1);
+    range.setEnd(text as Node, 3);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    h.change();
+    runFrames();
+    expect(selection?.toString()).toBe('00');
+    expect(selection?.isCollapsed).toBe(false);
+    // The same in an order-count cell (an element's text, not the size's own text node).
+    const orders = h.element.querySelector('.sc-fin-ob__orders');
+    const ordersText = orders?.firstChild;
+    expect(ordersText?.textContent).toBe('4');
+    const whole = document.createRange();
+    whole.selectNodeContents(orders as Node);
+    selection?.removeAllRanges();
+    selection?.addRange(whole);
+    h.change();
+    runFrames();
+    expect(selection?.toString()).toBe('4');
+    expect(orders?.firstChild).toBe(ordersText);
+  });
+
+  it('arrow left or right lands on the other side’s last level when that side is shorter', () => {
+    const h = harness();
+    h.rows.push(
+      row('a1', { symbol: 'X', price: '2', bidSize: 0, askSize: 1 }),
+      row('b1', { symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
+      row('b2', { symbol: 'X', price: '0.5', bidSize: 1, askSize: 0 })
+    );
+    orderBookMount()(h.element, h.ctx);
+    runFrames();
+    levelButton(h, 'bid', 0)?.focus();
+    key(document.activeElement, 'ArrowDown');
+    key(document.activeElement, 'ArrowRight');
+    expect(document.activeElement).toBe(levelButton(h, 'ask', 0));
+  });
+
   it('a click outside a level selects nothing', () => {
     const h = harness();
     h.rows.push(...book('X'));

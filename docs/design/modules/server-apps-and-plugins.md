@@ -172,7 +172,9 @@ on cross-table atomicity.
 - Near the price floor the aggressor is forced to buy, so no price reaches zero.
 
 **`book`**: one row per price from the deepest bid to the deepest ask, gap prices included, so a
-ladder gets contiguous rows: at most `2 × bookDepth + 4` rows per symbol (104 at the maximum depth).
+ladder gets contiguous rows: at most `2 × bookDepth + 4` rows per symbol between events (104 at the
+maximum depth), and one more for an instant mid-event, since an event's inserts are sent before its
+deletes (105; pinned by `OrderBookMarketTest`, #295).
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -238,7 +240,7 @@ whether it is linked (`contract.ts`). So each panel's behaviour must follow from
 
 | Panel | Table | Slots | Sort | Window that holds one symbol | Unlinked |
 |---|---|---|---|---|---|
-| #295 order book | `book` | `symbol`, `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 4` (104 at most) | the panel shows "select an instrument" unless its rows are one symbol's whole book (rule below) |
+| #295 order book | `book` | `symbol`, `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 5` (105 at most; the window must hold the mid-event row too) | the panel shows "select an instrument" unless its rows are one symbol's whole book (rule below) |
 | #296 depth chart | `book` | `symbol`, `price`, `bidSize`, `askSize` | `price desc` | as above | as above |
 | #297 time and sales | `trades` | `tradeId`, `time`, `price`, `size`, `side` (+ `symbol`) | `tradeId desc` | `tradeHistory` (1,000 at most) | a mixed tape in true order, since `tradeId` is global; each symbol retains only its last `tradeHistory` trades, so a deep window can show a quiet symbol's older trades where a busy symbol's were evicted |
 | #298 depth ladder | `book` | `symbol`, `price`, `bidSize`, `askSize`, `volume`, `last` | `price desc` | as the order book | as the order book |

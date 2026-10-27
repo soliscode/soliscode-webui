@@ -219,6 +219,36 @@ class OrderBookMarketTest {
         }
     }
 
+    /**
+     * The most rows one symbol's book can hold AT ANY POINT a client can observe (#295: the order book
+     * panel's window must hold a linked book whole): 2 x depth + 4 between events, plus one mid-event,
+     * since an event's inserts are sent before its deletes (MarketFeed.diffBook) and a pop followed by a
+     * forced narrowing shifts the whole window one tick. Measured: the union reaches 2 x depth + 5 and
+     * never more. The finance pack declares window 105 for depth 50 on this bound.
+     */
+    @Test
+    void aBookHoldsAtMostTwoDepthPlusFiveRowsEvenMidEvent() {
+        final int depth = 50;
+        int settled = 0;
+        int union = 0;
+        // Deterministic in the seed: these four reach both bounds (the overshoot is ~1 event in 30,000).
+        for (long seed = 1; seed <= 4; seed++) {
+            final OrderBookMarket m = market(1, depth, 10, CENT, seed);
+            Map<String, FieldMap> before = m.bookRows(0);
+            for (int e = 0; e < 50_000; e++) {
+                m.step();
+                final Map<String, FieldMap> after = m.bookRows(0);
+                final java.util.Set<String> both = new java.util.HashSet<>(before.keySet());
+                both.addAll(after.keySet());
+                settled = Math.max(settled, after.size());
+                union = Math.max(union, both.size());
+                before = after;
+            }
+        }
+        assertEquals(2 * depth + 4, settled, "between events: both sides plus the widest spread's gap rows");
+        assertEquals(2 * depth + 5, union, "mid-event: one row more, inserted before its delete");
+    }
+
     @Test
     void volumeAtPriceIsBoundedAroundTheMid() {
         final int depth = 2;

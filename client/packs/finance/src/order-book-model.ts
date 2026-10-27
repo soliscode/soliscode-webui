@@ -83,7 +83,8 @@ export function decimalDiff(a: string, b: string): string | undefined {
   return negative ? `-${text}` : text;
 }
 
-const sizeFormat = new Intl.NumberFormat();
+// Every fraction digit a float64 carries: the default (3) would show a positive 0.0004 as "0" on a level.
+const sizeFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 20 });
 
 /** A size as text: a decimal string as sent (exact), a number formatted for the locale. */
 function sizeText(value: SlotValue | undefined): string {

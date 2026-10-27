@@ -27,11 +27,15 @@ selected with the mouse or the keyboard.
 }
 ```
 
-Declared data: `{ "mode": "rows", "window": 104, "sort": { "slot": "price", "dir": "desc" } }`. 104 is
-the most rows one instrument's book can hold in the simulator (`2 × bookDepth + 4` at `bookDepth`
-50), so a linked subscription always fits the window, which the draw rule below depends on. A table
-whose one-instrument book can exceed 104 rows is outside this panel's contract: it shows "select an
-instrument" rather than a truncated book.
+Declared data: `{ "mode": "rows", "window": 105, "sort": { "slot": "price", "dir": "desc" } }`. 105 is
+the most rows one instrument's book can hold at any point a client can observe, at the simulator's
+maximum `bookDepth` 50: `2 × bookDepth + 4` (104) between events, and one more mid-event, because an
+event's inserts are sent before its deletes and a pop followed by a forced narrowing shifts the whole
+window one tick (the code review measured 67 such events in 2,000,000).
+`OrderBookMarketTest.aBookHoldsAtMostTwoDepthPlusFiveRowsEvenMidEvent` pins both bounds, settled and
+mid-event. So a linked subscription always fits the window, which the draw rule below depends on. A
+table whose one-instrument book can exceed 105 rows is outside this panel's contract: it shows
+"select an instrument" rather than a truncated book.
 
 | Slot | Column types | Required | Meaning |
 |---|---|---|---|
@@ -109,7 +113,9 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   100 ms cadence). Rebuilding the table on each paint lost real mouse clicks (a press whose mousedown
   and mouseup straddle a paint lands on two different elements), moved focus, re-announced to screen
   readers and defeated text selection. So the table is built once when the state becomes **book**,
-  its level rows persist, and a paint only changes their text and attributes. Rows are added or
+  its level rows persist, and a paint only changes their text and attributes, and only those that
+  changed: writing even the same text collapses a selection inside it and notifies a screen reader's
+  buffer, so an unchanged price, size or count keeps a selection across paints. Rows are added or
   removed only at the TAIL when the depth changes, so the rows above stay the same nodes. A cell's
   meaning is its position (side, level index): a click selects the level shown there at the moment of
   the click, which on a moving book is the one under the pointer.
@@ -129,7 +135,7 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   role) with `aria-pressed` and an `aria-label` such as "Bid 100.01". The buttons are ONE tab stop (a
   roving `tabindex`, as the core grid has one focused cell, tables.md T23): Tab enters the book at the
   current position, Arrow Up and Down move between levels on a side, Arrow Left and Right switch
-  sides, and focus that arrives any other way (a click, a screen reader) moves the tab stop with it.
+  sides at the same level (or to the other side's last level when it is shorter), and focus that arrives any other way (a click, a screen reader) moves the tab stop with it.
   The buttons' style resets are targeted (no `all:unset`, which would reset `outline` too), so the
   browser's focus ring shows (WCAG 2.4.7, checked in the e2e). An empty level's button is
   `display:none`, so it is neither rendered nor announced. Focus stays on its button across paints

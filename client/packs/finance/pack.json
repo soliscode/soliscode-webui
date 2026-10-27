@@ -14,34 +14,13 @@
         "downsample": "none"
       },
       "slots": {
-        "time": {
-          "types": ["timestamp", "int64"],
-          "required": true
-        },
-        "open": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        },
-        "high": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        },
-        "low": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        },
-        "close": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        },
-        "volume": {
-          "types": ["int64", "float64", "decimal"],
-          "required": false
-        },
-        "series": {
-          "types": ["string"],
-          "required": false
-        }
+        "time": { "types": ["timestamp", "int64"], "required": true },
+        "open": { "types": ["int64", "float64", "decimal"], "required": true },
+        "high": { "types": ["int64", "float64", "decimal"], "required": true },
+        "low": { "types": ["int64", "float64", "decimal"], "required": true },
+        "close": { "types": ["int64", "float64", "decimal"], "required": true },
+        "volume": { "types": ["int64", "float64", "decimal"], "required": false },
+        "series": { "types": ["string"], "required": false }
       },
       "options": [
         {
@@ -79,7 +58,7 @@
       "title": "Order book",
       "data": {
         "mode": "rows",
-        "window": 104,
+        "window": 105,
         "sort": {
           "slot": "price",
           "dir": "desc"

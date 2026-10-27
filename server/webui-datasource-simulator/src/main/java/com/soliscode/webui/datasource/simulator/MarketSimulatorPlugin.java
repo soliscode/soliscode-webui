@@ -127,7 +127,10 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private static final int MAX_BOOK_EVENTS_PER_TICK = 1000;
     private static final BigDecimal DEFAULT_TICK_SIZE = new BigDecimal("0.01");
     private static final int DEFAULT_BOOK_INSTRUMENTS = 100;
-    /** The book's widest window per symbol: both sides plus the widest spread's gap rows (5 - 1). */
+    /**
+     * The widest spread's gap rows (5 - 1): with both sides, a symbol's book between events. Mid-event it
+     * can hold one row more (inserts go before deletes); OrderBookMarketTest pins both (#295).
+     */
     private static final int MAX_GAP_ROWS = 4;
     /** Budget for the book's retained entries: book rows, trades and volume-at-price, over every symbol. */
     private static final long MAX_BOOK_ROWS = 250_000L;

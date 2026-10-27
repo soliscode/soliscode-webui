@@ -26,6 +26,12 @@ class BookStateOracleVectorTest {
     private static final Path VECTOR =
             Path.of("..", "..", "metadata", "vectors", "packs", "finance-book-state.json");
 
+    private static long total(final JsonNode c) {
+        final JsonNode total = c.get("total");
+        assertTrue(total.isIntegralNumber() && total.canConvertToLong(), "total is an integer in: " + c.get("name"));
+        return total.longValue();
+    }
+
     @Test
     void theOracleAgreesWithEveryCase() throws IOException {
         final JsonNode cases = new ObjectMapper().readTree(Files.readString(VECTOR)).get("cases");
@@ -51,7 +57,7 @@ class BookStateOracleVectorTest {
             }
             final String expected = c.get("expect").asText();
             verdicts.add(expected);
-            assertEquals(expected, BookStateOracle.verdict(rows, c.get("total").asLong()), c.get("name").asText());
+            assertEquals(expected, BookStateOracle.verdict(rows, total(c)), c.get("name").asText());
         }
         assertEquals(Set.of(BookStateOracle.EMPTY, BookStateOracle.SELECT, BookStateOracle.BOOK), verdicts,
                 "the vector covers every verdict");

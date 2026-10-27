@@ -158,6 +158,19 @@ describe('bookModel', () => {
     expect(m.bids.map((l) => l.sizeText)).toEqual(['0.5']);
   });
 
+  it('a tiny float64 size shows its digits, not "0"', () => {
+    const m = bookModel(
+      [
+        row('a', { symbol: 'X', price: '2', bidSize: 0, askSize: 0.0004 }),
+        row('b', { symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
+      ],
+      10,
+      'level',
+      NONE
+    );
+    expect(m.asks[0]?.sizeText).toMatch(/^0[.,]0004$/);
+  });
+
   it('a size that overflows a number keeps its level and text, and turns the bars off', () => {
     const huge = '9'.repeat(400);
     const m = bookModel(

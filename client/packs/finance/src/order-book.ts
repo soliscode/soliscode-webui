@@ -54,6 +54,13 @@ export function bookColors(ctx: PanelContext): { bid: string; ask: string } {
   };
 }
 
+/** Set an element's text only when it differs, so an unchanged value keeps a selection inside it. */
+function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) {
+    node.textContent = text;
+  }
+}
+
 function sizeBarOption(value: unknown): SizeBar {
   return value === 'cumulative' || value === 'none' ? value : 'level';
 }
@@ -237,18 +244,22 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
   /** Fill one side's cells from a level, or blank them when that side has no level at this index. */
   const fill = (cells: SideCells, side: Side, level: Level | undefined, color: string): void => {
     const key = level?.row.key;
-    cells.button.textContent = level?.price ?? '';
+    // Every write only on change: writing even the same text collapses a selection in the node and
+    // notifies a screen reader's buffer, ten times a second on a live book.
+    setText(cells.button, level?.price ?? '');
     cells.button.hidden = level === undefined;
     cells.button.style.display = level === undefined ? 'none' : 'inline-block';
     cells.price.style.color = color;
-    cells.sizeText.data = level?.sizeText ?? '';
+    const sizeText = level?.sizeText ?? '';
+    if (cells.sizeText.data !== sizeText) {
+      cells.sizeText.data = sizeText;
+    }
     const width = level && level.bar > 0 ? `${(level.bar * 100).toFixed(1)}%` : '0';
     cells.bar.style.width = width;
     cells.bar.style.backgroundColor = color; // CSSOM, a colour property only: never injected
     cells.bar.dataset['bar'] = width;
     if (cells.orders) {
-      cells.orders.textContent =
-        level?.orders === undefined ? '' : ordersFormat.format(level.orders);
+      setText(cells.orders, level?.orders === undefined ? '' : ordersFormat.format(level.orders));
     }
     const isSelected = key !== undefined && key === selected;
     for (const cell of [cells.price, cells.size, ...(cells.orders ? [cells.orders] : [])]) {
@@ -339,7 +350,7 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
         while (rowsOut.length < depth) {
           addRow();
         }
-        const focusedSide = focusedButton();
+        const focusWasInBook = focusInBook();
         while (rowsOut.length > depth) {
           rowsOut.pop()?.tr.remove();
         }
@@ -353,7 +364,7 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
           painted.ask[i] = model.asks[i]?.row;
         }
         if (spreadCell) {
-          spreadCell.textContent = model.spread === undefined ? '' : `Spread ${model.spread}`;
+          setText(spreadCell, model.spread === undefined ? '' : `Spread ${model.spread}`);
         }
         settleCursor();
         for (const [i, row] of rowsOut.entries()) {
@@ -364,7 +375,7 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
         // Focus was inside the book but its button emptied or was removed: keep it on the cursor's
         // button (without scrolling the panel), never let it fall to the page.
         if (
-          focusedSide !== undefined &&
+          focusWasInBook &&
           !(
             document.activeElement instanceof HTMLButtonElement &&
             root.contains(document.activeElement) &&
@@ -386,12 +397,10 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
     }
   };
 
-  /** The side of the level button that has focus, if focus is in the book. */
-  const focusedButton = (): Side | undefined => {
+  /** Whether a level button has focus. */
+  const focusInBook = (): boolean => {
     const active = document.activeElement;
-    return active instanceof HTMLButtonElement && root.contains(active)
-      ? (active.dataset['side'] as Side | undefined)
-      : undefined;
+    return active instanceof HTMLButtonElement && root.contains(active);
   };
 
   const schedule = (): void => {
@@ -476,13 +485,16 @@ function mount(element: HTMLElement, ctx: PanelContext): PanelInstance {
         move(at.side, at.index - 1);
         return;
       case 'ArrowLeft':
+      case 'ArrowRight': {
+        // Switch sides at the same level, or the other side's last level when it is shorter.
         event.preventDefault();
-        move('bid', at.index);
+        const other: Side = event.key === 'ArrowLeft' ? 'bid' : 'ask';
+        const count = painted[other].filter((r) => r !== undefined).length;
+        if (count > 0) {
+          move(other, Math.min(at.index, count - 1));
+        }
         return;
-      case 'ArrowRight':
-        event.preventDefault();
-        move('ask', at.index);
-        return;
+      }
       default:
         return;
     }

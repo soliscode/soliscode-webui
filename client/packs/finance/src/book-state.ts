@@ -10,7 +10,10 @@ import type { SlotRow } from '@soliscode/panel-sdk';
 import { isPositiveDecimal } from './decimal.js';
 
 export type BookState =
-  /** The subscription is empty: linked to a symbol the source has no book for. */
+  /**
+   * The subscription is empty: linked to a symbol the source has no book for, the moment after mount
+   * before the first frame, or between a resync's clear and its image.
+   */
   | { readonly kind: 'empty' }
   /** Not one instrument's whole book: several symbols, a fragment, or one side only. */
   | { readonly kind: 'select' }
