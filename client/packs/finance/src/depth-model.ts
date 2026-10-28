@@ -149,8 +149,9 @@ export function depthModel(rows: readonly SlotRow[], options: DepthOptions): Dep
     max = outward((asks.at(-1)?.price ?? bestAsk) + spread, 1);
   }
 
-  // The span too: two finite edges can be a non-finite distance apart (-1.7e308 .. 1.7e308), which
-  // ECharts cannot normalise into an axis (Codex review, !485).
+  // The span too: two finite edges can be a non-finite distance apart (a levels range over bid -4e307
+  // and ask 4e307 has edges ±1.2e308 and an infinite span), which ECharts cannot normalise into an
+  // axis (Codex review, !485). A percent range cannot: h ≤ |mid|, so finite edges are a finite span.
   const numbers = [mid, min, max, max - min, ...[...bids, ...asks].map((s) => s.cumulative)];
   if (!numbers.every(Number.isFinite)) {
     return { kind: 'unplottable' };

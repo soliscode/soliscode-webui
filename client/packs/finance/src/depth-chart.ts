@@ -36,8 +36,10 @@ let probe: CanvasRenderingContext2D | null | undefined;
  * canvas context (jsdom), it falls back to the CSS check.
  */
 function isCanvasColor(value: string): boolean {
-  // `?? null`: jsdom's getContext returns undefined, not null.
-  probe ??= document.createElement('canvas').getContext('2d') ?? null;
+  // Looked up once, a missing context included (`??=` would retry on null; jsdom answers undefined).
+  if (probe === undefined) {
+    probe = document.createElement('canvas').getContext('2d') ?? null;
+  }
   if (probe === null) {
     return isCssColor(value);
   }

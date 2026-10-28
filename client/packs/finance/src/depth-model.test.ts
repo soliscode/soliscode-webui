@@ -340,14 +340,34 @@ describe('depthModel: unplottable, never a wrong scale', () => {
   });
 
   it('an axis whose two finite edges are an infinite distance apart', () => {
+    // Bid -4e307, ask 4e307: the margin (one spread, 8e307) gives finite edges ±1.2e308, whose span
+    // overflows. (±1.7e308 no longer reaches the span check: its margin overflows first.)
     const m = depthModel(
       [
-        row({ symbol: 'X', price: 1.7e308, bidSize: 0, askSize: 1 }),
-        row({ symbol: 'X', price: -1.7e308, bidSize: 2, askSize: 0 }),
+        row({ symbol: 'X', price: 4e307, bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: -4e307, bidSize: 2, askSize: 0 }),
       ],
       LEVELS
     );
     expect(m.kind).toBe('unplottable');
+  });
+
+  it('an edge with no clean value near the largest number keeps its raw value, and plots', () => {
+    // Ask MAX − 2·2^971, bid MAX − 3·2^971: max = MAX − 2^971, which toPrecision(15) rounds to
+    // Infinity, and so does the outward step; the raw (finite) edge is kept.
+    const ulp = 2 ** 971;
+    const ask = Number.MAX_VALUE - 2 * ulp;
+    const bid = Number.MAX_VALUE - 3 * ulp;
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: ask, bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: bid, bidSize: 2, askSize: 0 }),
+        ],
+        LEVELS
+      )
+    );
+    expect(m.max).toBe(Number.MAX_VALUE - ulp);
   });
 
   it('a locked book (best bid = best ask): no spread, no valid axis', () => {

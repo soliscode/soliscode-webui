@@ -410,6 +410,37 @@ describe('finance.depth-chart: a book', () => {
     }
   });
 
+  it('the mid line is DRAWN at the mid price, not at a rounding of it', () => {
+    // ECharts rounds a mark line to 2 decimals by default: 100.015 was drawn on the best ask, and
+    // 0.000123 (rounded to 0, off the axis) was not drawn at all (code review, !485).
+    const cases: [string, SlotRow[], number][] = [
+      ['an odd-tick spread at 0.01 ticks', book('X'), 100.015],
+      [
+        'a price under a cent',
+        [
+          row({ symbol: 'X', price: '0.000124', bidSize: 0, askSize: 5 }),
+          row({ symbol: 'X', price: '0.000122', bidSize: 3, askSize: 0 }),
+        ],
+        0.000123,
+      ],
+    ];
+    for (const [name, rows, mid] of cases) {
+      const h = harness();
+      h.rows.push(...rows);
+      depthChartMount('svg')(h.element, h.ctx);
+      runFrames();
+      runFrames(); // ZRender draws on its own frame
+      const dashed = [...h.element.querySelectorAll('path[stroke-dasharray]')];
+      expect(dashed, name).toHaveLength(1);
+      const x = Number(/^M([\d.]+) /.exec(dashed[0]?.getAttribute('d') ?? '')?.[1]);
+      const want = chartOf(h).convertToPixel({ xAxisIndex: 0 }, mid);
+      expect(
+        Math.abs(x - want),
+        `${name}: drawn at ${String(x)}, mid at ${String(want)}`
+      ).toBeLessThan(1);
+    }
+  });
+
   it('midLine off draws no mid line', () => {
     const h = harness({ options: { midLine: false } });
     h.rows.push(...book('X'));

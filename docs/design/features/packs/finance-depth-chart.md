@@ -115,7 +115,8 @@ curves or `unplottable`:
    does not; the production build does not check). Outward, not nearest: nearest rounding could move
    an edge inside a kept level, and for two adjacent large prices (1e20 and the next float up) pulled
    both margins to 1e20, so `min = max` (Codex design round 5). When the nearest clean value is inward,
-   the edge steps one unit of the 15th digit outward; where even that fails, the raw edge is kept.
+   the edge steps one unit of the 15th digit outward; where even that fails, the raw edge is kept (near
+   the largest number, where both round to Infinity: tested with an ask of `MAX_VALUE − 2·2^971`).
 5. **Cumulative.** Bids sum from the best bid outward (down in price), asks from the best ask outward
    (up in price), in that order, so the step at each level includes it.
 6. **Curves**, each as `[price, cumulative]` points in ascending price, the order a value axis draws:
@@ -145,8 +146,8 @@ curves or `unplottable`:
    - a shown cumulative sum, an axis edge, or the axis span `max − min` is not finite: a size that
      overflows a number, a sum of finite sizes that does, `mid ± h` beyond the largest number, a
      `levels` margin that is (an ask of 1.7e308 plus a spread of 0.7e308), or two finite edges an
-     infinite distance apart (−1.7e308 and 1.7e308), which ECharts cannot normalise into an axis
-     (Codex MR review);
+     infinite distance apart (a levels range over bid −4e307 and ask 4e307 has edges ±1.2e308), which
+     ECharts cannot normalise into an axis (Codex MR review; a percent range cannot, since `h` ≤ |mid|);
    - the axis is not valid: the best bid must be below the best ask, and `min < max`. The draw rule
      does not order the sides, so a locked book (best bid = best ask) and a crossed one (best bid above
      best ask, which on one level each would reverse the axis) reach the model; they have no spread to
@@ -183,7 +184,14 @@ curves or `unplottable`:
   - the STATE returns to **book** from a message: no resize is needed, since `visibility: hidden` kept
     the host's size, and the next paint draws.
 - The layout (grid, value axes, tooltip, `animation: false`) is set once; each paint replaces the two
-  series (`replaceMerge`), the x-axis bounds and the mid `markLine`. The y-axis starts at 0.
+  series (`replaceMerge`), the x-axis bounds and the mid `markLine`. The y-axis starts at 0. The x
+  axis labels its nice ticks but not its two edges, which are computed and can be long numbers.
+- The mid line is a `markLine` with `precision: 20`. ECharts rounds a mark line's value to
+  `precision` decimals before placing it, 2 by default: a 100.015 mid was drawn on the best ask, and
+  a mid under a cent rounded to 0, off the axis, and was not drawn (the fallback code review measured
+  it; a test now checks the DRAWN position of the dashed path against `convertToPixel`, for 100.015
+  and 0.000123). 20 is ECharts' maximum, so a mid below about 1e-20 still rounds to 0 and draws no
+  line; that limit is stated, not tested.
 - The chart host carries `role="img"` and an `aria-label` such as "Depth chart for SIM00000: best bid
   100.01, best ask 100.03, 10 bid levels, 10 ask levels", written only when it changes, so a screen
   reader hears a summary rather than a canvas. The browser spec reads the same label.

@@ -14,34 +14,13 @@
         "downsample": "none"
       },
       "slots": {
-        "time": {
-          "types": ["timestamp", "int64"],
-          "required": true
-        },
-        "open": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        },
-        "high": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        },
-        "low": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        },
-        "close": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        },
-        "volume": {
-          "types": ["int64", "float64", "decimal"],
-          "required": false
-        },
-        "series": {
-          "types": ["string"],
-          "required": false
-        }
+        "time": { "types": ["timestamp", "int64"], "required": true },
+        "open": { "types": ["int64", "float64", "decimal"], "required": true },
+        "high": { "types": ["int64", "float64", "decimal"], "required": true },
+        "low": { "types": ["int64", "float64", "decimal"], "required": true },
+        "close": { "types": ["int64", "float64", "decimal"], "required": true },
+        "volume": { "types": ["int64", "float64", "decimal"], "required": false },
+        "series": { "types": ["string"], "required": false }
       },
       "options": [
         {
@@ -146,31 +125,12 @@
     {
       "name": "depth-chart",
       "title": "Depth chart",
-      "data": {
-        "mode": "rows",
-        "window": 105,
-        "sort": {
-          "slot": "price",
-          "dir": "desc"
-        }
-      },
+      "data": { "mode": "rows", "window": 105, "sort": { "slot": "price", "dir": "desc" } },
       "slots": {
-        "symbol": {
-          "types": ["string"],
-          "required": true
-        },
-        "price": {
-          "types": ["decimal", "float64"],
-          "required": true
-        },
-        "bidSize": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        },
-        "askSize": {
-          "types": ["int64", "float64", "decimal"],
-          "required": true
-        }
+        "symbol": { "types": ["string"], "required": true },
+        "price": { "types": ["decimal", "float64"], "required": true },
+        "bidSize": { "types": ["int64", "float64", "decimal"], "required": true },
+        "askSize": { "types": ["int64", "float64", "decimal"], "required": true }
       },
       "options": [
         {
@@ -196,12 +156,7 @@
           "minimum": 0.01,
           "maximum": 100
         },
-        {
-          "id": "midLine",
-          "type": "boolean",
-          "title": "Mid-price line",
-          "default": true
-        }
+        { "id": "midLine", "type": "boolean", "title": "Mid-price line", "default": true }
       ],
       "settings": [
         {

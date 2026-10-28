@@ -16,7 +16,9 @@ export function layoutOption(): EChartsOption {
     animation: false,
     grid: { left: 56, right: 16, top: 16, bottom: 32 },
     tooltip: { trigger: 'axis', axisPointer: { type: 'line' } },
-    xAxis: { type: 'value', scale: true },
+    // No label at the axis edges: they are computed (mid ± h, or a spread past the outermost level,
+    // rounded outward) and can be long numbers; the nice ticks between them are labelled.
+    xAxis: { type: 'value', scale: true, axisLabel: { showMinLabel: false, showMaxLabel: false } },
     yAxis: { type: 'value', min: 0 },
   };
 }
@@ -47,6 +49,10 @@ export function dataOption(
         markLine: {
           silent: true,
           symbol: 'none',
+          // ECharts rounds a mark line's value to `precision` decimals (default 2) before placing it:
+          // a 100.015 mid was drawn on the best ask, and a mid under a cent was dropped as off-axis
+          // (code review, !485). 20 is ECharts' maximum; a mid below ~1e-20 still rounds to 0.
+          precision: 20,
           label: { show: false },
           lineStyle: { type: 'dashed', width: 1 },
           data: midLine ? [{ xAxis: model.mid }] : [],
