@@ -86,7 +86,8 @@ Status as of 2026-10-28, established from `app-shell.tsx` `mountViewContent` (th
 | Candlestick with volume | **finance pack** | **done** (#274): `finance.candlestick` | moved to the pack (ADR-0045 D9) |
 | Order book | **finance pack** | **done** (#295): `finance.order-book` | [features/packs/finance-order-book.md](../features/packs/finance-order-book.md); its draw rule is shared by the book panels |
 | Depth chart | **finance pack** | **done** (#296): `finance.depth-chart` | [features/packs/finance-depth-chart.md](../features/packs/finance-depth-chart.md); the order book's draw rule and colour helper |
-| Time and sales; depth ladder | finance pack | gap | #297, #298 (the set chosen when the finance panels were filed; the data is #294's `book` and `trades` tables) |
+| Time and sales | **finance pack** | **done** (#297): `finance.time-and-sales` | [features/packs/finance-time-and-sales.md](../features/packs/finance-time-and-sales.md); the `trades` table (#294) |
+| Depth ladder | finance pack | gap | #298 (the data is #294's `book` table) |
 | Code or text editor (`editor`, Monaco) | — | not built | **out of scope** (Phase 2/3). Publish accepts `editor` today and no client renders it, so it is removed from the accepted set (ADR-0045 D2). |
 | Geographic, scientific and operations packs | future packs | — | out of scope for this release |
 

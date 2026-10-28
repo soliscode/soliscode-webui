@@ -160,6 +160,11 @@ highlighted (the same bound). Tested at 2^53 − 1 and with a size just below an
   its expectations from the declaration, so this is the only test that sees a change to it (Codex
   design rounds 1 and 2).
 - `e2e/time-and-sales.spec.ts`: the panel declared from metadata alone on the dev harness's `trades`
-  table (the `book-sim` source's second projection) shows trades, NEW trades appear at the top (a later
-  top row is a different key, and the earlier top row has moved down), and the rows' `data-sequence`
-  values strictly decrease top to bottom: the order is the `tradeId` order, whatever the times.
+  table (the `book-sim` source's second projection) shows trades with a formatted time, price and
+  size; the rows' `data-sequence` values strictly decrease top to bottom (the `tradeId` order, whatever
+  the times), read in one evaluate; and a later read has a HIGHER top sequence, so new trades arrive
+  at the top. That an existing row's node moves down rather than being redrawn is pinned by the unit
+  test (the live cadence is not controlled in e2e). With the declared sort flipped to `asc`, the spec
+  fails.
+- Also pinned: hostile `symbol`, `side`, `price` and `size` values (markup) reach the page as literal
+  text and create no element; the tape carries no `aria-live`.

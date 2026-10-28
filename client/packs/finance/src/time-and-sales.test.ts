@@ -255,6 +255,26 @@ describe('finance.time-and-sales: the tape', () => {
     expect(col(h, 'side')).toEqual(['', '']);
   });
 
+  it('values reach the page as TEXT, never markup (hostile symbol, side, price and size)', () => {
+    const h = harness();
+    const hostile = '<img src=x onerror="alert(1)"><b>x</b>';
+    h.rows.push(trade(1, hostile, { symbol: hostile, side: hostile, size: hostile }));
+    timeAndSalesMount()(h.element, h.ctx);
+    runFrames();
+    expect(h.element.querySelectorAll('img, b, script')).toHaveLength(0);
+    expect(col(h, 'symbol')).toEqual([hostile]);
+    expect(col(h, 'side')).toEqual([hostile]);
+    expect(col(h, 'size')).toEqual([hostile]);
+  });
+
+  it('carries no aria-live region: a tape announcing every trade would drown a screen reader', () => {
+    const h = harness();
+    h.rows.push(...window5());
+    timeAndSalesMount()(h.element, h.ctx);
+    runFrames();
+    expect(h.element.querySelectorAll('[aria-live]')).toHaveLength(0);
+  });
+
   it('formats time from epoch microseconds (floored), sizes and prices as sent', () => {
     const at = new Date(Math.floor(T0 / 1000) + 5);
     const p = (n: number, w: number): string => String(n).padStart(w, '0');
