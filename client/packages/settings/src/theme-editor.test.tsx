@@ -170,9 +170,22 @@ describe('ThemeEditor', () => {
     const engine = new ThemeEngine({ store });
     await engine.loadUserThemes();
     expect(engine.unusableThemes().map((t) => t.id)).toEqual(['theme.light']);
+    engine.setColorTheme('theme.light'); // the colliding built-in is the ACTIVE theme
     await engine.deleteTheme('theme.light');
     expect(store.deleted).toEqual(['theme.light']);
     expect(engine.list('color').map((t) => t.id)).toContain('theme.light');
+    expect(engine.current().color).toBe('theme.light');
+    // The same with a colliding dark built-in: deleting it must not switch the active theme to light.
+    store.saved.splice(0, store.saved.length, {
+      id: 'theme.dark',
+      kind: 'color',
+      mode: 'dark',
+      tokens: { semantic: { '--sc-color-text': 'hsl(0 0% 90%)' } },
+    });
+    await engine.loadUserThemes();
+    engine.setColorTheme('theme.dark');
+    await engine.deleteTheme('theme.dark');
+    expect(engine.current().color).toBe('theme.dark');
   });
 
   it('the engine refuses to delete an id that is neither a registered nor an unusable user theme', async () => {
