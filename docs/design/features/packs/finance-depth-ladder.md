@@ -63,7 +63,7 @@ here).
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `levels` | integer 5..101 | 25 | the most rows shown (the ladder shows fewer when the panel is shorter: "Layout") |
-| `tickSize` | string | `""` | the ladder's tick, a positive plain decimal of at most 64 characters (`"0.05"`); empty derives it from the data (below). A STRING, not a number, so it is exact and never an exponent. A non-empty invalid value also derives it, and the caption says so ("tick 0.01, derived: tickSize is not a positive decimal") |
+| `tickSize` | string | `""` | the ladder's tick, a positive plain decimal of at most 64 characters (`"0.05"`); empty derives it from the data (below). A STRING, not a number, so it is exact and never an exponent. A non-empty invalid value also derives it, and the caption says so ("tick 0.01 (derived: tickSize is not a positive decimal) · Depth ladder for SYM") |
 | `autoCenter` | boolean | true | keep the focus in the central band (below); manual scrolling suspends it until "Center" |
 | `volumeColumn` | boolean | true | show the volume-at-price column (when `volume` is bound) |
 
@@ -126,10 +126,8 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
    row, except duplicates of one price. With a given tick that does not divide the prices (the issue's
    case: a 0.05 ladder over a 0.01 book), several do: their values are SUMMED. Only a size `hasSize`
    accepts (above zero, decided exactly) is summed, so a negative, zero or non-numeric size neither
-   counts nor cancels; a volume is summed by the same check. A sum of plain decimal strings and integers
-   of at most 64 characters each is exact (BigInt); a sum that includes a float64 or a longer decimal is
-   exact when `exact()` reads every contributor (a float64 through its shortest decimal form, so
-   `0.1 + 0.2` is `0.3`) and numeric otherwise. A
+   counts nor cancels; a volume is summed by the same check. How a sum is computed and shown is in
+   "Formatting" (a sum is exact when `exact()` reads every contributor). A
    grid row is the best bid if one of its prices is, and the last row if one of its prices is.
 3. **Best and last.** The best bid is the highest grid row with a summed bid size; the best ask the
    lowest with a summed ask size. The LAST row is the grid row of a data row whose `last` is true.
@@ -181,13 +179,18 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
 - **sizes and volume** are formatted by the COLUMN's kind, which one column cannot mix (round 3: by
   the kind of SUM, a de-DE column showed 3,000 as `3.000` beside 3.3 as `3.3`), the same for one
   contributor or several, and as the order book shows the same values:
-  - DECIMAL STRINGS: plain text at the sum's scale (as sent, for one contributor), exact;
+  - DECIMAL STRINGS: plain text at the sum's scale (as sent, for one contributor), exact. A string
+    `exact()` refuses (over 64 characters) is shown as sent when alone and `—` when summed, so a
+    string column never switches to a locale's convention;
   - NUMBERS: through `Intl.NumberFormat` in the viewer's locale; an exact sum of numbers (every one
     read by `exact()`, float64s through their shortest form, so `0.1 + 0.2` is `0.3`) is formatted
-    from its exact decimal string with the fraction digits set to its scale (`format('3.30')` is
-    `3,30` in de-DE), so integral and fractional values share one convention;
-  - a sum is exact when `exact()` reads every contributor, and numeric (`Number`) otherwise; a mix
-    of strings and numbers in one cell (not one column kind) is numeric through `Intl`;
+    from its exact decimal string (`format('3.3')` is `3,3` in de-DE) with no trailing zeros and at
+    most the sum's scale in fraction digits, capped at 20 (the limit of an engine before
+    NumberFormat v3; a float in [1e-6, 1) can reach a scale of 22), so integral and fractional values
+    share one convention and a sum shows as the order book shows the same number;
+  - a sum is exact when `exact()` reads every contributor, and numeric (`Number`) otherwise; a
+    number `exact()` refuses (an exponent form) and a mix of strings and numbers in one cell (not
+    one column kind) are numeric, through the order book's size format;
   - any non-finite value or sum (`Infinity`) is `—`; no contributor (zero, absent, or not a level) is
     an empty cell.
 - Every value reaches the DOM through `textContent`.
@@ -217,7 +220,9 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
   option. Each row
   carries `data-price`, and `data-best-bid`, `data-best-ask`, `data-last` when they apply. The last
   row's price cell is bold and outlined; the best bid's and best ask's size cells are shaded with the
-  bid and ask colours.
+  bid and ask colours. Both come from the stylesheet through those attributes (the side colours as
+  custom properties on the root), never per-cell inline styles, so a moving marker is two attribute
+  records.
 - **Accessibility.** The root is focusable (`tabindex=0`), `role="group"`, with an `aria-label`
   "Depth ladder for SYM" written only on change; the arrows and Page keys scroll when it has focus.
   "Center" is a real `<button type="button">`. No `aria-live`: a ladder announcing every size change
