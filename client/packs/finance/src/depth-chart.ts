@@ -16,7 +16,7 @@ import type { MountPanel, PanelContext, PanelInstance } from '@soliscode/panel-s
 import { EMPTY_TEXT, SELECT_TEXT, bookState } from './book-state.js';
 import { dataOption, depthLabel, layoutOption } from './depth-chart-option.js';
 import { depthModel, type DepthOptions } from './depth-model.js';
-import { isCanvasColor, sideColors, type SideColors } from './side-colors.js';
+import { canvasColor, sideColors, type SideColors } from './side-colors.js';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer]);
 
@@ -28,7 +28,7 @@ type State = 'book' | 'select' | 'empty' | 'unplottable';
 
 /** The colours: a colour setting the canvas can paint, else the theme's chart up/down tokens. */
 export function depthColors(ctx: Pick<DepthContext, 'settings' | 'theme'>): SideColors {
-  return sideColors(ctx, BID_COLOR, ASK_COLOR, isCanvasColor);
+  return sideColors(ctx, BID_COLOR, ASK_COLOR, canvasColor);
 }
 
 export interface ChartOptions extends DepthOptions {

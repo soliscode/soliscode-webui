@@ -63,10 +63,14 @@ paint. A setting OR theme token that fails the check is skipped (setting, then t
 fallback), so an unpaintable value never reaches the DOM or the chart. The order book paints with CSS
 and checks `CSS.supports('color', …)`. The depth chart paints on a canvas, which cannot resolve what
 CSS can (a custom-property reference such as `var(--brand)`), and a `color` setting accepts any string
-(`settings-service.ts`). So it checks `isCanvasColor` (in `side-colors.ts`, shared since #309 with the candlestick, whose colours reach ECharts' tooltip markers' `style` attribute): the value is assigned to a 2D context's
-`fillStyle` from two different starting colours, and is paintable only if both land on the same value
-(an unparseable one leaves each start in place). Measured in Chromium: `#123456`, `rgb(1, 2, 3)`,
-`red`, `hsl(120 50% 50%)`, `transparent` and `currentColor` pass; `var(--x)` passes `CSS.supports`
+(`settings-service.ts`). So it uses `canvasColor` (in `side-colors.ts`, shared since #309 with the
+candlestick): the value is assigned to a 2D context's `fillStyle` from two different starting
+colours, is paintable only if both land on the same value (an unparseable one leaves each start in
+place), and what the chart gets is the canvas's own SERIALISATION of it, never the input. A browser
+parses comments inside a colour, so a raw value could carry `;position:fixed` or markup into
+ECharts' HTML tooltip; its serialisation (`#010203`) cannot (#309, measured in Chromium and WebKit;
+see finance-candlestick.md). Measured in Chromium: `#123456`, `rgb(1, 2, 3)`, `red`,
+`hsl(120 50% 50%)`, `transparent` and `currentColor` (as black) pass; `var(--x)` passes `CSS.supports`
 but fails the canvas check; `url(/x)`, `red;background:url(x)` and `` fail both. That classification
 is the browser's own parsing, measured, not a unit test: the unit tests use a fake 2D context that
 parses only hex and `rgb()`, and pin the PANEL's use of the check (a value the check refuses, from a

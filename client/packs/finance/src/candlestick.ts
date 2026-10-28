@@ -6,8 +6,8 @@
  * time. The `time` slot is plotted on a time axis: a timestamp column arrives in epoch milliseconds (the
  * shell converts), and an int64 column is read as epoch milliseconds.
  *
- * Colours: the `finance.candlestick.upColor` / `downColor` settings when set, else the theme's chart
- * up/down tokens. Everything else (text, axes, font) comes from the shell's own chart theme, so the
+ * Colours: a paintable `finance.candlestick.upColor` / `downColor` setting, else a paintable theme
+ * up/down token, else a fixed fallback, handed to ECharts in the canvas's own serialisation (#309). Everything else (text, axes, font) comes from the shell's own chart theme, so the
  * panel matches the core charts.
  */
 import { BarChart, CandlestickChart } from 'echarts/charts';
@@ -22,7 +22,7 @@ import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { MountPanel, PanelContext, PanelInstance } from '@soliscode/panel-sdk';
 
-import { isCanvasColor, sideColors } from './side-colors.js';
+import { canvasColor, sideColors } from './side-colors.js';
 import {
   layoutOption,
   seriesOption,
@@ -61,7 +61,7 @@ function currentZoom(
  * so an unchecked `red;position:fixed;…` injected CSS into the page (#309).
  */
 export function candleColors(ctx: Pick<PanelContext, 'settings' | 'theme'>): CandleColors {
-  const { bid, ask } = sideColors(ctx, UP_COLOR, DOWN_COLOR, isCanvasColor);
+  const { bid, ask } = sideColors(ctx, UP_COLOR, DOWN_COLOR, canvasColor);
   return { up: bid, down: ask };
 }
 

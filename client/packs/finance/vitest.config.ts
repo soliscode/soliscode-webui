@@ -11,6 +11,7 @@ export default mergeConfig(
       coverage: {
         provider: 'v8',
         include: ['src/**'],
+        exclude: ['src/canvas-colour-fake.ts'],
       },
     },
   })

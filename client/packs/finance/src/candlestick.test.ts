@@ -241,6 +241,26 @@ describe('finance.candlestick mount', () => {
     expect(candleColors(h.ctx).up).toBe('#111111');
   });
 
+  it('the value handed to ECharts is the canvas serialisation, never the input (#309 review)', () => {
+    // A browser's colour parser accepts comments, so this parses as ONE colour (rgb(1,2,3)) while
+    // carrying markup and declarations; only its serialisation, #010203, may reach ECharts' HTML.
+    const h = harness({});
+    h.settings.set(UP_COLOR, 'rgb(1,2,3/*"><style>body{display:none}</style>;position:fixed*/)');
+    h.settings.set(DOWN_COLOR, '#ABCDEF');
+    expect(candleColors(h.ctx)).toEqual({ up: '#010203', down: '#abcdef' });
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set(...RISE_AND_FALL());
+    h.change();
+    runFrames();
+    expect(injected(h)).toEqual([]);
+    // No element the payload could have injected, and no injected declaration anywhere.
+    expect(h.element.querySelectorAll('style, img')).toHaveLength(0);
+    const styles = [...h.element.querySelectorAll('[style]')].map(
+      (n) => n.getAttribute('style') ?? ''
+    );
+    expect(styles.filter((st) => st.includes('display:none') && st.includes('body'))).toEqual([]);
+  });
+
   it('valid colours still reach the bars and the tooltip marker, black and white included', () => {
     const h = harness({});
     h.settings.set(UP_COLOR, '#000000');
@@ -253,6 +273,15 @@ describe('finance.candlestick mount', () => {
     expect(optionOf(h.element).series?.[0]?.itemStyle).toEqual(
       expect.objectContaining({ color: '#000000', color0: '#ffffff' })
     );
+    // The tooltip marker: a rising bar's marker is painted in the up colour.
+    echarts
+      .getInstanceByDom(h.element)
+      ?.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 0 });
+    runFrames();
+    const styles = [...h.element.querySelectorAll('[style]')].map(
+      (n) => n.getAttribute('style') ?? ''
+    );
+    expect(styles.some((st) => st.includes('background-color:#000000'))).toBe(true);
   });
 
   it('with neither a setting nor a token, fixed fallbacks still draw both directions', () => {

@@ -775,6 +775,11 @@ describe('finance.depth-chart: options and colours', () => {
     h.settings.set(BID_COLOR, '#000000');
     h.settings.set(ASK_COLOR, '#ffffff');
     expect(depthColors(h.ctx)).toEqual({ bid: '#000000', ask: '#ffffff' });
+    // The chart gets the canvas's serialisation, never the input (#309): a comment payload that parses
+    // as one colour reaches ECharts as a plain hex.
+    h.settings.set(BID_COLOR, '#ABCDEF');
+    h.settings.set(ASK_COLOR, 'rgb(1,2,3/*;position:fixed*/)');
+    expect(depthColors(h.ctx)).toEqual({ bid: '#abcdef', ask: '#010203' });
     // CSS accepts a custom-property reference; a canvas cannot paint one, so it falls back.
     vi.stubGlobal('CSS', { supports: () => true });
     h.settings.set(BID_COLOR, 'var(--brand)');
