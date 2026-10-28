@@ -2,14 +2,8 @@ import type { PanelContext, PanelProblem, SlotRow, SlotValue } from '@soliscode/
 import type { SettingsAccessor } from '@soliscode/settings';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  ASK_COLOR,
-  BID_COLOR,
-  EMPTY_TEXT,
-  SELECT_TEXT,
-  bookColors,
-  orderBookMount,
-} from './order-book.js';
+import { EMPTY_TEXT, SELECT_TEXT } from './book-state.js';
+import { ASK_COLOR, BID_COLOR, bookColors, orderBookMount } from './order-book.js';
 
 /** A manual frame queue: a paint happens only when the test runs the frames. */
 let frames: (() => void)[] = [];

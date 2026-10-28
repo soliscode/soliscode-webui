@@ -9,6 +9,11 @@ import type { SlotRow } from '@soliscode/panel-sdk';
 
 import { isPositiveDecimal } from './decimal.js';
 
+/** What the book panels show when the rows are not one instrument's whole book (`select`). */
+export const SELECT_TEXT = 'Select an instrument';
+/** What they show for an empty subscription (`empty`). */
+export const EMPTY_TEXT = 'No order book to show';
+
 export type BookState =
   /**
    * The subscription is empty: linked to a symbol the source has no book for, the moment after mount
