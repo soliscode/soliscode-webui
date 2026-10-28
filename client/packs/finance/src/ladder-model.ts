@@ -7,7 +7,17 @@ import type { SlotRow, SlotValue } from '@soliscode/panel-sdk';
 
 import { hasSize } from './book-state.js';
 import { isPlainDecimal } from './decimal.js';
-import { add, align, compare, exact, key, step, ticksBetween, type Exact } from './exact.js';
+import {
+  add,
+  align,
+  compare,
+  exact,
+  floorOnGrid,
+  key,
+  step,
+  ticksBetween,
+  type Exact,
+} from './exact.js';
 import { MAX_PRICE_LENGTH, sizeText } from './order-book-model.js';
 
 export const ROW_HEIGHT = 20;
@@ -43,11 +53,14 @@ export type LadderBook =
       /** The scale the price column is shown at: the larger of the tick's and the prices'. */
       readonly scale: number;
     }
-  | {
-      readonly kind: 'unplottable';
-      /** `price`: a price is not an exact decimal; `span`: the derived tick is implausibly fine. */
-      readonly reason: 'price' | 'span';
-    };
+  /** A price is not an exact decimal. */
+  | { readonly kind: 'unplottable'; readonly reason: 'price' }
+  /**
+   * The derived tick is implausibly fine. `grid` is the refined running grid, which the caller KEEPS
+   * (review of !489): the refinement lasts until a link change, so a noisy feed stays unplottable
+   * rather than flicker as the noisy price leaves and re-enters the window.
+   */
+  | { readonly kind: 'unplottable'; readonly reason: 'span'; readonly grid: Grid };
 
 /** The running grid of one symbol (design round 2): carried across paints, restarted on a link change. */
 export interface Grid {
@@ -121,7 +134,7 @@ function runningGrid(
     tick,
     gcd: g === 0n ? undefined : tick,
     derived: true,
-    scale: Math.max(scale, usable?.scale ?? 0),
+    scale, // already the running maximum: it includes the prior tick's scale, which is the prior grid's
   };
 }
 
@@ -132,7 +145,7 @@ export function deriveTick(prices: readonly Exact[]): Exact {
 
 /** The grid row of `p`: `origin + floor((p − origin) / tick) × tick`, floored toward −∞. */
 function gridRow(p: Exact, tick: Exact, origin: Exact): Exact {
-  return step(origin, ticksBetween(p, origin, tick), tick);
+  return floorOnGrid(p, tick, origin);
 }
 
 /**
@@ -165,12 +178,12 @@ export function ladderBook(
       hi = compare(p, hi) > 0 ? p : hi;
     }
     if (ticksBetween(hi, lo, tick) > MAX_SPAN_TICKS) {
-      return { kind: 'unplottable', reason: 'span' };
+      return { kind: 'unplottable', reason: 'span', grid: running };
     }
   }
   const grid = new Map<
     string,
-    { price: Exact; bid: SlotValue[]; ask: SlotValue[]; volume: SlotValue[]; last: boolean }
+    { price: Exact; bid: SlotValue[]; ask: SlotValue[]; volume: SlotValue[] }
   >();
   let lastRow: Exact | undefined;
   rows.forEach((row, i) => {
@@ -178,7 +191,7 @@ export function ladderBook(
     const k = key(price);
     let g = grid.get(k);
     if (g === undefined) {
-      g = { price, bid: [], ask: [], volume: [], last: false };
+      g = { price, bid: [], ask: [], volume: [] };
       grid.set(k, g);
     }
     if (hasSize(row, 'bidSize')) {
@@ -192,7 +205,6 @@ export function ladderBook(
       g.volume.push(volume);
     }
     if (row.get('last') === true) {
-      g.last = true;
       // Several marked rows can be observed between an event's callbacks: the highest wins.
       if (lastRow === undefined || compare(price, lastRow) > 0) {
         lastRow = price;
@@ -244,7 +256,8 @@ function halve(x: Exact): Exact {
 /** A volume worth summing: above zero, decided exactly (as `hasSize`). */
 function isPositiveValue(value: SlotValue | undefined): value is SlotValue {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && value > 0;
+    // An infinite volume is summed, so it shows `—` as an infinite size does; NaN is not above zero.
+    return value > 0;
   }
   if (typeof value === 'string') {
     return hasSize(
@@ -330,11 +343,16 @@ export function priceLabel(price: Exact, scale: number): string {
 }
 
 /**
- * The rows shown for the rows container's height: `levels` at most, at least 1, always odd. With no
- * measurable height, `levels` (made odd).
+ * The rows shown for the rows' available height: `levels` at most, at least 1, always odd. An
+ * UNMEASURED panel (`undefined`: hidden or not laid out) shows `levels` (made odd); a measured height
+ * too small for one row shows 1 (review of !489: 0 px read as unmeasured, so 40 px showed 25 rows).
  */
-export function rowsShown(height: number, levels: number, rowHeight = ROW_HEIGHT): number {
-  const fit = height > 0 && rowHeight > 0 ? Math.floor(height / rowHeight) : levels;
+export function rowsShown(
+  height: number | undefined,
+  levels: number,
+  rowHeight = ROW_HEIGHT
+): number {
+  const fit = height !== undefined && rowHeight > 0 ? Math.floor(height / rowHeight) : levels;
   const n = Math.max(1, Math.min(levels, fit));
   return n % 2 === 0 ? n - 1 : n;
 }

@@ -114,11 +114,15 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
      frames feed the grid (a select frame can hold another symbol's rows). Both reset on a link change
      (a different symbol); a refinement lasts until then, so one stray finer print keeps the finer
      tick and one noisy float price keeps the book unplottable, with the caption and `tickSize` as
-     the remedy. The tick is always shown in the caption.
+     the remedy (the panel keeps the refined grid an implausible-span frame returns, so the book does
+     not flicker back as the noisy price leaves the window; on a link change into a noisy book, that
+     grid is kept with no anchor). The tick is always shown in the caption.
    - **Given** (`tickSize`): the grid is the multiples of the tick from zero; a price belongs to the
      row `floor(p / tick) × tick`. It never changes.
    - The row of any price `p` is `origin + floor((p − origin) / tick) × tick` (origin 0 for a given
-     tick).
+     tick), computed ENTIRELY in BigInt (`floorOnGrid`): a tick count through a `Number` rounds beyond
+     2^53 ticks, which a given tick of `0.00000001` reaches at 90,071,992.55 (MR review). `Number`
+     tick counts are used only for comparisons (the band, the span).
    - **Implausible span**: a derived tick so fine that the book's prices span more than 1,000,000
      ticks (float noise: a feed walking `p += 0.01` as float64s sends `100.02000000000001`, deriving a
      tick of 1e-14) makes the book unplottable, with "This book cannot be laddered: set tickSize". The
@@ -128,7 +132,8 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
    row, except duplicates of one price. With a given tick that does not divide the prices (the issue's
    case: a 0.05 ladder over a 0.01 book), several do: their values are SUMMED. Only a size `hasSize`
    accepts (above zero, decided exactly) is summed, so a negative, zero or non-numeric size neither
-   counts nor cancels; a volume is summed by the same check. How a sum is computed and shown is in
+   counts nor cancels; a volume is summed by the same check (above zero; an infinite one shows `—`, as
+   an infinite size does). How a sum is computed and shown is in
    "Formatting" (a sum is exact when `exact()` reads every contributor). A
    grid row is the best bid if one of its prices is, and the last row if one of its prices is.
 3. **Best and last.** The best bid is the highest grid row with a summed bid size; the best ask the
@@ -162,7 +167,7 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
      pages (2, × the rows shown × the row height) is ACCUMULATED, and the anchor moves one tick per
      row height accumulated, the remainder kept (a trackpad's stream of small events and its momentum
      scroll by distance, not by event count). Up for a negative `deltaY`. A `deltaY` of 0 (a
-     horizontal swipe) does nothing. The listener is non-passive and calls `preventDefault`, so the
+     horizontal swipe) does nothing and is not prevented (the macOS back-swipe still works). The listener is non-passive and calls `preventDefault`, so the
      panel or the page does not scroll too.
    - A wheel event with `ctrlKey` (Ctrl+wheel, a trackpad pinch) is left alone (no `preventDefault`),
      so browser zoom still works over the ladder.
@@ -171,7 +176,7 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
    - Any scroll that moves the anchor SUSPENDS auto-center. The "Center" control (shown while
      suspended, or always when the option is off) moves the anchor to the focus and, if the option is
      on, resumes auto-center; it then moves focus to the ladder's root (`preventScroll`), since it
-     hides itself.
+     hides itself. With the option off it stays, and keeps focus.
 
 ## Values and formatting
 
@@ -210,7 +215,8 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
   `n = min(levels, floor(available / rowHeight))`, then made ODD by taking one fewer when even, and at
   least 1: a panel shorter than five rows shows fewer, never clipped rows (the band,
   `floor((n − 1) / 4)`, is then 0, so the anchor follows the focus every move). With no measurable
-  height (hidden or unlaid-out), `n` = `levels`, made odd. The root has `overflow: hidden`, so the
+  height (a `clientHeight` of 0: hidden or unlaid-out), `n` = `levels`, made odd; a laid-out root too
+  short for the bar and the header shows 1 row. The root has `overflow: hidden`, so the
   panel never scrolls natively.
 - **Rendering.** Plain DOM: the root (`.sc-fin-dl`, `data-state` `book`, `select`, `empty` or
   `unplottable`) persists across states, so focus survives them. In the book state, a table of `n`
@@ -264,12 +270,14 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
     a negative price it does not divide;
   - sums and formatting by the column's kind: only `hasSize` values; decimal strings as plain text;
     numbers through `Intl` (exact sums from their decimal string, so `0.1 + 0.2` is `0.3`), checked in
-    de-DE with 3000 and 3.3 in one column (`3.000` and `3,3`); numeric beyond 64 characters; `—` for
-    any non-finite value;
+    de-DE with 3000 and 3.3 in one column (`3.000` and `3,3`); a decimal string over 64 characters
+    shown as sent alone and `—` summed; an exact string format beyond a double's digits; `—` for any
+    non-finite value;
   - best bid and ask; the last row, with two marked rows (the higher) and none (the mid);
   - the focus, including a negative one-tick-spread mid;
   - the rows shown (always odd; an even `levels` shows one fewer); the band at `b` and `b + 1` on both
-    sides for `n` = 5, 7 and 25; first book, link change (restarts and resumes), resync through empty, select or unplottable (keeps);
+    sides for `n` = 7 and 25 (and `n` = 5 at a MEASURED height in the panel test, with Page and the wheel
+    at the measured `n` and the token's row height); first book, link change (restarts and resumes), resync through empty, select or unplottable (keeps);
   - wheel normalisation (a pixel stream accumulates, a line-mode notch, `deltaY` 0 ignored, `ctrlKey`
     left alone), arrows and pages, suspension, Center;
   - unplottable books (an exponent-form price, 65 characters, a missing price on a gap row, an

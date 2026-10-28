@@ -42,6 +42,8 @@ test('the finance depth ladder keeps the last price in its central band on a liv
 });
 
 interface Sample {
+  /** The root's `data-state`: only book samples are judged (a resync can pass through empty). */
+  readonly state: string | null;
   readonly prices: (string | null)[];
   /** Index of the row marked last, or -1. */
   readonly last: number;
@@ -78,6 +80,26 @@ async function openLadder(page: Page): Promise<void> {
     }
   }
 
+  // The stylesheet takes effect: every row is exactly the density token's height, and the best bid's
+  // size cell is shaded (not transparent).
+  const styled = await ladder.evaluate((root) => {
+    const token = getComputedStyle(root).getPropertyValue('--sc-fin-dl-row').trim();
+    const heights = [...root.querySelectorAll<HTMLElement>('tbody .sc-fin-dl__row')].map(
+      (tr) => `${String(tr.getBoundingClientRect().height)}px`
+    );
+    const best = root.querySelector('tbody tr[data-best-bid] .sc-fin-dl__bid');
+    return {
+      token,
+      heights,
+      shading: best === null ? null : getComputedStyle(best).backgroundColor,
+    };
+  });
+  expect(styled.token).toMatch(/^\d+px$/);
+  expect(new Set(styled.heights)).toEqual(new Set([styled.token]));
+  if (styled.shading !== null) {
+    expect(styled.shading).not.toBe('rgba(0, 0, 0, 0)');
+  }
+
   // Sampled in ONE evaluate, so the book cannot move between a sample's reads.
   const samples: Sample[] = await ladder.evaluate(async (root) => {
     const out: Sample[] = [];
@@ -87,6 +109,7 @@ async function openLadder(page: Page): Promise<void> {
       const last = trs.findIndex((tr) => tr.hasAttribute('data-last'));
       const box = trs[last]?.getBoundingClientRect();
       out.push({
+        state: root.getAttribute('data-state'),
         prices: trs.map((tr) => tr.getAttribute('data-price')),
         last,
         lastInViewport:
@@ -97,9 +120,11 @@ async function openLadder(page: Page): Promise<void> {
     return out;
   });
 
-  const marked = samples.filter((s) => s.last !== -1);
+  const books = samples.filter((s) => s.state === 'book');
+  expect(books.length / samples.length).toBeGreaterThanOrEqual(0.9);
+  const marked = books.filter((s) => s.last !== -1);
   // None can be observed between one event's callbacks (the old row's mark cleared first); most can.
-  expect(marked.length / samples.length).toBeGreaterThanOrEqual(0.9);
+  expect(marked.length / books.length).toBeGreaterThanOrEqual(0.9);
   for (const sample of marked) {
     // The band for 5 rows is ±1 tick around the middle row (index 2).
     expect(sample.last, sample.prices.join(' ')).toBeGreaterThanOrEqual(1);
@@ -107,7 +132,7 @@ async function openLadder(page: Page): Promise<void> {
     expect(sample.lastInViewport).toBe(true);
   }
   // The anchor followed the market: the middle row took at least two prices.
-  expect(new Set(samples.map((s) => s.prices[2])).size).toBeGreaterThanOrEqual(2);
+  expect(new Set(books.map((s) => s.prices[2])).size).toBeGreaterThanOrEqual(2);
 }
 
 // Opt-in (environment-sensitive, as perf.spec.ts): a wheel storm over a 101-level ladder in a viewport

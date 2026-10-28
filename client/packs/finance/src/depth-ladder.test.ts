@@ -25,7 +25,7 @@ const runFrames = (): void => {
     f();
   }
 };
-let observers: { cb: () => void; disconnected: boolean }[] = [];
+let observers: { cb: () => void; disconnected: boolean; targets: Element[] }[] = [];
 beforeEach(() => {
   frames = [];
   observers = [];
@@ -36,13 +36,14 @@ beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      private readonly entry: { cb: () => void; disconnected: boolean };
+      private readonly entry: { cb: () => void; disconnected: boolean; targets: Element[] };
       constructor(cb: () => void) {
-        this.entry = { cb, disconnected: false };
+        this.entry = { cb, disconnected: false, targets: [] };
         observers.push(this.entry);
       }
-      observe(): void {
-        // The test drives `resized()` instead.
+      observe(target: Element): void {
+        // Recorded (the test asserts the root is observed); `resized()` drives the callback.
+        this.entry.targets.push(target);
       }
       disconnect(): void {
         this.entry.disconnected = true;
@@ -763,6 +764,26 @@ describe('finance.depth-ladder: options, colours, lifecycle', () => {
 });
 
 describe('finance.depth-ladder: read-only by construction', () => {
+  it('at runtime, every listener the mount adds is on the root or the Center button', () => {
+    const receivers: EventTarget[] = [];
+    const spy = vi.spyOn(EventTarget.prototype, 'addEventListener');
+    spy.mockImplementation(function (this: EventTarget) {
+      receivers.push(this);
+    });
+    try {
+      const h = harness();
+      h.rows.push(...book());
+      depthLadderMount()(h.element, h.ctx);
+      runFrames();
+      expect(receivers).toHaveLength(3);
+      for (const r of receivers) {
+        expect([rootOf(h), centerButton(h)]).toContain(r);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('the only mount call passes the narrowed context', () => {
     const source = readFileSync(join(import.meta.dirname, 'depth-ladder.ts'), 'utf8');
     expect(source.match(/\bmount\(element, /g)).toEqual(['mount(element, ']);
@@ -801,13 +822,166 @@ describe('finance.depth-ladder: read-only by construction', () => {
       ]) {
         expect(banned.test(source), `${file} matches ${String(banned)}`).toBe(false);
       }
-      // Every listener is on the panel's own nodes: the root and the Center button.
-      const receivers = [...source.matchAll(/(\w+)\s*\.\s*(?:add|remove)EventListener/g)].map(
-        (m) => m[1]
-      );
-      for (const receiver of receivers) {
-        expect(['root', 'center'], `${file}: ${String(receiver)}`).toContain(receiver);
-      }
+      // Every listener is on the panel's own nodes: EVERY occurrence is `root.` or `center.` (a bare
+      // call registers on window; `root.getRootNode().` or `ownerDocument.` reach the document), and
+      // no `on<event> =` property handler (review of !489).
+      const occurrences = source.match(/(?:add|remove)EventListener/g)?.length ?? 0;
+      const own = source.match(/\b(?:root|center)\.(?:add|remove)EventListener/g)?.length ?? 0;
+      expect(own, `${file}: listeners not on root or center`).toBe(occurrences);
+      expect(/\.on[a-z]+\s*=[^=]/.test(source), `${file}: an on<event> handler`).toBe(false);
     }
+  });
+});
+
+describe('finance.depth-ladder: review of !489', () => {
+  const floatBook = (symbol: string, extra: SlotRow[] = []): SlotRow[] => [
+    ...extra,
+    row({ symbol, price: 100.01, bidSize: 0, askSize: 1, last: true }),
+    row({ symbol, price: 100, bidSize: 1, askSize: 0 }),
+  ];
+
+  it('a span refinement is KEPT until a link change: book, noisy, clean stays unplottable', () => {
+    const h = harness();
+    h.rows.push(...floatBook('X'));
+    mounted(h);
+    expect(stateOf(h)).toBe('book');
+    h.rows.splice(
+      0,
+      h.rows.length,
+      ...floatBook('X', [row({ symbol: 'X', price: 100.02000000000001, bidSize: 0, askSize: 1 })])
+    );
+    h.change();
+    runFrames();
+    expect(message(h).textContent).toBe(SPAN_TEXT);
+    h.rows.splice(0, h.rows.length, ...floatBook('X'));
+    h.change();
+    runFrames();
+    expect(stateOf(h)).toBe('unplottable'); // no flicker back
+    h.rows.splice(0, h.rows.length, ...floatBook('Y'));
+    h.change();
+    runFrames();
+    expect(stateOf(h)).toBe('book'); // a link change restarts the grid
+    expect(middle(h)).toBe('100.01');
+  });
+
+  it('a link change INTO a noisy book: the next clean book of that symbol stays unplottable', () => {
+    const h = harness();
+    h.rows.push(...floatBook('X'));
+    mounted(h);
+    h.rows.splice(
+      0,
+      h.rows.length,
+      ...floatBook('Y', [row({ symbol: 'Y', price: 100.02000000000001, bidSize: 0, askSize: 1 })])
+    );
+    h.change();
+    runFrames();
+    expect(message(h).textContent).toBe(SPAN_TEXT);
+    h.rows.splice(0, h.rows.length, ...floatBook('Y'));
+    h.change();
+    runFrames();
+    expect(stateOf(h)).toBe('unplottable');
+  });
+
+  it('layout wiring at a MEASURED n (5 of 25 levels, 28 px rows): band, Page and wheel use n and the row height', () => {
+    const h = harness();
+    h.tokens.set('--sc-row-height', '28px');
+    h.rows.push(...book({ asks: 10, bids: 10 }));
+    mounted(h);
+    resized(h, BAR_HEIGHT + 28 + 5 * 28);
+    runFrames();
+    expect(observers[0]?.targets).toEqual([rootOf(h)]);
+    expect(rowsOf(h)).toHaveLength(5);
+    expect(middle(h)).toBe('100.01');
+    // The band for n = 5 is ±1 (for 25 levels it would be ±6): a 2-tick move of the last jumps.
+    h.rows.splice(0, h.rows.length, ...book({ asks: 10, bids: 10, last: '100.03' }));
+    h.change();
+    runFrames();
+    expect(middle(h)).toBe('100.03');
+    key(h, 'PageDown'); // n − 1 = 4, not levels − 1
+    runFrames();
+    expect(middle(h)).toBe('99.99');
+    key(h, 'PageUp'); // and back up by 4
+    runFrames();
+    expect(middle(h)).toBe('100.03');
+    key(h, 'PageDown');
+    runFrames();
+    expect(middle(h)).toBe('99.99');
+    wheel(h, { deltaY: -20 }); // under one 28 px row: no move
+    runFrames();
+    expect(middle(h)).toBe('99.99');
+    wheel(h, { deltaY: -8 }); // 28 px accumulated: one tick
+    runFrames();
+    expect(middle(h)).toBe('100.00');
+  });
+
+  it('a laid-out root too short for the bar and header shows 1 row, not levels', () => {
+    const h = harness();
+    h.rows.push(...book());
+    mounted(h);
+    resized(h, 40);
+    runFrames();
+    expect(rowsOf(h)).toHaveLength(1);
+  });
+
+  it('a resync through a SELECT or an UNPLOTTABLE frame keeps the anchor and the suspension', () => {
+    for (const between of [
+      book().filter((r) => r.get('askSize') === 0), // one-sided: select
+      [...book(), row({ symbol: 'X', price: '1e5', bidSize: 0, askSize: 1 })], // unplottable
+    ]) {
+      const h = harness({ options: { levels: 7 } });
+      h.rows.push(...book());
+      mounted(h);
+      key(h, 'PageUp');
+      runFrames();
+      h.rows.splice(0, h.rows.length, ...between);
+      h.change();
+      runFrames();
+      expect(stateOf(h)).not.toBe('book');
+      h.rows.splice(0, h.rows.length, ...book());
+      h.change();
+      runFrames();
+      expect(middle(h)).toBe('100.07');
+      expect(centerButton(h).style.display).toBe('');
+      h.element.remove();
+    }
+  });
+
+  it("keys from the Center button are not the ladder's; Center resets the wheel remainder", () => {
+    const h = harness({ options: { levels: 7 } });
+    h.rows.push(...book());
+    mounted(h);
+    key(h, 'ArrowUp');
+    runFrames();
+    const fromButton = new KeyboardEvent('keydown', {
+      key: 'ArrowUp',
+      cancelable: true,
+      bubbles: true,
+    });
+    centerButton(h).dispatchEvent(fromButton);
+    expect(fromButton.defaultPrevented).toBe(false);
+    runFrames();
+    expect(middle(h)).toBe('100.02');
+    wheel(h, { deltaY: -10 }); // half a row pending
+    centerButton(h).click();
+    runFrames();
+    wheel(h, { deltaY: -10 }); // would complete a row had Center kept the remainder
+    runFrames();
+    expect(middle(h)).toBe('100.01');
+  });
+
+  it('a horizontal swipe (deltaY 0) is left alone', () => {
+    const h = harness();
+    h.rows.push(...book());
+    mounted(h);
+    expect(wheel(h, { deltaX: 50, deltaY: 0 }).defaultPrevented).toBe(false);
+  });
+
+  it('with auto-center off, Center keeps focus on itself (it does not hide)', () => {
+    const h = harness({ options: { levels: 7, autoCenter: false } });
+    h.rows.push(...book());
+    mounted(h);
+    centerButton(h).focus();
+    centerButton(h).click();
+    expect(document.activeElement).toBe(centerButton(h));
   });
 });

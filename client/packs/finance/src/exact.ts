@@ -71,10 +71,21 @@ function floorDiv(x: bigint, y: bigint): bigint {
   return x % y !== 0n && x < 0n !== y < 0n ? q - 1n : q;
 }
 
-/** `floor(p / tick) × tick`, exactly: the grid row a price belongs to. `tick` must be positive. */
-export function floorTo(p: Exact, tick: Exact): Exact {
-  const [x, t, scale] = align(p, tick);
-  return { units: floorDiv(x, t) * t, scale };
+/**
+ * The grid row of `p`, EXACTLY: `origin + floor((p − origin) / tick) × tick`, floored toward −∞, at
+ * the grid's scale (the larger of the origin's and the tick's). All in BigInt: a tick COUNT through a
+ * `Number` would round beyond 2^53 ticks (review of !489: a 0.00000001 tick over prices from
+ * 90,071,992.55 landed sizes on a neighbour). `tick` must be positive.
+ */
+export function floorOnGrid(p: Exact, tick: Exact, origin: Exact): Exact {
+  const scale = Math.max(p.scale, tick.scale, origin.scale);
+  const at = (x: Exact): bigint => x.units * 10n ** BigInt(scale - x.scale);
+  const o = at(origin);
+  const t = at(tick);
+  const units = o + floorDiv(at(p) - o, t) * t;
+  const gridScale = Math.max(origin.scale, tick.scale);
+  // Exact: origin and tick, hence every grid price, are multiples of 10^(scale − gridScale) units.
+  return { units: units / 10n ** BigInt(scale - gridScale), scale: gridScale };
 }
 
 /** How many ticks `a` is above `b` (both on the tick grid; the floor otherwise). */

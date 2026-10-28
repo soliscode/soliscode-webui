@@ -260,9 +260,10 @@ function mount(element: HTMLElement, ctx: ReadOnlyContext): PanelInstance {
   const layout = (levels: number): number => {
     rowHeight = rowHeightOf(ctx);
     setProperty(root, '--sc-fin-dl-row', `${String(rowHeight)}px`);
+    // 0 is an unlaid-out (or hidden) root: unmeasured. A laid-out root has a height.
     const height = root.clientHeight;
     return rowsShown(
-      height > 0 ? Math.max(0, height - BAR_HEIGHT - rowHeight) : 0,
+      height > 0 ? Math.max(0, height - BAR_HEIGHT - rowHeight) : undefined,
       levels,
       rowHeight
     );
@@ -329,6 +330,14 @@ function mount(element: HTMLElement, ctx: ReadOnlyContext): PanelInstance {
       } else {
         const ladder = ladderBook(rows, options.tick, priorGrid(centerState, book.symbol));
         if (ladder.kind === 'unplottable') {
+          if (ladder.reason === 'span') {
+            // Keep the refinement until a link change (a noisy feed stays unplottable rather than
+            // flicker); on a new symbol, its grid with no anchor, so its first plottable book centers.
+            centerState =
+              centerState.symbol === book.symbol
+                ? { ...centerState, grid: ladder.grid }
+                : { anchor: undefined, symbol: book.symbol, grid: ladder.grid, suspended: false };
+          }
           show('unplottable', ladder.reason === 'span' ? SPAN_TEXT : UNPLOTTABLE_TEXT);
         } else {
           n = layout(options.levels);
@@ -367,7 +376,8 @@ function mount(element: HTMLElement, ctx: ReadOnlyContext): PanelInstance {
 
   const onWheel = (event: WheelEvent): void => {
     // Ctrl+wheel (and a trackpad pinch) is the browser's zoom: left alone.
-    if (disposed || event.ctrlKey || shown === undefined) {
+    // A horizontal swipe (no deltaY) is left alone too: the macOS back-swipe, a parent's scroll.
+    if (disposed || event.ctrlKey || event.deltaY === 0 || shown === undefined) {
       return;
     }
     event.preventDefault();
@@ -400,8 +410,11 @@ function mount(element: HTMLElement, ctx: ReadOnlyContext): PanelInstance {
     }
     centerState = centered(centerState, shown.focus);
     wheel = 0;
-    // The control hides itself: focus moves to the ladder so the keys keep working.
-    root.focus({ preventScroll: true });
+    // With auto-center on the control hides itself: focus moves to the ladder so the keys keep
+    // working. With it off the control stays, and keeps focus (a second Enter centers again).
+    if (options.autoCenter) {
+      root.focus({ preventScroll: true });
+    }
     schedule();
   };
   root.addEventListener('wheel', onWheel, { passive: false });

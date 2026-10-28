@@ -225,7 +225,9 @@ describe('ladder model: the running grid (design round 2)', () => {
         row({ symbol: 'X', price, bidSize: i === 3 ? 1 : 0, askSize: i === 0 ? 1 : 0 })
       );
     const b = ladderBook(noisy, undefined);
-    expect(b).toEqual({ kind: 'unplottable', reason: 'span' });
+    expect(b).toMatchObject({ kind: 'unplottable', reason: 'span' });
+    // The refined grid comes back, for the caller to keep until a link change.
+    expect(b.kind === 'unplottable' && b.reason === 'span' && b.grid.derived).toBe(true);
     expect(ladderBook(noisy, e('0.01')).kind).toBe('plot'); // the remedy
   });
 });
@@ -254,7 +256,12 @@ describe('ladder model: values, best and last', () => {
     const two = BOOK().map((r, i) =>
       i === 0 ? row({ symbol: 'X', price: '100.03', bidSize: 0, askSize: 30, last: true }) : r
     );
-    expect(txt(plot(ladderBook(two, undefined)).last)).toBe('100.03');
+    const twoBook = plot(ladderBook(two, undefined));
+    expect(txt(twoBook.last)).toBe('100.03');
+    // Only the higher row is MARKED: one last row, never two.
+    expect([...twoBook.rows.values()].filter((r) => r.last).map((r) => toText(r.price))).toEqual([
+      '100.03',
+    ]);
     const none = BOOK().map((r) =>
       row({
         symbol: 'X',
@@ -301,8 +308,9 @@ describe('ladder model: values, best and last', () => {
 
 describe('ladder model: rows shown, band, centering, scrolling', () => {
   it('rows shown: from the height, capped by levels, at least 1, always odd', () => {
-    expect(rowsShown(0, 25)).toBe(25);
-    expect(rowsShown(0, 24)).toBe(23);
+    expect(rowsShown(undefined, 25)).toBe(25);
+    expect(rowsShown(undefined, 24)).toBe(23);
+    expect(rowsShown(0, 25)).toBe(1); // measured, too small for a row: 1, not unmeasured
     expect(rowsShown(200, 25)).toBe(9); // 10 rows fit → odd 9
     expect(rowsShown(40, 25)).toBe(1); // 2 rows fit → odd 1: fewer rows, never clipped
     expect(rowsShown(100, 25)).toBe(5);
@@ -484,5 +492,69 @@ describe('ladder model: design round 3', () => {
     expect(pageTicks(7)).toBe(6);
     expect(wheelTicks(0, 28, 0, 25, 28)).toEqual({ ticks: -1, accumulated: 0 });
     expect(wheelTicks(0, 20, 0, 25, 28).ticks).toBe(0);
+  });
+});
+
+describe('ladder model: review of !489', () => {
+  it('a given tick over prices beyond 2^53 ticks lands every size and the last on its own row', () => {
+    const b = plot(
+      ladderBook(
+        [
+          row({ symbol: 'X', price: '100000000.00000003', bidSize: 0, askSize: 3, last: true }),
+          row({ symbol: 'X', price: '100000000.00000001', bidSize: 1, askSize: 0 }),
+        ],
+        e('0.00000001')
+      )
+    );
+    expect(cellText(must(at(b, '100000000.00000003')).ask)).toBe('3');
+    expect(must(at(b, '100000000.00000003')).last).toBe(true);
+    expect(cellText(must(at(b, '100000000.00000001')).bid)).toBe('1');
+    expect(at(b, '100000000.00000004')).toBeUndefined();
+    expect(at(b, '100000000.00000000')).toBeUndefined();
+  });
+
+  it('a derived grid floors from its ORIGIN: an offset grid keeps each size on its own price', () => {
+    const b = plot(
+      ladderBook(
+        [
+          row({ symbol: 'X', price: '100.13', bidSize: 0, askSize: 13 }),
+          row({ symbol: 'X', price: '100.08', bidSize: 0, askSize: 8 }),
+          row({ symbol: 'X', price: '100.03', bidSize: 3, askSize: 0 }),
+        ],
+        undefined
+      )
+    );
+    expect(toText(b.tick)).toBe('0.05');
+    expect(toText(b.origin)).toBe('100.13'); // the first price seen: off zero's 0.05 grid
+    expect(cellText(must(at(b, '100.13')).ask)).toBe('13');
+    expect(cellText(must(at(b, '100.08')).ask)).toBe('8');
+    expect(cellText(must(at(b, '100.03')).bid)).toBe('3');
+    expect(at(b, '100.10')).toBeUndefined();
+  });
+
+  it('numbers format from their EXACT string, not through a double', () => {
+    expect(cellText({ values: [0.1234567890123456, 1000] }, 'en-US')).toBe(
+      '1,000.1234567890123456'
+    );
+  });
+
+  it('volume: zero is not summed; an infinite volume shows — as an infinite size does', () => {
+    const b = plot(
+      ladderBook(
+        [
+          row({ symbol: 'X', price: '100.01', bidSize: 0, askSize: 1, volume: 0 }),
+          row({
+            symbol: 'X',
+            price: '100.00',
+            bidSize: 1,
+            askSize: 0,
+            volume: Number.POSITIVE_INFINITY,
+          }),
+        ],
+        undefined
+      )
+    );
+    expect(cellText(must(at(b, '100.01')).volume)).toBe('');
+    expect(cellText(must(at(b, '100.00')).volume)).toBe('—');
   });
 });

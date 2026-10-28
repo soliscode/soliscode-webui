@@ -4,7 +4,7 @@ import {
   add,
   compare,
   exact,
-  floorTo,
+  floorOnGrid,
   key,
   step,
   subtract,
@@ -41,11 +41,21 @@ describe('exact decimals', () => {
   });
 
   it('floors to the tick grid toward minus infinity, negatives included', () => {
-    expect(toText(floorTo(e('100.03'), e('0.05')))).toBe('100.00');
-    expect(toText(floorTo(e('100.05'), e('0.05')))).toBe('100.05');
-    expect(toText(floorTo(e('-0.01'), e('0.05')))).toBe('-0.05');
-    expect(toText(floorTo(e('-0.05'), e('0.05')))).toBe('-0.05');
-    expect(toText(floorTo(e('7'), e('0.25')))).toBe('7.00');
+    const zero = e('0');
+    expect(toText(floorOnGrid(e('100.03'), e('0.05'), zero))).toBe('100.00');
+    expect(toText(floorOnGrid(e('100.05'), e('0.05'), zero))).toBe('100.05');
+    expect(toText(floorOnGrid(e('-0.01'), e('0.05'), zero))).toBe('-0.05');
+    expect(toText(floorOnGrid(e('-0.05'), e('0.05'), zero))).toBe('-0.05');
+    expect(toText(floorOnGrid(e('7'), e('0.25'), zero))).toBe('7.00');
+    // From an origin off zero's grid, and at the grid's scale, not the price's.
+    expect(toText(floorOnGrid(e('100.12'), e('0.05'), e('100.03')))).toBe('100.08');
+    expect(toText(floorOnGrid(e('100.0799'), e('0.05'), e('100.03')))).toBe('100.03');
+  });
+
+  it('floors exactly beyond 2^53 ticks (no Number in the count)', () => {
+    const tick = e('0.00000001');
+    expect(toText(floorOnGrid(e('100000000.00000003'), tick, e('0')))).toBe('100000000.00000003');
+    expect(toText(floorOnGrid(e('100000000.000000035'), tick, e('0')))).toBe('100000000.00000003');
   });
 
   it('counts ticks between grid prices', () => {
