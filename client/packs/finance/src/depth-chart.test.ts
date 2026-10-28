@@ -19,6 +19,23 @@ import {
 
 echarts.use([SVGRenderer]);
 
+// jsdom has no layout: give the chart host (where ECharts is initialised) the size a browser would,
+// or ECharts falls back to 100×100 and warns on every chart.
+for (const [prop, size] of [
+  ['clientWidth', 400],
+  ['clientHeight', 300],
+] as const) {
+  const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop);
+  Object.defineProperty(HTMLElement.prototype, prop, {
+    configurable: true,
+    get(this: HTMLElement): number {
+      return this.classList.contains('sc-fin-dc__chart')
+        ? size
+        : ((own?.get?.call(this) as number | undefined) ?? 0);
+    },
+  });
+}
+
 // A 2D context that parses colours as a browser canvas does, for the colour check (`isCanvasColor`):
 // it keeps a hex or rgb() value, and ignores anything else (`var(--x)`, a declaration), leaving the
 // previous fillStyle. The kit's own stub answers every read with a new function, which no colour
@@ -508,6 +525,25 @@ describe('finance.depth-chart: a book', () => {
     });
   });
 
+  it('with both sides outside a percent range, the mid line is drawn alone, at the mid', () => {
+    // Bid 100, ask 101: mid 100.5. 0.01% (the minimum) is ±0.01005, inside the spread: no level, no
+    // curve. The mark line lives on the (empty) bid series; ECharts 6.1.0 still draws it, pinned here.
+    const h = harness({ options: { range: 'percent', percent: 0.01 } });
+    h.rows.push(
+      row({ symbol: 'X', price: '101', bidSize: 0, askSize: 5 }),
+      row({ symbol: 'X', price: '100', bidSize: 3, askSize: 0 })
+    );
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    runFrames();
+    expect(seriesById(h, BID_SERIES_ID)?.data).toEqual([]);
+    expect(seriesById(h, ASK_SERIES_ID)?.data).toEqual([]);
+    const dashed = [...h.element.querySelectorAll('path[stroke-dasharray]')];
+    expect(dashed).toHaveLength(1);
+    const x = Number(/^M([\d.]+) /.exec(dashed[0]?.getAttribute('d') ?? '')?.[1]);
+    expect(Math.abs(x - chartOf(h).convertToPixel({ xAxisIndex: 0 }, 100.5))).toBeLessThan(1);
+  });
+
   it('midLine off draws no mid line', () => {
     const h = harness({ options: { midLine: false } });
     h.rows.push(...book('X'));
@@ -693,6 +729,11 @@ describe('finance.depth-chart: options and colours', () => {
     h.settings.set(BID_COLOR, '#123456');
     h.settings.set(ASK_COLOR, 'red;background:url(x)');
     expect(depthColors(h.ctx)).toEqual({ bid: '#123456', ask: '#aa0000' });
+    // Black and white are colours: the check starts from two colours so that neither start can be
+    // mistaken for a value that failed to parse (a one-start check rejects one of them).
+    h.settings.set(BID_COLOR, '#000000');
+    h.settings.set(ASK_COLOR, '#ffffff');
+    expect(depthColors(h.ctx)).toEqual({ bid: '#000000', ask: '#ffffff' });
     // CSS accepts a custom-property reference; a canvas cannot paint one, so it falls back.
     vi.stubGlobal('CSS', { supports: () => true });
     h.settings.set(BID_COLOR, 'var(--brand)');
@@ -755,6 +796,18 @@ describe('finance.depth-chart: lifecycle', () => {
     // No frame run: the repaint is immediate, so there is no blank frame.
     expect(seriesById(h, BID_SERIES_ID)?.color).toBe('#0000ff');
     expect(seriesById(h, ASK_SERIES_ID)?.data).toHaveLength(3);
+  });
+
+  it('showing the panel again with nothing changed while hidden does not repaint', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(h.element.dataset['scPaints']).toBe('1');
+    h.setVisible(false);
+    h.setVisible(true);
+    runFrames();
+    expect(h.element.dataset['scPaints']).toBe('1');
   });
 
   it('a hidden panel does not paint, and catches up when shown', () => {

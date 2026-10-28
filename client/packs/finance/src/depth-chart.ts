@@ -30,13 +30,13 @@ let probe: CanvasRenderingContext2D | null | undefined;
 
 /**
  * Whether a canvas can paint this colour. The chart draws on a canvas, which cannot resolve what CSS
- * can (`var(--x)`, `currentColor`), so `CSS.supports` is not enough here: the value is assigned to a
+ * can (a custom-property reference such as `var(--x)`), so `CSS.supports` is not enough here: the value is assigned to a
  * 2D context's `fillStyle` from two different starting colours, and is a colour only if both
  * assignments land on the same value (an unparseable one leaves each start in place). Without a
  * canvas context (jsdom), it falls back to the CSS check.
  */
 function isCanvasColor(value: string): boolean {
-  // Looked up once, a missing context included (`??=` would retry on null; jsdom answers undefined).
+  // Looked up once, a missing context included (`??=` would look it up again on every null).
   if (probe === undefined) {
     probe = document.createElement('canvas').getContext('2d') ?? null;
   }

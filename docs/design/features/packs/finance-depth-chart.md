@@ -136,7 +136,8 @@ curves or `unplottable`:
      price.
    A side with no level inside a `percent` range has no curve. The best bid and best ask are
    equidistant from the mid, so a spread wider than the range leaves BOTH sides without a curve and
-   the chart shows the mid line alone; only floating-point rounding of the raw edges can keep one side
+   the chart shows the mid line alone (tested at the drawn pixel: ECharts 6.1.0 draws a mark line on
+  an empty series); only floating-point rounding of the raw edges can keep one side
    (bid 1, ask 5, 66.66666666666666%: `mid − h` is 1.0000000000000002, above the bid), which draws that
    side alone. Both are tested.
 7. **Unplottable.** The model returns `unplottable`, and the panel shows "This book cannot be
@@ -184,14 +185,15 @@ curves or `unplottable`:
   spec found (`toBeHidden`). It did not block the pointer: ECharts' own container is positioned and
   later in the DOM, so it paints above the message (checked by putting the bug back: the spec's
   hit-test still passed). The spec's check that the topmost element at the chart's centre is the
-  chart's guards against a future stacking change; `toBeHidden` is what pins this fix. ECharts is initialised on the chart host once, from the
-  shared `echarts/*` modules (`LineChart`, `GridComponent`, `TooltipComponent`, `MarkLineComponent`,
+  chart's guards against a future stacking change; `toBeHidden` is what pins this fix.
+- ECharts is initialised on the chart host once, from the shared `echarts/*` modules (`LineChart`, `GridComponent`, `TooltipComponent`, `MarkLineComponent`,
   `CanvasRenderer`), as the candlestick imports them, so the bundle carries no second copy (the pack
   preset fails the build on any other import).
 - A paint is one `requestAnimationFrame` after a data or setting change, and only while visible. There
   are two ways the chart comes back into view, tested separately:
   - the PANEL is shown again (`ctx.visibility`): `chart.resize()` first, since the panel may have
-    resized while hidden, then a paint if anything changed while hidden (the candlestick's lifecycle);
+    resized while hidden, then a paint only if anything changed while hidden (the candlestick's
+    lifecycle; tested both ways);
   - the STATE returns to **book** from a message: no resize is needed, since `visibility: hidden` kept
     the host's size, and the next paint draws.
 - The layout (grid, value axes, tooltip, `animation: false`) is set once; each paint replaces the two
