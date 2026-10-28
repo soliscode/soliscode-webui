@@ -8,6 +8,10 @@ export default mergeConfig(
   panelPackTest(),
   defineConfig({
     test: {
+      // One process per test file (vitest 4's default, made explicit): the time-and-sales test sets
+      // process.env.TZ at run time, which Node applies to Date only in a real process, not a worker
+      // thread (measured: forks and vmForks honour it; threads and vmThreads do not).
+      pool: 'forks',
       coverage: {
         provider: 'v8',
         include: ['src/**'],

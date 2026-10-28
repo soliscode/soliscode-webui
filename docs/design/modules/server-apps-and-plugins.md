@@ -242,7 +242,7 @@ whether it is linked (`contract.ts`). So each panel's behaviour must follow from
 |---|---|---|---|---|---|
 | #295 order book | `book` | `symbol`, `price`, `bidSize`, `askSize` (+ orders) | `price desc` | `2 × bookDepth + 5` (105 at most; the window must hold the mid-event row too) | the panel shows "select an instrument" unless its rows are one symbol's whole book (rule below) |
 | #296 depth chart | `book` | `symbol`, `price`, `bidSize`, `askSize` | `price desc` | as above | as above |
-| #297 time and sales | `trades` | `tradeId`, `time`, `price`, `size`, `side` (+ `symbol`) | `tradeId desc` | `tradeHistory` (1,000 at most) | a mixed tape in true order, since `tradeId` is global; each symbol retains only its last `tradeHistory` trades, so a deep window can show a quiet symbol's older trades where a busy symbol's were evicted |
+| #297 time and sales | `trades` | `tradeId` (bound to the panel's `sequence` slot), `time`, `price`, `size`, `side`, `symbol` | `tradeId desc` (the `sequence` slot) | `tradeHistory` (1,000 at most) | a mixed tape in true order, since `tradeId` is global; each symbol retains only its last `tradeHistory` trades, so a deep window can show a quiet symbol's older trades where a busy symbol's were evicted |
 | #298 depth ladder | `book` | `symbol`, `price`, `bidSize`, `askSize`, `volume`, `last` | `price desc` | as the order book | as the order book |
 
 **The book panels' rule:** draw a book only when the window holds **exactly one distinct `symbol`,
@@ -289,7 +289,7 @@ defect is #305.
 
 **A linked book with no rows** (`total() === 0`: the selected symbol is outside `bookInstruments`,
 as most of `demo.json`'s 10,000 are) shows "No order book to show" (the panel's `EMPTY_TEXT`), not
-"Select an instrument"; the tape shows "no trades for this instrument".
+"Select an instrument"; the tape shows "No trades to show".
 
 **One rule, two copies, one fixture.** The rule is written once for the panels, as `bookState` in
 `client/packs/finance/src/book-state.ts`, which #295, #296 and #298 all use. The simulator's proof

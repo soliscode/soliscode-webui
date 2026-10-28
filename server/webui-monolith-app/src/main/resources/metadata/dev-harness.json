@@ -225,6 +225,22 @@
           "type": "bool"
         }
       ]
+    },
+    {
+      "id": "trades",
+      "type": "source",
+      "source": "book-sim",
+      "key": ["symbol", "slot"],
+      "columns": [
+        { "id": "symbol", "type": "string" },
+        { "id": "slot", "type": "int64" },
+        { "id": "seq", "type": "int64" },
+        { "id": "tradeId", "type": "int64" },
+        { "id": "time", "type": "timestamp" },
+        { "id": "price", "type": "decimal" },
+        { "id": "size", "type": "int64" },
+        { "id": "side", "type": "string" }
+      ]
     }
   ],
   "commands": [
