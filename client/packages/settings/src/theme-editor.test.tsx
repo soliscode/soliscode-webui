@@ -188,6 +188,21 @@ describe('ThemeEditor', () => {
     expect(engine.current().color).toBe('theme.dark');
   });
 
+  it('deleting the ACTIVE unusable save (selected though it never registered) falls back to the default', async () => {
+    const store = fakeStore();
+    store.saved.push({
+      id: 'user.old',
+      kind: 'color',
+      mode: 'light',
+      tokens: { semantic: { '--sc-color-text': 'hsl(0 0% 10%)' } },
+    });
+    const engine = new ThemeEngine({ store });
+    await engine.loadUserThemes();
+    engine.setColorTheme('user.old'); // a stored preference naming the refused theme
+    await engine.deleteTheme('user.old');
+    expect(engine.current().color).toBe('theme.light');
+  });
+
   it('the engine refuses to delete an id that is neither a registered nor an unusable user theme', async () => {
     const engine = new ThemeEngine({ store: fakeStore() });
     await expect(engine.deleteTheme('theme.light')).rejects.toThrow(/not an owned theme/);

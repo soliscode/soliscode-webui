@@ -521,13 +521,14 @@ export class ThemeEngine {
     await this.store.delete(id);
     // Only the registered entry if it IS the user's: an unusable save can share its id with a
     // built-in or app theme, which must stay (Codex review, !487).
-    const removed = this.colorThemes.get(id)?.provenance === 'user';
-    if (removed) {
+    if (this.colorThemes.get(id)?.provenance === 'user') {
       this.colorThemes.delete(id);
     }
     this.unusable.delete(id);
-    // Fall back only if the active theme was the one removed: a colliding built-in stays selected.
-    if (removed && (this.colorId === id || this.previewColor?.id === id)) {
+    // Fall back when the active id no longer names a registered theme: the removed user theme, or an
+    // unusable save that was selected though it never registered. A colliding built-in or app theme
+    // survives, and stays selected (Codex re-reviews, !487).
+    if (!this.colorThemes.has(id) && (this.colorId === id || this.previewColor?.id === id)) {
       this.previewColor = null;
       this.setColorTheme(this.lightId);
     }
