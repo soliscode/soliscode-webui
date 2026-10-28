@@ -84,4 +84,28 @@ class SwpThemeIntegrationTest {
             client.close();
         }
     }
+
+    @Test
+    void refusesAUserThemeWhoseTokenCouldInjectCss() throws Exception {
+        // #310: the measured AntD breakout, as a user theme. Refused like a resource-limit rejection (no
+        // entry), and nothing is stored.
+        final ResumeTestClient client = ResumeTestClient.connect(port);
+        try {
+            client.hello(null);
+            assertNotNull(client.await(MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            final String hostile = "{\"id\":\"evil\",\"kind\":\"color\",\"mode\":\"light\",\"tokens\":"
+                    + "{\"semantic\":{\"--sc-color-text\":\"red;}body{display:none}.x{color:red\"}}}";
+            client.wsPut("theme", "evil", "Evil", hostile, 1);
+            final WsResult put = (WsResult) client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000).payload();
+            assertEquals(0, put.getEntriesCount(), "a hostile theme is not saved");
+            client.wsGet("theme", "evil", 2);
+            final WsResult got = (WsResult) client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000).payload();
+            assertEquals(0, got.getEntriesCount(), "nothing stored");
+            client.wsPut("theme", "broken", "Broken", "not json", 3);
+            final WsResult broken = (WsResult) client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000).payload();
+            assertEquals(0, broken.getEntriesCount(), "a document that is not JSON is not saved");
+        } finally {
+            client.close();
+        }
+    }
 }

@@ -44,3 +44,5 @@ export {
   type ThemeValidation,
   type SkippedTheme,
 } from './theme-engine.js';
+// The theme token name/value rule (#310): pack panels and tests check resolved tokens against it.
+export { isTokenName, isTokenValue, MAX_VALUE_LENGTH, type TokenKind } from './token-values.js';

@@ -273,6 +273,8 @@ function DraftEditor({
                         <ColorPicker
                           aria-label={`${seed} seed`}
                           value={hex}
+                          // A seed is #rrggbb: the ramp generator and the token rule (#310) take no alpha.
+                          disabledAlpha
                           onChange={(color) => {
                             onChange({
                               ...draft,

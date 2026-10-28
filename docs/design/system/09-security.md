@@ -194,7 +194,10 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
 
 - XSS is the primary client threat: all rendering goes through React/AntD escaping; the grid's
   imperative cell writers use `textContent`, never `innerHTML`; metadata-supplied strings (titles,
-  menus) are treated as text, not markup. Code-editor content is sandboxed to the editor model.
+  menus) are treated as text, not markup. The exception is THEME TOKENS: a token value is written
+  into CSS (AntD's generated `<style>`, `:root` custom properties) and into ECharts' HTML `style`
+  attributes, where escaping does not apply, so its SYNTAX is checked instead (#310, Known gaps §5).
+  Code-editor content is sandboxed to the editor model.
 - CSRF does not apply to the WebSocket-token design (no ambient cookie auth); the `Origin` header
   is still checked on upgrade as defense in depth.
 - Multi-window trust: MessagePort/BroadcastChannel are same-origin by construction; the worker
@@ -306,6 +309,16 @@ replaced.
    eslint, buf) is unaudited.
 4. Secret scanning is registry-pack-only (`p/secrets` over `client/`); there is no repo-wide
    scan and no history scan.
+5. ~~Theme token values were unvalidated~~ — **done** (#310). An app theme's token value reached
+   AntD's generated `<style>` text (a value broke out of its rule: CSS injection for every user of the
+   app) and ECharts' tooltip `style` attributes. Token names and values now obey one syntactic rule
+   (a whole `var(--sc-…)` reference, or a hex/`rgb()` colour, or a `px` length; no `;{}"'<>\*@:`),
+   refused at publish and at a user-theme save by the server and skipped at registration, save and
+   preview by the client, pinned across both languages by `metadata/vectors/themes/`. Details:
+   theme-engine.md, "Token values". The finance pack's panels also hand ECharts the canvas's own
+   serialisation of every colour (#309), so a pack does not depend on this rule alone. Recheck if
+   themes are ever shared, exported or promoted, or if the grammar is widened (it is the only thing
+   standing between a token and a sink that does not escape).
 
 Dynamic analysis (ZAP baseline, fuzzing) remains M8 (#28).
 

@@ -1,5 +1,5 @@
 {
-  "description": "Cross-language drift fixture for app-theme token-graph validation (#88). Each case is a raw themes[] entry. Both sides normalize it the SAME way (alias.ts key/ref aliasing, interpreter.ts strRecord empty-drop + ref.series-only, resolve.ts merge onto the built-in base). The SERVER (MetadataValidator, Java) rejects a token-reference CYCLE and an UNRESOLVED reference at publish. The CLIENT (ThemeEngine.registerThemes over interpret()) fails CLOSED on a cycle (the theme is skipped) but TOLERATES an unresolved reference (it registers; the ref flattens to ''). That runtime-tolerates / publish-rejects split for unresolved refs is intentional (doc 07) and is exactly what this fixture pins. Run by ThemesVectorTest (Java) and theme-vectors.test.ts (TS, app-shell). Since #310 it also pins token NAME and VALUE syntax at both ends: a value that could carry CSS or markup (or a bad name) is rejected at publish (server.errorsContain) and skipped at registration (client.throws). One documented split: a top-level tokens.series, which the client's interpreter ignores for app themes, is still checked by the server.",
+  "description": "Cross-language drift fixture for app-theme token-graph validation (#88). Each case is a raw themes[] entry. Both sides normalize it the SAME way (alias.ts key/ref aliasing, interpreter.ts strRecord empty-drop + ref.series-only, resolve.ts merge onto the built-in base). The SERVER (MetadataValidator, Java) rejects a token-reference CYCLE and an UNRESOLVED reference at publish. The CLIENT (ThemeEngine.registerThemes over interpret()) fails CLOSED on a cycle (the theme is skipped) but TOLERATES an unresolved reference (it registers; the ref flattens to ''). That runtime-tolerates / publish-rejects split for unresolved refs is intentional (doc 07) and is exactly what this fixture pins. Run by ThemesVectorTest (Java) and theme-vectors.test.ts (TS, app-shell). Since #310 it also pins token NAME and VALUE syntax at both ends: a value that could carry CSS or markup (or a bad name) is rejected at publish (server.errorsContain) and skipped at registration (client.throws). Since #310 both sides read a top-level tokens.series (preferred over ref.series, the resolver's order); before, the client dropped it.",
   "cases": [
     {
       "name": "valid-partial-overlay",
@@ -141,7 +141,7 @@
       }
     },
     {
-      "name": "top-level-tokens-series-ignored-like-the-client",
+      "name": "top-level-tokens-series-read-like-the-resolver",
       "theme": {
         "id": "theme.topseries",
         "kind": "color",
@@ -151,10 +151,12 @@
         }
       },
       "server": {
-        "valid": true
+        "valid": false,
+        "errorsContain": ["theme references unknown token: --sc-nonexistent"]
       },
       "client": {
-        "throws": false
+        "throws": false,
+        "resolvesEmpty": ["--sc-ref-series-1"]
       }
     },
     {
@@ -354,7 +356,7 @@
       }
     },
     {
-      "name": "hostile-top-level-series-server-only-310",
+      "name": "hostile-top-level-series-310",
       "theme": {
         "id": "theme.h9",
         "kind": "color",
@@ -368,7 +370,7 @@
         "errorsContain": ["tokens.series: invalid value at index 0"]
       },
       "client": {
-        "throws": false
+        "throws": true
       }
     },
     {
@@ -379,14 +381,14 @@
         "mode": "dark",
         "tokens": {
           "ref": {
-            "series": ["#4096ff", "rgb(1 2 3 / 50%)", "oklch(0.6 0.15 250)"],
+            "series": ["#4096ff", "rgb(1 2 3 / 0.5)", "#abc"],
             "seeds": {
               "brand": "#1677ff"
             }
           },
           "semantic": {
             "--sc-color-text": "rgba(255,255,255,.85)",
-            "--sc-color-primary": "hsl(210deg 100% 50%)"
+            "--sc-color-primary": "rgba(22, 104, 220, 1)"
           },
           "component": {
             "--sc-table-row-hover-bg": "var(--sc-color-selected)"

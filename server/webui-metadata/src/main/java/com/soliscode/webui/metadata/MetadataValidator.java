@@ -1741,16 +1741,17 @@ public final class MetadataValidator {
         /**
          * The merged token map for a color theme, normalized like the client: base of the theme's mode, then
          * ref.ramps, then ref.series → `--sc-ref-series-N`, then aliased semantic, then aliased component.
-         * Empty/non-string values are dropped (interpreter.ts strRecord); series comes from `ref.series`
-         * ONLY — the client's interpretThemes ignores a top-level `tokens.series`; and seeds are NOT
-         * expanded to ramps (the runtime merge doesn't — oklch generation is save-time only).
+         * Empty/non-string values are dropped (interpreter.ts strRecord); series comes from a top-level
+         * `tokens.series` array when present, else `ref.series` (the resolver's order; read by the client
+         * since #310); and seeds are NOT expanded to ramps (oklch generation is save-time only).
          */
         private Map<String, String> mergedColorTokens(final JsonNode theme) {
             final String mode = "dark".equals(theme.path("mode").asText("light")) ? "dark" : "light";
             final Map<String, String> merged = new HashMap<>(TOKEN_BASE.get(mode));
             final JsonNode tokens = theme.path("tokens");
             overlayFlat(merged, tokens.path("ref").path("ramps"));
-            overlaySeries(merged, tokens.path("ref").path("series"));
+            final JsonNode series = tokens.path("series");
+            overlaySeries(merged, series.isArray() ? series : tokens.path("ref").path("series"));
             overlayAliased(merged, tokens.path("semantic"));
             overlayAliased(merged, tokens.path("component"));
             return merged;

@@ -3107,6 +3107,16 @@ function interpretThemes(root: Json): ThemeDefinition[] {
           },
           semantic: strRecord(tokens['semantic']) ?? {},
           component: strRecord(tokens['component']) ?? {},
+          // Top-level `tokens.series` (ADR-0020; doc 07's own example) wins over the legacy
+          // `ref.series`, as the resolver reads it (resolve.ts applyColorTiers). It was dropped here
+          // before #310, so an app's top-level palette did nothing.
+          ...(Array.isArray(tokens['series'])
+            ? {
+                series: arr(tokens['series'])
+                  .map((s) => str(s))
+                  .filter((s) => s !== ''),
+              }
+            : {}),
         },
       };
     });

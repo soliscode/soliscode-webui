@@ -6,8 +6,9 @@ package com.soliscode.webui.repository;
  * accessor parameters — so the document follows the user across devices, scoped per app.
  *
  * <p>{@code documentJson} is the opaque serialized {@code ColorThemeDefinition} (the three-tier token
- * hierarchy, doc 07 §themes); the server stores and returns it verbatim and never parses it (no theme
- * schema coupling, no Jackson dependency) — the client engine resolves it. Provenance/owner are NOT
+ * hierarchy, doc 07 §themes); the repository stores and returns it verbatim and never parses it (no
+ * theme schema coupling, no Jackson dependency here) — the client engine resolves it. The monolith's
+ * {@code ThemeService} checks it against the token rule before it gets here (#310). Provenance/owner are NOT
  * part of the document: ownership is the tenancy key and provenance is always {@code user} for stored
  * rows (built-in/app themes are read-only sources, never persisted here).
  *

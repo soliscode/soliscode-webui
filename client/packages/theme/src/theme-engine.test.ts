@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ThemeDefinition } from './tokens.js';
+import { BUILTIN_THEMES } from './built-in-themes.js';
 import { ThemeEngine, type StyleTarget, type ThemeStore } from './theme-engine.js';
+import { isTokenValue } from './token-values.js';
 import { UI_FONT_FAMILY } from './ui-font.js';
 
 /** A :root sink that records the last value written for each property. */
@@ -454,10 +456,10 @@ describe('ThemeEngine: token names and values are a security boundary (#310)', (
         kind: 'color',
         mode: 'dark',
         tokens: {
-          series: ['#4096ff', 'rgb(1 2 3 / 50%)'],
+          series: ['#4096ff', 'rgb(1 2 3 / 0.5)'],
           semantic: {
             '--sc-color-text': 'rgba(255,255,255,.85)',
-            '--sc-color-primary': 'oklch(0.6 0.15 250)',
+            '--sc-color-primary': '#1668dc',
           },
           component: { '--sc-table-row-hover-bg': 'var(--sc-color-selected)' },
         },
@@ -467,9 +469,10 @@ describe('ThemeEngine: token names and values are a security boundary (#310)', (
   });
 
   it('an editor draft with a hostile value is not previewed and cannot be saved', async () => {
+    const put = vi.fn(() => Promise.resolve());
     const store = {
       list: vi.fn(() => Promise.resolve([])),
-      put: vi.fn(() => Promise.resolve()),
+      put,
       delete: vi.fn(() => Promise.resolve()),
     } as unknown as ThemeStore;
     const engine = new ThemeEngine({ store });
@@ -482,7 +485,7 @@ describe('ThemeEngine: token names and values are a security boundary (#310)', (
     expect(target.props).toEqual(before);
     expect(engine.validateDraft(hostile).ok).toBe(false);
     await expect(engine.saveTheme(hostile)).rejects.toThrow(/invalid theme/);
-    expect(store.put).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
     // A hostile seed NAME would become part of the ramp token names.
     const badSeed = { ...draft, seeds: { 'x;y': '#123456' } };
     expect(engine.preview(badSeed)).toBe(false);
@@ -491,5 +494,87 @@ describe('ThemeEngine: token names and values are a security boundary (#310)', (
     expect(
       engine.preview({ ...draft, semantic: { ...draft.semantic, '--sc-color-text': '#111111' } })
     ).toBe(true);
+  });
+});
+
+describe('ThemeEngine: the #310 rule never throws, and holds for every resolved token', () => {
+  const resolvedOk = (engine: ThemeEngine): void => {
+    for (const [name, value] of Object.entries(engine.tokens())) {
+      expect(
+        isTokenValue('color', value) || isTokenValue('density', value),
+        `${name}=${value}`
+      ).toBe(true);
+    }
+  };
+
+  it('the built-in themes pass the rule (the base case of the induction)', () => {
+    expect(new ThemeEngine().registerThemes(BUILTIN_THEMES)).toEqual([]);
+  });
+
+  it('every resolved token of every built-in pair obeys the rule', () => {
+    const engine = new ThemeEngine();
+    for (const color of engine.list('color')) {
+      for (const density of engine.list('density')) {
+        engine.setColorTheme(color.id);
+        engine.setDensity(density.id);
+        resolvedOk(engine);
+      }
+    }
+  });
+
+  it('a malformed saved theme is skipped, not thrown, and the rest of the batch still registers', async () => {
+    const store = {
+      list: vi.fn(() =>
+        Promise.resolve([
+          {
+            id: 'user.num',
+            kind: 'color',
+            mode: 'light',
+            tokens: { semantic: { '--sc-color-text': 7 } },
+          },
+          { id: 'user.notokens', kind: 'color', mode: 'light' },
+          {
+            id: 'user.hostile',
+            kind: 'color',
+            mode: 'light',
+            tokens: { semantic: { '--sc-color-text': 'red;x:y' } },
+          },
+          {
+            id: 'user.ok',
+            kind: 'color',
+            mode: 'light',
+            tokens: { semantic: { '--sc-color-text': '#101010' } },
+          },
+        ])
+      ),
+      put: vi.fn(() => Promise.resolve()),
+      delete: vi.fn(() => Promise.resolve()),
+    } as unknown as ThemeStore;
+    const engine = new ThemeEngine({ store });
+    const skipped = await engine.loadUserThemes();
+    expect(skipped.map((s) => s.id).sort()).toEqual(['user.hostile', 'user.notokens', 'user.num']);
+    expect(engine.list('color').map((t) => t.id)).toContain('user.ok');
+    resolvedOk(engine);
+  });
+
+  it('validateDraft and preview never throw, whatever the draft holds', () => {
+    const engine = new ThemeEngine();
+    const draft = engine.createTheme();
+    const odd = [
+      { ...draft, semantic: { ...draft.semantic, '--sc-color-text': '' } },
+      { ...draft, semantic: { ...draft.semantic, '--sc-color-bg-base': '' } },
+      { ...draft, seeds: { brand: '#12345678' } },
+      { ...draft, seeds: { brand: 'red' } },
+      { ...draft, seeds: { 'x;y': '#123456' } },
+      { ...draft, semantic: { ...draft.semantic, '--sc-color-text': 7 as unknown as string } },
+      { ...draft, semantic: null as unknown as typeof draft.semantic },
+    ];
+    for (const d of odd) {
+      expect(() => engine.validateDraft(d)).not.toThrow();
+      expect(() => engine.preview(d)).not.toThrow();
+    }
+    // An empty anchor is not a syntax error; its contrast advisory is skipped, not thrown.
+    expect(engine.validateDraft(odd[0] as typeof draft).ok).toBe(true);
+    expect(engine.validateDraft(odd[2] as typeof draft).ok).toBe(false);
   });
 });

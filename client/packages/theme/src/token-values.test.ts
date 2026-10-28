@@ -15,7 +15,10 @@ interface Vectors {
   names: { valid: string[]; invalid: string[] };
   color: { valid: string[]; invalid: string[] };
   density: { valid: string[]; invalid: string[] };
-  lengthCap: { cases: { kind: TokenKind; unit: string; count: number; valid: boolean }[] };
+  lengthCap: {
+    cases: { kind: TokenKind; unit: string; count: number; suffix: string; valid: boolean }[];
+  };
+  forbidden: { chars: string[] };
 }
 
 const vectors = JSON.parse(
@@ -56,12 +59,30 @@ describe('theme token names and values: the shared vectors (#310)', () => {
     });
   }
 
+  it('every forbidden character, inserted at the start, middle or end of a valid value, is refused', () => {
+    for (const kind of ['color', 'density'] as const) {
+      for (const value of vectors[kind].valid.filter((v) => v !== '')) {
+        const middle = Math.floor(value.length / 2);
+        for (const c of vectors.forbidden.chars) {
+          for (const bad of [
+            c + value,
+            value.slice(0, middle) + c + value.slice(middle),
+            value + c,
+          ]) {
+            expect(isTokenValue(kind, bad), JSON.stringify(bad)).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
   it('the length cap', () => {
     expect(MAX_VALUE_LENGTH).toBe(200);
     for (const c of vectors.lengthCap.cases) {
-      expect(isTokenValue(c.kind, c.unit.repeat(c.count)), `${c.unit}×${String(c.count)}`).toBe(
-        c.valid
-      );
+      expect(
+        isTokenValue(c.kind, c.unit.repeat(c.count) + c.suffix),
+        `${c.unit}×${String(c.count)}`
+      ).toBe(c.valid);
     }
   });
 

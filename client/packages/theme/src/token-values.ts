@@ -19,58 +19,79 @@ const NAME = /^--sc-[a-z0-9-]+$/;
 const SEED_NAME = /^[a-z0-9-]+$/;
 /** The resolver's own reference pattern, as the WHOLE value. */
 const REFERENCE = /^var\(--sc-[a-z0-9-]+\)$/;
-const HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-const KEYWORD = /^[A-Za-z]+$/;
-const FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch']);
-const SPACES = new Set([
-  'srgb',
-  'srgb-linear',
-  'display-p3',
-  'a98-rgb',
-  'prophoto-rgb',
-  'rec2020',
-  'xyz',
-  'xyz-d50',
-  'xyz-d65',
-]);
-// `[^()]` is belt-and-braces: ARGUMENT alone refuses a parenthesis (so a mutation to `.*` is equivalent).
-const FUNCTION_CALL = /^([A-Za-z]+)\(([^()]*)\)$/;
-/** One argument: a number with an optional percent or angle unit, or `none`. */
-const ARGUMENT =
-  /^(?:none|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:%|deg|rad|grad|turn)?)$/i;
+const HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const RGB_CALL = /^(rgba?)\(([^()]*)\)$/;
 // Spelled out, not `\s`: Java's `\s` and JS's differ (JS adds Unicode spaces); both sides use these.
 const ARGUMENT_SEPARATORS = /[ \t\n\r\f,/]+/;
-const LENGTH = /^(?:0|\d+(?:\.\d+)?px)$/;
+
+/**
+ * Whether `value` is a non-negative `px` length: `0`, or digits with an optional point followed by at
+ * least one digit, then `px` (`28px`, `13.5px`; not `.5px` or `13.px`). A character scan.
+ */
+function isLength(value: string): boolean {
+  if (value === '0') {
+    return true;
+  }
+  if (!value.endsWith('px')) {
+    return false;
+  }
+  const body = value.slice(0, -2);
+  const point = body.indexOf('.');
+  const whole = point === -1 ? body : body.slice(0, point);
+  const fraction = point === -1 ? '1' : body.slice(point + 1);
+  const digitsOnly = (s: string): boolean => {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 48 || c > 57) {
+        return false;
+      }
+    }
+    return s.length > 0;
+  };
+  return digitsOnly(whole) && digitsOnly(fraction);
+}
+
+/**
+ * Whether `part` is a plain decimal number: an optional sign, digits, at most one point, at least one
+ * digit. A character scan, not a regex: no backtracking on untrusted input.
+ */
+function isNumber(part: string): boolean {
+  let digits = 0;
+  let points = 0;
+  for (let i = 0; i < part.length; i++) {
+    const c = part.charCodeAt(i);
+    if (c >= 48 && c <= 57) {
+      digits++;
+    } else if (c === 46) {
+      points++;
+    } else if (!(i === 0 && (c === 43 || c === 45))) {
+      return false;
+    }
+  }
+  return digits > 0 && points <= 1;
+}
 
 /** Whether `name` is a framework token name (`--sc-` and lowercase letters, digits, hyphens). */
 export function isTokenName(name: string): boolean {
   return NAME.test(name);
 }
 
-function isArgumentList(args: string, firstIsSpace: boolean): boolean {
-  const parts = args.split(ARGUMENT_SEPARATORS).filter((part) => part !== '');
-  if (parts.length === 0) {
-    return false;
-  }
-  return parts.every((part, i) =>
-    i === 0 && firstIsSpace ? SPACES.has(part.toLowerCase()) : ARGUMENT.test(part)
-  );
-}
-
+/**
+ * A colour the theme package's own parser reads (oklch.ts `parseColorToLinearRgb`: the contrast
+ * advisory and the ramp generator) and AntD and ECharts take as given: `#rgb`, `#rrggbb`, or a
+ * lowercase `rgb()`/`rgba()` of three or four plain numbers (design review: a wider set crashed the
+ * editor's contrast check and degraded AntD's derived palette). Widening it later is additive.
+ */
 function isColour(value: string): boolean {
-  if (HEX.test(value) || KEYWORD.test(value)) {
+  if (HEX.test(value)) {
     return true;
   }
-  const call = FUNCTION_CALL.exec(value);
+  const call = RGB_CALL.exec(value);
   if (call === null) {
     return false;
   }
-  const name = (call[1] ?? '').toLowerCase();
-  const args = call[2] ?? '';
-  if (name === 'color') {
-    return isArgumentList(args, true);
-  }
-  return FUNCTIONS.has(name) && isArgumentList(args, false);
+  const parts = (call[2] ?? '').split(ARGUMENT_SEPARATORS).filter((part) => part !== '');
+  return (parts.length === 3 || parts.length === 4) && parts.every(isNumber);
 }
 
 /**
@@ -84,7 +105,7 @@ export function isTokenValue(kind: TokenKind, value: string): boolean {
   if (value === '' || REFERENCE.test(value)) {
     return true;
   }
-  return kind === 'color' ? isColour(value) : LENGTH.test(value);
+  return kind === 'color' ? isColour(value) : isLength(value);
 }
 
 /**

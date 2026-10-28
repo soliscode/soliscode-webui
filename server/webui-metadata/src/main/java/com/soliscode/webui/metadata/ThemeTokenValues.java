@@ -1,9 +1,7 @@
 package com.soliscode.webui.metadata;
 
 import java.util.Arrays;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -27,19 +25,10 @@ public final class ThemeTokenValues {
     private static final Pattern NAME = Pattern.compile("--sc-[a-z0-9-]+");
     private static final Pattern SEED_NAME = Pattern.compile("[a-z0-9-]+");
     private static final Pattern REFERENCE = Pattern.compile("var\\(--sc-[a-z0-9-]+\\)");
-    private static final Pattern HEX = Pattern.compile(
-            "#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})");
-    private static final Pattern KEYWORD = Pattern.compile("[A-Za-z]+");
-    private static final Pattern FUNCTION_CALL = Pattern.compile("([A-Za-z]+)\\(([^()]*)\\)");
-    private static final Pattern ARGUMENT = Pattern.compile(
-            "(?:none|[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:%|deg|rad|grad|turn)?)",
-            Pattern.CASE_INSENSITIVE);
+    private static final Pattern HEX = Pattern.compile("#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})");
+    private static final Pattern RGB_CALL = Pattern.compile("(rgba?)\\(([^()]*)\\)");
     private static final Pattern ARGUMENT_SEPARATORS = Pattern.compile("[ \\t\\n\\r\\f,/]+");
     private static final Pattern LENGTH = Pattern.compile("(?:0|[0-9]+(?:\\.[0-9]+)?px)");
-    private static final Set<String> FUNCTIONS =
-            Set.of("rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch");
-    private static final Set<String> SPACES = Set.of(
-            "srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50", "xyz-d65");
 
     /** The kind of theme a value belongs to: a color theme's values are colours, a density theme's lengths. */
     public enum Kind { COLOR, DENSITY }
@@ -149,37 +138,39 @@ public final class ThemeTokenValues {
         return null;
     }
 
+    /**
+     * A colour the client theme package's own parser reads (the contrast advisory and the ramp generator)
+     * and AntD and ECharts take as given: {@code #rgb}, {@code #rrggbb}, or a lowercase
+     * {@code rgb()}/{@code rgba()} of three or four plain numbers. Widening it later is additive.
+     */
     private static boolean isColour(final String value) {
-        if (HEX.matcher(value).matches() || KEYWORD.matcher(value).matches()) {
+        if (HEX.matcher(value).matches()) {
             return true;
         }
-        final var call = FUNCTION_CALL.matcher(value);
+        final var call = RGB_CALL.matcher(value);
         if (!call.matches()) {
             return false;
         }
-        final String name = call.group(1).toLowerCase(Locale.ROOT);
-        final String args = call.group(2);
-        if ("color".equals(name)) {
-            return isArgumentList(args, true);
-        }
-        return FUNCTIONS.contains(name) && isArgumentList(args, false);
-    }
-
-    private static boolean isArgumentList(final String args, final boolean firstIsSpace) {
-        final String[] parts = Arrays.stream(ARGUMENT_SEPARATORS.split(args, -1))
+        final String[] parts = Arrays.stream(ARGUMENT_SEPARATORS.split(call.group(2), -1))
                 .filter(part -> !part.isEmpty())
                 .toArray(String[]::new);
-        if (parts.length == 0) {
-            return false;
-        }
-        for (int i = 0; i < parts.length; i++) {
-            final boolean ok = i == 0 && firstIsSpace
-                    ? SPACES.contains(parts[i].toLowerCase(Locale.ROOT))
-                    : ARGUMENT.matcher(parts[i]).matches();
-            if (!ok) {
+        return (parts.length == 3 || parts.length == 4) && Arrays.stream(parts).allMatch(ThemeTokenValues::isNumber);
+    }
+
+    /** A plain decimal: an optional sign, digits, at most one point, at least one digit (a character scan). */
+    private static boolean isNumber(final String part) {
+        int digits = 0;
+        int points = 0;
+        for (int i = 0; i < part.length(); i++) {
+            final char c = part.charAt(i);
+            if (c >= '0' && c <= '9') {
+                digits++;
+            } else if (c == '.') {
+                points++;
+            } else if (!(i == 0 && (c == '+' || c == '-'))) {
                 return false;
             }
         }
-        return true;
+        return digits > 0 && points <= 1;
     }
 }

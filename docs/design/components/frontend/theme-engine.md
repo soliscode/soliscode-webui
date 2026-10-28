@@ -48,7 +48,7 @@ interface ThemeEngine {
   // User-theme authoring (color axis; owner-only). Editor UI lives in @soliscode/settings.
   createTheme(seed?: ThemeDefinition): ThemeDraft;       // new, or copied from any visible theme
   copyTheme(id: string): ThemeDraft;                     // built-in/app/user -> owned editable copy
-  preview(draft: ThemeDraft): void;                      // live :root swap without saving
+  preview(draft: ThemeDraft): boolean;                   // live :root swap without saving; false = refused
   saveTheme(draft: ThemeDraft): Promise<string>;         // -> store.put; owned only
   deleteTheme(id: string): Promise<void>;                // -> store.delete; owned only
 }
@@ -345,66 +345,97 @@ covered by the theme snapshot tests.
 - Partial token set: base-set merge guarantees every consumed token is defined; missing-token is
   impossible at runtime. A malformed value is refused at publish (app themes) and at registration,
   save and preview (every theme): "Token values" below.
+- A window missed a change event (worker hiccup): engines reconcile on settings-store sync; token
+  writes are idempotent.
 
 ## Token values (#310)
 
 A token value reaches places that are not CSS declarations, so its SYNTAX is a security boundary,
-not only a correctness one:
+not only a correctness one. Measured before #310:
 
 - **AntD**: `deriveAntdTheme` hands token values to AntD's CSS-in-JS, which writes them verbatim into
-  a generated `<style>` element. Measured: `--sc-color-bg-surface: red;}body{display:none}.x{color:red`
-  produced `--ant-color-bg-container:red;}body{display:none}.x{…` in the page's CSS, a rule that hides
-  the whole page; any CSS rule could be injected the same way.
+  a generated `<style>` element. `--sc-color-bg-surface: red;}body{display:none}.x{color:red` produced
+  `--ant-color-bg-container:red;}body{display:none}.x{…`, a rule that hides the whole page; any CSS
+  rule could be injected the same way.
 - **ECharts**: `deriveEChartsTheme` hands them to ECharts as the series palette and tooltip colours,
-  which ECharts writes into HTML `style` attributes. Measured: `--sc-ref-series-1:
-  red;position:fixed;inset:0;z-index:2147483647` produced a tooltip marker carrying those declarations
-  (the core charts; the finance pack's panels canonicalise their colours since #309).
-- **Pack panels** read tokens through `ctx.theme.token` and `ctx.theme.echarts()`.
+  which ECharts writes into HTML `style` attributes. `--sc-ref-series-1:
+  red;position:fixed;inset:0;z-index:2147483647` produced a tooltip marker carrying those
+  declarations.
+- The other consumers of resolved tokens (`engine.tokens()`): the pack contract's `ctx.theme.token`
+  and `ctx.theme.echarts()` (pack-view.ts), the AntD bridge in each window (app-shell.tsx,
+  dialog-window-shell.tsx), the core charts (solis-chart.tsx), `:root` custom properties (the
+  engine's `applyTo`), and the grid's row height (grid.ts, `parseInt`, refuses `<= 0`).
 
 An APP theme (doc 07 `themes[]`) is published once and registered by every client of the app, so
 before #310 a theme author could inject CSS into every user's page. A USER theme (the theme editor)
 reaches only its owner (stored per `(subject, appId)`), but is held to the same rule.
 
-**The rule.** Every token NAME matches `--sc-[a-z0-9-]+`. Every token VALUE, as written in the
-theme, is either exactly one reference `var(--sc-[a-z0-9-]+)` (the resolver's own pattern), or a
-literal of its theme's kind:
+**The rule.** Every token NAME matches `--sc-[a-z0-9-]+`, and every seed NAME `[a-z0-9-]+` (a seed's
+name becomes part of its ramp's token names, `--sc-ref-<seed>-<step>`). Every token VALUE, as written
+in the theme, is at most 200 characters (none built-in exceeds 30) and is:
 
-- **color theme** (every value position: `ref.seeds`, `ref.ramps`, `ref.series`, `semantic`,
-  `component`; seeds must be literals, since they feed the ramp generator):
-  - `#` with 3, 4, 6 or 8 hex digits;
-  - a colour function `rgb`, `rgba`, `hsl`, `hsla`, `hwb`, `lab`, `lch`, `oklab`, `oklch` whose
-    arguments are only numbers, `%`, the angle units `deg`/`rad`/`grad`/`turn`, `none`, spaces,
-    commas and `/` (with no `*` there is no comment);
-  - `color(<space> …)` with one of the CSS predefined colour spaces and the same arguments;
-  - a keyword: letters only (`red`, `transparent`, `currentColor`).
-- **density theme**: a non-negative length in `px` (`28px`, `0`, `13.5px`), the only unit the
-  built-ins use and the grid's row-height parser reads.
-- An EMPTY value is allowed: it is how the resolver treats an unresolved reference.
+- empty (the interpreter and the server drop an empty value; in a user theme an empty value blanks
+  the token, which the bridges treat as absent); or
+- exactly one reference `var(--sc-[a-z0-9-]+)` (the resolver's own pattern); or
+- a literal of its theme's KIND:
+  - **color theme**: `#rgb`, `#rrggbb`, or a lowercase `rgb()`/`rgba()` of three or four plain
+    numbers (optional sign, digits, at most one point) separated by spaces, tabs, newlines, commas or
+    `/`. That is exactly what the theme package's own parser reads (oklch.ts: the contrast advisory and
+    the ramp generator) and what AntD and ECharts take as given, and it is everything in use today
+    (the built-ins use `#rrggbb`, `rgba()` and `var()`; the editor emits `#rrggbb` or `rgba()`).
+    Wider forms (`hsl()`, `oklch()`, named colours, `#rgba`) are refused for now: the design review
+    found them throwing in the editor's contrast check (in its render path, with no error boundary,
+    which would blank the shell) and degrading AntD's derived palette to near-black. Widening the
+    grammar later is additive; narrowing a published one is not.
+  - **density theme**: a non-negative length in `px` (`28px`, `0`, `13.5px`), the only unit the
+    built-ins use and the grid reads.
 
-No accepted value contains `;`, `{`, `}`, `"`, `'`, `<`, `>`, `\`, `*`, `@`, `:` or `url(`, so
-none can leave a declaration, a rule or an attribute. Because a reference resolves to another value
-that obeys the same rule (or to `''`), every RESOLVED value obeys it too, by induction; neither side
-needs to resolve the theme to check it. Composite values (`1px solid var(--x)`, `color-mix(…)`) are
-not accepted; no built-in uses one. Named colours are not checked against the CSS list: a bare word
-cannot inject, and an unknown one is just a wrong colour.
+Value POSITIONS checked, all that any reader takes a value from: a color theme's `tokens.series`
+(top level, which the resolver prefers) and `tokens.ref.series`, `tokens.ref.seeds` (literal colours
+only, no reference: the ramp generator does not resolve), `tokens.ref.ramps`, `tokens.semantic` and
+`tokens.component`; a density theme's `tokens`. Before #310 the client's interpreter dropped a
+top-level `tokens.series`, so doc 07's own example palette did nothing; both sides now read it. A
+NON-STRING value is dropped by the interpreter and skipped by the server for app themes (it never
+reaches a sink), and refuses the whole theme in the client engine (a user theme from the store, which
+the interpreter never sees). Whitespace is spelled out (`[ \t\n\r\f]`), never `\s`, which differs
+between Java and JavaScript.
 
-**Where it is enforced.** The same rule in both languages, pinned by one shared fixture,
-`metadata/vectors/theme/token-values.json`, which both run:
+No accepted value contains `;`, `{`, `}`, `"`, `'`, `<`, `>`, `\`, `*`, `@`, `:`, `=`, `&`, `!` or
+`url(`, so none can leave a declaration, a rule, a comment, `<style>` text or an attribute. The
+induction: a reference is the WHOLE value, so the resolver replaces it with another value that
+obeys the rule (references may cross axes, so "obeys the rule" means either kind's grammar), or with
+`''`; aliasing (alias.ts) maps a reference to a reference; the ramp generator turns a valid seed into
+`#rrggbb` (oklchToHex). So every RESOLVED value obeys the rule too, and neither side needs to resolve
+a theme to check it. The built-ins and the server's bundled token base are the base case, and tests
+check both.
+
+**Where it is enforced.** The same rule in both languages (`token-values.ts`,
+`ThemeTokenValues.java`), pinned by `metadata/vectors/themes/token-values-v1.json` (names, values,
+the length cap, and forbidden characters both runners insert at the start, middle and end of every
+valid value) and by hostile whole-theme cases in `metadata/vectors/themes/validation-cases-v1.json`,
+which both run through their real pipelines:
 
 - **Server, at publish** (`MetadataValidator.validateThemes`): an app theme with an invalid name or
-  value is rejected, naming the token, as a reference cycle already is (#88).
-- **Client, at registration** (`ThemeEngine.registerThemes`, through `colorThemeError` /
-  `densityThemeError`): an invalid theme is skipped and returned as skipped, like a cyclic one. This
-  covers app themes published before #310, and every user theme loaded from the store.
-- **Client, in the editor**: `validateDraft` reports an invalid value as an error (so `saveTheme`
-  refuses it), and `preview` ignores an invalid draft (the previous state stays on screen), since
-  preview applies the draft to `:root` and the bridges without saving it.
-
-User themes are not parsed on the server. The repository stores them opaque by design, and since
-only the owner ever loads one, the client's registration check is a sufficient gate.
-
-- A window missed a change event (worker hiccup): engines reconcile on settings-store sync; token
-  writes are idempotent.
+  value is rejected, naming the position and the token, never the value. Not version-gated: it
+  applies at every `metadataVersion`, as a security rule (the ADR-0026 precedent). Publishing runs
+  at boot for the bundled definition (`MetadataService.publishBundled`), so a deployment whose own
+  bundled definition uses a refused form (`hsl()`, `color-mix()`, a composite value) fails to start
+  after upgrading, naming the token; no definition in this repository declares themes. A
+  caller-visible change for the next release's notes.
+- **Server, at a user-theme save** (`ThemeService.put`): a document that is not a JSON object or
+  breaks the rule is not saved (an empty WS_RESULT, as a resource-limit rejection). Only the owner
+  can load a user theme, so this is a second layer, but it keeps the rule true if themes are ever
+  shared, exported, listed by an admin, or promoted to app themes.
+- **Client, at registration** (`ThemeEngine.registerThemes`): shape and syntax are checked BEFORE
+  aliasing (aliasing calls string methods, so a malformed stored theme used to throw mid-batch), and
+  an invalid theme is skipped and returned as skipped, like a cyclic one. `loadUserThemes` returns
+  the skipped list, and both shells log why a saved theme is missing.
+- **Client, in the editor**: `validateDraft` and `preview` never throw (the editor calls
+  `validateDraft` while rendering). They check the draft's own fields before its seeds reach the ramp
+  generator, catch anything building it throws, and skip a contrast pair they cannot parse.
+  `validateDraft` reports a broken value as an error, so `saveTheme` refuses it. `preview` returns
+  `false` and applies nothing, since it writes the draft to `:root` and the bridges. The seed picker
+  has alpha disabled, since a seed is `#rrggbb`.
 
 ## Performance notes
 

@@ -85,6 +85,29 @@ export interface SkippedTheme {
 }
 
 /**
+ * A theme whose shape or token syntax is wrong, as a reason, or `undefined`. Never throws: a stored
+ * user theme is unvalidated JSON (design review m1).
+ */
+function shapeOrSyntaxError(theme: ThemeDefinition): string | undefined {
+  const raw: unknown = theme;
+  if (typeof raw !== 'object' || raw === null) {
+    return 'malformed theme: not an object';
+  }
+  const fields = raw as Record<string, unknown>;
+  if (typeof fields['tokens'] !== 'object' || fields['tokens'] === null) {
+    return 'malformed theme: no tokens object';
+  }
+  if (fields['kind'] !== 'color' && fields['kind'] !== 'density') {
+    return 'malformed theme: kind is neither color nor density';
+  }
+  try {
+    return themeTokenError(theme);
+  } catch {
+    return 'malformed theme';
+  }
+}
+
+/**
  * The reason a color theme cannot be safely registered, or `undefined` if it resolves. Trial-flattens the
  * theme's merged map (built-in base ⊕ overlay ⊕ normal density) exactly as {@link recompute} would: a
  * token-reference cycle makes {@link flattenTokens} throw, and that message is the reason. (Unresolved
@@ -120,6 +143,20 @@ function densityThemeError(theme: DensityThemeDefinition): string | undefined {
     return undefined;
   } catch (e) {
     return e instanceof Error ? e.message : 'unresolvable theme';
+  }
+}
+
+/** A draft's own fields checked against the token rule, before its seeds reach the ramp generator. */
+function draftSyntaxError(draft: ThemeDraft): string | undefined {
+  try {
+    return themeTokenError({
+      id: draft.id,
+      kind: 'color',
+      mode: draft.mode,
+      tokens: { ref: { seeds: draft.seeds }, semantic: draft.semantic, component: draft.component },
+    });
+  } catch {
+    return 'malformed theme';
   }
 }
 
@@ -192,6 +229,14 @@ export class ThemeEngine {
   registerThemes(themes: readonly ThemeDefinition[]): SkippedTheme[] {
     const skipped: SkippedTheme[] = [];
     for (const theme of themes) {
+      // Syntax (#310) BEFORE aliasing: a stored theme is unvalidated JSON, and aliasing calls string
+      // methods on its values, so a non-string value or a missing `tokens` would throw mid-batch instead
+      // of skipping the one bad theme (design review m1).
+      const syntax = shapeOrSyntaxError(theme);
+      if (syntax !== undefined) {
+        skipped.push({ id: typeof theme.id === 'string' ? theme.id : '(no id)', reason: syntax });
+        continue;
+      }
       if (theme.kind === 'color') {
         // Migrate any pre-ADR-0020 token names to the new anchors so old app/user themes still resolve
         // (a no-op for built-ins, which are already on the new vocabulary).
@@ -352,9 +397,13 @@ export class ThemeEngine {
   // ── User-theme authoring (color axis; owner-only). Editor UI lives in @soliscode/settings. ────────
 
   /** Pull the owner's saved themes via the store and register them as `provenance: 'user'`. */
-  async loadUserThemes(): Promise<void> {
+  /**
+   * Load the user's saved themes and register them. Returns the ones skipped (a reference cycle, or a
+   * token name or value the rule refuses, #310) so the shell can say why a saved theme is missing.
+   */
+  async loadUserThemes(): Promise<SkippedTheme[]> {
     if (!this.store) {
-      return;
+      return [];
     }
     const stored = await this.store.list();
     // The engine is the client authority on provenance — never trust a stored provenance/owner; every
@@ -362,7 +411,7 @@ export class ThemeEngine {
     const userThemes = stored
       .filter((t): t is ColorThemeDefinition => t.kind === 'color')
       .map((t): ColorThemeDefinition => ({ ...t, provenance: 'user' }));
-    this.registerThemes(userThemes);
+    return this.registerThemes(userThemes);
   }
 
   /** Start a new owned draft, optionally seeded from a visible theme; defaults from the active theme. */
@@ -385,8 +434,9 @@ export class ThemeEngine {
    * Returns whether the draft was applied.
    */
   preview(draft: ThemeDraft): boolean {
-    const definition = this.draftToDefinition(draft);
-    if (colorThemeError(definition) !== undefined) {
+    // Checked BEFORE the draft is built: building it runs the ramp generator on the seeds (design m1).
+    const definition = this.checkedDraft(draft);
+    if (definition === undefined || colorThemeError(definition) !== undefined) {
       return false;
     }
     this.previewColor = definition;
@@ -456,15 +506,26 @@ export class ThemeEngine {
    * not block a save (built-in themes are AA-verified; user themes are best-effort).
    */
   validateDraft(draft: ThemeDraft): ThemeValidation {
-    const syntax = themeTokenError(this.draftToDefinition(draft));
+    // Never throws (the editor calls it while rendering, outside any error boundary: design m1). Syntax
+    // is checked on the draft's own fields first, before the ramp generator sees the seeds.
+    const syntax = draftSyntaxError(draft);
     if (syntax !== undefined) {
       return { ok: false, warnings: [], errors: [syntax] };
     }
     let concrete: TokenMap;
     try {
-      concrete = flattenTokens(mergeTokens(this.draftToDefinition(draft), DENSITY_NORMAL));
+      const definition = this.draftToDefinition(draft);
+      const generated = themeTokenError(definition);
+      if (generated !== undefined) {
+        return { ok: false, warnings: [], errors: [generated] };
+      }
+      concrete = flattenTokens(mergeTokens(definition, DENSITY_NORMAL));
     } catch (e) {
-      return { ok: false, warnings: [], errors: [(e as Error).message] };
+      return {
+        ok: false,
+        warnings: [],
+        errors: [e instanceof Error ? e.message : 'invalid theme'],
+      };
     }
     const warnings: string[] = [];
     const pairs: ReadonlyArray<readonly [ScVar, ScVar, string]> = [
@@ -473,12 +534,30 @@ export class ThemeEngine {
       ['--sc-color-text', '--sc-color-bg-surface', 'text on surface'],
     ];
     for (const [fg, bg, label] of pairs) {
-      const ratio = contrastRatio(concrete[fg] ?? '#000000', concrete[bg] ?? '#ffffff');
+      // An advisory: a pair the contrast parser cannot read (an empty value) is skipped, never thrown.
+      let ratio: number;
+      try {
+        ratio = contrastRatio(concrete[fg] || '#000000', concrete[bg] || '#ffffff');
+      } catch {
+        continue;
+      }
       if (ratio < 4.5) {
         warnings.push(`${label}: contrast ${ratio.toFixed(2)}:1 is below WCAG AA (4.5:1)`);
       }
     }
     return { ok: true, warnings, errors: [] };
+  }
+
+  /** The draft built into a definition, or `undefined` if its fields break the rule or building throws. */
+  private checkedDraft(draft: ThemeDraft): ColorThemeDefinition | undefined {
+    if (draftSyntaxError(draft) !== undefined) {
+      return undefined;
+    }
+    try {
+      return this.draftToDefinition(draft);
+    } catch {
+      return undefined;
+    }
   }
 
   private draftFrom(src: ColorThemeDefinition, fallbackName: string): ThemeDraft {

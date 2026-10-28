@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ThemeEngine } from '@soliscode/theme';
+import { ThemeEngine, isTokenValue } from '@soliscode/theme';
 import { describe, expect, it } from 'vitest';
 
 import { parseAppModel } from './interpreter.js';
@@ -51,6 +51,18 @@ describe('theme validation cross-language vectors — real client pipeline (#88)
         return;
       }
       expect(skipped).toBe(false); // valid OR unresolved-but-tolerated → registered
+      // #310: whatever registers, every RESOLVED token obeys the rule (the induction, checked).
+      if (testCase.theme.kind === 'density') {
+        engine.setDensity(id);
+      } else {
+        engine.setColorTheme(id);
+      }
+      for (const [name, value] of Object.entries(engine.tokens())) {
+        expect(
+          isTokenValue('color', value) || isTokenValue('density', value),
+          `${name}=${value}`
+        ).toBe(true);
+      }
       const resolvesEmpty = testCase.client.resolvesEmpty ?? [];
       if (resolvesEmpty.length > 0) {
         // Select the theme on its own axis so its (tolerated) dangling ref is in the active flattened map.
