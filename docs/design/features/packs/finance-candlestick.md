@@ -42,11 +42,23 @@ that is not SDK API is a contract gap, closed in the SDK. Two such gaps closed w
 
 | Setting | Type | Scopes | Default |
 |---|---|---|---|
-| `finance.candlestick.upColor` | color | global, app, panel | the theme's `--sc-chart-up` (then `--sc-up`) |
-| `finance.candlestick.downColor` | color | global, app, panel | the theme's `--sc-chart-down` (then `--sc-down`) |
+| `finance.candlestick.upColor` | color | global, app, panel | the theme's `--sc-chart-up`, then `--sc-up`, then `#1ea672` |
+| `finance.candlestick.downColor` | color | global, app, panel | the theme's `--sc-chart-down`, then `--sc-down`, then `#dc2626` |
 
 The settings appear in the panel's settings menu (ADR-0028); `settingDefaults` sets the panel's
 starting value beneath every user scope (ADR-0045 D7).
+
+**Only a paintable colour is used (#309).** A `color` setting accepts any string, and an app-scope value
+or `settingDefaults` reaches every user of the app. ECharts writes series colours into its HTML tooltip
+markers' `style` attribute, encoded for HTML only, so an unchecked value such as
+`red;position:fixed;inset:0;z-index:2147483647` became injected CSS declarations in the page (measured
+on the marker's style). The colours are now resolved by the finance pack's shared `sideColors` with the
+canvas colour check `isCanvasColor` (`src/side-colors.ts`, the depth chart's; see
+[finance-depth-chart.md](finance-depth-chart.md), "Metadata"): a setting OR a theme token that a canvas
+cannot paint is skipped, down the cascade to the fixed fallback. A paintable colour holds no `;`, so it
+cannot carry a declaration. Tests show a hostile setting and a hostile token each leave no injected
+style in the tooltip, and that black and white still pass; mutations to no check, to the CSS-only
+check, or to unchecked tokens turn them red.
 
 ## Behaviour
 

@@ -4,10 +4,12 @@ import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { installCanvasColourFake } from './canvas-colour-fake.js';
 import { VOLUME_SERIES_ID } from './candlestick-option.js';
 import { DOWN_COLOR, UP_COLOR, candleColors, candlestickMount } from './candlestick.js';
 
 echarts.use([SVGRenderer]);
+installCanvasColourFake();
 
 /** A manual frame queue: a paint happens only when the test runs the frames. */
 let frames: (() => void)[] = [];
@@ -186,6 +188,70 @@ describe('finance.candlestick mount', () => {
     runFrames();
     expect(optionOf(h.element).series?.[0]?.itemStyle).toEqual(
       expect.objectContaining({ color: '#123456', color0: '#654321' })
+    );
+  });
+
+  // #309: ECharts writes series colours into its HTML tooltip markers' style attribute; an unchecked
+  // colour string injected CSS declarations into the page. A setting or a token, up or down.
+  const HOSTILE = 'red;position:fixed;inset:0;z-index:2147483647';
+  const injected = (h: Harness): string[] => {
+    const chart = echarts.getInstanceByDom(h.element);
+    const found: string[] = [];
+    for (const dataIndex of [0, 1]) {
+      chart?.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex });
+      runFrames();
+      for (const n of h.element.querySelectorAll('[style]')) {
+        const style = n.getAttribute('style') ?? '';
+        if (style.includes('position:fixed')) {
+          found.push(style);
+        }
+      }
+    }
+    return found;
+  };
+  const RISE_AND_FALL = (): [string, SeriesPoint[]] => [
+    '',
+    [point(1000, BAR), point(2000, { ...BAR, close: 9 })],
+  ];
+
+  it('a hostile colour SETTING cannot inject CSS through the tooltip marker (#309)', () => {
+    const h = harness({});
+    h.settings.set(UP_COLOR, HOSTILE);
+    h.settings.set(DOWN_COLOR, HOSTILE);
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set(...RISE_AND_FALL());
+    h.change();
+    runFrames();
+    expect(injected(h)).toEqual([]);
+    // It is skipped, down to the theme's token: the bars still draw in the theme colours.
+    expect(candleColors(h.ctx)).toEqual({ up: '#00aa00', down: '#aa0000' });
+  });
+
+  it('a hostile theme TOKEN cannot inject CSS either: it falls to the next token, then the fallback', () => {
+    const h = harness({});
+    h.tokens.set('--sc-chart-up', HOSTILE);
+    h.tokens.set('--sc-chart-down', HOSTILE);
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set(...RISE_AND_FALL());
+    h.change();
+    runFrames();
+    expect(injected(h)).toEqual([]);
+    expect(candleColors(h.ctx)).toEqual({ up: '#1ea672', down: '#dc2626' });
+    h.tokens.set('--sc-up', '#111111');
+    expect(candleColors(h.ctx).up).toBe('#111111');
+  });
+
+  it('valid colours still reach the bars and the tooltip marker, black and white included', () => {
+    const h = harness({});
+    h.settings.set(UP_COLOR, '#000000');
+    h.settings.set(DOWN_COLOR, '#ffffff');
+    expect(candleColors(h.ctx)).toEqual({ up: '#000000', down: '#ffffff' });
+    candlestickMount('svg')(h.element, h.ctx);
+    h.series.set(...RISE_AND_FALL());
+    h.change();
+    runFrames();
+    expect(optionOf(h.element).series?.[0]?.itemStyle).toEqual(
+      expect.objectContaining({ color: '#000000', color0: '#ffffff' })
     );
   });
 

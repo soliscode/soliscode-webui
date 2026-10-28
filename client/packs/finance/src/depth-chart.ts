@@ -16,7 +16,7 @@ import type { MountPanel, PanelContext, PanelInstance } from '@soliscode/panel-s
 import { EMPTY_TEXT, SELECT_TEXT, bookState } from './book-state.js';
 import { dataOption, depthLabel, layoutOption } from './depth-chart-option.js';
 import { depthModel, type DepthOptions } from './depth-model.js';
-import { isCssColor, sideColors, type SideColors } from './side-colors.js';
+import { isCanvasColor, sideColors, type SideColors } from './side-colors.js';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer]);
 
@@ -25,31 +25,6 @@ export const ASK_COLOR = 'finance.depthChart.askColor';
 const UNPLOTTABLE_TEXT = 'This book cannot be charted';
 
 type State = 'book' | 'select' | 'empty' | 'unplottable';
-
-let probe: CanvasRenderingContext2D | null | undefined;
-
-/**
- * Whether a canvas can paint this colour. The chart draws on a canvas, which cannot resolve what CSS
- * can (a custom-property reference such as `var(--x)`), so `CSS.supports` is not enough here: the value is assigned to a
- * 2D context's `fillStyle` from two different starting colours, and is a colour only if both
- * assignments land on the same value (an unparseable one leaves each start in place). Without a
- * canvas context (jsdom), it falls back to the CSS check.
- */
-function isCanvasColor(value: string): boolean {
-  // Looked up once, a missing context included (`??=` would look it up again on every null).
-  if (probe === undefined) {
-    probe = document.createElement('canvas').getContext('2d') ?? null;
-  }
-  if (probe === null) {
-    return isCssColor(value);
-  }
-  probe.fillStyle = '#000000';
-  probe.fillStyle = value;
-  const fromBlack = probe.fillStyle;
-  probe.fillStyle = '#ffffff';
-  probe.fillStyle = value;
-  return probe.fillStyle === fromBlack;
-}
 
 /** The colours: a colour setting the canvas can paint, else the theme's chart up/down tokens. */
 export function depthColors(ctx: Pick<DepthContext, 'settings' | 'theme'>): SideColors {

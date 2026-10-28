@@ -63,7 +63,7 @@ paint. A setting OR theme token that fails the check is skipped (setting, then t
 fallback), so an unpaintable value never reaches the DOM or the chart. The order book paints with CSS
 and checks `CSS.supports('color', …)`. The depth chart paints on a canvas, which cannot resolve what
 CSS can (a custom-property reference such as `var(--brand)`), and a `color` setting accepts any string
-(`settings-service.ts`). So it checks `isCanvasColor`: the value is assigned to a 2D context's
+(`settings-service.ts`). So it checks `isCanvasColor` (in `side-colors.ts`, shared since #309 with the candlestick, whose colours reach ECharts' tooltip markers' `style` attribute): the value is assigned to a 2D context's
 `fillStyle` from two different starting colours, and is paintable only if both land on the same value
 (an unparseable one leaves each start in place). Measured in Chromium: `#123456`, `rgb(1, 2, 3)`,
 `red`, `hsl(120 50% 50%)`, `transparent` and `currentColor` pass; `var(--x)` passes `CSS.supports`

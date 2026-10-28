@@ -17,10 +17,37 @@ export interface SideColors {
  * Whether a string is a CSS colour, for a panel that paints with CSS (the order book). Without
  * `CSS.supports` (no CSSOM), it is accepted.
  */
-export function isCssColor(value: string): boolean {
+function isCssColor(value: string): boolean {
   return typeof CSS === 'undefined' || typeof CSS.supports !== 'function'
     ? true
     : CSS.supports('color', value);
+}
+
+let probe: CanvasRenderingContext2D | null | undefined;
+
+/**
+ * Whether a canvas can paint this colour, for a panel that draws with ECharts (the depth chart, the
+ * candlestick). A canvas cannot resolve what CSS can (a custom-property reference such as `var(--x)`), so `CSS.supports` is not enough here: the value is assigned to a
+ * 2D context's `fillStyle` from two different starting colours, and is a colour only if both
+ * assignments land on the same value (an unparseable one leaves each start in place). A paintable colour
+ * holds no `;`, so it cannot carry an injected declaration into ECharts' HTML tooltip markers, which
+ * write series colours into a `style` attribute (#309). Without a canvas context, it falls back to the
+ * CSS check.
+ */
+export function isCanvasColor(value: string): boolean {
+  // Looked up once, a missing context included (`??=` would look it up again on every null).
+  if (probe === undefined) {
+    probe = document.createElement('canvas').getContext('2d') ?? null;
+  }
+  if (probe === null) {
+    return isCssColor(value);
+  }
+  probe.fillStyle = '#000000';
+  probe.fillStyle = value;
+  const fromBlack = probe.fillStyle;
+  probe.fillStyle = '#ffffff';
+  probe.fillStyle = value;
+  return probe.fillStyle === fromBlack;
 }
 
 /**
