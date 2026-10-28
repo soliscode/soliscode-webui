@@ -13,7 +13,10 @@ standard "zero-plus / zero-minus tick"). A trade at or above an optional size th
 highlighted. The tape is read-only: nothing is selected, and it sends nothing, BY CONSTRUCTION: the
 mount receives the pack's shared narrowed context (`read-only-context.ts`, moved out of the depth
 chart, #296), which has no `selection` and only `get`/`watch` of the settings, and a test pins its keys
-and the sole mount call (Codex design round 1).
+and the sole mount call (Codex design round 1). Since #297 that context also carries `bound` (a pure
+lookup of the view's bindings, bound to the shell's context): the tape needs it to tell an UNBOUND
+`side` slot (no column) from a bound one whose values are absent (a column of empty cells), and it can
+neither select nor send. The depth chart's exact-key test lists it.
 
 The view type is named `time-and-sales`, not `timeAndSales` as the issue wrote it: SDK view-type
 names match `[a-z][a-z0-9-]*` (as `order-book` and `depth-chart` before it).
@@ -94,6 +97,9 @@ Every value reaches the DOM through `textContent`, never markup.
 From the rows (newest first, as delivered), the model walks OLDEST to newest, keeping, per symbol (a
 required slot), the previous trade's price and the last direction:
 
+- a row whose `symbol` is missing or not a string is **neutral** and joins NO chain: a required slot
+  binds a column, not a value in every row, and grouping such rows would compare one instrument's
+  price with another's (Codex design round 2);
 - the first trade of a symbol in the window has no previous trade: **neutral** (no colour);
 - a price above the previous: **up**; below: **down**;
 - an equal price: the **last direction** (neutral if there has been no move yet).
@@ -132,11 +138,14 @@ highlighted (the same bound). Tested at 2^53 − 1 and with a size just below an
 - `tape-model.test.ts`: the tick across up, down and equal prices (the last direction kept, the issue's
   acceptance), per symbol on a mixed tape, the first trade neutral, exact decimal comparison (`100.10`
   vs `100.1` equal; digits beyond a double), a broken chain (including a 65-character price, with 64
-  still compared), and large-trade detection for decimals and numbers at the threshold and at 2^53 − 1.
+  still compared), a row with no symbol (neutral, in no chain), and large-trade detection for decimals
+  and numbers at the threshold, at 2^53 − 1, and for decimal sizes of 64 characters (compared) and 65
+  (never large).
 - `time-and-sales.test.ts`:
   - rows newest first and capped by `rows`, with the tick computed over the WHOLE window before the
     cap (the oldest shown row ticks against an unshown older trade);
-  - the side column only when bound, the symbol column by option; formatting, including a time of
+  - the side column only when bound (and shown, with empty cells, when bound but absent in every
+    row), the symbol column by option; formatting, including a time of
     `int64` max (blank) and `-1` µs (floored);
   - rows reused by key: a new trade at the top keeps the other rows' nodes; a paint with unchanged
     data makes no DOM mutation at all (a `MutationObserver`); a ring slot overwritten with a new trade
@@ -145,9 +154,11 @@ highlighted (the same bound). Tested at 2^53 − 1 and with a size just below an
   - the empty state; colours from settings, tokens and fallback; option guards; hidden and theme
     lifecycle; a throwing paint reported once and never painted again; dispose;
   - read-only by construction: the narrowed context's keys and the sole mount call.
-- `pack.test.ts`: the kit's cases for `finance.time-and-sales`, and the exact data declaration
-  (`window` 200, `sort` `{ sequence, desc }`, `sequence` and `symbol` required), since the shell
-  applies it and no unit test of the panel sees it (Codex design round 1).
+- `pack.test.ts`: the kit's cases for `finance.time-and-sales`, and the COMPLETE parsed declaration
+  as one exact literal (data, every slot's types and required flag, every option's type, default and
+  bounds, every setting's id and scopes): the shell applies the data declaration and the kit derives
+  its expectations from the declaration, so this is the only test that sees a change to it (Codex
+  design rounds 1 and 2).
 - `e2e/time-and-sales.spec.ts`: the panel declared from metadata alone on the dev harness's `trades`
   table (the `book-sim` source's second projection) shows trades, NEW trades appear at the top (a later
   top row is a different key, and the earlier top row has moved down), and the rows' `data-sequence`

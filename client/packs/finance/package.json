@@ -1,7 +1,7 @@
 {
   "name": "@soliscode/pack-finance",
   "version": "0.1.0",
-  "description": "The finance panel pack (ADR-0045 D9, ADR-0046): the finance.candlestick (OHLC bars with an optional volume pane), finance.order-book and finance.depth-chart view types, built on the public panel contract only. An OPERATOR-INSTALLED pack: dist/ is the install directory (copy it to <webui.packs.dir>/finance); pack.json is the declaration the server validates documents against.",
+  "description": "The finance panel pack (ADR-0045 D9, ADR-0046): the finance.candlestick (OHLC bars with an optional volume pane), finance.order-book, finance.depth-chart and finance.time-and-sales view types, built on the public panel contract only. An OPERATOR-INSTALLED pack: dist/ is the install directory (copy it to <webui.packs.dir>/finance); pack.json is the declaration the server validates documents against.",
   "type": "module",
   "exports": {
     "./pack.json": "./pack.json"

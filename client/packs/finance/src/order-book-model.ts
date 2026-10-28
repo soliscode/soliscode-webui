@@ -97,7 +97,7 @@ function formatSize(n: number): string {
 }
 
 /** A size as text: a decimal string as sent (exact), a number formatted for the locale. */
-function sizeText(value: SlotValue | undefined): string {
+export function sizeText(value: SlotValue | undefined): string {
   if (typeof value === 'string') {
     return value;
   }

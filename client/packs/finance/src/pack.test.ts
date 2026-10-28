@@ -44,6 +44,60 @@ describe('the panel pack kit (#276)', () => {
       // Every depth-chart slot is required, so the kit has no "only the required slots" case for it.
       'finance.depth-chart / every slot bound',
       'finance.depth-chart / every value absent',
+      'finance.time-and-sales / every slot bound',
+      'finance.time-and-sales / only the required slots bound',
+      'finance.time-and-sales / every value absent',
     ]);
+  });
+});
+
+describe('finance.time-and-sales: the exact declaration (#297)', () => {
+  // The shell applies the data declaration, and the kit derives its expectations FROM the declaration,
+  // so a change to any public claim here (slot types, required flags, options, settings) is pinned here
+  // and nowhere else (Codex design rounds 1 and 2).
+  it('matches the published declaration exactly', () => {
+    const vt = [...(parsePackDeclaration(declaration).declaration?.viewTypes.values() ?? [])].find(
+      (v) => v.name === 'time-and-sales'
+    );
+    expect(vt).toEqual({
+      type: 'finance.time-and-sales',
+      name: 'time-and-sales',
+      title: 'Time and sales',
+      data: { mode: 'rows', window: 200, sort: { slot: 'sequence', dir: 'desc' } },
+      slots: {
+        sequence: { types: ['int64'], required: true },
+        time: { types: ['timestamp'], required: true },
+        price: { types: ['decimal', 'float64'], required: true },
+        size: { types: ['int64', 'float64', 'decimal'], required: true },
+        symbol: { types: ['string'], required: true },
+        side: { types: ['string'], required: false },
+      },
+      options: [
+        { id: 'rows', type: 'integer', title: 'Rows shown', default: 50, minimum: 1, maximum: 200 },
+        {
+          id: 'largeSize',
+          type: 'integer',
+          title: 'Highlight trades of at least this size (0: off)',
+          default: 0,
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+        { id: 'symbolColumn', type: 'boolean', title: 'Symbol column', default: true },
+      ],
+      settings: [
+        {
+          id: 'finance.timeAndSales.upColor',
+          type: 'color',
+          title: 'Up-tick colour',
+          scopes: ['global', 'app', 'panel'],
+        },
+        {
+          id: 'finance.timeAndSales.downColor',
+          type: 'color',
+          title: 'Down-tick colour',
+          scopes: ['global', 'app', 'panel'],
+        },
+      ],
+    });
   });
 });
