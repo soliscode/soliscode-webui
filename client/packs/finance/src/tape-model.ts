@@ -7,7 +7,7 @@ import type { SlotRow, SlotValue } from '@soliscode/panel-sdk';
 
 import { decimalDiff } from './order-book-model.js';
 
-export type Tick = 'up' | 'down' | 'neutral';
+type Tick = 'up' | 'down' | 'neutral';
 
 export interface Trade {
   readonly row: SlotRow;
