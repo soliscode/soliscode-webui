@@ -66,6 +66,14 @@ async function openDepth(page: Page): Promise<void> {
   });
   expect(onTop).toBe(true);
 
+  // Hovering shows the axis tooltip: over the bid side (a quarter in from the left), ECharts renders
+  // its tooltip into the chart host, naming the series.
+  if (box) {
+    await page.mouse.move(box.x + box.width / 4, box.y + box.height / 2);
+    await expect(root.locator('.sc-fin-dc__chart')).toContainText(/Bids/, { timeout: 5_000 });
+    await page.mouse.move(0, 0);
+  }
+
   // The label summarises the book: both sides have levels, and the best ask is above the best bid.
   const host = root.locator('.sc-fin-dc__chart');
   const label = (await host.getAttribute('aria-label')) ?? '';

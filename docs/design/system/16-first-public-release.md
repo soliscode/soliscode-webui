@@ -65,8 +65,9 @@
 
 ## Panel catalog
 
-Status as of 2026-10-22, established from `app-shell.tsx` `mountViewContent` (the view dispatch) and
-`interpreter.ts` `CHART_TYPES`.
+Status as of 2026-10-28, established from `app-shell.tsx` `mountViewContent` (the view dispatch),
+`interpreter.ts` `CHART_TYPES`, and, for the finance pack's rows, `client/packs/finance/pack.json`
+(its declared view types) and `src/index.ts` (their mounts).
 
 | Panel type | Where | Status | Release work |
 |---|---|---|---|

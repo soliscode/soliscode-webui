@@ -139,6 +139,22 @@ describe('depthModel: the percent range', () => {
     expect(m.mid).toBe(101.5);
   });
 
+  it('only rounding can leave one side in range: the best levels are equidistant from the mid', () => {
+    // Bid 1, ask 5: mid 3, and h = 3 × 0.6666666666666666 = 1.9999999999999998, so min rounds above the
+    // bid while max still reaches the ask (Codex design round 2's case). One curve, no error.
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: '5', bidSize: 0, askSize: 2 }),
+          row({ symbol: 'X', price: '1', bidSize: 3, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 66.66666666666666 }
+      )
+    );
+    expect(m.bids).toEqual([]);
+    expect(m.asks.map(([p]) => p)).toContain(5);
+  });
+
   it('a mid of 0 has no percentage width: the levels range is used', () => {
     const m = plot(
       depthModel(

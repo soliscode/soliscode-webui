@@ -22,7 +22,7 @@ echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, Canv
 
 export const BID_COLOR = 'finance.depthChart.bidColor';
 export const ASK_COLOR = 'finance.depthChart.askColor';
-export const UNPLOTTABLE_TEXT = 'This book cannot be charted';
+const UNPLOTTABLE_TEXT = 'This book cannot be charted';
 
 type State = 'book' | 'select' | 'empty' | 'unplottable';
 

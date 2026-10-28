@@ -4,16 +4,8 @@ import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { EMPTY_TEXT, SELECT_TEXT } from './book-state.js';
-import { ASK_SERIES_ID, BID_SERIES_ID } from './depth-chart-option.js';
-import {
-  ASK_COLOR,
-  BID_COLOR,
-  UNPLOTTABLE_TEXT,
-  depthChartMount,
-  depthColors,
-  depthOptions,
-} from './depth-chart.js';
+import { ASK_SERIES_ID, BID_SERIES_ID, layoutOption } from './depth-chart-option.js';
+import { ASK_COLOR, BID_COLOR, depthChartMount, depthColors, depthOptions } from './depth-chart.js';
 
 echarts.use([SVGRenderer]);
 
@@ -200,6 +192,7 @@ interface SeriesOpt {
   step: string;
   data: unknown[];
   color?: string;
+  areaStyle?: { color?: string; opacity?: number };
   markLine?: { data?: unknown[] };
 }
 type Opt = { series?: SeriesOpt[]; xAxis?: { min?: number; max?: number }[] };
@@ -209,6 +202,14 @@ const hostOf = (h: Harness): HTMLElement | null =>
 const optionOf = (h: Harness): Opt => {
   const host = hostOf(h);
   return ((host && echarts.getInstanceByDom(host)?.getOption()) as Opt | undefined) ?? {};
+};
+const chartOf = (h: Harness): echarts.EChartsType => {
+  const host = hostOf(h);
+  const chart = host ? echarts.getInstanceByDom(host) : undefined;
+  if (chart === undefined) {
+    throw new Error('no chart');
+  }
+  return chart;
 };
 const stateOf = (h: Harness): string | undefined =>
   h.element.querySelector<HTMLElement>('.sc-fin-dc')?.dataset['state'];
@@ -249,6 +250,32 @@ describe('finance.depth-chart: a book', () => {
       'Depth chart for X: best bid 100.01, best ask 100.02, 2 bid levels, 2 ask levels'
     );
     expect(h.problems).toEqual([]);
+  });
+
+  it('the rendering contract: filled areas, a y axis from 0, an axis tooltip, an image role, read-only', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    type Full = Opt & {
+      yAxis?: { min?: number }[];
+      tooltip?: { trigger?: string }[];
+    };
+    const option = optionOf(h) as Full;
+    expect(option.series?.map((x) => x.areaStyle)).toEqual([
+      expect.objectContaining({ color: '#00aa00', opacity: 0.25 }),
+      expect.objectContaining({ color: '#aa0000', opacity: 0.25 }),
+    ]);
+    expect(option.yAxis?.[0]?.min).toBe(0);
+    expect(option.tooltip?.[0]?.trigger).toBe('axis');
+    expect(hostOf(h)?.getAttribute('role')).toBe('img');
+    // Read-only: a click anywhere on the chart reports no selection.
+    const report = vi.spyOn(h.ctx.selection, 'report');
+    hostOf(h)?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    h.element
+      .querySelector('.sc-fin-dc__chart svg')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('midLine off draws no mid line', () => {
@@ -315,24 +342,24 @@ describe('finance.depth-chart: a book', () => {
 
 describe('finance.depth-chart: the states that draw no chart', () => {
   const cases: { name: string; rows: SlotRow[]; state: string; text: string }[] = [
-    { name: 'an empty subscription', rows: [], state: 'empty', text: EMPTY_TEXT },
+    { name: 'an empty subscription', rows: [], state: 'empty', text: 'No order book to show' },
     {
       name: 'a one-sided book (bids only)',
       rows: book('X').slice(2),
       state: 'select',
-      text: SELECT_TEXT,
+      text: 'Select an instrument',
     },
     {
       name: 'a one-sided book (asks only)',
       rows: book('X').slice(0, 2),
       state: 'select',
-      text: SELECT_TEXT,
+      text: 'Select an instrument',
     },
     {
       name: 'several instruments',
       rows: [...book('X'), ...book('Y')],
       state: 'select',
-      text: SELECT_TEXT,
+      text: 'Select an instrument',
     },
     {
       name: 'a size too large to chart',
@@ -341,7 +368,7 @@ describe('finance.depth-chart: the states that draw no chart', () => {
         row({ symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
       ],
       state: 'unplottable',
-      text: UNPLOTTABLE_TEXT,
+      text: 'This book cannot be charted',
     },
   ];
   for (const c of cases) {
@@ -428,6 +455,14 @@ describe('finance.depth-chart: options and colours', () => {
     h.tokens.set('--sc-chart-up', 'var(--brand)');
     expect(depthColors(h.ctx).bid).toBe('#1ea672');
     h.tokens.set('--sc-chart-up', '#00aa00');
+    // The secondary tokens, when the chart tokens are absent.
+    h.settings.clear();
+    h.tokens.clear();
+    h.tokens.set('--sc-up', '#111111');
+    h.tokens.set('--sc-down', '#222222');
+    expect(depthColors(h.ctx)).toEqual({ bid: '#111111', ask: '#222222' });
+    h.tokens.set('--sc-chart-up', '#00aa00');
+    h.tokens.set('--sc-chart-down', '#aa0000');
     h.settings.clear();
     h.tokens.clear();
     expect(depthColors(h.ctx)).toEqual({ bid: '#1ea672', ask: '#dc2626' });
@@ -456,8 +491,14 @@ describe('finance.depth-chart: lifecycle', () => {
     h.rows.push(...book('X'));
     depthChartMount('svg')(h.element, h.ctx);
     runFrames();
+    const chart = chartOf(h);
+    const setTheme = vi.spyOn(chart, 'setTheme');
+    const setOption = vi.spyOn(chart, 'setOption');
     h.tokens.set('--sc-chart-up', '#0000ff');
     h.themeChanged();
+    // Re-themed, and the layout re-applied with notMerge (setTheme drops it), before the repaint.
+    expect(setTheme).toHaveBeenCalledWith({ backgroundColor: 'transparent' });
+    expect(setOption).toHaveBeenCalledWith(layoutOption(), { notMerge: true });
     // No frame run: the repaint is immediate, so there is no blank frame.
     expect(seriesById(h, BID_SERIES_ID)?.color).toBe('#0000ff');
     expect(seriesById(h, ASK_SERIES_ID)?.data).toHaveLength(2);
@@ -557,9 +598,15 @@ describe('finance.depth-chart: lifecycle', () => {
     runFrames();
     expect(h.element.dataset['scPaints']).toBe('1');
     h.setVisible(false);
+    const chart = chartOf(h);
+    const setTheme = vi.spyOn(chart, 'setTheme');
+    const setOption = vi.spyOn(chart, 'setOption');
     h.tokens.set('--sc-chart-up', '#0000ff');
     h.themeChanged();
     runFrames();
+    // Re-themed and re-laid-out at once even while hidden; only the data paint waits.
+    expect(setTheme).toHaveBeenCalledTimes(1);
+    expect(setOption.mock.calls).toEqual([[layoutOption(), { notMerge: true }]]);
     expect(h.element.dataset['scPaints']).toBe('1');
     h.setVisible(true);
     runFrames();

@@ -64,7 +64,11 @@ CSS can (a custom-property reference such as `var(--brand)`), and a `color` sett
 `fillStyle` from two different starting colours, and is paintable only if both land on the same value
 (an unparseable one leaves each start in place). Measured in Chromium: `#123456`, `rgb(1, 2, 3)`,
 `red`, `hsl(120 50% 50%)`, `transparent` and `currentColor` pass; `var(--x)` passes `CSS.supports`
-but fails the canvas check; `url(/x)`, `red;background:url(x)` and `` fail both.
+but fails the canvas check; `url(/x)`, `red;background:url(x)` and `` fail both. That classification
+is the browser's own parsing, measured, not a unit test: the unit tests use a fake 2D context that
+parses only hex and `rgb()`, and pin the PANEL's use of the check (a value the check refuses, from a
+setting or a token, is skipped down the cascade, including to the secondary `--sc-up` / `--sc-down`
+tokens).
 
 An option value outside its declared range or type is not trusted: each is read through a guard in
 `depthOptions` (`levels` an integer clamped to 1..50, else 20; `percent` a finite number clamped to
@@ -115,8 +119,10 @@ curves or `unplottable`:
      `'start'` turns at the first point, so from `(x0, y0)` it rises to `y1` and runs at `y1`; `'end'`
      runs at `y0` to `x1`, then turns. The base axis of a value/value grid is x, so the steps run along
      price.
-   A side with no level inside a `percent` range (a spread wider than the range) has no curve: the
-   chart shows the other side, or the mid line alone.
+   A side with no level inside a `percent` range has no curve. The best bid and best ask are
+   equidistant from the mid, so a spread wider than the range leaves BOTH sides without a curve and
+   the chart shows the mid line alone; only floating-point rounding can keep one side (bid 1, ask 5,
+   66.66666666666666%: `mid − h` rounds above the bid), which draws that side alone. Both are tested.
 7. **Unplottable.** The model returns `unplottable`, and the panel shows "This book cannot be
    charted" instead of the chart, when:
    - ANY level's price is not a finite number (not only a shown level's: a range would otherwise drop
@@ -177,18 +183,22 @@ curves or `unplottable`:
   shown levels too), an overflowing plain-decimal price, a non-finite float64 price, an overflowing
   `percent` edge, a locked book, a crossed book. A sum of two finite prices that overflows still plots.
 - `depth-chart.test.ts` (SVG renderer, as the candlestick's; a fake 2D context parses colours the way a
-  canvas does): the series, steps, axis bounds and mid line handed to ECharts; the mid line off; the
-  percent range; following the feed; the label written only on change; each message state (empty,
-  one-sided both ways, several symbols, unplottable) with the chart hidden and no problem; a book that
-  goes one-sided and back; the option guards, one row per guard; the colours (setting, token,
-  fallback, a non-colour setting, and a `var()` setting and token the canvas cannot paint); a colour
-  setting change; a theme change, visible and hidden; the panel shown again resizing the chart; the
-  state returning to a book needing no resize; a series feed reported; a throwing paint reported once;
-  and dispose (listeners, the queued frame, the resize observer, the chart and its DOM).
+  canvas does, for hex and `rgb()`): the series, steps, axis bounds and mid line handed to ECharts; the
+  rendering contract (filled areas, a y axis from 0, an axis tooltip, `role="img"`, and read-only: a
+  click reports no selection); the mid line off; the percent range; following the feed; the label
+  written only on change; each message state (empty, one-sided both ways, several symbols,
+  unplottable) with its exact text as a literal, the chart hidden and no problem; a book that goes
+  one-sided and back; the option guards, one row per guard; the colours (setting, primary token,
+  secondary token, fallback, a non-colour setting, and a `var()` setting and token the canvas cannot
+  paint); a colour setting change; a theme change, visible and hidden, each asserting `setTheme` and
+  the layout re-applied with `notMerge`; the panel shown again resizing the chart; the state
+  returning to a book needing no resize; a series feed reported; a throwing paint reported once; and
+  dispose (listeners, the queued frame, the resize observer, the chart and its DOM).
 - The pack kit (`pack.test.ts`): TWO kit cases for `finance.depth-chart` (every slot bound, every value
   absent): all four slots are required, and the kit adds "only the required slots bound" only when a
   slot is optional (`check-pack.ts`).
 - `e2e/depth-chart.spec.ts`: the panel declared from metadata alone on the dev harness's `book` table
   (single-instrument `book-sim`) reaches `data-state=book` with the message hidden, draws a sized
-  canvas that nothing covers, keeps painting, and its label names both best prices with the best ask
-  above the best bid.
+  canvas that nothing covers, shows the axis tooltip naming the series on hover (red with the tooltip
+  turned off), keeps painting, and its label names both best prices with the best ask above the best
+  bid.
