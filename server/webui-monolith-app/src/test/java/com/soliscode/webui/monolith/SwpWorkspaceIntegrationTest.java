@@ -114,8 +114,8 @@ class SwpWorkspaceIntegrationTest {
             final List<String> rejected = captured.lines().stream().filter(l -> l.contains("WS_PUT")).toList();
             final String escaped = "\"x\\u000D\\u000AFORGED level=ERROR \\\"q\\\"\"";
             assertEquals(List.of(
-                    "DEBUG WS_PUT workspace rejected (resource limit) for id " + escaped,
-                    "DEBUG WS_PUT theme rejected (resource limit) for id " + escaped),
+                    "DEBUG WS_PUT workspace rejected (resource limit or content) for id " + escaped,
+                    "DEBUG WS_PUT theme rejected (resource limit or content) for id " + escaped),
                     rejected);
         }
     }

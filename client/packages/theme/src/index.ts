@@ -43,4 +43,7 @@ export {
   type ThemeDraft,
   type ThemeValidation,
   type SkippedTheme,
+  type UnusableTheme,
 } from './theme-engine.js';
+// The theme token name/value rule (#310), for the shells and their tests (packs import only the SDK).
+export { isTokenName, isTokenValue, MAX_VALUE_LENGTH, type TokenKind } from './token-values.js';

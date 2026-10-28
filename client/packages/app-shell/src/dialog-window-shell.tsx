@@ -168,9 +168,18 @@ export function DialogWindowShell({
         return;
       }
       loaded = true;
-      void engine.loadUserThemes().catch(() => {
-        loaded = false;
-      });
+      void engine
+        .loadUserThemes()
+        .then((skipped) => {
+          // A saved theme the engine refused (a cycle, or a token the #310 rule refuses) would vanish
+          // from the picker silently; say why. UNCOVERED by a test (logging); the engine's skipped list is.
+          for (const s of skipped) {
+            console.warn(`[dialog-window] skipped saved theme "${s.id}": ${s.reason}`);
+          }
+        })
+        .catch(() => {
+          loaded = false;
+        });
     };
     if (connection.status().state === 'connected') {
       load();

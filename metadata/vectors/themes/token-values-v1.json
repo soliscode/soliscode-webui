@@ -1,0 +1,149 @@
+{
+  "description": "Theme token NAME and VALUE syntax (#310; theme-engine.md, 'Token values'). A token value reaches AntD's generated <style> text, ECharts' HTML style attributes and :root custom properties, so its syntax is a security boundary. A name must match --sc-[a-z0-9-]+. A value is empty, exactly one var(--sc-[a-z0-9-]+) reference, or a literal of its theme's kind: in a color theme #rgb, #rrggbb, or a lowercase rgb()/rgba() of three or four plain numbers (what the theme package's own parser, AntD and ECharts all read); in a density theme a non-negative px length. At most 200 characters. 'forbidden' is expanded by both runners: each character inserted at the start, middle and end of each non-empty valid value must be refused. Run by TokenValuesVectorTest (Java, webui-metadata) and token-values.test.ts (TS, @soliscode/theme); neither side may diverge.",
+  "names": {
+    "valid": ["--sc-color-primary", "--sc-ref-series-1", "--sc-row-height", "--sc-a"],
+    "invalid": [
+      "--sc-",
+      "--sc-Color",
+      "--sc-a;b",
+      "--sc-a b",
+      "--sc-a}",
+      "--other",
+      "color",
+      "",
+      "--sc-a\n",
+      "--sc-é"
+    ]
+  },
+  "color": {
+    "valid": [
+      "#fff",
+      "#123456",
+      "#ABCDEF",
+      "rgb(1, 2, 3)",
+      "rgba(255,255,255,.85)",
+      "rgba(0, 0, 0, 0.88)",
+      "rgb(1 2 3 / 0.5)",
+      "var(--sc-color-primary)",
+      "",
+      "rgb(-1, +2, 3.5)",
+      "rgba(0,0,0,.88)"
+    ],
+    "invalid": [
+      "red;position:fixed;inset:0;z-index:2147483647",
+      "red;}body{display:none}.x{color:red",
+      "rgb(1,2,3/*;position:fixed*/)",
+      "rgb(1,2,3/*\"><style>body{display:none}</style>*/)",
+      "red/*x*/",
+      "rgb(1,2,3",
+      "rgb(1,2,3))",
+      "rgb()x",
+      "url(/x)",
+      "url(x)",
+      "expression(alert(1))",
+      "attr(data-x)",
+      "linear-gradient(red, blue)",
+      "color-mix(in srgb, red, blue)",
+      "rgb(calc(1),2,3)",
+      "rgb(1,2,3) red",
+      "color(evil 1 0 0)",
+      "color(1 0 0)",
+      "var(--sc-a) red",
+      "var(--sc-a, red)",
+      "var(--other)",
+      "var(--sc-A)",
+      "var( --sc-a )",
+      "#12",
+      "#12345",
+      "#1234567",
+      "#ggg",
+      "\"red\"",
+      "'red'",
+      "red\\;",
+      "<b>x</b>",
+      "red !important",
+      "@import",
+      " red",
+      "red ",
+      "28px",
+      "rgb(1px, 2, 3)",
+      "rgb(1, 2, 3e)",
+      "red;position:fixed",
+      "red;color:blue",
+      "transparent;x",
+      "red:hover",
+      "a;b",
+      "#ffff",
+      "#12345678",
+      "RGB(1,2,3)",
+      "rgb(none 2 3)",
+      "hsl(120deg 50% 50%)",
+      "oklch(0.6 0.15 250)",
+      "color(srgb 1 0 0)",
+      "red",
+      "transparent",
+      "currentColor",
+      "rgb(1 2 3 / 50%)",
+      "rgb(1,2)",
+      "rgb(1,2,3,4,5)",
+      "rgb(1..2,2,3)",
+      "rgb(1e2,2,3)",
+      "rgb(.,2,3)",
+      "#123456\n",
+      "rgb(1,2,3)\n",
+      "rgb(1,2,3)\t",
+      "rgb(-1, +2, 3.)",
+      "rgb(1., 2, 3)",
+      "rgba(0,0,0,.)"
+    ]
+  },
+  "density": {
+    "valid": ["28px", "0", "0px", "13.5px", "var(--sc-pad)", ""],
+    "invalid": [
+      "-1px",
+      "28",
+      "1em",
+      "2rem",
+      ".5px",
+      "1e2px",
+      "28px;color:red",
+      "calc(1px + 2px)",
+      "28 px",
+      "28px ",
+      "red",
+      "#fff",
+      "var(--sc-a) 1px",
+      "url(x)"
+    ]
+  },
+  "lengthCap": {
+    "description": "A value longer than 200 characters is refused on both sides before it is parsed (no built-in value exceeds 30). Each case is unit × count, then suffix.",
+    "cases": [
+      {
+        "kind": "density",
+        "unit": "1",
+        "count": 198,
+        "suffix": "px",
+        "valid": true
+      },
+      {
+        "kind": "density",
+        "unit": "1",
+        "count": 199,
+        "suffix": "px",
+        "valid": false
+      },
+      {
+        "kind": "color",
+        "unit": "1",
+        "count": 100000,
+        "suffix": "",
+        "valid": false
+      }
+    ]
+  },
+  "forbidden": {
+    "description": "Each of these, inserted at the start, middle and end of every non-empty valid colour and density value, makes it invalid. (A newline is not here: it is an argument separator inside rgb(), harmless in every sink.)",
+    "chars": [";", "{", "}", "\"", "'", "<", ">", "\\", "*", "@", ":", "=", "&", "!"]
+  }
+}

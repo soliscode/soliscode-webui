@@ -70,7 +70,13 @@ export interface PanelProblem {
   readonly detail?: string;
 }
 
-/** The theme a panel reads: resolved token values, by token name. */
+/**
+ * The theme a panel reads: resolved token values, by token name. Every value obeys the shell's token
+ * rule (#310): empty, a colour (`#rgb`, `#rrggbb`, `rgb()`/`rgba()` of plain numbers) or a `px` length,
+ * never a `var()` and never `;{}"'<>\*@:`. A pack may rely on that syntax; one that writes a value into
+ * HTML should still pass it through its own canonical form (the finance pack serialises through a
+ * canvas, #309), so a widened grammar later cannot reach it.
+ */
 export interface PanelTheme {
   token(name: string): string | undefined;
   /**

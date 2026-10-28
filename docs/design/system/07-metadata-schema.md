@@ -1058,12 +1058,17 @@ sizing). The categorical chart `series`
 ramp (8–10 hues, `--sc-ref-series-1..10`) is its own palette — it does not alias the neutrals.
 **Optional `ref` seeds** (Tier 0) remain available for a generated tonal ramp (OKLCH), but a theme
 that sets the semantic anchors directly needs no seeds. Token values may be literal colors or
-references (`var(--sc-color-*)` / `var(--sc-ref-*)`). Density themes keep a flat token map. `defaultThemes` names the app's default `light`/`dark` color
+references (`var(--sc-color-*)` / `var(--sc-ref-*)`): a reference is the whole value, and a literal
+is `#rgb`, `#rrggbb` or `rgb()`/`rgba()` in a color theme and a `px` length in a density theme (#310,
+below). Density themes keep a flat token map. `defaultThemes` names the app's default `light`/`dark` color
 theme ids (used by OS-sync, which toggles between them — themes.md T14) and the default `density`
 id. The same schema describes built-in, app, and **user-owned** themes — but user themes persist
 via the Theme service (owner-scoped `ThemeRepository`), not the Application Definition (themes.md). Publish/save-time validation: token names match their tier,
 references resolve, axes don't share tokens, and semantic text/background pairs get a WCAG AA
-contrast lint (Q5).
+contrast lint (Q5). Token NAMES and VALUES are also checked as a security boundary, at every
+`metadataVersion` (#310): a value reaches AntD's generated `<style>` text and ECharts' HTML, so a
+theme whose name or value breaks the rule above is rejected, naming the token
+(theme-engine.md, "Token values").
 
 ## Versioning and runtime updates
 

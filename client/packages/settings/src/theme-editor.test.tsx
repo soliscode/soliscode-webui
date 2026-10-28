@@ -1,5 +1,5 @@
 import { ThemeEngine, type ThemeDefinition, type ThemeStore } from '@soliscode/theme';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { colorToToken, ThemeEditor } from './theme-editor.js';
@@ -130,6 +130,83 @@ describe('ThemeEditor', () => {
       'theme.delete',
       expect.objectContaining({ id: store.deleted[0] })
     );
+  });
+
+  it('lists a saved theme the engine refused (#310) and deletes it, so it stops counting toward the cap', async () => {
+    const store = fakeStore();
+    store.saved.push({
+      id: 'user.old',
+      name: 'Old theme',
+      kind: 'color',
+      mode: 'light',
+      tokens: { semantic: { '--sc-color-text': 'hsl(0 0% 10%)' } },
+    });
+    const engine = new ThemeEngine({ store });
+    const skipped = await engine.loadUserThemes();
+    expect(skipped.map((s) => s.id)).toEqual(['user.old']);
+    const onAction = vi.fn();
+    const { container } = render(<ThemeEditor engine={engine} onAction={onAction} />);
+    const row = container.querySelector('[data-theme-unusable="user.old"]');
+    expect(row?.textContent).toContain('Old theme');
+    expect(row?.textContent).toContain('unusable');
+    // Not offered for copy or selection: it never reached the registered list.
+    expect(container.querySelector('[data-theme-copy="user.old"]')).toBeNull();
+    fireEvent.click(within(row as HTMLElement).getByText('Delete'));
+    await waitFor(() => {
+      expect(store.deleted).toEqual(['user.old']);
+    });
+    expect(engine.unusableThemes()).toEqual([]);
+    expect(onAction).toHaveBeenCalledWith('theme.delete', { id: 'user.old' });
+  });
+
+  it('deleting an unusable save that shares its id with a built-in keeps the built-in (Codex review, !487)', async () => {
+    const store = fakeStore();
+    store.saved.push({
+      id: 'theme.light',
+      kind: 'color',
+      mode: 'light',
+      tokens: { semantic: { '--sc-color-text': 'hsl(0 0% 10%)' } },
+    });
+    const engine = new ThemeEngine({ store });
+    await engine.loadUserThemes();
+    expect(engine.unusableThemes().map((t) => t.id)).toEqual(['theme.light']);
+    engine.setColorTheme('theme.light'); // the colliding built-in is the ACTIVE theme
+    await engine.deleteTheme('theme.light');
+    expect(store.deleted).toEqual(['theme.light']);
+    expect(engine.list('color').map((t) => t.id)).toContain('theme.light');
+    expect(engine.current().color).toBe('theme.light');
+    // The same with a colliding dark built-in: deleting it must not switch the active theme to light.
+    store.saved.splice(0, store.saved.length, {
+      id: 'theme.dark',
+      kind: 'color',
+      mode: 'dark',
+      tokens: { semantic: { '--sc-color-text': 'hsl(0 0% 90%)' } },
+    });
+    await engine.loadUserThemes();
+    engine.setColorTheme('theme.dark');
+    await engine.deleteTheme('theme.dark');
+    expect(engine.current().color).toBe('theme.dark');
+  });
+
+  it('deleting the ACTIVE unusable save (selected though it never registered) falls back to the default', async () => {
+    const store = fakeStore();
+    store.saved.push({
+      id: 'user.old',
+      kind: 'color',
+      mode: 'light',
+      tokens: { semantic: { '--sc-color-text': 'hsl(0 0% 10%)' } },
+    });
+    const engine = new ThemeEngine({ store });
+    await engine.loadUserThemes();
+    engine.setColorTheme('user.old'); // a stored preference naming the refused theme
+    await engine.deleteTheme('user.old');
+    expect(engine.current().color).toBe('theme.light');
+  });
+
+  it('the engine refuses to delete an id that is neither a registered nor an unusable user theme', async () => {
+    const engine = new ThemeEngine({ store: fakeStore() });
+    await expect(engine.deleteTheme('theme.light')).rejects.toThrow(/not an owned theme/);
+    await expect(engine.deleteTheme('user.nope')).rejects.toThrow(/not an owned theme/);
   });
 
   it('colorToToken keeps opaque colours as hex and preserves alpha as rgba (never 8-digit hex)', () => {

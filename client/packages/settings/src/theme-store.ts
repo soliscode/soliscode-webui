@@ -29,11 +29,14 @@ export function createConnectionThemeStore(
     },
     async put(theme) {
       const stored = await themes.save(theme.id, theme.name ?? theme.id, JSON.stringify(theme));
-      // A WS_* save resolves undefined when the server REJECTED it (resource cap / over-size). Surface
+      // A WS_* save resolves undefined when the server REJECTED it (resource cap, over-size, or a token
+      // the #310 rule refuses, which the client checks first, so only a version mismatch reaches it). Surface
       // that as a rejection so ThemeEngine.saveTheme rolls back its optimistic apply + the editor
       // reports the failure — never report a phantom success that vanishes on the next load.
       if (!stored) {
-        throw new Error('theme save rejected by the server (resource limit or over-size)');
+        throw new Error(
+          'theme save rejected by the server (resource limit, over-size or an invalid token)'
+        );
       }
       return stored.id;
     },

@@ -89,6 +89,9 @@ export function ThemeEditor({
   );
 
   const colorThemes = engine.list('color');
+  // Saved themes the engine refused to load (#310: a token the rule refuses, or a cycle). They are still
+  // stored and count toward the user's cap, but no picker can reach them, so they are listed for deletion.
+  const unusable = engine.unusableThemes();
 
   const beginNew = (): void => {
     const created = engine.createTheme();
@@ -192,6 +195,39 @@ export function ThemeEditor({
             </List.Item>
           )}
         />
+        {unusable.length > 0 ? (
+          <List
+            size="small"
+            header="Saved themes that can no longer be used"
+            dataSource={[...unusable]}
+            rowKey={(t) => t.id}
+            renderItem={(t) => (
+              <List.Item
+                data-theme-unusable={t.id}
+                actions={[
+                  <Button
+                    key="delete"
+                    size="small"
+                    danger
+                    onClick={() => {
+                      void remove(t.id);
+                    }}
+                  >
+                    Delete
+                  </Button>,
+                ]}
+              >
+                <Space orientation="vertical" size={0}>
+                  <Space>
+                    <span>{t.name ?? t.id}</span>
+                    <Tag color="warning">unusable</Tag>
+                  </Space>
+                  <span>{t.reason}</span>
+                </Space>
+              </List.Item>
+            )}
+          />
+        ) : null}
         {error !== null ? <Alert type="error" showIcon title={error} /> : null}
         {draft ? (
           <DraftEditor
@@ -273,6 +309,9 @@ function DraftEditor({
                         <ColorPicker
                           aria-label={`${seed} seed`}
                           value={hex}
+                          // A seed is #rrggbb: the ramp generator and the token rule (#310) take no alpha.
+                          // UNCOVERED by a test (UI wiring); the engine refuses an alpha seed (tested).
+                          disabledAlpha
                           onChange={(color) => {
                             onChange({
                               ...draft,

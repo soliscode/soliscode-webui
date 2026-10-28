@@ -9,6 +9,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.metadata.ThemeTokenValues;
 import com.soliscode.webui.repository.ThemeDoc;
 import com.soliscode.webui.repository.ThemeRepository;
 
@@ -26,6 +31,7 @@ import com.soliscode.webui.repository.ThemeRepository;
 public final class ThemeService {
 
     private static final Logger log = LoggerFactory.getLogger(ThemeService.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static volatile ThemeService instance;
 
     private final ThemeRepository repository;
@@ -53,8 +59,35 @@ public final class ThemeService {
         return repository.get(subject, appId, id);
     }
 
+    /**
+     * Store a user theme, unless its document is not a JSON object or carries a token name or value the
+     * shared rule refuses (#310): empty, meaning not saved, as a resource-limit rejection already is. A
+     * user theme reaches only its owner, and the client refuses it at registration anyway; this is a
+     * second layer, so the rule still holds if themes are ever shared, exported or promoted.
+     */
     public Optional<ThemeDoc> put(final String subject, final String appId, final ThemeDoc theme) {
+        final String error = documentError(theme.documentJson());
+        if (error != null) {
+            log.debug("user theme refused: {}", error); // names a token position, never the value
+            return Optional.empty();
+        }
         return repository.put(subject, appId, theme);
+    }
+
+    /** The reason a stored theme document breaks the token rule, or null. */
+    static String documentError(final String documentJson) {
+        try {
+            // Strict about trailing content, as the browser's JSON.parse is: `{…} garbage` would be stored
+            // here and then dropped by the client, an invisible row on the user's cap (Codex review, !487).
+            final JsonNode document = MAPPER.readerFor(JsonNode.class)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readValue(documentJson);
+            return document != null && document.isObject()
+                    ? ThemeTokenValues.themeTokenError(document)
+                    : "the document is not a JSON object";
+        } catch (final JsonProcessingException e) {
+            return "the document is not JSON";
+        }
     }
 
     public void delete(final String subject, final String appId, final String id) {

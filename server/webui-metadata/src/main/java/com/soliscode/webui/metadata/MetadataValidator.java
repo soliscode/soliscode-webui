@@ -1681,7 +1681,7 @@ public final class MetadataValidator {
          * client cannot render: a token-reference CYCLE (the client resolver throws — a boot crash) and an
          * UNRESOLVED reference (the client tolerates it as '' at runtime, but doc 07 requires references to
          * resolve). The theme is normalized and merged onto the built-in base EXACTLY as the client does
-         * (alias.ts key/ref aliasing, interpreter.ts empty-drop + ref.series, resolve.ts merge order), so
+         * (alias.ts key/ref aliasing, interpreter.ts empty-drop + series, resolve.ts merge order), so
          * the two languages agree on the actual token graph (#88). Tier-name matching, axis-sharing and the
          * WCAG AA contrast lint (doc 07) are a follow-up — this is the reference-graph check.
          */
@@ -1693,6 +1693,11 @@ public final class MetadataValidator {
             forEach("themes", (index, theme, base) -> {
                 if (!theme.isObject()) {
                     err(base, "theme must be an object");
+                    return;
+                }
+                final String tokenError = ThemeTokenValues.themeTokenError(theme); // CSS/markup in values (#310)
+                if (tokenError != null) {
+                    err(base, tokenError);
                     return;
                 }
                 // Density tokens are folded into the same merged map the client flattens (mode-agnostic), so
@@ -1735,17 +1740,18 @@ public final class MetadataValidator {
 
         /**
          * The merged token map for a color theme, normalized like the client: base of the theme's mode, then
-         * ref.ramps, then ref.series → `--sc-ref-series-N`, then aliased semantic, then aliased component.
-         * Empty/non-string values are dropped (interpreter.ts strRecord); series comes from `ref.series`
-         * ONLY — the client's interpretThemes ignores a top-level `tokens.series`; and seeds are NOT
-         * expanded to ramps (the runtime merge doesn't — oklch generation is save-time only).
+         * ref.ramps, then the series → `--sc-ref-series-N`, then aliased semantic, then aliased component.
+         * Empty/non-string values are dropped (interpreter.ts strRecord); series comes from a top-level
+         * `tokens.series` array when present, else `ref.series` (the resolver's order; read by the client
+         * since #310); and seeds are NOT expanded to ramps (oklch generation is save-time only).
          */
         private Map<String, String> mergedColorTokens(final JsonNode theme) {
             final String mode = "dark".equals(theme.path("mode").asText("light")) ? "dark" : "light";
             final Map<String, String> merged = new HashMap<>(TOKEN_BASE.get(mode));
             final JsonNode tokens = theme.path("tokens");
             overlayFlat(merged, tokens.path("ref").path("ramps"));
-            overlaySeries(merged, tokens.path("ref").path("series"));
+            final JsonNode series = tokens.path("series");
+            overlaySeries(merged, series.isArray() ? series : tokens.path("ref").path("series"));
             overlayAliased(merged, tokens.path("semantic"));
             overlayAliased(merged, tokens.path("component"));
             return merged;

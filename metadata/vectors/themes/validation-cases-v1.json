@@ -1,5 +1,5 @@
 {
-  "description": "Cross-language drift fixture for app-theme token-graph validation (#88). Each case is a raw themes[] entry. Both sides normalize it the SAME way (alias.ts key/ref aliasing, interpreter.ts strRecord empty-drop + ref.series-only, resolve.ts merge onto the built-in base). The SERVER (MetadataValidator, Java) rejects a token-reference CYCLE and an UNRESOLVED reference at publish. The CLIENT (ThemeEngine.registerThemes over interpret()) fails CLOSED on a cycle (the theme is skipped) but TOLERATES an unresolved reference (it registers; the ref flattens to ''). That runtime-tolerates / publish-rejects split for unresolved refs is intentional (doc 07) and is exactly what this fixture pins. Run by ThemesVectorTest (Java) and theme-vectors.test.ts (TS, app-shell).",
+  "description": "Cross-language drift fixture for app-theme token-graph validation (#88). Each case is a raw themes[] entry. Both sides normalize it the SAME way (alias.ts key/ref aliasing, interpreter.ts strRecord empty-drop + top-level series else ref.series (#310; ref.series only before), resolve.ts merge onto the built-in base). The SERVER (MetadataValidator, Java) rejects a token-reference CYCLE and an UNRESOLVED reference at publish. The CLIENT (ThemeEngine.registerThemes over interpret()) fails CLOSED on a cycle (the theme is skipped) but TOLERATES an unresolved reference (it registers; the ref flattens to ''). That runtime-tolerates / publish-rejects split for unresolved refs is intentional (doc 07) and is exactly what this fixture pins. Run by ThemesVectorTest (Java) and theme-vectors.test.ts (TS, app-shell). Since #310 it also pins token NAME and VALUE syntax at both ends: a value that could carry CSS or markup (or a bad name) is rejected at publish (server.errorsContain) and skipped at registration (client.throws). Since #310 both sides read a top-level tokens.series (preferred over ref.series, the resolver's order); before, the client dropped it.",
   "cases": [
     {
       "name": "valid-partial-overlay",
@@ -7,10 +7,18 @@
         "id": "theme.ok",
         "kind": "color",
         "mode": "light",
-        "tokens": { "semantic": { "--sc-color-primary": "#123456" } }
+        "tokens": {
+          "semantic": {
+            "--sc-color-primary": "#123456"
+          }
+        }
       },
-      "server": { "valid": true },
-      "client": { "throws": false }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "throws": false
+      }
     },
     {
       "name": "valid-component-var-override",
@@ -18,10 +26,18 @@
         "id": "theme.ok2",
         "kind": "color",
         "mode": "dark",
-        "tokens": { "component": { "--sc-table-row-bg": "var(--sc-color-selected)" } }
+        "tokens": {
+          "component": {
+            "--sc-table-row-bg": "var(--sc-color-selected)"
+          }
+        }
       },
-      "server": { "valid": true },
-      "client": { "throws": false }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "throws": false
+      }
     },
     {
       "name": "valid-aliased-var-reference-in-value",
@@ -29,10 +45,18 @@
         "id": "theme.aliasvalue",
         "kind": "color",
         "mode": "light",
-        "tokens": { "component": { "--sc-table-row-bg": "var(--sc-color-positive)" } }
+        "tokens": {
+          "component": {
+            "--sc-table-row-bg": "var(--sc-color-positive)"
+          }
+        }
       },
-      "server": { "valid": true },
-      "client": { "throws": false }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "throws": false
+      }
     },
     {
       "name": "direct-overlay-cycle",
@@ -47,8 +71,13 @@
           }
         }
       },
-      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
-      "client": { "throws": true }
+      "server": {
+        "valid": false,
+        "errorsContain": ["cycle in theme token references"]
+      },
+      "client": {
+        "throws": true
+      }
     },
     {
       "name": "through-base-cycle",
@@ -56,10 +85,19 @@
         "id": "theme.cycle.throughbase",
         "kind": "color",
         "mode": "light",
-        "tokens": { "semantic": { "--sc-color-bg-base": "var(--sc-table-header-bg)" } }
+        "tokens": {
+          "semantic": {
+            "--sc-color-bg-base": "var(--sc-table-header-bg)"
+          }
+        }
       },
-      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
-      "client": { "throws": true }
+      "server": {
+        "valid": false,
+        "errorsContain": ["cycle in theme token references"]
+      },
+      "client": {
+        "throws": true
+      }
     },
     {
       "name": "aliased-old-key-through-base-cycle",
@@ -67,10 +105,19 @@
         "id": "theme.cycle.aliaskey",
         "kind": "color",
         "mode": "light",
-        "tokens": { "semantic": { "--sc-color-bg": "var(--sc-table-header-bg)" } }
+        "tokens": {
+          "semantic": {
+            "--sc-color-bg": "var(--sc-table-header-bg)"
+          }
+        }
       },
-      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
-      "client": { "throws": true }
+      "server": {
+        "valid": false,
+        "errorsContain": ["cycle in theme token references"]
+      },
+      "client": {
+        "throws": true
+      }
     },
     {
       "name": "unresolved-reference",
@@ -78,41 +125,323 @@
         "id": "theme.unresolved",
         "kind": "color",
         "mode": "light",
-        "tokens": { "semantic": { "--sc-color-primary": "var(--sc-ref-brand-600)" } }
+        "tokens": {
+          "semantic": {
+            "--sc-color-primary": "var(--sc-ref-brand-600)"
+          }
+        }
       },
-      "server": { "valid": false, "errorsContain": ["unknown token", "--sc-ref-brand-600"] },
-      "client": { "throws": false, "resolvesEmpty": ["--sc-color-primary"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown token", "--sc-ref-brand-600"]
+      },
+      "client": {
+        "throws": false,
+        "resolvesEmpty": ["--sc-color-primary"]
+      }
     },
     {
-      "name": "top-level-tokens-series-ignored-like-the-client",
+      "name": "top-level-tokens-series-read-like-the-resolver",
       "theme": {
         "id": "theme.topseries",
         "kind": "color",
         "mode": "light",
-        "tokens": { "series": ["var(--sc-nonexistent)"] }
+        "tokens": {
+          "series": ["var(--sc-nonexistent)"]
+        }
       },
-      "server": { "valid": true },
-      "client": { "throws": false }
+      "server": {
+        "valid": false,
+        "errorsContain": ["theme references unknown token: --sc-nonexistent"]
+      },
+      "client": {
+        "throws": false,
+        "resolvesEmpty": ["--sc-ref-series-1"]
+      }
     },
     {
       "name": "valid-density-theme",
       "theme": {
         "id": "density.tight",
         "kind": "density",
-        "tokens": { "--sc-row-height": "20px" }
+        "tokens": {
+          "--sc-row-height": "20px"
+        }
       },
-      "server": { "valid": true },
-      "client": { "throws": false }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "throws": false
+      }
     },
     {
       "name": "density-self-cycle",
       "theme": {
         "id": "density.cycle",
         "kind": "density",
-        "tokens": { "--sc-row-height": "var(--sc-row-height)" }
+        "tokens": {
+          "--sc-row-height": "var(--sc-row-height)"
+        }
       },
-      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
-      "client": { "throws": true }
+      "server": {
+        "valid": false,
+        "errorsContain": ["cycle in theme token references"]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "hostile-semantic-value-310",
+      "theme": {
+        "id": "theme.h1",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "semantic": {
+            "--sc-color-text": "red;}body{display:none}.x{color:red"
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["tokens.semantic: invalid value for --sc-color-text"]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "hostile-component-value-310",
+      "theme": {
+        "id": "theme.h2",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "component": {
+            "--sc-table-row-bg": "rgb(1,2,3/*;position:fixed*/)"
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["tokens.component: invalid value for --sc-table-row-bg"]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "hostile-ramp-value-310",
+      "theme": {
+        "id": "theme.h3",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "ref": {
+            "ramps": {
+              "--sc-ref-brand-500": "url(/x)"
+            }
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["tokens.ref.ramps: invalid value for --sc-ref-brand-500"]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "hostile-ref-series-value-310",
+      "theme": {
+        "id": "theme.h4",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "ref": {
+            "series": ["#123456", "red;position:fixed;inset:0"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["tokens.ref.series: invalid value at index 1"]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "hostile-seed-name-310",
+      "theme": {
+        "id": "theme.h5",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "ref": {
+            "seeds": {
+              "x;y": "#123456"
+            }
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "tokens.ref.seeds: a seed name is not lowercase letters, digits and hyphens"
+        ]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "hostile-token-name-310",
+      "theme": {
+        "id": "theme.h6",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "semantic": {
+            "--sc-color-text;x": "#000000"
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["tokens.semantic: a token name is not a valid --sc- name"]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "hostile-density-value-310",
+      "theme": {
+        "id": "density.h7",
+        "kind": "density",
+        "tokens": {
+          "--sc-row-height": "28px;color:red"
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["tokens: invalid value for --sc-row-height"]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "composite-value-with-reference-310",
+      "theme": {
+        "id": "theme.h8",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "semantic": {
+            "--sc-color-border": "1px solid var(--sc-color-text)"
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["tokens.semantic: invalid value for --sc-color-border"]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "hostile-top-level-series-310",
+      "theme": {
+        "id": "theme.h9",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "series": ["red;}body{display:none}.x{color:red"]
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["tokens.series: invalid value at index 0"]
+      },
+      "client": {
+        "throws": true
+      }
+    },
+    {
+      "name": "valid-every-colour-form-310",
+      "theme": {
+        "id": "theme.ok310",
+        "kind": "color",
+        "mode": "dark",
+        "tokens": {
+          "ref": {
+            "series": ["#4096ff", "rgb(1 2 3 / 0.5)", "#abc"],
+            "seeds": {
+              "brand": "#1677ff"
+            }
+          },
+          "semantic": {
+            "--sc-color-text": "rgba(255,255,255,.85)",
+            "--sc-color-primary": "rgba(22, 104, 220, 1)"
+          },
+          "component": {
+            "--sc-table-row-hover-bg": "var(--sc-color-selected)"
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "throws": false
+      }
+    },
+    {
+      "name": "valid-density-lengths-310",
+      "theme": {
+        "id": "density.ok310",
+        "kind": "density",
+        "tokens": {
+          "--sc-row-height": "22px",
+          "--sc-pad": "0",
+          "--sc-font-size": "12.5px"
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "throws": false
+      }
+    },
+    {
+      "name": "non-string-series-and-seed-entries-dropped-310",
+      "theme": {
+        "id": "theme.ns310",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "series": [7, "#123456", null],
+          "ref": {
+            "seeds": {
+              "brand": 7
+            },
+            "series": [true]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "throws": false
+      }
     }
   ]
 }

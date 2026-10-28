@@ -2106,9 +2106,18 @@ function MainShell({
         return;
       }
       loaded = true;
-      void engine.loadUserThemes().catch(() => {
-        loaded = false; // allow a retry on the next connect
-      });
+      void engine
+        .loadUserThemes()
+        .then((skipped) => {
+          // A saved theme the engine refused (a cycle, or a token the #310 rule refuses) would vanish
+          // from the picker silently; say why. UNCOVERED by a test (logging); the engine's skipped list is.
+          for (const s of skipped) {
+            console.warn(`[app-shell] skipped saved theme "${s.id}": ${s.reason}`);
+          }
+        })
+        .catch(() => {
+          loaded = false; // allow a retry on the next connect
+        });
     };
     if (connection.status().state === 'connected') {
       load();

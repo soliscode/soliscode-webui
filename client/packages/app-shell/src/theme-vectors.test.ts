@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ThemeEngine } from '@soliscode/theme';
+import { ThemeEngine, isTokenValue } from '@soliscode/theme';
 import { describe, expect, it } from 'vitest';
 
 import { parseAppModel } from './interpreter.js';
 
 // The TS half of the app-theme token-graph cross-language contract (#88), run through the REAL client
 // pipeline the server mirrors: parseAppModel() normalizes the raw themes[] entry (interpretThemes: strRecord
-// empty-drop, ref.series) and ThemeEngine.registerThemes aliases (alias.ts) + trial-flattens it. A
+// empty-drop, top-level series else ref.series) and ThemeEngine.registerThemes aliases (alias.ts) + trial-flattens it. A
 // token-reference cycle (color OR density) is fail-closed — the theme is SKIPPED, never registered — while
 // an unresolved reference is TOLERATED (registered; the ref flattens to ''). The SAME cases are asserted
 // server-side by ThemesVectorTest; neither side may drift from this corpus.
@@ -51,6 +51,18 @@ describe('theme validation cross-language vectors — real client pipeline (#88)
         return;
       }
       expect(skipped).toBe(false); // valid OR unresolved-but-tolerated → registered
+      // #310: whatever registers, every RESOLVED token obeys the rule (the induction, checked).
+      if (testCase.theme.kind === 'density') {
+        engine.setDensity(id);
+      } else {
+        engine.setColorTheme(id);
+      }
+      for (const [name, value] of Object.entries(engine.tokens())) {
+        expect(
+          isTokenValue('color', value) || isTokenValue('density', value),
+          `${name}=${value}`
+        ).toBe(true);
+      }
       const resolvesEmpty = testCase.client.resolvesEmpty ?? [];
       if (resolvesEmpty.length > 0) {
         // Select the theme on its own axis so its (tolerated) dangling ref is in the active flattened map.

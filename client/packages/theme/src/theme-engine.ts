@@ -14,6 +14,7 @@
 import { aliasColorTheme } from './alias.js';
 import { contrastRatio, generateRamp } from './oklch.js';
 import { flattenTokens, mergeTokens } from './resolve.js';
+import { themeTokenError } from './token-values.js';
 import { UI_FONT_FAMILY } from './ui-font.js';
 import {
   BUILTIN_THEMES,
@@ -77,10 +78,40 @@ export interface ThemeDraft {
   component: ComponentTokens;
 }
 
+/** A saved user theme the engine refused at load, by id, with its stored name and the reason. */
+export interface UnusableTheme {
+  id: string;
+  name?: string;
+  reason: string;
+}
+
 /** A theme dropped at registration because it could not be resolved (see {@link ThemeEngine.registerThemes}). */
 export interface SkippedTheme {
   id: string;
   reason: string;
+}
+
+/**
+ * A theme whose shape or token syntax is wrong, as a reason, or `undefined`. Never throws: a stored
+ * user theme is unvalidated JSON (design review m1).
+ */
+function shapeOrSyntaxError(theme: ThemeDefinition): string | undefined {
+  const raw: unknown = theme;
+  if (typeof raw !== 'object' || raw === null) {
+    return 'malformed theme: not an object';
+  }
+  const fields = raw as Record<string, unknown>;
+  if (typeof fields['tokens'] !== 'object' || fields['tokens'] === null) {
+    return 'malformed theme: no tokens object';
+  }
+  if (fields['kind'] !== 'color' && fields['kind'] !== 'density') {
+    return 'malformed theme: kind is neither color nor density';
+  }
+  try {
+    return themeTokenError(theme);
+  } catch {
+    return 'malformed theme';
+  }
 }
 
 /**
@@ -91,6 +122,11 @@ export interface SkippedTheme {
  * publish time, #88.)
  */
 function colorThemeError(theme: ColorThemeDefinition): string | undefined {
+  // Names and values first: a value reaches AntD's <style> text and ECharts' HTML (#310).
+  const syntax = themeTokenError(theme);
+  if (syntax !== undefined) {
+    return syntax;
+  }
   try {
     flattenTokens(mergeTokens(theme, DENSITY_NORMAL));
     return undefined;
@@ -105,11 +141,29 @@ function colorThemeError(theme: ColorThemeDefinition): string | undefined {
  * like a color one — trial-flatten it against the built-in light base to catch that before committing.
  */
 function densityThemeError(theme: DensityThemeDefinition): string | undefined {
+  const syntax = themeTokenError(theme);
+  if (syntax !== undefined) {
+    return syntax;
+  }
   try {
     flattenTokens(mergeTokens(THEME_LIGHT, theme));
     return undefined;
   } catch (e) {
     return e instanceof Error ? e.message : 'unresolvable theme';
+  }
+}
+
+/** A draft's own fields checked against the token rule, before its seeds reach the ramp generator. */
+function draftSyntaxError(draft: ThemeDraft): string | undefined {
+  try {
+    return themeTokenError({
+      id: draft.id,
+      kind: 'color',
+      mode: draft.mode,
+      tokens: { ref: { seeds: draft.seeds }, semantic: draft.semantic, component: draft.component },
+    });
+  } catch {
+    return 'malformed theme';
   }
 }
 
@@ -148,6 +202,9 @@ export class ThemeEngine {
   private readonly store?: ThemeStore;
   // A live preview overrides the active color theme in recompute/mode until cleared (a switch clears it).
   private previewColor: ColorThemeDefinition | null = null;
+  // Saved user themes the engine refused at load (a cycle, or a token the #310 rule refuses). They
+  // still exist in the store and count toward the user's cap, so the editor lists them for deletion.
+  private unusable = new Map<string, UnusableTheme>();
   // Set when recompute() had to fall back to the built-in base because the active pair cross-cycled, so
   // mode() reports the fallback's mode (light) rather than the selected theme's — keeping the degraded
   // state visually consistent (light tokens + light algorithm), not dark chrome over light tokens (#88).
@@ -182,6 +239,15 @@ export class ThemeEngine {
   registerThemes(themes: readonly ThemeDefinition[]): SkippedTheme[] {
     const skipped: SkippedTheme[] = [];
     for (const theme of themes) {
+      // Syntax (#310) BEFORE aliasing: a stored theme is unvalidated JSON, and aliasing calls string
+      // methods on its values, so a non-string value or a missing `tokens` would throw mid-batch instead
+      // of skipping the one bad theme (design review m1).
+      const syntax = shapeOrSyntaxError(theme);
+      if (syntax !== undefined) {
+        const id: unknown = (theme as unknown as { id?: unknown } | null)?.id;
+        skipped.push({ id: typeof id === 'string' ? id : '(no id)', reason: syntax });
+        continue;
+      }
       if (theme.kind === 'color') {
         // Migrate any pre-ADR-0020 token names to the new anchors so old app/user themes still resolve
         // (a no-op for built-ins, which are already on the new vocabulary).
@@ -342,17 +408,36 @@ export class ThemeEngine {
   // ── User-theme authoring (color axis; owner-only). Editor UI lives in @soliscode/settings. ────────
 
   /** Pull the owner's saved themes via the store and register them as `provenance: 'user'`. */
-  async loadUserThemes(): Promise<void> {
+  /**
+   * Load the user's saved themes and register them. Returns the ones skipped (a reference cycle, or a
+   * token name or value the rule refuses, #310) so the shell can say why a saved theme is missing.
+   */
+  async loadUserThemes(): Promise<SkippedTheme[]> {
     if (!this.store) {
-      return;
+      return [];
     }
     const stored = await this.store.list();
+    const names = new Map(
+      stored.map((t) => [t.id, typeof t.name === 'string' ? t.name : undefined] as const)
+    );
     // The engine is the client authority on provenance — never trust a stored provenance/owner; every
     // theme from the user store is, by definition, an owned user theme.
     const userThemes = stored
       .filter((t): t is ColorThemeDefinition => t.kind === 'color')
       .map((t): ColorThemeDefinition => ({ ...t, provenance: 'user' }));
-    this.registerThemes(userThemes);
+    const skipped = this.registerThemes(userThemes);
+    this.unusable = new Map(
+      skipped.map((s) => {
+        const name = names.get(s.id);
+        return [s.id, { id: s.id, reason: s.reason, ...(name !== undefined ? { name } : {}) }];
+      })
+    );
+    return skipped;
+  }
+
+  /** Saved user themes refused at load, still in the store: the editor offers to delete them. */
+  unusableThemes(): readonly UnusableTheme[] {
+    return [...this.unusable.values()];
   }
 
   /** Start a new owned draft, optionally seeded from a visible theme; defaults from the active theme. */
@@ -368,12 +453,23 @@ export class ThemeEngine {
     return this.draftFrom(src, src.name ? `${src.name} copy` : 'My theme');
   }
 
-  /** Live-preview a draft on `:root` without saving; a {@link setColorTheme} (or save) reverts it. */
-  preview(draft: ThemeDraft): void {
-    this.previewColor = this.draftToDefinition(draft);
+  /**
+   * Live-preview a draft on `:root` without saving; a {@link setColorTheme} (or save) reverts it. A
+   * draft with an invalid token name or value is not previewed (#310): the previous state stays, since
+   * preview applies the draft to `:root` and the AntD/ECharts bridges just as registration would.
+   * Returns whether the draft was applied.
+   */
+  preview(draft: ThemeDraft): boolean {
+    // Checked BEFORE the draft is built: building it runs the ramp generator on the seeds (design m1).
+    const definition = this.checkedDraft(draft);
+    if (definition === undefined || colorThemeError(definition) !== undefined) {
+      return false;
+    }
+    this.previewColor = definition;
     this.recompute();
     this.applyAll();
     this.emit('color');
+    return true;
   }
 
   /**
@@ -414,7 +510,7 @@ export class ThemeEngine {
     if (!this.store) {
       throw new Error('no theme store configured');
     }
-    if (this.colorThemes.get(id)?.provenance !== 'user') {
+    if (this.colorThemes.get(id)?.provenance !== 'user' && !this.unusable.has(id)) {
       throw new Error(`not an owned theme: ${id}`);
     }
     // Durable-first (NOT the optimistic-with-rollback shape saveTheme uses): a delete needs no live
@@ -423,8 +519,16 @@ export class ThemeEngine {
     // vanishes from the UI while still present on the server (#90). (copyTheme/preview don't touch the
     // store, so neither has this phantom.)
     await this.store.delete(id);
-    this.colorThemes.delete(id);
-    if (this.colorId === id || this.previewColor?.id === id) {
+    // Only the registered entry if it IS the user's: an unusable save can share its id with a
+    // built-in or app theme, which must stay (Codex review, !487).
+    if (this.colorThemes.get(id)?.provenance === 'user') {
+      this.colorThemes.delete(id);
+    }
+    this.unusable.delete(id);
+    // Fall back when the active id no longer names a registered theme: the removed user theme, or an
+    // unusable save that was selected though it never registered. A colliding built-in or app theme
+    // survives, and stays selected (Codex re-reviews, !487).
+    if (!this.colorThemes.has(id) && (this.colorId === id || this.previewColor?.id === id)) {
       this.previewColor = null;
       this.setColorTheme(this.lightId);
     }
@@ -436,11 +540,26 @@ export class ThemeEngine {
    * not block a save (built-in themes are AA-verified; user themes are best-effort).
    */
   validateDraft(draft: ThemeDraft): ThemeValidation {
+    // Never throws (the editor calls it while rendering, outside any error boundary: design m1). Syntax
+    // is checked on the draft's own fields first, before the ramp generator sees the seeds.
+    const syntax = draftSyntaxError(draft);
+    if (syntax !== undefined) {
+      return { ok: false, warnings: [], errors: [syntax] };
+    }
     let concrete: TokenMap;
     try {
-      concrete = flattenTokens(mergeTokens(this.draftToDefinition(draft), DENSITY_NORMAL));
+      const definition = this.draftToDefinition(draft);
+      const generated = themeTokenError(definition);
+      if (generated !== undefined) {
+        return { ok: false, warnings: [], errors: [generated] };
+      }
+      concrete = flattenTokens(mergeTokens(definition, DENSITY_NORMAL));
     } catch (e) {
-      return { ok: false, warnings: [], errors: [(e as Error).message] };
+      return {
+        ok: false,
+        warnings: [],
+        errors: [e instanceof Error ? e.message : 'invalid theme'],
+      };
     }
     const warnings: string[] = [];
     const pairs: ReadonlyArray<readonly [ScVar, ScVar, string]> = [
@@ -449,12 +568,30 @@ export class ThemeEngine {
       ['--sc-color-text', '--sc-color-bg-surface', 'text on surface'],
     ];
     for (const [fg, bg, label] of pairs) {
-      const ratio = contrastRatio(concrete[fg] ?? '#000000', concrete[bg] ?? '#ffffff');
+      // An advisory: a pair the contrast parser cannot read (an empty value) is skipped, never thrown.
+      let ratio: number;
+      try {
+        ratio = contrastRatio(concrete[fg] || '#000000', concrete[bg] || '#ffffff');
+      } catch {
+        continue;
+      }
       if (ratio < 4.5) {
         warnings.push(`${label}: contrast ${ratio.toFixed(2)}:1 is below WCAG AA (4.5:1)`);
       }
     }
     return { ok: true, warnings, errors: [] };
+  }
+
+  /** The draft built into a definition, or `undefined` if its fields break the rule or building throws. */
+  private checkedDraft(draft: ThemeDraft): ColorThemeDefinition | undefined {
+    if (draftSyntaxError(draft) !== undefined) {
+      return undefined;
+    }
+    try {
+      return this.draftToDefinition(draft);
+    } catch {
+      return undefined;
+    }
   }
 
   private draftFrom(src: ColorThemeDefinition, fallbackName: string): ThemeDraft {
