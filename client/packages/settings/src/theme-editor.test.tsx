@@ -159,6 +159,22 @@ describe('ThemeEditor', () => {
     expect(onAction).toHaveBeenCalledWith('theme.delete', { id: 'user.old' });
   });
 
+  it('deleting an unusable save that shares its id with a built-in keeps the built-in (Codex review, !487)', async () => {
+    const store = fakeStore();
+    store.saved.push({
+      id: 'theme.light',
+      kind: 'color',
+      mode: 'light',
+      tokens: { semantic: { '--sc-color-text': 'hsl(0 0% 10%)' } },
+    });
+    const engine = new ThemeEngine({ store });
+    await engine.loadUserThemes();
+    expect(engine.unusableThemes().map((t) => t.id)).toEqual(['theme.light']);
+    await engine.deleteTheme('theme.light');
+    expect(store.deleted).toEqual(['theme.light']);
+    expect(engine.list('color').map((t) => t.id)).toContain('theme.light');
+  });
+
   it('the engine refuses to delete an id that is neither a registered nor an unusable user theme', async () => {
     const engine = new ThemeEngine({ store: fakeStore() });
     await expect(engine.deleteTheme('theme.light')).rejects.toThrow(/not an owned theme/);

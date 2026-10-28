@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.metadata.ThemeTokenValues;
@@ -76,7 +77,11 @@ public final class ThemeService {
     /** The reason a stored theme document breaks the token rule, or null. */
     static String documentError(final String documentJson) {
         try {
-            final JsonNode document = MAPPER.readTree(documentJson);
+            // Strict about trailing content, as the browser's JSON.parse is: `{…} garbage` would be stored
+            // here and then dropped by the client, an invisible row on the user's cap (Codex review, !487).
+            final JsonNode document = MAPPER.readerFor(JsonNode.class)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readValue(documentJson);
             return document != null && document.isObject()
                     ? ThemeTokenValues.themeTokenError(document)
                     : "the document is not a JSON object";

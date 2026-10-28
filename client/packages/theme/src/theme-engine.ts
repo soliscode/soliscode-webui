@@ -519,7 +519,11 @@ export class ThemeEngine {
     // vanishes from the UI while still present on the server (#90). (copyTheme/preview don't touch the
     // store, so neither has this phantom.)
     await this.store.delete(id);
-    this.colorThemes.delete(id);
+    // Only the registered entry if it IS the user's: an unusable save can share its id with a
+    // built-in or app theme, which must stay (Codex review, !487).
+    if (this.colorThemes.get(id)?.provenance === 'user') {
+      this.colorThemes.delete(id);
+    }
     this.unusable.delete(id);
     if (this.colorId === id || this.previewColor?.id === id) {
       this.previewColor = null;

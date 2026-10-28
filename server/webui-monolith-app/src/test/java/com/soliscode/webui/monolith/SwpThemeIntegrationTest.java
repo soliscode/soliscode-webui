@@ -104,6 +104,10 @@ class SwpThemeIntegrationTest {
             client.wsPut("theme", "broken", "Broken", "not json", 3);
             final WsResult broken = (WsResult) client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000).payload();
             assertEquals(0, broken.getEntriesCount(), "a document that is not JSON is not saved");
+            client.wsPut("theme", "trailing", "Trailing",
+                    "{\"id\":\"t\",\"kind\":\"color\",\"mode\":\"light\",\"tokens\":{}} garbage", 4);
+            final WsResult trailing = (WsResult) client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000).payload();
+            assertEquals(0, trailing.getEntriesCount(), "an object followed by trailing content is not saved");
         } finally {
             client.close();
         }
