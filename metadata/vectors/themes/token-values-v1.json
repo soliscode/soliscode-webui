@@ -1,0 +1,136 @@
+{
+  "description": "Theme token NAME and VALUE syntax (#310; theme-engine.md, 'Token values'). A token value reaches AntD's generated <style> text, ECharts' HTML style attributes and :root custom properties, so its syntax is a security boundary. A name must match --sc-[a-z0-9-]+. A value is either exactly one var(--sc-[a-z0-9-]+) reference, or empty, or a literal of its theme's kind: a colour in a color theme, a non-negative px length in a density theme. Run by TokenValuesVectorTest (Java, webui-metadata) and token-values.test.ts (TS, @soliscode/theme); neither side may diverge.",
+  "names": {
+    "valid": ["--sc-color-primary", "--sc-ref-series-1", "--sc-row-height", "--sc-a"],
+    "invalid": [
+      "--sc-",
+      "--sc-Color",
+      "--sc-a;b",
+      "--sc-a b",
+      "--sc-a}",
+      "--other",
+      "color",
+      "",
+      "--sc-a\n",
+      "--sc-\u00e9"
+    ]
+  },
+  "color": {
+    "valid": [
+      "#fff",
+      "#ffff",
+      "#123456",
+      "#12345678",
+      "#ABCDEF",
+      "rgb(1, 2, 3)",
+      "rgba(255,255,255,.85)",
+      "rgb(1 2 3 / 50%)",
+      "RGB(1,2,3)",
+      "rgb(none 2 3)",
+      "hsl(120deg 50% 50%)",
+      "hsla(120, 50%, 50%, 0.5)",
+      "hsl(0.5turn 50% 50%)",
+      "hwb(120 10% 20%)",
+      "lab(50% 20 -30)",
+      "lch(50% 30 120)",
+      "oklab(0.5 0.1 -0.1)",
+      "oklch(0.6 0.15 250)",
+      "oklch(0.6 0.15 250 / 0.5)",
+      "oklch(60% 0.15 1.2e2)",
+      "color(srgb 1 0 0)",
+      "color(display-p3 1 0 0 / 50%)",
+      "red",
+      "transparent",
+      "currentColor",
+      "var(--sc-color-primary)",
+      ""
+    ],
+    "invalid": [
+      "red;position:fixed;inset:0;z-index:2147483647",
+      "red;}body{display:none}.x{color:red",
+      "rgb(1,2,3/*;position:fixed*/)",
+      "rgb(1,2,3/*\"><style>body{display:none}</style>*/)",
+      "red/*x*/",
+      "rgb(1,2,3",
+      "rgb(1,2,3))",
+      "rgb()x",
+      "url(/x)",
+      "url(x)",
+      "expression(alert(1))",
+      "attr(data-x)",
+      "linear-gradient(red, blue)",
+      "color-mix(in srgb, red, blue)",
+      "rgb(calc(1),2,3)",
+      "rgb(1,2,3) red",
+      "color(evil 1 0 0)",
+      "color(1 0 0)",
+      "var(--sc-a) red",
+      "var(--sc-a, red)",
+      "var(--other)",
+      "var(--sc-A)",
+      "var( --sc-a )",
+      "#12",
+      "#12345",
+      "#1234567",
+      "#ggg",
+      "\"red\"",
+      "'red'",
+      "red\\;",
+      "<b>x</b>",
+      "red !important",
+      "@import",
+      " red",
+      "red ",
+      "28px",
+      "rgb(1px, 2, 3)",
+      "rgb(1, 2, 3e)",
+      "red;position:fixed",
+      "red;color:blue",
+      "transparent;x",
+      "red:hover",
+      "a;b"
+    ]
+  },
+  "density": {
+    "valid": ["28px", "0", "0px", "13.5px", "var(--sc-pad)", ""],
+    "invalid": [
+      "-1px",
+      "28",
+      "1em",
+      "2rem",
+      ".5px",
+      "1e2px",
+      "28px;color:red",
+      "calc(1px + 2px)",
+      "28 px",
+      "28px ",
+      "red",
+      "#fff",
+      "var(--sc-a) 1px",
+      "url(x)"
+    ]
+  },
+  "lengthCap": {
+    "description": "A value longer than 200 characters is refused on both sides before it is parsed (no built-in value exceeds 30). The cases are built by repeating a unit: unit \u00d7 count.",
+    "cases": [
+      {
+        "kind": "color",
+        "unit": "a",
+        "count": 200,
+        "valid": true
+      },
+      {
+        "kind": "color",
+        "unit": "a",
+        "count": 201,
+        "valid": false
+      },
+      {
+        "kind": "color",
+        "unit": "a",
+        "count": 100000,
+        "valid": false
+      }
+    ]
+  }
+}

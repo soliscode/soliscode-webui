@@ -1695,6 +1695,11 @@ public final class MetadataValidator {
                     err(base, "theme must be an object");
                     return;
                 }
+                final String tokenError = ThemeTokenValues.themeTokenError(theme); // CSS/markup in values (#310)
+                if (tokenError != null) {
+                    err(base, tokenError);
+                    return;
+                }
                 // Density tokens are folded into the same merged map the client flattens (mode-agnostic), so
                 // a cyclic density token (e.g. --sc-row-height: var(--sc-row-height)) is a boot crash too —
                 // check it against a base like any color theme, just with the flat, un-aliased token map.

@@ -406,3 +406,90 @@ describe('ThemeEngine user-theme authoring', () => {
     expect(result).toEqual({ ok: true, warnings: [], errors: [] });
   });
 });
+
+describe('ThemeEngine: token names and values are a security boundary (#310)', () => {
+  // Measured before the fix: this value broke out of AntD's generated <style> rule.
+  const HOSTILE = 'red;}body{display:none}.x{color:red';
+  const hostileColor = (where: 'semantic' | 'component' | 'series' | 'name'): ThemeDefinition => ({
+    id: `theme.hostile-${where}`,
+    kind: 'color',
+    mode: 'light',
+    tokens:
+      where === 'series'
+        ? { series: [HOSTILE] }
+        : where === 'name'
+          ? { semantic: { ['--sc-color-text;x' as `--sc-${string}`]: '#000000' } }
+          : { [where]: { '--sc-color-text': HOSTILE } },
+  });
+
+  for (const where of ['semantic', 'component', 'series', 'name'] as const) {
+    it(`a color theme with a hostile ${where} is skipped at registration and never reaches :root`, () => {
+      const engine = new ThemeEngine();
+      const target = recordingTarget();
+      engine.applyTo(target);
+      const theme = hostileColor(where);
+      const skipped = engine.registerThemes([theme]);
+      expect(skipped.map((s) => s.id)).toEqual([theme.id]);
+      // The reason names the position, never the hostile value.
+      expect(skipped[0]?.reason).not.toContain('display:none');
+      engine.setColorTheme(theme.id); // unknown id: falls back
+      expect(Object.values(target.props).some((v) => v.includes('display:none'))).toBe(false);
+      expect(Object.values(engine.tokens()).some((v) => v.includes(';'))).toBe(false);
+    });
+  }
+
+  it('a density theme with a hostile value is skipped', () => {
+    const engine = new ThemeEngine();
+    const skipped = engine.registerThemes([
+      { id: 'density.hostile', kind: 'density', tokens: { '--sc-row-height': '28px;color:red' } },
+    ]);
+    expect(skipped.map((s) => s.id)).toEqual(['density.hostile']);
+  });
+
+  it('a valid app theme with references and every colour form still registers', () => {
+    const engine = new ThemeEngine();
+    const skipped = engine.registerThemes([
+      {
+        id: 'theme.ok',
+        kind: 'color',
+        mode: 'dark',
+        tokens: {
+          series: ['#4096ff', 'rgb(1 2 3 / 50%)'],
+          semantic: {
+            '--sc-color-text': 'rgba(255,255,255,.85)',
+            '--sc-color-primary': 'oklch(0.6 0.15 250)',
+          },
+          component: { '--sc-table-row-hover-bg': 'var(--sc-color-selected)' },
+        },
+      },
+    ]);
+    expect(skipped).toEqual([]);
+  });
+
+  it('an editor draft with a hostile value is not previewed and cannot be saved', async () => {
+    const store = {
+      list: vi.fn(() => Promise.resolve([])),
+      put: vi.fn(() => Promise.resolve()),
+      delete: vi.fn(() => Promise.resolve()),
+    } as unknown as ThemeStore;
+    const engine = new ThemeEngine({ store });
+    const target = recordingTarget();
+    engine.applyTo(target);
+    const draft = engine.createTheme();
+    const before = { ...target.props };
+    const hostile = { ...draft, semantic: { ...draft.semantic, '--sc-color-text': HOSTILE } };
+    expect(engine.preview(hostile)).toBe(false);
+    expect(target.props).toEqual(before);
+    expect(engine.validateDraft(hostile).ok).toBe(false);
+    await expect(engine.saveTheme(hostile)).rejects.toThrow(/invalid theme/);
+    expect(store.put).not.toHaveBeenCalled();
+    // A hostile seed NAME would become part of the ramp token names.
+    const badSeed = { ...draft, seeds: { 'x;y': '#123456' } };
+    expect(engine.preview(badSeed)).toBe(false);
+    expect(engine.validateDraft(badSeed).ok).toBe(false);
+    // A valid edit still previews.
+    expect(
+      engine.preview({ ...draft, semantic: { ...draft.semantic, '--sc-color-text': '#111111' } })
+    ).toBe(true);
+  });
+});

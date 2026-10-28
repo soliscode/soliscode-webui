@@ -14,6 +14,7 @@
 import { aliasColorTheme } from './alias.js';
 import { contrastRatio, generateRamp } from './oklch.js';
 import { flattenTokens, mergeTokens } from './resolve.js';
+import { themeTokenError } from './token-values.js';
 import { UI_FONT_FAMILY } from './ui-font.js';
 import {
   BUILTIN_THEMES,
@@ -91,6 +92,11 @@ export interface SkippedTheme {
  * publish time, #88.)
  */
 function colorThemeError(theme: ColorThemeDefinition): string | undefined {
+  // Names and values first: a value reaches AntD's <style> text and ECharts' HTML (#310).
+  const syntax = themeTokenError(theme);
+  if (syntax !== undefined) {
+    return syntax;
+  }
   try {
     flattenTokens(mergeTokens(theme, DENSITY_NORMAL));
     return undefined;
@@ -105,6 +111,10 @@ function colorThemeError(theme: ColorThemeDefinition): string | undefined {
  * like a color one — trial-flatten it against the built-in light base to catch that before committing.
  */
 function densityThemeError(theme: DensityThemeDefinition): string | undefined {
+  const syntax = themeTokenError(theme);
+  if (syntax !== undefined) {
+    return syntax;
+  }
   try {
     flattenTokens(mergeTokens(THEME_LIGHT, theme));
     return undefined;
@@ -368,12 +378,22 @@ export class ThemeEngine {
     return this.draftFrom(src, src.name ? `${src.name} copy` : 'My theme');
   }
 
-  /** Live-preview a draft on `:root` without saving; a {@link setColorTheme} (or save) reverts it. */
-  preview(draft: ThemeDraft): void {
-    this.previewColor = this.draftToDefinition(draft);
+  /**
+   * Live-preview a draft on `:root` without saving; a {@link setColorTheme} (or save) reverts it. A
+   * draft with an invalid token name or value is not previewed (#310): the previous state stays, since
+   * preview applies the draft to `:root` and the AntD/ECharts bridges just as registration would.
+   * Returns whether the draft was applied.
+   */
+  preview(draft: ThemeDraft): boolean {
+    const definition = this.draftToDefinition(draft);
+    if (colorThemeError(definition) !== undefined) {
+      return false;
+    }
+    this.previewColor = definition;
     this.recompute();
     this.applyAll();
     this.emit('color');
+    return true;
   }
 
   /**
@@ -436,6 +456,10 @@ export class ThemeEngine {
    * not block a save (built-in themes are AA-verified; user themes are best-effort).
    */
   validateDraft(draft: ThemeDraft): ThemeValidation {
+    const syntax = themeTokenError(this.draftToDefinition(draft));
+    if (syntax !== undefined) {
+      return { ok: false, warnings: [], errors: [syntax] };
+    }
     let concrete: TokenMap;
     try {
       concrete = flattenTokens(mergeTokens(this.draftToDefinition(draft), DENSITY_NORMAL));
