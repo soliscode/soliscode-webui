@@ -255,7 +255,8 @@ function mount(element: HTMLElement, ctx: ReadOnlyContext): PanelInstance {
           }
         }
       }
-      // A paint counter, read by the dev-harness browser spec to tell a live feed from a mount.
+      // A paint counter, as every finance panel keeps (browser specs read it to tell a live feed from a
+      // mount; the tape's spec reads data-sequence instead).
       element.dataset['scPaints'] = String(Number(element.dataset['scPaints'] ?? '0') + 1);
     } catch (error) {
       failed = true;

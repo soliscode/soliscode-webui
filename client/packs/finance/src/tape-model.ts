@@ -84,21 +84,19 @@ export function tapeModel(rows: readonly SlotRow[], largeSize: number): Trade[] 
       // trade (Codex design round 2: a required slot binds a column, not a value in every row).
       continue;
     }
-    const group = symbol;
     const price = row.get('price');
-    const chain = chains.get(group);
+    const chain = chains.get(symbol);
     let tick: Tick = 'neutral';
     if (chain !== undefined) {
       const sign = compareValues(price, chain.price);
       if (sign === undefined) {
-        tick = 'neutral'; // the chain breaks: this trade is neutral and the next starts afresh
-        chains.set(group, { price, last: 'neutral' });
-        ticks[i] = tick;
+        // The chain breaks: this trade stays neutral, and the next starts afresh from it.
+        chains.set(symbol, { price, last: 'neutral' });
         continue;
       }
       tick = sign > 0 ? 'up' : sign < 0 ? 'down' : chain.last;
     }
-    chains.set(group, { price, last: tick });
+    chains.set(symbol, { price, last: tick });
     ticks[i] = tick;
   }
   return rows.map((row, i) => ({

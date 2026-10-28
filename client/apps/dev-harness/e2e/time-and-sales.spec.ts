@@ -53,11 +53,10 @@ async function openTape(page: Page): Promise<void> {
   await expect.poll(() => rows.count(), { timeout: 20_000 }).toBeGreaterThan(1);
 
   // ONE read of the order (the tape moves between reads): the tradeId order, strictly newest first.
-  const order = async (): Promise<{ keys: string[]; sequences: number[] }> =>
+  const order = async (): Promise<{ sequences: number[] }> =>
     tape.evaluate((root) => {
       const trs = [...root.querySelectorAll<HTMLElement>('.sc-fin-ts__row')];
       return {
-        keys: trs.map((tr) => tr.dataset['key'] ?? ''),
         sequences: trs.map((tr) => Number(tr.dataset['sequence'])),
       };
     });
@@ -77,14 +76,15 @@ async function openTape(page: Page): Promise<void> {
   expect(cells[1]).toMatch(/^\d+\.\d\d$/);
   expect(cells[2]).toMatch(/^[\d,]+$/);
 
-  // New trades arrive at the TOP: a later read has a higher top sequence, and the earlier top row is
-  // still shown, further down.
+  // New trades arrive at the TOP: a later read has a higher top sequence, and the earlier top trade, if
+  // still shown, is further down.
   await expect
     .poll(async () => (await order()).sequences[0] ?? 0, { timeout: 20_000 })
     .toBeGreaterThan(first.sequences[0] ?? 0);
   const later = await order();
-  const earlierTop = first.keys[0] ?? '';
-  const movedTo = later.keys.indexOf(earlierTop);
+  // Compare TRADES, not keys: a ring key (symbol#slot) is reused by a newer trade about once a second
+  // on this source (stand-in review), so the earlier top trade is found by its sequence.
+  const movedTo = later.sequences.indexOf(first.sequences[0] ?? -1);
   if (movedTo !== -1) {
     expect(movedTo).toBeGreaterThan(0);
   }

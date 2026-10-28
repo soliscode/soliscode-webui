@@ -100,6 +100,16 @@ describe('tapeModel: the tick', () => {
     ]);
   });
 
+  it('after a break the chain starts afresh, last direction included: an equal price is neutral', () => {
+    expect(ticks(tape(['1', '2', 'x', '3', '3']))).toEqual([
+      'neutral',
+      'up',
+      'neutral',
+      'neutral',
+      'neutral',
+    ]);
+  });
+
   it('keeps the window order (newest first) and the rows themselves', () => {
     const rows = tape(['1', '2']);
     expect(tapeModel(rows, 0).map((t) => t.row)).toEqual(rows);

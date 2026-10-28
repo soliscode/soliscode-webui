@@ -5,8 +5,9 @@
 import type { PanelContext } from '@soliscode/panel-sdk';
 
 /**
- * The part of the panel context a READ-ONLY finance panel uses (the depth chart, #296; the tape, #297). It has no `selection`, and of the settings only
- * `get` and `watch` (no `set` or `reset`, which persist): the chart selects nothing and sends nothing.
+ * The part of the panel context a READ-ONLY finance panel uses (the depth chart, #296; the tape,
+ * #297). It has no `selection`, and of the settings only `get` and `watch` (no `set` or `reset`, which
+ * persist): a panel mounted with it selects nothing and sends nothing. `bound` is a pure lookup.
  */
 export type ReadOnlyContext = Pick<
   PanelContext,
@@ -17,8 +18,8 @@ export type ReadOnlyContext = Pick<
  * Read-only by construction (design round 6): the mount receives a NEW object holding only these
  * members, never the shell's context, so no code after this point has a reference through which
  * `ctx.selection` could be reached (a computed key, `Object.values`, a cast, an alias). This function
- * and each panel's mount arrow are the only places the full context is in scope; a test pins this object's
- * exact keys and that building it never reads `selection`.
+ * and each panel's mount arrow are the only places the full context is in scope; tests pin this
+ * object's exact keys, that building it never reads `selection`, and each panel's arrow.
  */
 export function narrowContext(ctx: PanelContext): ReadOnlyContext {
   return {

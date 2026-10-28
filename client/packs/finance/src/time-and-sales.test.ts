@@ -329,7 +329,8 @@ describe('finance.time-and-sales: rows reused by key', () => {
     runFrames();
     const after = rowsOf(h);
     expect(after.map((r) => r.dataset['sequence'])).toEqual(['6', '5', '4', '3', '2', '1']);
-    expect(after.slice(1)).toEqual(before);
+    // Identity, not isEqualNode (`toEqual` on nodes compares structure: stand-in review).
+    expect(after.slice(1).every((r, i) => r === before[i])).toBe(true);
   });
 
   it('a paint with unchanged data makes no DOM mutation but the host paint counter', async () => {
@@ -380,6 +381,81 @@ describe('finance.time-and-sales: rows reused by key', () => {
     expect(ticks(h)).toEqual(['down', 'neutral']);
     const oldest = h.element.querySelectorAll<HTMLElement>('tbody .sc-fin-ts__price')[1];
     expect(oldest?.style.color).toBe('');
+  });
+});
+
+describe('finance.time-and-sales: rows leave, cells rewrite, states switch (stand-in review)', () => {
+  it('a row that leaves the window, or falls below the cap, leaves the DOM', () => {
+    const h = harness({ options: { rows: 3 } });
+    h.rows.push(...[trade(1, '1'), trade(2, '2'), trade(3, '3')].reverse());
+    timeAndSalesMount()(h.element, h.ctx);
+    runFrames();
+    h.rows.unshift(trade(4, '4'));
+    h.change();
+    runFrames();
+    expect(h.element.querySelectorAll('tbody tr')).toHaveLength(3);
+    expect(rowsOf(h).map((r) => r.dataset['sequence'])).toEqual(['4', '3', '2']);
+    h.rows.splice(1); // the window shrinks to one row
+    h.change();
+    runFrames();
+    expect(h.element.querySelectorAll('tbody tr')).toHaveLength(1);
+  });
+
+  it('a ring overwrite rewrites the time and size cells too', () => {
+    const h = harness();
+    h.rows.push(trade(2, '101'), trade(1, '100', { size: 900 }));
+    timeAndSalesMount()(h.element, h.ctx);
+    runFrames();
+    h.rows.splice(0, h.rows.length, trade(51, '99', { size: 10 }), trade(2, '101'));
+    h.change();
+    runFrames();
+    expect(col(h, 'size')).toEqual(['10', '100']);
+    expect(col(h, 'time')[0]).toBe(formatTime(T0 + 51 * 1000));
+  });
+
+  it('tape to empty hides the previous rows; empty to tape shows them again', () => {
+    const h = harness();
+    h.rows.push(...window5());
+    timeAndSalesMount()(h.element, h.ctx);
+    runFrames();
+    h.rows.splice(0);
+    h.change();
+    runFrames();
+    expect(stateOf(h)).toBe('empty');
+    const table = h.element.querySelector<HTMLElement>('.sc-fin-ts__table');
+    expect(table?.style.display).toBe('none');
+    h.rows.push(...window5());
+    h.change();
+    runFrames();
+    expect(stateOf(h)).toBe('tape');
+    expect(table?.style.display).toBe('');
+  });
+
+  it('a down-colour setting change repaints', () => {
+    const h = harness();
+    h.rows.push(trade(2, '99'), trade(1, '100'));
+    timeAndSalesMount()(h.element, h.ctx);
+    runFrames();
+    h.settings.set(DOWN_COLOR, '#654321');
+    h.settingChanged(DOWN_COLOR);
+    runFrames();
+    expect(h.element.querySelector<HTMLElement>('tbody .sc-fin-ts__price')?.style.color).toBe(
+      'rgb(101, 67, 33)'
+    );
+  });
+
+  it('time is in the viewer LOCAL zone (pinned under a fixed non-UTC zone)', () => {
+    const saved = process.env['TZ'];
+    process.env['TZ'] = 'Asia/Kolkata'; // UTC+5:30, no DST
+    try {
+      expect(formatTime(Date.UTC(2026, 9, 28, 12, 0, 0, 5) * 1000)).toBe('17:30:00.005');
+    } finally {
+      if (saved === undefined) {
+        delete process.env['TZ'];
+      } else {
+        process.env['TZ'] = saved;
+      }
+    }
   });
 });
 
@@ -485,7 +561,43 @@ describe('finance.time-and-sales: options, colours, lifecycle', () => {
   it('read-only by construction: the only mount call passes the narrowed context', () => {
     const source = readFileSync(join(import.meta.dirname, 'time-and-sales.ts'), 'utf8');
     expect(source.match(/\bmount\(element, /g)).toEqual(['mount(element, ']);
-    expect(source).toContain('mount(element, narrowContext(ctx))');
+    expect(source).toContain('return (element, ctx) => mount(element, narrowContext(ctx));');
     expect(source).toMatch(/function mount\(\s*element: HTMLElement,\s*ctx: ReadOnlyContext/);
+  });
+
+  it('read-only, as a second check: no module of the tape names ctx.selection or reaches ctx otherwise', () => {
+    // The whole local import graph (checked complete), code only: the arrow cannot do anything with
+    // ctx but narrow it, and nothing downstream names `selection` (stand-in review: the arrow alone
+    // was unpinned).
+    const files = [
+      'time-and-sales.ts',
+      'tape-model.ts',
+      'read-only-context.ts',
+      'order-book-model.ts',
+      'side-colors.ts',
+      'book-state.ts',
+      'decimal.ts',
+    ];
+    const local = /from '\.\/([a-z-]+)\.js'/g;
+    for (const file of files) {
+      const source = readFileSync(join(import.meta.dirname, file), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '');
+      for (const [, imported] of source.matchAll(local)) {
+        expect(files, `${file} imports ${String(imported)}`).toContain(`${String(imported)}.ts`);
+      }
+      for (const banned of [
+        /selection/,
+        /getZr/,
+        /\.on\(/,
+        /addEventListener/,
+        /\bctx\s*\[/,
+        /\.\.\.\s*ctx\b/,
+        /}\s*=\s*ctx\b/,
+        /\bctx\s+as\b/,
+      ]) {
+        expect(banned.test(source), `${file} matches ${String(banned)}`).toBe(false);
+      }
+    }
   });
 });
