@@ -74,7 +74,7 @@ export function ladderOptions(options: Readonly<Record<string, unknown>>): Ladde
 }
 
 /** The bid and ask colours: a colour setting, else the theme's chart up/down tokens, else a fallback. */
-export function ladderColors(ctx: Pick<ReadOnlyContext, 'settings' | 'theme'>): SideColors {
+function ladderColors(ctx: Pick<ReadOnlyContext, 'settings' | 'theme'>): SideColors {
   return sideColors(ctx, BID_COLOR, ASK_COLOR);
 }
 
@@ -87,7 +87,7 @@ export function rowHeightOf(ctx: Pick<ReadOnlyContext, 'theme'>): number {
 }
 
 /** The caption, the tick first so an ellipsis cuts the symbol, not the tick. */
-export function captionText(
+function captionText(
   book: Extract<LadderBook, { kind: 'plot' }>,
   symbol: string,
   invalidTick: boolean

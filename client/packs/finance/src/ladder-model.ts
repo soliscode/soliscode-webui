@@ -17,7 +17,7 @@ export interface GridCell {
   readonly values: readonly SlotValue[];
 }
 
-export interface GridRow {
+interface GridRow {
   readonly price: Exact;
   readonly bid: GridCell;
   readonly ask: GridCell;
@@ -65,7 +65,7 @@ export interface Grid {
 }
 
 /** A derived tick so fine that the prices span more ticks than this is float noise: unplottable. */
-export const MAX_SPAN_TICKS = 1_000_000;
+const MAX_SPAN_TICKS = 1_000_000;
 
 /** A `tickSize` option: a positive plain decimal of at most 64 characters, or `undefined`. */
 export function tickOption(value: unknown): Exact | undefined {
@@ -91,7 +91,7 @@ function gcd(a: bigint, b: bigint): bigint {
  * every `p − origin` seen, at their common scale, which only refines. Before a non-zero difference
  * the tick is a placeholder of one unit at the scale, never stored as the accumulator.
  */
-export function runningGrid(
+function runningGrid(
   prices: readonly Exact[],
   givenTick: Exact | undefined,
   prior: Grid | undefined
@@ -131,7 +131,7 @@ export function deriveTick(prices: readonly Exact[]): Exact {
 }
 
 /** The grid row of `p`: `origin + floor((p − origin) / tick) × tick`, floored toward −∞. */
-export function gridRow(p: Exact, tick: Exact, origin: Exact): Exact {
+function gridRow(p: Exact, tick: Exact, origin: Exact): Exact {
   return step(origin, ticksBetween(p, origin, tick), tick);
 }
 
@@ -445,4 +445,4 @@ export function shownPrices(anchor: Exact, tick: Exact, n: number): Exact[] {
   return out;
 }
 
-export { compare, key, type Exact };
+export { key, type Exact };
