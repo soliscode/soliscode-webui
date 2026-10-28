@@ -107,12 +107,15 @@ curves or `unplottable`:
    so small the product underflows, e.g. prices `5e-324` and `1e-323` at 0.01%) falls back to the
    `levels` range rather than draw a zero-width axis.
 
-   Each axis edge is **cleaned** to 15 significant digits before it is used, so `100 − 0.01` is 99.99,
-   not 99.99000000000001. ECharts' development build asserts in its nice-tick check on some such edges
-   (measured: 99.99000000000001 .. 100.04 throws, 99.99 .. 100.04 does not; the production build does
-   not check), and binary noise also decided range membership: unclean, bid 1 and ask 5 at
-   66.66666666666666% gave `mid − h` = 1.0000000000000002, which excluded the bid while the ask stayed
-   in (Codex design round 2's case). Cleaned, the edges are 1 and 5 and both are in.
+   Which levels are in range is decided on these RAW edges. Only the DRAWN axis edges are then
+   **cleaned** to 15 significant digits, rounded OUTWARD (a lower edge down, an upper edge up), so the
+   drawn axis always encloses the raw one and every level kept. Cleaning removes binary noise, so
+   `100 − 0.01` is drawn as 99.99, not 99.99000000000001: ECharts' development build asserts in its
+   nice-tick check on some noisy edges (measured: 99.99000000000001 .. 100.04 throws, 99.99 .. 100.04
+   does not; the production build does not check). Outward, not nearest: nearest rounding could move
+   an edge inside a kept level, and for two adjacent large prices (1e20 and the next float up) pulled
+   both margins to 1e20, so `min = max` (Codex design round 5). When the nearest clean value is inward,
+   the edge steps one unit of the 15th digit outward; where even that fails, the raw edge is kept.
 5. **Cumulative.** Bids sum from the best bid outward (down in price), asks from the best ask outward
    (up in price), in that order, so the step at each level includes it.
 6. **Curves**, each as `[price, cumulative]` points in ascending price, the order a value axis draws:
@@ -130,8 +133,10 @@ curves or `unplottable`:
      runs at `y0` to `x1`, then turns. The base axis of a value/value grid is x, so the steps run along
      price.
    A side with no level inside a `percent` range has no curve. The best bid and best ask are
-   equidistant from the mid and the edges are cleaned symmetrically, so a spread wider than the range
-   leaves BOTH sides without a curve and the chart shows the mid line alone (tested).
+   equidistant from the mid, so a spread wider than the range leaves BOTH sides without a curve and
+   the chart shows the mid line alone; only floating-point rounding of the raw edges can keep one side
+   (bid 1, ask 5, 66.66666666666666%: `mid − h` is 1.0000000000000002, above the bid), which draws that
+   side alone. Both are tested.
 7. **Unplottable.** The model returns `unplottable`, and the panel shows "This book cannot be
    charted" instead of the chart, when:
    - ANY level's price is not a finite number (not only a shown level's: a range would otherwise drop
@@ -147,12 +152,14 @@ curves or `unplottable`:
      best ask, which on one level each would reverse the axis) reach the model; they have no spread to
      draw the sides apart at, so they are unplottable.
    A wrong scale or a zero-width or reversed axis is never drawn. Each case is a test, with one
-   exception: the `min < max` half of the axis check is DEFENSIVE and no test reaches it. Given the
-   bid-below-ask rule it cannot fail (levels: min ≤ lowest bid ≤ best bid < best ask ≤ highest ask ≤
-   max, cleaning included; percent: `h` ≥ 1e-4 × |mid|, far above both the spacing of numbers near the
-   mid and the 15-digit cleaning), so it stays only as the stated invariant ECharts depends on. A
-   crossed book with several levels a side, whose axis looks valid, is what pins the bid-below-ask rule
-   alone.
+   exception: the `min < max` half of the axis check is DEFENSIVE and no input reaches it. Given the
+   bid-below-ask rule the RAW edges satisfy low < high (levels: lowest bid − spread ≤ best bid < best
+   ask ≤ highest ask + spread; percent: `h` ≥ 1e-4 × |mid| > 0), and the drawn edges are rounded
+   outward from them (min ≤ low, high ≤ max), so min < max. It stays as the stated invariant ECharts
+   depends on; enclosure tests check min < max and that every drawn point lies within the axis, on
+   Codex's two counterexamples and on a sweep of noisy books (8 magnitudes × 4 percentages, both
+   ranges). A crossed book with several levels a side, whose axis looks valid, is what pins the
+   bid-below-ask rule alone.
 
 ## Rendering
 
@@ -200,11 +207,17 @@ curves or `unplottable`:
   with several.
 - `depth-chart.test.ts` (SVG renderer, as the candlestick's; a fake 2D context parses colours the way a
   canvas does, for hex and `rgb()`): the series, steps, axis bounds and mid line handed to ECharts; the
-  rendering contract (filled areas, a y axis from 0, an axis tooltip, `role="img"`); read-only, as an
-  enumeration rather than a click: `ctx.selection` is a getter counting reads from before the mount,
-  and mousedown, mouseup, click and dblclick are dispatched through ZRender at EVERY drawn element,
-  which reaches handlers registered with `chart.on` and with `getZr().on` alike; the panel never reads
-  `ctx.selection` (a handler on either path that reported a selection turns it red); a one-point side
+  rendering contract (filled areas, a y axis from 0, an axis tooltip, `role="img"`); read-only, two
+  ways (Codex design rounds 3 to 5): BY CONSTRUCTION, a test reads the source of every module in the
+  panel's local import graph (and checks the list is the whole graph) and finds no mention of
+  `selection`, no handler registration (`.on(`, `getZr`, `addEventListener`), and no way to reach a
+  `ctx` property without naming it (a computed key, a spread, a destructuring, a cast); and AT RUN
+  TIME, `ctx.selection` is a getter counting reads from before the mount while every pointer event
+  ECharts and ZRender expose (click, dblclick, mousedown/up/move/over/out, globalout, contextmenu,
+  mousewheel and the drag events) is dispatched through ZRender at every drawn element and at ZRender
+  itself, which reaches `chart.on` and `getZr().on` handlers alike, and the count stays 0. Mutations
+  adding a reporting handler (`chart.on` click, mousedown or mouseover; `getZr().on` click,
+  contextmenu or globalout) or a computed `ctx['sel' + 'ection']` read each turn a test red; a one-point side
   drawn with a marker and a wider side without; a
   whole-looking one-symbol book whose subscription total is larger than the window (the panel passes
   the subscription's total to the draw rule, not the window's length); the mid line off; the percent range; following the feed; the label

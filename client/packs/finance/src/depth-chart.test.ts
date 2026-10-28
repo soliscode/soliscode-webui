@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type { PanelContext, PanelProblem, SlotRow, SlotValue } from '@soliscode/panel-sdk';
 import type { SettingsAccessor } from '@soliscode/settings';
 import * as echarts from 'echarts/core';
@@ -305,18 +308,48 @@ describe('finance.depth-chart: a book', () => {
         ): void;
       };
     };
-    const zr = chartOf(h).getZr() as unknown as Dispatch;
+    const zr = chartOf(h).getZr() as unknown as Dispatch & {
+      trigger(name: string, e: object): void;
+    };
     const drawn = zr.storage.getDisplayList(true);
     expect(drawn.length).toBeGreaterThan(0);
-    for (const el of drawn) {
-      for (const name of ['mousedown', 'mouseup', 'click', 'dblclick']) {
-        zr.handler.dispatchToElement({ target: el, topTarget: el }, name, {
-          type: name,
-          zrX: 10,
-          zrY: 10,
-          stop: () => undefined,
-        });
+    // Every pointer event ECharts and ZRender expose, at each element and at ZRender itself (where a
+    // global handler such as getZr().on('globalout') listens).
+    const EVENTS = [
+      'click',
+      'dblclick',
+      'mousedown',
+      'mouseup',
+      'mousemove',
+      'mouseover',
+      'mouseout',
+      'globalout',
+      'contextmenu',
+      'mousewheel',
+      'drag',
+      'dragstart',
+      'dragend',
+      'dragenter',
+      'dragleave',
+      'dragover',
+      'drop',
+    ];
+    for (const name of EVENTS) {
+      // Shaped as ZRender's own events (its internal handlers read the nested native `event`).
+      const native = { zrX: 10, zrY: 10, preventDefault: () => undefined };
+      const e = {
+        type: name,
+        zrX: 10,
+        zrY: 10,
+        offsetX: 10,
+        offsetY: 10,
+        event: native,
+        stop: () => undefined,
+      };
+      for (const el of drawn) {
+        zr.handler.dispatchToElement({ target: el, topTarget: el }, name, e);
       }
+      zr.trigger(name, e);
     }
     hostOf(h)?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(reads).toBe(0);
@@ -339,6 +372,42 @@ describe('finance.depth-chart: a book', () => {
     depthChartMount('svg')(wide.element, wide.ctx);
     runFrames();
     expect(seriesById(wide, BID_SERIES_ID)?.showSymbol).toBe(false);
+  });
+
+  it('read-only by construction: no module of the panel can reach ctx.selection or register a handler', () => {
+    // An enumeration over the panel's whole module graph (its local imports; the rest is the SDK's
+    // types and ECharts): ctx.selection is the only way to report a selection, and an event handler
+    // the only way a pointer could reach code. Neither is named, and ctx is never read by a computed
+    // key, a spread, a destructuring or a cast, the ways to reach a property without naming it. (The
+    // runtime test below covers any read that does happen.)
+    const files = [
+      'depth-chart.ts',
+      'depth-chart-option.ts',
+      'depth-model.ts',
+      'side-colors.ts',
+      'book-state.ts',
+      'decimal.ts',
+    ];
+    const local = /from '\.\/([a-z-]+)\.js'/g;
+    for (const file of files) {
+      const source = readFileSync(join(import.meta.dirname, file), 'utf8');
+      // The list is the whole graph: every local import is in it.
+      for (const [, imported] of source.matchAll(local)) {
+        expect(files, `${file} imports ${String(imported)}`).toContain(`${String(imported)}.ts`);
+      }
+      for (const banned of [
+        /selection/,
+        /getZr/,
+        /\.on\(/,
+        /addEventListener/,
+        /\bctx\s*\[/,
+        /\.\.\.\s*ctx\b/,
+        /}\s*=\s*ctx\b/,
+        /\bctx\s+as\b/,
+      ]) {
+        expect(banned.test(source), `${file} matches ${String(banned)}`).toBe(false);
+      }
+    }
   });
 
   it('midLine off draws no mid line', () => {

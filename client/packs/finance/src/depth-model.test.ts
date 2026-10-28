@@ -179,10 +179,10 @@ describe('depthModel: the percent range', () => {
     expect(m.mid).toBe(101.5);
   });
 
-  it('the best levels are equidistant from the mid, and cleaned edges keep them so: both or neither', () => {
+  it('only rounding can leave one side in range: the best levels are equidistant from the mid', () => {
     // Bid 1, ask 5: mid 3, and h = 3 × 0.6666666666666666 = 1.9999999999999998, so mid − h is
-    // 1.0000000000000002, which once rounded the bid out while the ask stayed in (Codex design round
-    // 2's case). Cleaned to 15 digits, the edges are 1 and 5: both best levels are in.
+    // 1.0000000000000002, above the bid, while mid + h still reaches the ask (Codex design round 2's
+    // case). Membership is decided on these raw edges; one curve is drawn, no error.
     const m = plot(
       depthModel(
         [
@@ -192,9 +192,69 @@ describe('depthModel: the percent range', () => {
         { range: 'percent', levels: 20, percent: 66.66666666666666 }
       )
     );
-    expect([m.min, m.max]).toEqual([1, 5]);
-    expect(m.bids).toEqual([[1, 3]]);
-    expect(m.asks).toEqual([[5, 2]]);
+    expect(m.bids).toEqual([]);
+    expect(m.asks.map(([p]) => p)).toContain(5);
+  });
+
+  // The drawn axis must enclose every drawn point, with min < max, however the edges were cleaned.
+  const encloses = (m: Extract<DepthModel, { kind: 'plot' }>): void => {
+    expect(m.min).toBeLessThan(m.max);
+    for (const [p] of [...m.bids, ...m.asks]) {
+      expect(p).toBeGreaterThanOrEqual(m.min);
+      expect(p).toBeLessThanOrEqual(m.max);
+    }
+  };
+
+  it('cleaned edges round outward: they never cut off a level kept on the raw edges', () => {
+    // Codex design round 5: nearest rounding at 15 digits moved an edge inside a kept level.
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: 5.000000000000004, bidSize: 0, askSize: 2 }),
+          row({ symbol: 'X', price: 1.000000000000004, bidSize: 3, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 66.66666666666656 }
+      )
+    );
+    encloses(m);
+    // And still clean (15 significant digits), not the raw noisy edge: the outward step found one.
+    for (const edge of [m.min, m.max]) {
+      expect(Number(edge.toPrecision(15))).toBe(edge);
+    }
+  });
+
+  it('adjacent large prices: the cleaned levels-range edges stay apart (min < max)', () => {
+    // 1e20 and the next float up (1e20 + 16384): nearest cleaning took both margins to 1e20.
+    const next = 1e20 + 16384;
+    expect(next).toBeGreaterThan(1e20);
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: next, bidSize: 0, askSize: 2 }),
+          row({ symbol: 'X', price: 1e20, bidSize: 3, askSize: 0 }),
+        ],
+        LEVELS
+      )
+    );
+    encloses(m);
+  });
+
+  it('cleaned edges enclose the drawn points across a sweep of noisy books', () => {
+    // Prices with float noise at many magnitudes, in both ranges.
+    for (const scale of [1e-9, 1e-3, 1, 100.01, 12345.678, 1e9, 1e15, 1e20]) {
+      for (const percent of [0.01, 1, 33.333333333333336, 66.66666666666656]) {
+        const bid = scale * 1.000000000000004;
+        const ask = scale * 1.000000000000012 + scale * 0.01;
+        const rows = [
+          row({ symbol: 'X', price: ask * 1.1, bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: ask, bidSize: 0, askSize: 2 }),
+          row({ symbol: 'X', price: bid, bidSize: 3, askSize: 0 }),
+          row({ symbol: 'X', price: bid * 0.9, bidSize: 4, askSize: 0 }),
+        ];
+        encloses(plot(depthModel(rows, { range: 'percent', levels: 20, percent })));
+        encloses(plot(depthModel(rows, LEVELS)));
+      }
+    }
   });
 
   it('a mid of 0 has no percentage width: the levels range is used', () => {

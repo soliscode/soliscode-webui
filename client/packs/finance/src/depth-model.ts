@@ -71,12 +71,26 @@ function cumulate(rows: readonly SlotRow[], slot: 'bidSize' | 'askSize'): Side[]
 }
 
 /**
- * An axis edge without binary noise: 15 significant digits, so `100 - 0.01` is 99.99, not
- * 99.99000000000001. ECharts' development build asserts on some such edges (measured: 99.99000000000001
- * .. 100.04 throws in its nice-tick check, 99.99 .. 100.04 does not); production does not check.
+ * An axis edge without binary noise, rounded OUTWARD: 15 significant digits, so `100 - 0.01` is 99.99,
+ * not 99.99000000000001, but never inside the raw edge (`dir` −1 for a lower edge, +1 for an upper
+ * one), so the axis always encloses what the raw edges enclose (Codex design round 5: nearest rounding
+ * could cut a level off or collapse min onto max). ECharts' development build asserts on some noisy
+ * edges (measured: 99.99000000000001 .. 100.04 throws in its nice-tick check, 99.99 .. 100.04 does
+ * not); production does not check. Where no clean value can be found, the raw edge is kept.
  */
-function clean(edge: number): number {
-  return Number.isFinite(edge) ? Number(edge.toPrecision(15)) : edge;
+function outward(edge: number, dir: -1 | 1): number {
+  if (!Number.isFinite(edge)) {
+    return edge;
+  }
+  const encloses = (c: number): boolean => Number.isFinite(c) && (dir < 0 ? c <= edge : c >= edge);
+  const nearest = Number(edge.toPrecision(15));
+  if (encloses(nearest)) {
+    return nearest;
+  }
+  // Rounded inward: one unit of the 15th significant digit further out.
+  const unit = 10 ** (Math.floor(Math.log10(Math.abs(nearest))) - 14);
+  const stepped = Number((nearest + dir * unit).toPrecision(15));
+  return encloses(stepped) ? stepped : edge;
 }
 
 function takeWhile<T>(items: readonly T[], keep: (item: T) => boolean): T[] {
@@ -116,11 +130,14 @@ export function depthModel(rows: readonly SlotRow[], options: DepthOptions): Dep
   let min: number;
   let max: number;
   if (byPercent) {
-    min = clean(mid - half);
-    max = clean(mid + half);
+    // Membership on the RAW edges; only the drawn axis is cleaned (outward, so it encloses them).
+    const low = mid - half;
+    const high = mid + half;
+    min = outward(low, -1);
+    max = outward(high, 1);
     // The levels are best first, so the ones in range are a prefix of each side.
-    bids = takeWhile(cumulate(bidRows, 'bidSize'), (s) => s.price >= min);
-    asks = takeWhile(cumulate(askRows, 'askSize'), (s) => s.price <= max);
+    bids = takeWhile(cumulate(bidRows, 'bidSize'), (s) => s.price >= low);
+    asks = takeWhile(cumulate(askRows, 'askSize'), (s) => s.price <= high);
   } else {
     bids = cumulate(bidRows.slice(0, options.levels), 'bidSize');
     asks = cumulate(askRows.slice(0, options.levels), 'askSize');
@@ -128,8 +145,8 @@ export function depthModel(rows: readonly SlotRow[], options: DepthOptions): Dep
     // (one level a side would otherwise be a single point, which ECharts draws as nothing: Codex
     // re-review, !485).
     const spread = bestAsk - bestBid;
-    min = clean((bids.at(-1)?.price ?? bestBid) - spread);
-    max = clean((asks.at(-1)?.price ?? bestAsk) + spread);
+    min = outward((bids.at(-1)?.price ?? bestBid) - spread, -1);
+    max = outward((asks.at(-1)?.price ?? bestAsk) + spread, 1);
   }
 
   // The span too: two finite edges can be a non-finite distance apart (-1.7e308 .. 1.7e308), which
@@ -140,9 +157,10 @@ export function depthModel(rows: readonly SlotRow[], options: DepthOptions): Dep
   }
   // A valid axis: the best bid below the best ask (a locked or crossed book has no spread to draw the
   // sides apart at, and a one-level crossed book would reverse the axis), and a positive width.
-  // `min < max` is DEFENSIVE and unverified by any test: given bid < ask it cannot fail (levels: min <
-  // best bid < best ask < max, the margin being the positive spread; percent: h ≥ 1e-4 × |mid| > 0, far above the spacing of numbers near the
-  // mid), so no input reaches it. It stays as the stated invariant ECharts depends on.
+  // `min < max` is DEFENSIVE and no test reaches it: given bid < ask the RAW edges satisfy low < high
+  // (levels: lowest bid − spread ≤ best bid < best ask ≤ highest ask + spread; percent: h ≥ 1e-4 × |mid|
+  // > 0), and the drawn edges are rounded outward from them (min ≤ low, high ≤ max). It stays as the
+  // stated invariant ECharts depends on; the enclosure tests check min < max on noisy books.
   if (!(bestBid < bestAsk) || !(min < max)) {
     return { kind: 'unplottable' };
   }
