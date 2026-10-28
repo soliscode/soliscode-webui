@@ -90,33 +90,42 @@ shows "No order book to show" and **select** shows "Select an instrument", the t
 
 All price arithmetic is EXACT (`exact.ts`): a value is a scaled BigInt. A price is read from a decimal
 string, or a float64 through its shortest decimal form (`String(n)`); a value that is not a plain
-decimal (an exponent form, such as a float64 below 1e-6 or from 1e21, whose `String(n)` is `5e-7`),
+decimal (an exponent form: a float64 below 1e-6 or from 1e21 reads as one, `String(5e-7)` being
+`5e-7`),
 longer than 64 characters (`MAX_PRICE_LENGTH`: BigInt parsing grows faster than linear, so a longer
 string is never parsed), or missing, on ANY row (gap rows included), makes the book **unplottable**:
 the ladder shows "This book cannot be laddered" rather than guess. Floor division rounds toward −∞
 (BigInt `/` truncates toward zero, so the floor is explicit; a negative price is plottable).
 
-1. **Tick and grid origin.**
-   - **Derived** (no valid `tickSize`): the tick is the greatest common divisor of the positive
-     differences between adjacent rows' prices, at their common scale, and the grid's ORIGIN is a data
-     price (the highest). Every price is then on the grid (`(p − origin) mod tick = 0`) by
-     construction, whether or not the rows are contiguous: a table that skips prices (an application's
-     own table, a feed that drops deltas, a two-tier partition slice, #304) still lands each size on
-     its own price, never a neighbour's. With no positive difference (one row, or several rows of
-     one price such as `100.1` and `100.10`), the tick is one unit at the prices' scale (`0.01` for
-     `100.00`).
+1. **Tick and grid origin: a RUNNING grid per symbol** (design round 2: a grid re-derived per frame
+   moved with the market, since the deepest ask moves about 6.6 times a second, and would have reset
+   the anchor on most paints).
+   - **Derived** (no valid `tickSize`): the ORIGIN is the first price seen for the symbol, and the
+     tick is the greatest common divisor of every `p − origin` seen since, at their common scale. It
+     only ever REFINES (a GCD of more differences divides the previous one), so every earlier grid
+     price stays on the grid, and a table that skips prices (an application's own table, a feed that
+     drops deltas, a two-tier partition slice, #304) still lands each size on its own price, never a
+     neighbour's. Before a second distinct price is seen the tick is one unit at the price's scale
+     (`0.01` for `100.00`). Both reset on a link change (a different symbol). The tick is always
+     shown in the caption ("tick 0.01, derived").
    - **Given** (`tickSize`): the grid is the multiples of the tick from zero; a price belongs to the
-     row `floor(p / tick) × tick`.
+     row `floor(p / tick) × tick`. It never changes.
    - The row of any price `p` is `origin + floor((p − origin) / tick) × tick` (origin 0 for a given
      tick).
+   - **Implausible span**: a derived tick so fine that the book's prices span more than 1,000,000
+     ticks (float noise: a feed walking `p += 0.01` as float64s sends `100.02000000000001`, deriving a
+     tick of 1e-14) makes the book unplottable, with "This book cannot be laddered: set tickSize". The
+     `tickSize` option is the remedy for any float-priced feed.
+   - The price column's display scale is likewise a running maximum per symbol.
 2. **Rows and sums.** Each data row lands in its grid row. With a derived tick a grid row has one data
    row, except duplicates of one price. With a given tick that does not divide the prices (the issue's
    case: a 0.05 ladder over a 0.01 book), several do: their values are SUMMED. Only a size `hasSize`
    accepts (above zero, decided exactly) is summed, so a negative, zero or non-numeric size neither
    counts nor cancels; a volume is summed by the same check. A sum of plain decimal strings and integers
    of at most 64 characters each is exact (BigInt); a sum that includes a float64 or a longer decimal is
-   numeric (`Number`), the value per value, since the panel sees JS values, not column types. A grid row
-   is the best bid if one of its prices is, and the last row if one of its prices is.
+   numeric (`Number`) only when `exact()` refuses a value; a float64 size is read through `exact()`
+   (its shortest decimal form) as prices are, so `0.1 + 0.2` is `0.3`, not `0.30000000000000004`. A
+   grid row is the best bid if one of its prices is, and the last row if one of its prices is.
 3. **Best and last.** The best bid is the highest grid row with a summed bid size; the best ask the
    lowest with a summed ask size. The LAST row is the grid row of a data row whose `last` is true.
    Between two callbacks of one book event a client can observe two marked rows (a price moving up:
@@ -135,10 +144,11 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
      and moves to the focus when it leaves (a jump that re-centers it exactly). Inside the band the
      prices do not move, so the eye can rest on a price while the quantities change through it.
    - On the FIRST book of a mount, and on a LINK CHANGE (the book's symbol differs from the last
-     book's), the anchor is the focus and auto-center resumes (if the option is on).
-   - Through an empty or select state with the SAME symbol on both sides (a resync passes through an
-     empty frame), the anchor and any suspension are kept.
-   - If the tick or the grid origin changes for the same symbol, the anchor is reset to the focus.
+     book's), the anchor is the focus, the running grid restarts, and auto-center resumes (a reset
+     clears a suspension).
+   - Through an empty, select or unplottable state with the SAME symbol on both sides (a resync
+     passes through an empty frame), the anchor, the running grid and any suspension are kept.
+   - A refining derived tick needs no reset: the anchor, a price of the old grid, is on the new one.
 6. **Scrolling** moves the anchor (in the book state only; outside it, scrolling and "Center" do
    nothing):
    - The WHEEL is normalised: `deltaY` in pixels (`deltaMode` 0), lines (1, × the row height) or
@@ -147,6 +157,8 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
      scroll by distance, not by event count). Up for a negative `deltaY`. A `deltaY` of 0 (a
      horizontal swipe) does nothing. The listener is non-passive and calls `preventDefault`, so the
      panel or the page does not scroll too.
+   - A wheel event with `ctrlKey` (Ctrl+wheel, a trackpad pinch) is left alone (no `preventDefault`),
+     so browser zoom still works over the ladder.
    - ArrowUp / ArrowDown move one tick and PageUp / PageDown `n − 1` ticks, with `preventDefault`.
    - Any scroll that moves the anchor SUSPENDS auto-center. The "Center" control (shown while
      suspended, or always when the option is off) moves the anchor to the focus and, if the option is
@@ -155,23 +167,32 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
 
 ## Values and formatting
 
-- **price**: grid prices at the larger of the tick's and the prices' scale (`toText`): `100.05` for a
-  0.05 tick over 2-decimal prices, `7.00` for a 0.25 tick over whole prices at scale 2.
-- **sizes and volume**: a grid row with ONE contributor shows it as the order book does (a decimal as
-  sent, a number through `Intl.NumberFormat`, scientific below 1e-6); a summed row shows an exact sum
-  as plain text at its scale, a numeric sum through `Intl.NumberFormat`, and a non-finite numeric sum
-  (`Infinity`) as `—`. No contributor (zero, absent, or not a level) is an empty cell.
+- **price**: grid prices at the running display scale (the larger of the tick's and the prices'
+  scales): `100.05` for a 0.05 tick over two-decimal prices; a 0.25 tick over whole-number prices
+  shows `7.25`, `7.00`.
+- **sizes and volume** are formatted by the KIND of value, the same for one contributor or several
+  (design round 2: by contributor count, one column mixed `1,500` and `3000`):
+  - every contributor read exactly (`exact()`: plain decimals and integers of at most 64 characters,
+    float64s through their shortest form): an integer sum (scale 0) through `Intl.NumberFormat`,
+    which takes a BigInt (`3,000`); a fractional sum as plain text at its scale (`3.30`);
+  - otherwise a numeric sum through `Intl.NumberFormat`;
+  - any non-finite value or sum (`Infinity`) is `—`;
+  - no contributor (zero, absent, or not a level) is an empty cell.
 - Every value reaches the DOM through `textContent`.
 
 ## Layout and rendering
 
-- **Layout.** Every row has a fixed height (`ROW_HEIGHT`, 20 px). The rows shown are
-  `n = min(levels, max(5, floor(height / ROW_HEIGHT)))` for the panel's height (the caption and
-  header excluded), then made ODD by taking one fewer when even (so the anchor is the middle row and
-  5 stays the least), and re-derived when a `ResizeObserver` reports a new height. With no measurable
-  height (a hidden or unlaid-out panel), `n` = `levels`, made odd. The
-  root has `overflow: hidden`, so the rows shown are exactly the rows visible, the band is visible,
-  and the panel never scrolls natively.
+- **Layout.** The ROW HEIGHT is the density axis's `--sc-row-height` (`ctx.theme.token`: 22, 28 or
+  34 px in the built-ins), else 20 px, and every row is held to exactly it (`height`, `line-height`,
+  `overflow: hidden` on the cells), so the rows shown are exactly the rows visible. Above the rows, a
+  fixed-height BAR holds the caption (one line, ellipsis, never wrapping) and the "Center" control;
+  the rows' own container (not the root) is observed with a `ResizeObserver`, so a change of the bar
+  or the panel re-derives the rows. The rows shown are `n = min(levels, floor(height / rowHeight))`
+  for the container's height, then made ODD by taking one fewer when even, and at least 1: a panel
+  shorter than five rows shows fewer, never clipped rows (the band, `floor((n − 1) / 4)`, is then 0,
+  so the anchor follows the focus every move). With no measurable height (hidden or unlaid-out),
+  `n` = `levels`, made odd. The root and the rows' container have `overflow: hidden`, so the panel
+  never scrolls natively.
 - **Rendering.** Plain DOM: the root (`.sc-fin-dl`, `data-state` `book`, `select`, `empty` or
   `unplottable`) persists across states, so focus survives them. In the book state, a table of `n`
   rows created when `n` changes and UPDATED IN PLACE otherwise (text and attributes written only on
@@ -191,11 +212,14 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
   `ResizeObserver`; an event after dispose queues nothing and throws nothing.
 - **Cost.** A paint is linear in the window's rows (105) and touches at most `n` rows (101), writing
   only the cells whose text changed: one changed size makes exactly one text mutation, and a one-tick
-  scroll at `n` = 101 writes at most 4 × 101 cells. These COUNTS are pinned in the default suite. The
+  scroll at `n` = 101 makes at most 5 × 101 mutation records (four cells' text and each row's
+  `data-price`; text and attribute records both counted). These COUNTS are pinned in the default
+  suite. The
   issue also asks for smoothness against #224's frame budget (frames over 50 ms under 15%); #224 notes
   that budget is environment-sensitive, so the frame-sampling run is opt-in (`PERF=1`), drives a wheel
-  storm at `levels` 101 while the book streams, and its numbers are recorded in the MR with a
-  same-machine baseline (the grid's `perf.spec.ts` on the same run). The simulator's default rate
+  storm at `levels` 101 in a viewport tall enough to show them (1280 × 2400; at the default 1280 × 720
+  `n` would be about 27), records `n` with the numbers, and the MR carries them with a same-machine
+  baseline (the grid's `perf.spec.ts` on the same run). The simulator's default rate
   (50 ticks/s × 10 events) is above the dev harness's (20 × 5); the shell's 100 ms conflation caps
   the paints at 10/s either way.
 
@@ -204,26 +228,31 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
 - `exact.test.ts`: reading (plain decimals, float64s, exponent forms refused, 64 and 65 characters),
   compare, add, the floor toward −∞ for negatives, ticks between, toText, a canonical key.
 - `ladder-model.test.ts`:
-  - the derived tick as a GCD, including non-contiguous rows (`100.06`, `100.03`, `100.01`: every size
-    on its own price), one row, and duplicates of one price;
+  - the running derived grid: a GCD that only refines, including non-contiguous rows (`100.06`,
+    `100.03`, `100.01`: every size on its own price), one row, duplicates of one price, the deepest ask
+    moving (the anchor and grid kept), a levels-only book that gains and loses a finer price (the tick
+    stays refined), a link change (restarts), and a float `p += 0.01` feed (unplottable, set tickSize);
   - a given tick that does not divide the prices (sizes, volumes, best and last merged, exactly), and
     a negative price it does not divide;
-  - sums: only `hasSize` values, exact for ≤ 64-character decimals and integers, numeric with a float
-    or a 65-character decimal, `—` for a non-finite numeric sum;
+  - sums and formatting by kind: only `hasSize` values; integers grouped (`3,000`, one contributor or
+    several); exact decimals (float sizes read exactly: `0.1 + 0.2` is `0.3`); numeric beyond 64
+    characters; `—` for any non-finite value;
   - best bid and ask; the last row, with two marked rows (the higher) and none (the mid);
   - the focus, including a negative one-tick-spread mid;
   - the rows shown (always odd; an even `levels` shows one fewer); the band at `b` and `b + 1` on both
-    sides for `n` = 5, 7 and 25; first book, link change (resumes), resync through empty (keeps), tick change (resets);
-  - wheel normalisation (a pixel stream accumulates, a line-mode notch, `deltaY` 0 ignored), arrows
-    and pages, suspension, Center;
-  - unplottable books (an exponent-form price, 65 characters, a missing price on a gap row).
+    sides for `n` = 5, 7 and 25; first book, link change (restarts and resumes), resync through empty, select or unplottable (keeps);
+  - wheel normalisation (a pixel stream accumulates, a line-mode notch, `deltaY` 0 ignored, `ctrlKey`
+    left alone), arrows and pages, suspension, Center;
+  - unplottable books (an exponent-form price, 65 characters, a missing price on a gap row, an
+    implausible span).
 - `depth-ladder.test.ts`:
   - the four states with literal texts and `data-state` values, the message shown and hidden with
     `display`; the SUBSCRIPTION's total at the call site (a whole-looking one-symbol book with a larger
     total is "Select an instrument"; `bookState(rows, rows.length)` turns it red);
   - the rows shown, the price column at the tick, the bid, ask, volume and last cells, best and last
     attributes, the volume column only when bound and on; formatting;
-  - layout: `n` from the height (and odd), `levels` as the cap, re-derived on resize;
+  - layout: the row height from `--sc-row-height`; `n` from the rows container's height (odd, at
+    least 1, capped by `levels`), re-derived on resize;
   - updated in place: a paint with unchanged data makes no DOM mutation but the host paint counter;
     one changed size makes exactly one text mutation; several changes in a frame make one paint; a
     one-tick scroll at 101 rows writes at most 404 cells;
@@ -233,8 +262,9 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
     characters, invalid → derived with the caption note), hidden and theme lifecycle, a throwing paint
     reported once, dispose (frame, listeners, observer);
   - read-only by construction: the narrowed context in the sole mount call, and the module-graph scan
-    adapted to a panel with DOM handlers (it keeps the `selection` and indirect-`ctx` bans and allows
-    `addEventListener` on the panel's own nodes);
+    adapted to a panel with DOM handlers (it keeps the `selection` and indirect-`ctx` bans, allows
+    `addEventListener` on the panel's own nodes, and bans `window`, `document` and `globalThis` as a
+    listener's receiver);
   - values as text (hostile markup); `role="group"`; no `aria-live`.
 - `pack.test.ts`: the kit's cases for `finance.depth-ladder`, and the complete parsed declaration as
   one exact literal.
