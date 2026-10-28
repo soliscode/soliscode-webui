@@ -51,8 +51,9 @@ export function dataOption(
           symbol: 'none',
           // ECharts rounds a mark line's value to `precision` decimals (default 2) before placing it:
           // a 100.015 mid was drawn on the best ask, and a mid under a cent was dropped as off-axis
-          // (code review, !485). 20 is ECharts' maximum; a mid below ~1e-20 still rounds to 0.
-          precision: 20,
+          // (code review, !485). A negative precision skips the rounding (MarkLineView rounds only
+          // when precision >= 0), so the line is placed at the mid itself, at any magnitude.
+          precision: -1,
           label: { show: false },
           lineStyle: { type: 'dashed', width: 1 },
           data: midLine ? [{ xAxis: model.mid }] : [],

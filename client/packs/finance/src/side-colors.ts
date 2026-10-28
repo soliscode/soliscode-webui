@@ -30,7 +30,7 @@ export function isCssColor(value: string): boolean {
  * `CSS.supports` accepts).
  */
 export function sideColors(
-  ctx: PanelContext,
+  ctx: Pick<PanelContext, 'settings' | 'theme'>,
   bidSetting: string,
   askSetting: string,
   usable: (value: string) => boolean = isCssColor

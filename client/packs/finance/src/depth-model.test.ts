@@ -370,6 +370,21 @@ describe('depthModel: unplottable, never a wrong scale', () => {
     expect(m.max).toBe(Number.MAX_VALUE - ulp);
   });
 
+  it('rows outside the price-descending contract can give a reversed axis: refused by min < max', () => {
+    // Asks 3 and 2, then bids 1 and 10 (not descending): levels low = 10 − spread > high = 3 + spread.
+    // Within the contract min < max cannot fail; outside it, this is the check that refuses.
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: '3', bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: '2', bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
+        row({ symbol: 'X', price: '10', bidSize: 1, askSize: 0 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('unplottable');
+  });
+
   it('a locked book (best bid = best ask): no spread, no valid axis', () => {
     const m = depthModel(
       [

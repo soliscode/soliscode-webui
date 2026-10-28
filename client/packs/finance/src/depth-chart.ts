@@ -52,7 +52,7 @@ function isCanvasColor(value: string): boolean {
 }
 
 /** The colours: a colour setting the canvas can paint, else the theme's chart up/down tokens. */
-export function depthColors(ctx: PanelContext): SideColors {
+export function depthColors(ctx: Pick<PanelContext, 'settings' | 'theme'>): SideColors {
   return sideColors(ctx, BID_COLOR, ASK_COLOR, isCanvasColor);
 }
 
@@ -90,10 +90,34 @@ const CHART_STYLE = 'width:100%;height:100%';
  * themselves (jsdom has no canvas), so the shipped module carries the canvas renderer only.
  */
 export function depthChartMount(renderer: 'canvas' | 'svg' = 'canvas'): MountPanel {
-  return (element, ctx) => mount(element, ctx, renderer);
+  return (element, ctx) => mount(element, narrowContext(ctx), renderer);
 }
 
-function mount(element: HTMLElement, ctx: PanelContext, renderer: 'canvas' | 'svg'): PanelInstance {
+/** The part of the panel context a depth chart uses. It has no `selection`: the chart is read-only. */
+export type DepthContext = Pick<
+  PanelContext,
+  'data' | 'options' | 'settings' | 'theme' | 'visibility' | 'reportProblem'
+>;
+
+/**
+ * Read-only by construction (design round 6): the mount receives a NEW object holding only these
+ * members, never the shell's context, so no code after this point has a reference through which
+ * `ctx.selection` could be reached (a computed key, `Object.values`, a cast, an alias). This function
+ * and the arrow above are the only places the full context is in scope; a test pins this object's
+ * exact keys and that building it never reads `selection`.
+ */
+export function narrowContext(ctx: PanelContext): DepthContext {
+  return {
+    data: ctx.data,
+    options: ctx.options,
+    settings: ctx.settings,
+    theme: ctx.theme,
+    visibility: ctx.visibility,
+    reportProblem: ctx.reportProblem.bind(ctx),
+  };
+}
+
+function mount(element: HTMLElement, ctx: DepthContext, renderer: 'canvas' | 'svg'): PanelInstance {
   const data = ctx.data;
   if (data.mode !== 'rows') {
     // The declaration says rows; a shell that hands a series is a contract defect, shown, not thrown.

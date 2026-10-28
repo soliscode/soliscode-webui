@@ -8,7 +8,14 @@ import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ASK_SERIES_ID, BID_SERIES_ID, layoutOption } from './depth-chart-option.js';
-import { ASK_COLOR, BID_COLOR, depthChartMount, depthColors, depthOptions } from './depth-chart.js';
+import {
+  ASK_COLOR,
+  BID_COLOR,
+  depthChartMount,
+  depthColors,
+  depthOptions,
+  narrowContext,
+} from './depth-chart.js';
 
 echarts.use([SVGRenderer]);
 
@@ -374,7 +381,36 @@ describe('finance.depth-chart: a book', () => {
     expect(seriesById(wide, BID_SERIES_ID)?.showSymbol).toBe(false);
   });
 
-  it('read-only by construction: no module of the panel can reach ctx.selection or register a handler', () => {
+  it('read-only by construction: the mount gets a context with no selection, built without reading it', () => {
+    // The impossibility (design round 6): the mount never holds the shell's context, only this new
+    // object, so nothing after it can reach ctx.selection by any route (a computed key,
+    // Object.values, a cast or an alias), however the mount's code is written.
+    const h = harness();
+    let reads = 0;
+    const selection = h.ctx.selection;
+    Object.defineProperty(h.ctx, 'selection', {
+      get: () => {
+        reads += 1;
+        return selection;
+      },
+    });
+    const narrowed = narrowContext(h.ctx);
+    expect(Object.keys(narrowed).sort()).toEqual(
+      ['data', 'options', 'reportProblem', 'settings', 'theme', 'visibility'].sort()
+    );
+    expect(Object.values(narrowed)).not.toContain(selection);
+    expect(reads).toBe(0);
+    // reportProblem still reaches the shell's.
+    narrowed.reportProblem({ title: 't' });
+    expect(h.problems.map((p) => p.title)).toEqual(['t']);
+    // The wiring: the only call of mount hands it the narrowed context, and mount takes nothing wider.
+    const source = readFileSync(join(import.meta.dirname, 'depth-chart.ts'), 'utf8');
+    expect(source.match(/\bmount\(element, /g)).toEqual(['mount(element, ']);
+    expect(source).toContain('mount(element, narrowContext(ctx), renderer)');
+    expect(source).toContain('function mount(element: HTMLElement, ctx: DepthContext,');
+  });
+
+  it('read-only, as a second check: no module of the panel names ctx.selection or registers a handler', () => {
     // An enumeration over the panel's whole module graph (its local imports; the rest is the SDK's
     // types and ECharts): ctx.selection is the only way to report a selection, and an event handler
     // the only way a pointer could reach code. Neither is named, and ctx is never read by a computed
@@ -390,7 +426,10 @@ describe('finance.depth-chart: a book', () => {
     ];
     const local = /from '\.\/([a-z-]+)\.js'/g;
     for (const file of files) {
-      const source = readFileSync(join(import.meta.dirname, file), 'utf8');
+      // Code only: comments may name what the code must not touch.
+      const source = readFileSync(join(import.meta.dirname, file), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '');
       // The list is the whole graph: every local import is in it.
       for (const [, imported] of source.matchAll(local)) {
         expect(files, `${file} imports ${String(imported)}`).toContain(`${String(imported)}.ts`);

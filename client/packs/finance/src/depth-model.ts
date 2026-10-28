@@ -158,10 +158,10 @@ export function depthModel(rows: readonly SlotRow[], options: DepthOptions): Dep
   }
   // A valid axis: the best bid below the best ask (a locked or crossed book has no spread to draw the
   // sides apart at, and a one-level crossed book would reverse the axis), and a positive width.
-  // `min < max` is DEFENSIVE and no test reaches it: given bid < ask the RAW edges satisfy low < high
-  // (levels: lowest bid − spread ≤ best bid < best ask ≤ highest ask + spread; percent: h ≥ 1e-4 × |mid|
-  // > 0), and the drawn edges are rounded outward from them (min ≤ low, high ≤ max). It stays as the
-  // stated invariant ECharts depends on; the enclosure tests check min < max on noisy books.
+  // Within the contract (rows price descending) `min < max` cannot fail given bid < ask: the RAW
+  // edges satisfy low < high (levels: lowest bid − spread ≤ best bid < best ask ≤ highest ask + spread;
+  // percent: h ≥ 1e-4 × |mid| > 0), and the drawn edges are rounded outward from them. Rows outside the
+  // contract can reverse the axis, and this check refuses them (tested).
   if (!(bestBid < bestAsk) || !(min < max)) {
     return { kind: 'unplottable' };
   }
