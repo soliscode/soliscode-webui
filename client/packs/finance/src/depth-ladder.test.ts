@@ -882,6 +882,26 @@ describe('finance.depth-ladder: review of !489', () => {
     expect(stateOf(h)).toBe('unplottable');
   });
 
+  it('a link change into a span book drops the old anchor and suspension', () => {
+    const h = harness({ options: { levels: 7 } });
+    h.rows.push(...book());
+    mounted(h);
+    key(h, 'PageUp');
+    runFrames();
+    expect(middle(h)).toBe('100.07');
+    const y = (price: string, bid: number, ask: number, last = false): SlotRow =>
+      row({ symbol: 'Y', price, bidSize: bid, askSize: ask, last });
+    h.rows.splice(0, h.rows.length, y('50.20', 0, 1), y('50.10', 0, 1), y('50.0000001', 1, 0));
+    h.change();
+    runFrames();
+    expect(message(h).textContent).toBe(SPAN_TEXT);
+    h.rows.splice(0, h.rows.length, y('50.05', 0, 1, true), y('50.00', 1, 0));
+    h.change();
+    runFrames();
+    expect(middle(h)).toBe('50.0500000'); // Y's focus on the kept fine grid, not X's 100.07
+    expect(centerButton(h).style.display).toBe('none');
+  });
+
   it('layout wiring at a MEASURED n (5 of 25 levels, 28 px rows): band, Page and wheel use n and the row height', () => {
     const h = harness();
     h.tokens.set('--sc-row-height', '28px');

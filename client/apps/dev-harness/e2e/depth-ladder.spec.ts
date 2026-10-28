@@ -87,7 +87,11 @@ async function openLadder(page: Page): Promise<void> {
     const heights = [...root.querySelectorAll<HTMLElement>('tbody .sc-fin-dl__row')].map(
       (tr) => `${String(tr.getBoundingClientRect().height)}px`
     );
-    const best = root.querySelector('tbody tr[data-best-bid] .sc-fin-dl__bid');
+    // The best bid or the best ask: the band keeps the last price near the middle, so at least one
+    // of them is among the rows shown.
+    const best = root.querySelector(
+      'tbody tr[data-best-bid] .sc-fin-dl__bid, tbody tr[data-best-ask] .sc-fin-dl__ask'
+    );
     return {
       token,
       heights,
@@ -96,9 +100,8 @@ async function openLadder(page: Page): Promise<void> {
   });
   expect(styled.token).toMatch(/^\d+px$/);
   expect(new Set(styled.heights)).toEqual(new Set([styled.token]));
-  if (styled.shading !== null) {
-    expect(styled.shading).not.toBe('rgba(0, 0, 0, 0)');
-  }
+  expect(styled.shading).not.toBeNull();
+  expect(styled.shading).not.toBe('rgba(0, 0, 0, 0)');
 
   // Sampled in ONE evaluate, so the book cannot move between a sample's reads.
   const samples: Sample[] = await ladder.evaluate(async (root) => {
