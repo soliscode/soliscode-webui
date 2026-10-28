@@ -27,6 +27,14 @@ describe('wantsVolumePane', () => {
 });
 
 describe('layoutOption', () => {
+  it("the tooltip is axis-triggered: an item trigger would add ECharts' unescaped tooltip arrow (#309)", () => {
+    // With trigger 'item', ECharts writes the series colour, unescaped, into the tooltip arrow's
+    // style. The colours are serialised by the canvas (side-colors.ts canvasColor), so that is safe
+    // too, but the axis trigger keeps the colour out of that path entirely.
+    expect(layoutOption(false, false).tooltip).toMatchObject({ trigger: 'axis' });
+    expect(layoutOption(true, true).tooltip).toMatchObject({ trigger: 'axis' });
+  });
+
   it('one grid on a time axis without volume; two linked panes with it', () => {
     const one = layoutOption(false, false);
     expect(one.grid).toHaveLength(1);

@@ -42,11 +42,37 @@ that is not SDK API is a contract gap, closed in the SDK. Two such gaps closed w
 
 | Setting | Type | Scopes | Default |
 |---|---|---|---|
-| `finance.candlestick.upColor` | color | global, app, panel | the theme's `--sc-chart-up` (then `--sc-up`) |
-| `finance.candlestick.downColor` | color | global, app, panel | the theme's `--sc-chart-down` (then `--sc-down`) |
+| `finance.candlestick.upColor` | color | global, app, panel | the theme's `--sc-chart-up`, then `--sc-up`, then `#1ea672` |
+| `finance.candlestick.downColor` | color | global, app, panel | the theme's `--sc-chart-down`, then `--sc-down`, then `#dc2626` |
 
 The settings appear in the panel's settings menu (ADR-0028); `settingDefaults` sets the panel's
 starting value beneath every user scope (ADR-0045 D7).
+
+**Only a paintable colour is used (#309).** A `color` setting accepts any string, and an app-scope value
+or `settingDefaults` reaches every user of the app. ECharts writes series colours into its HTML tooltip
+markers' `style` attribute, encoded for HTML only, so an unchecked value such as
+`red;position:fixed;inset:0;z-index:2147483647` became injected CSS declarations in the page (measured
+on the marker's style). The colours are now resolved by the finance pack's shared `sideColors` with
+`canvasColor` (`src/side-colors.ts`, shared with the depth chart; see
+[finance-depth-chart.md](finance-depth-chart.md), "Metadata"): a setting OR a theme token that a canvas
+cannot paint is skipped, down the cascade to the fixed fallback, and what reaches ECharts is the
+CANVAS's serialisation of the colour (e.g. `#rrggbb`, `rgba(…)`, `oklch(…)`, `color(srgb …)`),
+never the input; with no 2D context nothing is paintable (tested).
+
+The serialisation, not the check, is what makes it safe (stand-in code review of !486). A browser's
+colour parser accepts CSS comments, so `rgb(1,2,3/*;position:fixed;inset:0*/)` and
+`rgb(1,2,3/*"><img src=x onerror=…>*/)` parse as one colour in Chromium and WebKit (and
+`red/*;position:fixed*/` in WebKit); passed through raw, the second injects markup through ECharts'
+tooltip ARROW, which writes the colour unescaped when the tooltip is item-triggered. Their
+serialisation is `#010203` in both engines (measured), so no comment, quote, `;` or unclosed function
+can reach ECharts' HTML. The tooltip is also axis-triggered, which keeps colours out of the arrow
+entirely; a test pins it. `currentColor` serialises as black (the probe canvas is not in the page).
+
+Tests: a hostile setting and a hostile token leave no injected style in the tooltip; the comment
+payload and a mixed-case hex reach ECharts as `#010203` and `#abcdef`, with no `<style>` in the page;
+black and white reach the bars and the tooltip marker. The test context parses and serialises like a
+canvas (comments ignored, its own serialisation read back). Mutations each turn a test red: no check,
+the CSS-only check, unchecked tokens, the raw input passed on, and an item trigger.
 
 ## Behaviour
 
