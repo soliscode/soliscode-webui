@@ -23,6 +23,24 @@ export function layoutOption(): EChartsOption {
   };
 }
 
+/**
+ * Whether a side is too narrow to see: one point (a level exactly on a percent edge), or points
+ * spanning under 1% of the axis (a few pixels at most on a panel), which the levels margin can leave
+ * when the spread is small beside the other side's range (final design review). Such a side is drawn
+ * with markers, since a line or area that narrow is invisible.
+ */
+function narrow(
+  points: Extract<DepthModel, { kind: 'plot' }>['bids'],
+  model: { min: number; max: number }
+): boolean {
+  if (points.length === 0) {
+    return false;
+  }
+  const first = points[0]?.[0] ?? 0;
+  const last = points.at(-1)?.[0] ?? 0;
+  return points.length === 1 || (last - first) / (model.max - model.min) < 0.01;
+}
+
 /** The data part of a paint: the two stepped areas, the x-axis bounds, and the mid line. */
 export function dataOption(
   model: Extract<DepthModel, { kind: 'plot' }>,
@@ -44,7 +62,7 @@ export function dataOption(
       {
         ...side(BID_SERIES_ID, 'Bids', colors.bid, 'start'),
         // A side of one point has no width to draw (a level exactly on a percent edge): mark it.
-        showSymbol: model.bids.length === 1,
+        showSymbol: narrow(model.bids, model),
         data: model.bids.map(([price, size]) => [price, size]),
         markLine: {
           silent: true,
@@ -61,7 +79,7 @@ export function dataOption(
       },
       {
         ...side(ASK_SERIES_ID, 'Asks', colors.ask, 'end'),
-        showSymbol: model.asks.length === 1,
+        showSymbol: narrow(model.asks, model),
         data: model.asks.map(([price, size]) => [price, size]),
       },
     ],

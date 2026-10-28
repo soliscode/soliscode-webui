@@ -544,6 +544,67 @@ describe('finance.depth-chart: a book', () => {
     expect(Math.abs(x - chartOf(h).convertToPixel({ xAxisIndex: 0 }, 100.5))).toBeLessThan(1);
   });
 
+  it('a side narrower than 1% of the axis is drawn with markers, whatever its point count', () => {
+    // The final design review's two books: each side two points, a fraction of a pixel apart.
+    const cases: [string, SlotRow[], Record<string, string | number>, 'bids' | 'asks' | 'both'][] =
+      [
+        [
+          'percent range, both sides',
+          [
+            row({ symbol: 'X', price: '100.06', bidSize: 0, askSize: 1 }),
+            row({ symbol: 'X', price: '100.055', bidSize: 0, askSize: 1 }),
+            row({ symbol: 'X', price: '99.955', bidSize: 1, askSize: 0 }),
+            row({ symbol: 'X', price: '99.95', bidSize: 1, askSize: 0 }),
+          ],
+          { range: 'percent', percent: 0.05 },
+          'both',
+        ],
+        [
+          'levels range, one bid against twenty asks',
+          [
+            ...Array.from({ length: 20 }, (_, i) =>
+              row({
+                symbol: 'X',
+                price: (100.01 + 0.5 * (19 - i)).toFixed(2),
+                bidSize: 0,
+                askSize: 1,
+              })
+            ),
+            row({ symbol: 'X', price: '100.00', bidSize: 1, askSize: 0 }),
+          ],
+          { range: 'levels', levels: 20 },
+          'bids',
+        ],
+      ];
+    for (const [name, rows, options, marked] of cases) {
+      const h = harness({ options });
+      h.rows.push(...rows);
+      depthChartMount('svg')(h.element, h.ctx);
+      runFrames();
+      expect(stateOf(h), name).toBe('book');
+      const bids = seriesById(h, BID_SERIES_ID);
+      const asks = seriesById(h, ASK_SERIES_ID);
+      expect(bids?.data.length, name).toBeGreaterThan(1);
+      expect(bids?.showSymbol, name).toBe(true);
+      expect(asks?.showSymbol, name).toBe(marked === 'both');
+    }
+  });
+
+  it('the label counts each side separately (an asymmetric book)', () => {
+    const h = harness();
+    h.rows.push(
+      row({ symbol: 'X', price: '103', bidSize: 0, askSize: 1 }),
+      row({ symbol: 'X', price: '102', bidSize: 0, askSize: 1 }),
+      row({ symbol: 'X', price: '101', bidSize: 0, askSize: 1 }),
+      row({ symbol: 'X', price: '100', bidSize: 1, askSize: 0 })
+    );
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(hostOf(h)?.getAttribute('aria-label')).toBe(
+      'Depth chart for X: best bid 100, best ask 101, 1 bid levels, 3 ask levels'
+    );
+  });
+
   it('midLine off draws no mid line', () => {
     const h = harness({ options: { midLine: false } });
     h.rows.push(...book('X'));
@@ -708,6 +769,8 @@ describe('finance.depth-chart: options and colours', () => {
     ['percent: above 100 clamps', { percent: 1e9 }, { percent: 100 }],
     ['midLine: a string is the default (on)', { midLine: 'false' }, {}],
     ['midLine: false turns it off', { midLine: false }, { midLine: false }],
+    ['midLine: 0 is the default (on)', { midLine: 0 }, {}],
+    ["midLine: '' is the default (on)", { midLine: '' }, {}],
   ];
   for (const [name, given, expected] of OPTION_CASES) {
     it(`option guard: ${name}`, () => {

@@ -223,6 +223,37 @@ describe('depthModel: the percent range', () => {
     }
   });
 
+  it('the mirror image on the bid side: the lower percent edge rounds outward too', () => {
+    // Codex's round-5 case reflected through zero: the noisy edge is now the lower one.
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: -1.000000000000004, bidSize: 0, askSize: 2 }),
+          row({ symbol: 'X', price: -5.000000000000004, bidSize: 3, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 66.66666666666656 }
+      )
+    );
+    encloses(m);
+  });
+
+  it('asks are kept by the RAW upper edge, not the drawn (cleaned) one', () => {
+    // Codex's book plus an ask at 5.000000000000005: above the raw upper edge (5.000000000000004) but
+    // below the drawn one (5.00000000000001). It is outside the range, so one ask level, not two.
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: 5.000000000000005, bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: 5.000000000000004, bidSize: 0, askSize: 2 }),
+          row({ symbol: 'X', price: 1.000000000000004, bidSize: 3, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 66.66666666666656 }
+      )
+    );
+    expect(m.askLevels).toBe(1);
+    encloses(m);
+  });
+
   it('adjacent large prices: the cleaned levels-range edges stay apart (min < max)', () => {
     // 1e20 and the next float up (1e20 + 16384): nearest cleaning took both margins to 1e20.
     const next = 1e20 + 16384;

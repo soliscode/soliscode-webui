@@ -11,7 +11,9 @@ The standard market-depth chart for ONE instrument: the cumulative bid size and 
 size against price, as two stepped, filled areas that meet the price axis at the spread. Bids are on
 the left, rising toward lower prices (the size resting at or above each price); asks are on the right,
 rising toward higher prices (the size resting at or below each price). An optional dashed vertical
-line marks the mid price. Hovering shows the price and the cumulative size under the pointer. It is a
+line marks the mid price. Hovering shows the axis tooltip, which on a value axis snaps to the nearest level: that level's price
+and cumulative size (between two levels it can differ from the drawn step's height, and near the ends it
+can show a computed edge price). It is a
 read-only chart: nothing is selected, and it sends nothing, both by construction (the mount's context has
 no `selection`, and of the settings only `get` and `watch`, so no setting can be written: "Tests").
 
@@ -111,7 +113,7 @@ curves or `unplottable`:
    Which levels are in range is decided on these RAW edges. Only the DRAWN axis edges are then
    **cleaned** to 15 significant digits, rounded OUTWARD (a lower edge down, an upper edge up), so the
    drawn axis always encloses the raw one and every level kept. Cleaning removes binary noise, so
-   `100 − 0.01` is drawn as 99.99, not 99.99000000000001: ECharts' development build asserts in its
+   `100 − (100.02 − 100.01)` is drawn as 99.99, not 99.99000000000001: ECharts' development build asserts in its
    nice-tick check on some noisy edges (measured: 99.99000000000001 .. 100.04 throws, 99.99 .. 100.04
    does not; the production build does not check). Outward, not nearest: nearest rounding could move
    an edge inside a kept level, and for two adjacent large prices (1e20 and the next float up) pulled
@@ -129,7 +131,11 @@ curves or `unplottable`:
      cumulative of the outermost bid shown, one at `max` with that of the outermost ask shown), as
      depth charts conventionally do. A level exactly on a `percent` edge needs no extension, which
      leaves that side a single point: it is drawn with a marker (`showSymbol` only for a one-point
-     side), since a line or area of one point is invisible.
+     side), since a line or area of one point is invisible. The same holds for a side whose points span under 1% of
+     the axis (a few pixels at most): the levels margin gives every side a width in PRICE, not in
+     pixels, and one bid beside twenty widely spaced asks, or a narrow percent range, can leave a side
+     a fraction of a pixel wide (final design review, measured at 0.34 and 0.008 px). Such a side is
+     drawn with markers too (`narrow` in `depth-chart-option.ts`; tested with both books).
    - The step directions are ECharts' (`turnPointsIntoStep` in `echarts/lib/chart/line/LineView.js`):
      `'start'` turns at the first point, so from `(x0, y0)` it rises to `y1` and runs at `y1`; `'end'`
      runs at `y0` to `x1`, then turns. The base axis of a value/value grid is x, so the steps run along

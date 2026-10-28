@@ -71,7 +71,7 @@ function cumulate(rows: readonly SlotRow[], slot: 'bidSize' | 'askSize'): Side[]
 }
 
 /**
- * An axis edge without binary noise, rounded OUTWARD: 15 significant digits, so `100 - 0.01` is 99.99,
+ * An axis edge without binary noise, rounded OUTWARD: 15 significant digits, so `100 - (100.02 - 100.01)` is 99.99,
  * not 99.99000000000001, but never inside the raw edge (`dir` −1 for a lower edge, +1 for an upper
  * one), so the axis always encloses what the raw edges enclose (Codex design round 5: nearest rounding
  * could cut a level off or collapse min onto max). ECharts' development build asserts on some noisy
