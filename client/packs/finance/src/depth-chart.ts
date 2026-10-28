@@ -135,8 +135,9 @@ function mount(element: HTMLElement, ctx: PanelContext, renderer: 'canvas' | 'sv
     }
     state = next;
     root.dataset['state'] = next;
-    // `display`, not the `hidden` attribute: the inline `display:flex` would override `hidden`, and
-    // an invisible overlay over the whole chart would swallow the pointer (the tooltip). Found in e2e.
+    // `display`, not the `hidden` attribute: the inline `display:flex` overrides `hidden`, so the empty
+    // message stayed displayed over the chart (found by the browser spec). It did not take the pointer:
+    // ECharts' own container is positioned and later in the DOM, so it paints above the message.
     message.style.display = next === 'book' ? 'none' : 'flex';
     host.style.visibility = next === 'book' ? 'visible' : 'hidden';
   };

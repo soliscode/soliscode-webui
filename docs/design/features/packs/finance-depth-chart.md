@@ -142,9 +142,11 @@ curves or `unplottable`:
   `visibility: hidden` (which keeps its size, so ECharts never measures it at zero, and takes it out of
   the accessibility tree) and the message shows; in **book** the reverse. The message is shown and
   hidden with `style.display` (`flex` / `none`), not the `hidden` attribute, which its inline
-  `display:flex` would override: an empty message overlay left over the chart swallowed the pointer,
-  found by the browser spec, which now checks that the topmost element at the chart's centre is the
-  chart's. ECharts is initialised on the chart host once, from the
+  `display:flex` overrides. That left the empty message displayed over the chart, which the browser
+  spec found (`toBeHidden`). It did not block the pointer: ECharts' own container is positioned and
+  later in the DOM, so it paints above the message (checked by putting the bug back: the spec's
+  hit-test still passed). The spec's check that the topmost element at the chart's centre is the
+  chart's guards against a future stacking change; `toBeHidden` is what pins this fix. ECharts is initialised on the chart host once, from the
   shared `echarts/*` modules (`LineChart`, `GridComponent`, `TooltipComponent`, `MarkLineComponent`,
   `CanvasRenderer`), as the candlestick imports them, so the bundle carries no second copy (the pack
   preset fails the build on any other import).

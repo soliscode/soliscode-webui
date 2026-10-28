@@ -56,7 +56,8 @@ async function openDepth(page: Page): Promise<void> {
   expect(box?.width ?? 0).toBeGreaterThan(50);
   expect(box?.height ?? 0).toBeGreaterThan(50);
   // Nothing covers the chart: the topmost element at its centre is inside the chart host, so the
-  // pointer reaches it (an invisible message overlay once swallowed it).
+  // pointer reaches it. (A guard against a stacking change: the empty message once stayed displayed,
+  // but under ECharts' positioned container, so this passed; `toBeHidden` above pins that fix.)
   const onTop = await root.evaluate((el) => {
     const host = el.querySelector('.sc-fin-dc__chart');
     const r = host?.getBoundingClientRect();
