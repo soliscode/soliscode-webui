@@ -247,9 +247,10 @@ curves or `unplottable`:
   canvas does, for hex and `rgb()`): the series, steps, axis bounds and mid line handed to ECharts; the
   rendering contract (filled areas, a y axis from 0, an axis tooltip, `role="img"`); read-only BY
   CONSTRUCTION (design round 6): the mount never receives the shell's context, only a new object of
-  the six members it uses (`data`, `options`, `theme`, `visibility`, a bound `reportProblem`, and
-  `settings` reduced to `get` and `watch`, so `set` and `reset`, which persist, are out of reach:
-  design round 7; `narrowContext`), on a plain prototype, so no code after that point has a reference through which
+  the members a read-only panel uses (`data`, `bound`, `options`, `theme`, `visibility`, a bound
+  `reportProblem`, and `settings` reduced to `get` and `watch`, so `set` and `reset`, which persist,
+  are out of reach: design round 7; `narrowContext`, in `read-only-context.ts` since #297 shares it
+  with the tape), on a plain prototype, so no code after that point has a reference through which
   `ctx.selection` could be reached by any route (a computed key, `Object.values`, a cast, an alias).
   A test pins the object's exact keys, that building it never reads `selection`, and the wiring (the
   only call of `mount` passes `narrowContext(ctx)`, and `mount` takes the narrow type); handing the

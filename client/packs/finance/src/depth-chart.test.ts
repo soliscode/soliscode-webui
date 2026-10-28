@@ -9,14 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installCanvasColourFake } from './canvas-colour-fake.js';
 import { ASK_SERIES_ID, BID_SERIES_ID, layoutOption } from './depth-chart-option.js';
-import {
-  ASK_COLOR,
-  BID_COLOR,
-  depthChartMount,
-  depthColors,
-  depthOptions,
-  narrowContext,
-} from './depth-chart.js';
+import { ASK_COLOR, BID_COLOR, depthChartMount, depthColors, depthOptions } from './depth-chart.js';
+import { narrowContext } from './read-only-context.js';
 
 echarts.use([SVGRenderer]);
 
@@ -395,7 +389,7 @@ describe('finance.depth-chart: a book', () => {
     });
     const narrowed = narrowContext(h.ctx);
     expect(Object.keys(narrowed).sort()).toEqual(
-      ['data', 'options', 'reportProblem', 'settings', 'theme', 'visibility'].sort()
+      ['bound', 'data', 'options', 'reportProblem', 'settings', 'theme', 'visibility'].sort()
     );
     expect(Object.values(narrowed)).not.toContain(selection);
     expect('selection' in narrowed).toBe(false);
@@ -413,7 +407,12 @@ describe('finance.depth-chart: a book', () => {
     expect(narrowed.data).toBe(h.ctx.data);
     expect(narrowed.theme).toBe(h.ctx.theme);
     expect(narrowed.visibility).toBe(h.ctx.visibility);
-    for (const fn of [narrowed.reportProblem, narrowed.settings.get, narrowed.settings.watch]) {
+    for (const fn of [
+      narrowed.bound,
+      narrowed.reportProblem,
+      narrowed.settings.get,
+      narrowed.settings.watch,
+    ]) {
       expect(Object.keys(fn)).toEqual([]);
     }
     expect(reads).toBe(0);
@@ -424,7 +423,7 @@ describe('finance.depth-chart: a book', () => {
     const source = readFileSync(join(import.meta.dirname, 'depth-chart.ts'), 'utf8');
     expect(source.match(/\bmount\(element, /g)).toEqual(['mount(element, ']);
     expect(source).toContain('mount(element, narrowContext(ctx), renderer)');
-    expect(source).toContain('function mount(element: HTMLElement, ctx: DepthContext,');
+    expect(source).toMatch(/function mount\(\s*element: HTMLElement,\s*ctx: ReadOnlyContext,/);
   });
 
   it('read-only, as a second check: no module of the panel names ctx.selection or registers a handler', () => {
@@ -436,6 +435,7 @@ describe('finance.depth-chart: a book', () => {
     const files = [
       'depth-chart.ts',
       'depth-chart-option.ts',
+      'read-only-context.ts',
       'depth-model.ts',
       'side-colors.ts',
       'book-state.ts',

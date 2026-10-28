@@ -11,11 +11,12 @@ import { LineChart } from 'echarts/charts';
 import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
-import type { MountPanel, PanelContext, PanelInstance } from '@soliscode/panel-sdk';
+import type { MountPanel, PanelInstance } from '@soliscode/panel-sdk';
 
 import { EMPTY_TEXT, SELECT_TEXT, bookState } from './book-state.js';
 import { dataOption, depthLabel, layoutOption } from './depth-chart-option.js';
 import { depthModel, type DepthOptions } from './depth-model.js';
+import { narrowContext, type ReadOnlyContext } from './read-only-context.js';
 import { canvasColor, sideColors, type SideColors } from './side-colors.js';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer]);
@@ -27,7 +28,7 @@ const UNPLOTTABLE_TEXT = 'This book cannot be charted';
 type State = 'book' | 'select' | 'empty' | 'unplottable';
 
 /** The colours: a colour setting the canvas can paint, else the theme's chart up/down tokens. */
-export function depthColors(ctx: Pick<DepthContext, 'settings' | 'theme'>): SideColors {
+export function depthColors(ctx: Pick<ReadOnlyContext, 'settings' | 'theme'>): SideColors {
   return sideColors(ctx, BID_COLOR, ASK_COLOR, canvasColor);
 }
 
@@ -68,37 +69,11 @@ export function depthChartMount(renderer: 'canvas' | 'svg' = 'canvas'): MountPan
   return (element, ctx) => mount(element, narrowContext(ctx), renderer);
 }
 
-/**
- * The part of the panel context a depth chart uses. It has no `selection`, and of the settings only
- * `get` and `watch` (no `set` or `reset`, which persist): the chart selects nothing and sends nothing.
- */
-export type DepthContext = Pick<
-  PanelContext,
-  'data' | 'options' | 'theme' | 'visibility' | 'reportProblem'
-> & { readonly settings: Pick<PanelContext['settings'], 'get' | 'watch'> };
-
-/**
- * Read-only by construction (design round 6): the mount receives a NEW object holding only these
- * members, never the shell's context, so no code after this point has a reference through which
- * `ctx.selection` could be reached (a computed key, `Object.values`, a cast, an alias). This function
- * and the arrow above are the only places the full context is in scope; a test pins this object's
- * exact keys and that building it never reads `selection`.
- */
-export function narrowContext(ctx: PanelContext): DepthContext {
-  return {
-    data: ctx.data,
-    options: ctx.options,
-    settings: {
-      get: ctx.settings.get.bind(ctx.settings),
-      watch: ctx.settings.watch.bind(ctx.settings),
-    },
-    theme: ctx.theme,
-    visibility: ctx.visibility,
-    reportProblem: ctx.reportProblem.bind(ctx),
-  };
-}
-
-function mount(element: HTMLElement, ctx: DepthContext, renderer: 'canvas' | 'svg'): PanelInstance {
+function mount(
+  element: HTMLElement,
+  ctx: ReadOnlyContext,
+  renderer: 'canvas' | 'svg'
+): PanelInstance {
   const data = ctx.data;
   if (data.mode !== 'rows') {
     // The declaration says rows; a shell that hands a series is a contract defect, shown, not thrown.
