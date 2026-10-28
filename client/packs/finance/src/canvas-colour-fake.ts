@@ -1,9 +1,10 @@
 /**
  * Test support (imported only by tests): a 2D canvas context whose `fillStyle` parses and SERIALISES
- * colours the way a browser canvas does, for `canvasColor`. Like a real canvas, it ignores CSS comments
- * when parsing (`rgb(1,2,3/*;position:fixed*\/)` is a colour) and reads back its own serialisation
- * (`#010203`), never the input; anything else (`var(--x)`, a declaration, an unclosed function) leaves
- * the previous `fillStyle`. The SDK kit's jsdom stub answers every read with a new function, which no
+ * colours much as a browser canvas does, for `canvasColor`: it ignores CSS comments anywhere when parsing,
+ * as WebKit does (Chromium only inside function arguments), so `rgb(1,2,3/*;position:fixed*\/)` is a
+ * colour, and it reads back its own serialisation (`#010203`), never the input. It accepts only hex and
+ * `rgb()`, and is stricter than a browser on an unclosed function (both engines close `rgb(1,2,3`);
+ * anything it does not accept (`var(--x)`, a declaration) leaves the previous `fillStyle`. The SDK kit's jsdom stub answers every read with a new function, which no
  * colour check can use. ECharts in the tests paints with the SVG renderer, but measures text through
  * this context, hence `measureText`.
  */

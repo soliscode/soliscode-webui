@@ -261,6 +261,24 @@ describe('finance.candlestick mount', () => {
     expect(styles.filter((st) => st.includes('display:none') && st.includes('body'))).toEqual([]);
   });
 
+  it('with no 2D context, nothing is paintable: the raw input never passes through (#309)', async () => {
+    // canvasColor's one branch without a canvas: it must refuse, not fall back to a check that returns
+    // the input unchanged (which would reopen raw passthrough).
+    vi.resetModules();
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      value: () => null,
+    });
+    try {
+      const fresh = await import('./side-colors.js');
+      expect(fresh.canvasColor('#123456')).toBeUndefined();
+      expect(fresh.canvasColor('rgb(1,2,3/*;position:fixed*/)')).toBeUndefined();
+    } finally {
+      installCanvasColourFake();
+      vi.resetModules();
+    }
+  });
+
   it('valid colours still reach the bars and the tooltip marker, black and white included', () => {
     const h = harness({});
     h.settings.set(UP_COLOR, '#000000');

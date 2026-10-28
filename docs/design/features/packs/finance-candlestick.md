@@ -56,7 +56,8 @@ on the marker's style). The colours are now resolved by the finance pack's share
 `canvasColor` (`src/side-colors.ts`, shared with the depth chart; see
 [finance-depth-chart.md](finance-depth-chart.md), "Metadata"): a setting OR a theme token that a canvas
 cannot paint is skipped, down the cascade to the fixed fallback, and what reaches ECharts is the
-CANVAS's serialisation of the colour (`#rrggbb`, `rgba(…)`), never the input.
+CANVAS's serialisation of the colour (e.g. `#rrggbb`, `rgba(…)`, `oklch(…)`, `color(srgb …)`),
+never the input; with no 2D context nothing is paintable (tested).
 
 The serialisation, not the check, is what makes it safe (stand-in code review of !486). A browser's
 colour parser accepts CSS comments, so `rgb(1,2,3/*;position:fixed;inset:0*/)` and

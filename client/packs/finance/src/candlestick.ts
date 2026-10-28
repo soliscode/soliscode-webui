@@ -7,8 +7,9 @@
  * shell converts), and an int64 column is read as epoch milliseconds.
  *
  * Colours: a paintable `finance.candlestick.upColor` / `downColor` setting, else a paintable theme
- * up/down token, else a fixed fallback, handed to ECharts in the canvas's own serialisation (#309). Everything else (text, axes, font) comes from the shell's own chart theme, so the
- * panel matches the core charts.
+ * up/down token, else a fixed fallback, handed to ECharts in the canvas's own serialisation (#309).
+ * Everything else (text, axes, font) comes from the shell's own chart theme, so the panel matches the
+ * core charts.
  */
 import { BarChart, CandlestickChart } from 'echarts/charts';
 import {

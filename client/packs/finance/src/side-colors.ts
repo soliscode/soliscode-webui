@@ -29,7 +29,7 @@ function cssColor(value: string): string | undefined {
 let probe: CanvasRenderingContext2D | null | undefined;
 
 /**
- * The colour a canvas makes of `value`, in the canvas's OWN serialisation (`#rrggbb`, `rgba(…)`), or
+ * The colour a canvas makes of `value`, in the canvas's OWN serialisation (e.g. `#rrggbb`, `rgba(…)`, `oklch(…)`, `color(srgb …)`), or
  * `undefined` if a canvas cannot paint it: for a panel that draws with ECharts (the depth chart, the
  * candlestick). The value is assigned to a 2D context's `fillStyle` from two different starting
  * colours; it is a colour only if both land on the same value (an unparseable one leaves each start in
