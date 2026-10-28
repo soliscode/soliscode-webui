@@ -1,0 +1,605 @@
+import type { PanelContext, PanelProblem, SlotRow, SlotValue } from '@soliscode/panel-sdk';
+import type { SettingsAccessor } from '@soliscode/settings';
+import * as echarts from 'echarts/core';
+import { SVGRenderer } from 'echarts/renderers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { EMPTY_TEXT, SELECT_TEXT } from './book-state.js';
+import { ASK_SERIES_ID, BID_SERIES_ID } from './depth-chart-option.js';
+import {
+  ASK_COLOR,
+  BID_COLOR,
+  UNPLOTTABLE_TEXT,
+  depthChartMount,
+  depthColors,
+  depthOptions,
+} from './depth-chart.js';
+
+echarts.use([SVGRenderer]);
+
+// A 2D context that parses colours as a browser canvas does, for the colour check (`isCanvasColor`):
+// it keeps a hex or rgb() value, and ignores anything else (`var(--x)`, a declaration), leaving the
+// previous fillStyle. The kit's own stub answers every read with a new function, which no colour
+// check can use. The chart itself is drawn with the SVG renderer and never reaches this.
+const PAINTABLE = /^(#[0-9a-f]{3,8}|rgba?\([0-9., ]+\))$/i;
+Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+  configurable: true,
+  value(this: HTMLCanvasElement) {
+    let fill = '#000000';
+    const target: Record<string | symbol, unknown> = {
+      canvas: this,
+      measureText: (text: string) => ({ width: text.length * 7 }),
+    };
+    return new Proxy(target, {
+      get: (t, prop) => (prop === 'fillStyle' ? fill : prop in t ? t[prop] : () => undefined),
+      set: (_t, prop, v: unknown) => {
+        if (prop === 'fillStyle' && typeof v === 'string' && PAINTABLE.test(v)) {
+          fill = v.toLowerCase();
+        }
+        return true;
+      },
+    });
+  },
+});
+
+/** A manual frame queue: a paint happens only when the test runs the frames. */
+let frames: (() => void)[] = [];
+const runFrames = (): void => {
+  const due = frames;
+  frames = [];
+  for (const f of due) {
+    f();
+  }
+};
+
+beforeEach(() => {
+  frames = [];
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => frames.push(cb));
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    frames[id - 1] = () => undefined;
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+function row(fields: Readonly<Record<string, SlotValue>>): SlotRow {
+  return {
+    key: `${String(fields['symbol'])}|${String(fields['price'])}`,
+    get: (slot) => fields[slot],
+    num: () => undefined,
+    time: () => undefined,
+  };
+}
+
+const book = (symbol: string): SlotRow[] => [
+  row({ symbol, price: '100.03', bidSize: 0, askSize: 30 }),
+  row({ symbol, price: '100.02', bidSize: 0, askSize: 20 }),
+  row({ symbol, price: '100.01', bidSize: 10, askSize: 0 }),
+  row({ symbol, price: '100.00', bidSize: 40, askSize: 0 }),
+];
+
+interface Harness {
+  ctx: PanelContext;
+  element: HTMLElement;
+  rows: SlotRow[];
+  problems: PanelProblem[];
+  settings: Map<string, unknown>;
+  tokens: Map<string, string>;
+  failRows: { value: boolean };
+  change(): void;
+  settingChanged(id: string): void;
+  themeChanged(): void;
+  setVisible(v: boolean): void;
+  listeners(): number;
+}
+
+function harness(
+  opts: {
+    options?: Record<string, string | number | boolean>;
+    visible?: boolean;
+    mode?: 'series' | 'rows';
+  } = {}
+): Harness {
+  const element = document.createElement('div');
+  Object.defineProperty(element, 'clientWidth', { value: 400 });
+  Object.defineProperty(element, 'clientHeight', { value: 300 });
+  document.body.appendChild(element);
+  const rows: SlotRow[] = [];
+  const problems: PanelProblem[] = [];
+  const settings = new Map<string, unknown>();
+  const failRows = { value: false };
+  const tokens = new Map<string, string>([
+    ['--sc-chart-up', '#00aa00'],
+    ['--sc-chart-down', '#aa0000'],
+  ]);
+  const dataCbs = new Set<() => void>();
+  const watchCbs = new Map<string, Set<() => void>>();
+  const themeCbs = new Set<() => void>();
+  const visCbs = new Set<(v: boolean) => void>();
+  const add = <T>(set: Set<T>, cb: T): (() => void) => {
+    set.add(cb);
+    return () => {
+      set.delete(cb);
+    };
+  };
+  const accessor = {
+    get: (id: string) => settings.get(id),
+    watch: (id: string, cb: () => void) => {
+      const set = watchCbs.get(id) ?? new Set();
+      watchCbs.set(id, set);
+      return add(set, cb);
+    },
+  } as unknown as SettingsAccessor;
+  const visibility = {
+    visible: opts.visible ?? true,
+    onChange: (cb: (v: boolean) => void) => add(visCbs, cb),
+  };
+  const ctx: PanelContext = {
+    data:
+      opts.mode === 'series'
+        ? { mode: 'series', series: () => new Map(), onChange: (cb) => add(dataCbs, cb) }
+        : {
+            mode: 'rows',
+            rows: () => {
+              if (failRows.value) {
+                throw new Error('feed broke');
+              }
+              return rows;
+            },
+            total: () => rows.length,
+            onChange: (cb) => add(dataCbs, cb),
+          },
+    bound: () => true,
+    options: { range: 'levels', levels: 20, percent: 2, midLine: true, ...opts.options },
+    settings: accessor,
+    theme: {
+      token: (name) => tokens.get(name),
+      echarts: () => ({ backgroundColor: 'transparent' }),
+      onChange: (cb) => add(themeCbs, cb),
+    },
+    visibility,
+    regionLabel: { get: () => undefined, onChange: () => () => undefined },
+    selection: { report: () => undefined },
+    render: () => undefined,
+    reportProblem: (p) => problems.push(p),
+  };
+  return {
+    ctx,
+    element,
+    rows,
+    problems,
+    settings,
+    tokens,
+    failRows,
+    change: () => {
+      for (const cb of dataCbs) cb();
+    },
+    settingChanged: (id) => {
+      for (const cb of watchCbs.get(id) ?? []) cb();
+    },
+    themeChanged: () => {
+      for (const cb of themeCbs) cb();
+    },
+    setVisible: (v) => {
+      visibility.visible = v;
+      for (const cb of visCbs) cb(v);
+    },
+    listeners: () =>
+      dataCbs.size +
+      themeCbs.size +
+      visCbs.size +
+      [...watchCbs.values()].reduce((n, s) => n + s.size, 0),
+  };
+}
+
+interface SeriesOpt {
+  id: string;
+  type: string;
+  step: string;
+  data: unknown[];
+  color?: string;
+  markLine?: { data?: unknown[] };
+}
+type Opt = { series?: SeriesOpt[]; xAxis?: { min?: number; max?: number }[] };
+
+const hostOf = (h: Harness): HTMLElement | null =>
+  h.element.querySelector<HTMLElement>('.sc-fin-dc__chart');
+const optionOf = (h: Harness): Opt => {
+  const host = hostOf(h);
+  return ((host && echarts.getInstanceByDom(host)?.getOption()) as Opt | undefined) ?? {};
+};
+const stateOf = (h: Harness): string | undefined =>
+  h.element.querySelector<HTMLElement>('.sc-fin-dc')?.dataset['state'];
+const messageOf = (h: Harness): HTMLElement | null =>
+  h.element.querySelector<HTMLElement>('.sc-fin-dc__message');
+const seriesById = (h: Harness, id: string): SeriesOpt | undefined =>
+  optionOf(h).series?.find((s) => s.id === id);
+
+describe('finance.depth-chart: a book', () => {
+  it('draws the two stepped areas, the axis bounds and the mid line, after a frame', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    expect(optionOf(h).series ?? []).toEqual([]); // nothing until the frame runs
+    runFrames();
+    expect(stateOf(h)).toBe('book');
+    expect(messageOf(h)?.style.display).toBe('none');
+    expect(hostOf(h)?.style.visibility).toBe('visible');
+    const bids = seriesById(h, BID_SERIES_ID);
+    const asks = seriesById(h, ASK_SERIES_ID);
+    expect([bids?.type, bids?.step, asks?.type, asks?.step]).toEqual([
+      'line',
+      'start',
+      'line',
+      'end',
+    ]);
+    expect(bids?.data).toEqual([
+      [100, 50],
+      [100.01, 10],
+    ]);
+    expect(asks?.data).toEqual([
+      [100.02, 20],
+      [100.03, 50],
+    ]);
+    expect(optionOf(h).xAxis?.[0]).toEqual(expect.objectContaining({ min: 100, max: 100.03 }));
+    expect(bids?.markLine?.data).toEqual([expect.objectContaining({ xAxis: 100.015 })]);
+    expect(hostOf(h)?.getAttribute('aria-label')).toBe(
+      'Depth chart for X: best bid 100.01, best ask 100.02, 2 bid levels, 2 ask levels'
+    );
+    expect(h.problems).toEqual([]);
+  });
+
+  it('midLine off draws no mid line', () => {
+    const h = harness({ options: { midLine: false } });
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(seriesById(h, BID_SERIES_ID)?.markLine?.data ?? []).toEqual([]);
+  });
+
+  it('the percent range bounds the axis around the mid and extends the curves flat', () => {
+    const h = harness({ options: { range: 'percent', percent: 0.01 } });
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    const x = optionOf(h).xAxis?.[0];
+    expect(x?.min).toBeCloseTo(100.015 - 0.010_001_5, 9);
+    expect(x?.max).toBeCloseTo(100.015 + 0.010_001_5, 9);
+    // Within ±0.01: the best bid and best ask only, each extended to its edge.
+    expect(seriesById(h, BID_SERIES_ID)?.data).toHaveLength(2);
+    expect(seriesById(h, ASK_SERIES_ID)?.data).toHaveLength(2);
+  });
+
+  it('follows the feed, and a link change to another instrument redraws', () => {
+    const h = harness();
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(stateOf(h)).toBe('empty');
+    h.rows.push(...book('X'));
+    h.change();
+    runFrames();
+    expect(stateOf(h)).toBe('book');
+    h.rows.splice(0, h.rows.length, ...book('Y').slice(1));
+    h.change();
+    runFrames();
+    expect(hostOf(h)?.getAttribute('aria-label')).toMatch(/^Depth chart for Y: /);
+    expect(seriesById(h, ASK_SERIES_ID)?.data).toEqual([[100.02, 20]]);
+  });
+
+  it('the label is written only when it changes', async () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    const host = hostOf(h);
+    expect(host).not.toBeNull();
+    const records: MutationRecord[] = [];
+    const observer = new MutationObserver((r) => records.push(...r));
+    observer.observe(host as Node, { attributes: true, attributeFilter: ['aria-label'] });
+    h.change();
+    runFrames();
+    await Promise.resolve();
+    records.push(...observer.takeRecords());
+    expect(records).toEqual([]);
+    h.rows.splice(0, 1);
+    h.change();
+    runFrames();
+    await Promise.resolve();
+    records.push(...observer.takeRecords());
+    observer.disconnect();
+    expect(records).toHaveLength(1);
+  });
+});
+
+describe('finance.depth-chart: the states that draw no chart', () => {
+  const cases: { name: string; rows: SlotRow[]; state: string; text: string }[] = [
+    { name: 'an empty subscription', rows: [], state: 'empty', text: EMPTY_TEXT },
+    {
+      name: 'a one-sided book (bids only)',
+      rows: book('X').slice(2),
+      state: 'select',
+      text: SELECT_TEXT,
+    },
+    {
+      name: 'a one-sided book (asks only)',
+      rows: book('X').slice(0, 2),
+      state: 'select',
+      text: SELECT_TEXT,
+    },
+    {
+      name: 'several instruments',
+      rows: [...book('X'), ...book('Y')],
+      state: 'select',
+      text: SELECT_TEXT,
+    },
+    {
+      name: 'a size too large to chart',
+      rows: [
+        row({ symbol: 'X', price: '2', bidSize: 0, askSize: '9'.repeat(400) }),
+        row({ symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
+      ],
+      state: 'unplottable',
+      text: UNPLOTTABLE_TEXT,
+    },
+  ];
+  for (const c of cases) {
+    it(`${c.name}: "${c.text}", the chart hidden, no problem`, () => {
+      const h = harness();
+      h.rows.push(...c.rows);
+      depthChartMount('svg')(h.element, h.ctx);
+      runFrames();
+      expect(stateOf(h)).toBe(c.state);
+      expect(messageOf(h)?.textContent).toBe(c.text);
+      expect(messageOf(h)?.style.display).toBe('flex');
+      expect(hostOf(h)?.style.visibility).toBe('hidden');
+      expect(h.problems).toEqual([]);
+    });
+  }
+
+  it('a book that becomes one-sided hides the chart, and shows it again when whole', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    h.rows.splice(0, 2);
+    h.change();
+    runFrames();
+    expect(stateOf(h)).toBe('select');
+    expect(hostOf(h)?.style.visibility).toBe('hidden');
+    h.rows.unshift(...book('X').slice(0, 2));
+    h.change();
+    runFrames();
+    expect(stateOf(h)).toBe('book');
+    expect(hostOf(h)?.style.visibility).toBe('visible');
+    expect(messageOf(h)?.style.display).toBe('none');
+  });
+});
+
+describe('finance.depth-chart: options and colours', () => {
+  // Each row breaks one guard: removing that guard makes its named row fail.
+  const DEFAULTS = { range: 'levels', levels: 20, percent: 2, midLine: true };
+  const OPTION_CASES: [string, Record<string, unknown>, Record<string, unknown>][] = [
+    ['nothing set: the defaults', {}, {}],
+    [
+      'valid values kept',
+      { range: 'percent', levels: 7, percent: 0.5, midLine: false },
+      { range: 'percent', levels: 7, percent: 0.5, midLine: false },
+    ],
+    ['range: an unknown value is levels', { range: 'nonsense' }, {}],
+    ['levels: not an integer is the default', { levels: 2.5 }, {}],
+    ['levels: a string is the default', { levels: '5' }, {}],
+    ['levels: below 1 clamps to 1', { levels: 0 }, { levels: 1 }],
+    ['levels: above 50 clamps to 50', { levels: 500 }, { levels: 50 }],
+    ['percent: NaN is the default', { percent: Number.NaN }, {}],
+    ['percent: Infinity is the default', { percent: Number.POSITIVE_INFINITY }, {}],
+    ['percent: a string is the default', { percent: '1' }, {}],
+    ['percent: below 0.01 clamps', { percent: 0 }, { percent: 0.01 }],
+    ['percent: above 100 clamps', { percent: 1e9 }, { percent: 100 }],
+    ['midLine: a string is the default (on)', { midLine: 'false' }, {}],
+    ['midLine: false turns it off', { midLine: false }, { midLine: false }],
+  ];
+  for (const [name, given, expected] of OPTION_CASES) {
+    it(`option guard: ${name}`, () => {
+      expect(depthOptions(given)).toEqual({ ...DEFAULTS, ...expected });
+    });
+  }
+
+  it('a midLine option that is not a boolean still draws the line', () => {
+    const h = harness({ options: { midLine: 'no' } });
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(seriesById(h, BID_SERIES_ID)?.markLine?.data).toHaveLength(1);
+  });
+
+  it('colours: a setting, else the theme token, else the fallback; a non-colour setting falls back', () => {
+    const h = harness();
+    expect(depthColors(h.ctx)).toEqual({ bid: '#00aa00', ask: '#aa0000' });
+    h.settings.set(BID_COLOR, '#123456');
+    h.settings.set(ASK_COLOR, 'red;background:url(x)');
+    expect(depthColors(h.ctx)).toEqual({ bid: '#123456', ask: '#aa0000' });
+    // CSS accepts a custom-property reference; a canvas cannot paint one, so it falls back.
+    vi.stubGlobal('CSS', { supports: () => true });
+    h.settings.set(BID_COLOR, 'var(--brand)');
+    expect(depthColors(h.ctx).bid).toBe('#00aa00');
+    // So does a theme token the canvas cannot paint.
+    h.tokens.set('--sc-chart-up', 'var(--brand)');
+    expect(depthColors(h.ctx).bid).toBe('#1ea672');
+    h.tokens.set('--sc-chart-up', '#00aa00');
+    h.settings.clear();
+    h.tokens.clear();
+    expect(depthColors(h.ctx)).toEqual({ bid: '#1ea672', ask: '#dc2626' });
+  });
+
+  it('a colour setting change repaints with the new colour', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(seriesById(h, BID_SERIES_ID)?.color).toBe('#00aa00');
+    h.settings.set(BID_COLOR, '#123456');
+    h.settingChanged(BID_COLOR);
+    runFrames();
+    expect(seriesById(h, BID_SERIES_ID)?.color).toBe('#123456');
+    h.settings.set(ASK_COLOR, '#654321');
+    h.settingChanged(ASK_COLOR);
+    runFrames();
+    expect(seriesById(h, ASK_SERIES_ID)?.color).toBe('#654321');
+  });
+});
+
+describe('finance.depth-chart: lifecycle', () => {
+  it('a theme change re-themes and repaints at once, keeping the series', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    h.tokens.set('--sc-chart-up', '#0000ff');
+    h.themeChanged();
+    // No frame run: the repaint is immediate, so there is no blank frame.
+    expect(seriesById(h, BID_SERIES_ID)?.color).toBe('#0000ff');
+    expect(seriesById(h, ASK_SERIES_ID)?.data).toHaveLength(2);
+  });
+
+  it('a hidden panel does not paint, and catches up when shown', () => {
+    const h = harness({ visible: false });
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(stateOf(h)).toBeUndefined();
+    expect(h.element.dataset['scPaints']).toBeUndefined();
+    h.setVisible(true);
+    runFrames();
+    expect(stateOf(h)).toBe('book');
+    expect(h.element.dataset['scPaints']).toBe('1');
+  });
+
+  it('a series feed is a contract defect, reported', () => {
+    const h = harness({ mode: 'series' });
+    depthChartMount('svg')(h.element, h.ctx);
+    expect(h.problems.map((p) => p.title)).toEqual(['A depth chart needs a rows feed.']);
+  });
+
+  it('a paint that throws is reported once and painting stops', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    h.failRows.value = true;
+    h.change();
+    runFrames();
+    h.change();
+    runFrames();
+    expect(h.problems.map((p) => [p.title, p.detail])).toEqual([
+      ['The depth chart could not draw its data.', 'feed broke'],
+    ]);
+  });
+
+  it('dispose removes every listener', () => {
+    const h = harness();
+    const view = depthChartMount('svg')(h.element, h.ctx);
+    expect(h.listeners()).toBe(5);
+    view.dispose();
+    expect(h.listeners()).toBe(0);
+  });
+
+  it('dispose cancels a queued frame', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    const cancelled: number[] = [];
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      cancelled.push(id);
+      frames[id - 1] = () => undefined;
+    });
+    const view = depthChartMount('svg')(h.element, h.ctx); // queues frame 1
+    view.dispose();
+    expect(cancelled).toEqual([1]);
+  });
+
+  it('dispose disconnects the resize observer', () => {
+    const disconnected: unknown[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe(): void {
+          // no layout in jsdom
+        }
+        disconnect(): void {
+          disconnected.push(this);
+        }
+      }
+    );
+    const h = harness();
+    const view = depthChartMount('svg')(h.element, h.ctx);
+    expect(disconnected).toHaveLength(0);
+    view.dispose();
+    expect(disconnected).toHaveLength(1);
+  });
+
+  it('dispose disposes the chart and removes its DOM', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    const view = depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    const host = hostOf(h);
+    expect(host && echarts.getInstanceByDom(host)).toBeDefined();
+    view.dispose();
+    expect(host && echarts.getInstanceByDom(host)).toBeUndefined();
+    expect(h.element.querySelector('.sc-fin-dc')).toBeNull();
+  });
+
+  it('a theme change while hidden re-themes but does not paint; the panel paints when shown', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(h.element.dataset['scPaints']).toBe('1');
+    h.setVisible(false);
+    h.tokens.set('--sc-chart-up', '#0000ff');
+    h.themeChanged();
+    runFrames();
+    expect(h.element.dataset['scPaints']).toBe('1');
+    h.setVisible(true);
+    runFrames();
+    expect(h.element.dataset['scPaints']).toBe('2');
+    expect(seriesById(h, BID_SERIES_ID)?.color).toBe('#0000ff');
+  });
+
+  it('showing the panel resizes the chart (it may have resized while hidden)', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    const host = hostOf(h);
+    const chart = host ? echarts.getInstanceByDom(host) : undefined;
+    expect(chart).toBeDefined();
+    const resize = vi.spyOn(chart as echarts.EChartsType, 'resize');
+    h.setVisible(false);
+    expect(resize).not.toHaveBeenCalled();
+    h.setVisible(true);
+    expect(resize).toHaveBeenCalledTimes(1);
+  });
+
+  it('a message state keeps the chart host its size, so returning to the book needs no resize', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    const host = hostOf(h);
+    const chart = host ? echarts.getInstanceByDom(host) : undefined;
+    const resize = vi.spyOn(chart as echarts.EChartsType, 'resize');
+    h.rows.splice(0, 2); // one-sided: select
+    h.change();
+    runFrames();
+    // Hidden by visibility, never display: the host keeps its layout box.
+    expect(host?.style.visibility).toBe('hidden');
+    expect(host?.style.display).toBe('');
+    h.rows.unshift(...book('X').slice(0, 2));
+    h.change();
+    runFrames();
+    expect(host?.style.visibility).toBe('visible');
+    expect(resize).not.toHaveBeenCalled();
+  });
+});

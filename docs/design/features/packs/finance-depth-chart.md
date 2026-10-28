@@ -55,12 +55,21 @@ itself, so no new data mode is needed (#296 scope).
 | `finance.depthChart.askColor` | color | global, app, panel | the theme's `--sc-chart-down`, then `--sc-down`, then `#dc2626` |
 
 The colour resolution is the order book's, moved into one shared helper (`sideColors` in
-`src/side-colors.ts`) that both panels call with their own setting ids: a setting that is not a CSS
-colour (`CSS.supports('color', …)`) falls back to the theme, never reaches the chart.
+`src/side-colors.ts`) that both panels call with their own setting ids and a check of what they can
+paint. A setting OR theme token that fails the check is skipped (setting, then tokens, then the fixed
+fallback), so an unpaintable value never reaches the DOM or the chart. The order book paints with CSS
+and checks `CSS.supports('color', …)`. The depth chart paints on a canvas, which cannot resolve what
+CSS can (a custom-property reference such as `var(--brand)`), and a `color` setting accepts any string
+(`settings-service.ts`). So it checks `isCanvasColor`: the value is assigned to a 2D context's
+`fillStyle` from two different starting colours, and is paintable only if both land on the same value
+(an unparseable one leaves each start in place). Measured in Chromium: `#123456`, `rgb(1, 2, 3)`,
+`red`, `hsl(120 50% 50%)`, `transparent` and `currentColor` pass; `var(--x)` passes `CSS.supports`
+but fails the canvas check; `url(/x)`, `red;background:url(x)` and `` fail both.
 
-An option value outside its declared range or type is not trusted: each is read through a guard
-(`levels` an integer clamped to 1..50, `percent` a finite number clamped to 0.01..100, `range` and
-`midLine` falling back to their defaults), as the order book reads `levels`.
+An option value outside its declared range or type is not trusted: each is read through a guard in
+`depthOptions` (`levels` an integer clamped to 1..50, else 20; `percent` a finite number clamped to
+0.01..100, else 2; `range` anything but `percent` is `levels`; `midLine` anything but a boolean is
+`true`), as the order book reads `levels`. A table-driven test has one row per guard.
 
 ## The draw rule
 
@@ -82,12 +91,14 @@ curves or `unplottable`:
    each size is `Number(size)` (a decimal string; an int64 or float64 arrives as a number). The level
    set was decided exactly, so a size too small for a number still counts as a level (its step adds
    ~0), and the numbers only place the curve.
-3. **Mid.** `(bestBid + bestAsk) / 2`.
+3. **Mid.** `(bestBid + bestAsk) / 2`, or `bestBid / 2 + bestAsk / 2` when the sum overflows, so two
+   finite prices always have a finite mid.
 4. **Range.** `levels`: the first `levels` bids and asks, and the axis spans the lowest shown bid to
-   the highest shown ask. `percent`: half-width `h = |mid| × percent / 100`; the bids with price ≥
-   `mid − h` and the asks with price ≤ `mid + h`, and the axis spans `mid − h` to `mid + h`. A mid of 0
-   has no percentage width (`h = 0`), so it falls back to the `levels` range rather than draw a
-   zero-width axis.
+   the highest shown ask. `percent`: half-width `h = |mid| × (percent / 100)` (divided first, so the
+   product overflows only where `h` itself does); the bids with price ≥
+   `mid − h` and the asks with price ≤ `mid + h` (a prefix of each side, best first), and the axis spans `mid − h` to `mid + h`. A zero
+   `h` (a mid of 0, or a mid so small the product underflows, e.g. prices `5e-324` and `1e-323` at
+   0.01%) falls back to the `levels` range rather than draw a zero-width axis.
 5. **Cumulative.** Bids sum from the best bid outward (down in price), asks from the best ask outward
    (up in price), in that order, so the step at each level includes it.
 6. **Curves**, each as `[price, cumulative]` points in ascending price, the order a value axis draws:
@@ -96,26 +107,53 @@ curves or `unplottable`:
    - asks: from the best ask to the highest shown ask, drawn with `step: 'end'`, so between two prices
      it holds the cumulative of the lower one (the size at or below that price);
    - in `percent` range, each curve is extended flat to its axis edge (a point at `mid − h` with the
-     total bid size, one at `mid + h` with the total ask size), as depth charts conventionally do; in
-     `levels` range the axis edges ARE the outermost levels, so there is nothing to extend.
+     cumulative of the outermost bid in range, one at `mid + h` with that of the outermost ask in
+     range: the size at or above `mid − h`, and at or below `mid + h`), as depth charts conventionally
+     do; a level exactly on the edge needs no extension. In `levels` range the axis edges ARE the
+     outermost levels, so there is nothing to extend.
+   - The step directions are ECharts' (`turnPointsIntoStep` in `echarts/lib/chart/line/LineView.js`):
+     `'start'` turns at the first point, so from `(x0, y0)` it rises to `y1` and runs at `y1`; `'end'`
+     runs at `y0` to `x1`, then turns. The base axis of a value/value grid is x, so the steps run along
+     price.
    A side with no level inside a `percent` range (a spread wider than the range) has no curve: the
    chart shows the other side, or the mid line alone.
-7. **Unplottable.** If any number the chart would use (a shown level's price or size, a cumulative
-   sum, the mid, `h`) is not finite, the model returns `unplottable` and the panel shows "The book's
-   values are too large to chart" instead of the chart. A decimal price that is not a plain decimal
-   gives `NaN` here and so is unplottable too. A wrong scale is never drawn.
+7. **Unplottable.** The model returns `unplottable`, and the panel shows "This book cannot be
+   charted" instead of the chart, when:
+   - ANY level's price is not a finite number (not only a shown level's: a range would otherwise drop
+     an unreadable price silently and draw the levels around it as if it were not there). A decimal
+     price that is not a plain decimal gives `NaN` here, and one too large for a number `Infinity`;
+   - a shown cumulative sum, or an axis bound, is not finite (a size that overflows a number, a sum of
+     finite sizes that does, or `mid ± h` beyond the largest number);
+   - the axis is not valid: the best bid must be below the best ask, and `min < max`. The draw rule
+     does not order the sides, so a locked book (best bid = best ask) and a crossed one (best bid above
+     best ask, which on one level each would reverse the axis) reach the model; they have no spread to
+     draw the sides apart at, so they are unplottable.
+   A wrong scale or a zero-width or reversed axis is never drawn. Each bullet is a test, with one
+   exception: the `min < max` half of the axis check is DEFENSIVE and no test reaches it. Given the
+   bid-below-ask rule it cannot fail (levels: min ≤ best bid < best ask ≤ max; percent: `h` ≥ 1e-4 ×
+   |mid|, far above the spacing of numbers near the mid), so it stays only as the stated invariant
+   ECharts depends on. A crossed book with several levels a side, whose axis looks valid, is what pins
+   the bid-below-ask rule alone.
 
 ## Rendering
 
 - The panel's element holds one root (`.sc-fin-dc`, `data-state` = `book`, `select`, `empty` or
-  `unplottable`) with a message element and a chart host. Outside **book** the chart host is hidden and
-  the message shows; in **book** the reverse. ECharts is initialised on the chart host once, from the
+  `unplottable`) with a message element and a chart host. Outside **book** the chart host is hidden with
+  `visibility: hidden` (which keeps its size, so ECharts never measures it at zero, and takes it out of
+  the accessibility tree) and the message shows; in **book** the reverse. The message is shown and
+  hidden with `style.display` (`flex` / `none`), not the `hidden` attribute, which its inline
+  `display:flex` would override: an empty message overlay left over the chart swallowed the pointer,
+  found by the browser spec, which now checks that the topmost element at the chart's centre is the
+  chart's. ECharts is initialised on the chart host once, from the
   shared `echarts/*` modules (`LineChart`, `GridComponent`, `TooltipComponent`, `MarkLineComponent`,
   `CanvasRenderer`), as the candlestick imports them, so the bundle carries no second copy (the pack
   preset fails the build on any other import).
-- A paint is one `requestAnimationFrame` after a data, setting or theme change, and only while visible;
-  a hidden panel paints when shown again (the candlestick's lifecycle). Showing the chart host again
-  after a message calls `chart.resize()`, since ECharts measured it hidden.
+- A paint is one `requestAnimationFrame` after a data or setting change, and only while visible. There
+  are two ways the chart comes back into view, tested separately:
+  - the PANEL is shown again (`ctx.visibility`): `chart.resize()` first, since the panel may have
+    resized while hidden, then a paint if anything changed while hidden (the candlestick's lifecycle);
+  - the STATE returns to **book** from a message: no resize is needed, since `visibility: hidden` kept
+    the host's size, and the next paint draws.
 - The layout (grid, value axes, tooltip, `animation: false`) is set once; each paint replaces the two
   series (`replaceMerge`), the x-axis bounds and the mid `markLine`. The y-axis starts at 0.
 - The chart host carries `role="img"` and an `aria-label` such as "Depth chart for SIM00000: best bid
@@ -123,21 +161,32 @@ curves or `unplottable`:
   reader hears a summary rather than a canvas. The browser spec reads the same label.
 - A paint that throws is reported once through `ctx.reportProblem` and painting stops, as in the
   candlestick and the order book. A theme change re-applies the theme (`chart.setTheme`) and the layout
-  and repaints at once. Dispose cancels the frame, removes every listener and the resize observer,
-  and disposes the chart.
+  at once, and repaints at once while the panel is visible (no blank frame). While it is hidden, the
+  repaint returns without drawing and leaves the chart stale, so it is drawn, in the new theme, when
+  the panel is shown. Dispose cancels a queued frame, removes every listener, disconnects the resize
+  observer, disposes the chart and removes the panel's DOM: four tests, one each.
 
 ## Tests
 
-- `depth-model.test.ts`: cumulative sums both sides; the step directions; the `levels` cap; the
-  `percent` range including the flat extensions, a side with no level in range, and a mid of 0; exact
-  level membership with a tiny decimal size; `unplottable` for an overflowing size, an overflowing sum
-  and a non-plain price.
-- `depth-chart.test.ts` (SVG renderer, as the candlestick's): the three states and their messages
-  (empty, one-sided → select, several symbols → select), unplottable, the series and axis bounds handed
-  to ECharts, the mid line on and off, the colours from settings / theme / fallback (an invalid colour
-  setting falls back), the aria label written only on change, hidden-then-shown, theme change, a
-  throwing paint reported once, dispose releasing every listener.
-- The pack kit (`pack.test.ts`): the three kit cases for `finance.depth-chart`.
+- `depth-model.test.ts`: cumulative sums on both sides; the curves in ascending price; the `levels`
+  cap; the `percent` range including the flat extensions, a level on the edge, a side with no level in
+  range, a mid of 0 and an underflowing `h`; exact level membership with a tiny decimal size; and one
+  test per `unplottable` case: an overflowing size, an overflowing sum, a non-plain price (outside the
+  shown levels too), an overflowing plain-decimal price, a non-finite float64 price, an overflowing
+  `percent` edge, a locked book, a crossed book. A sum of two finite prices that overflows still plots.
+- `depth-chart.test.ts` (SVG renderer, as the candlestick's; a fake 2D context parses colours the way a
+  canvas does): the series, steps, axis bounds and mid line handed to ECharts; the mid line off; the
+  percent range; following the feed; the label written only on change; each message state (empty,
+  one-sided both ways, several symbols, unplottable) with the chart hidden and no problem; a book that
+  goes one-sided and back; the option guards, one row per guard; the colours (setting, token,
+  fallback, a non-colour setting, and a `var()` setting and token the canvas cannot paint); a colour
+  setting change; a theme change, visible and hidden; the panel shown again resizing the chart; the
+  state returning to a book needing no resize; a series feed reported; a throwing paint reported once;
+  and dispose (listeners, the queued frame, the resize observer, the chart and its DOM).
+- The pack kit (`pack.test.ts`): TWO kit cases for `finance.depth-chart` (every slot bound, every value
+  absent): all four slots are required, and the kit adds "only the required slots bound" only when a
+  slot is optional (`check-pack.ts`).
 - `e2e/depth-chart.spec.ts`: the panel declared from metadata alone on the dev harness's `book` table
-  (single-instrument `book-sim`) reaches `data-state=book`, draws a canvas, keeps painting, and its
-  label names both best prices with the best ask above the best bid.
+  (single-instrument `book-sim`) reaches `data-state=book` with the message hidden, draws a sized
+  canvas that nothing covers, keeps painting, and its label names both best prices with the best ask
+  above the best bid.

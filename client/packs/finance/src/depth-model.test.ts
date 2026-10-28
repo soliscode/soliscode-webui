@@ -1,0 +1,352 @@
+import type { SlotRow, SlotValue } from '@soliscode/panel-sdk';
+import { describe, expect, it } from 'vitest';
+
+import { depthModel, type DepthModel, type DepthOptions } from './depth-model.js';
+
+function row(fields: Readonly<Record<string, SlotValue>>): SlotRow {
+  return {
+    key: String(fields['price']),
+    get: (slot) => fields[slot],
+    num: () => undefined,
+    time: () => undefined,
+  };
+}
+
+/** Price descending, as the window delivers: asks 103/102, a gap at 101.5, bids 101/100/99. */
+const BOOK: SlotRow[] = [
+  row({ symbol: 'X', price: '103', bidSize: 0, askSize: 30 }),
+  row({ symbol: 'X', price: '102', bidSize: 0, askSize: 20 }),
+  row({ symbol: 'X', price: '101.5', bidSize: 0, askSize: 0 }),
+  row({ symbol: 'X', price: '101', bidSize: 10, askSize: 0 }),
+  row({ symbol: 'X', price: '100', bidSize: 40, askSize: 0 }),
+  row({ symbol: 'X', price: '99', bidSize: 5, askSize: 0 }),
+];
+
+const LEVELS: DepthOptions = { range: 'levels', levels: 20, percent: 2 };
+
+function plot(m: DepthModel): Extract<DepthModel, { kind: 'plot' }> {
+  if (m.kind !== 'plot') {
+    throw new Error(`expected a plot, got ${m.kind}`);
+  }
+  return m;
+}
+
+describe('depthModel: the curves', () => {
+  it('sums each side from its best level outward, in ascending price for the axis', () => {
+    const m = plot(depthModel(BOOK, LEVELS));
+    // Bids: best 101 (10), then 100 (10+40), then 99 (55); listed lowest price first.
+    expect(m.bids).toEqual([
+      [99, 55],
+      [100, 50],
+      [101, 10],
+    ]);
+    // Asks: best 102 (20), then 103 (50).
+    expect(m.asks).toEqual([
+      [102, 20],
+      [103, 50],
+    ]);
+    expect(m.mid).toBe(101.5);
+    expect([m.min, m.max]).toEqual([99, 103]);
+    expect([m.bestBid, m.bestAsk, m.bidLevels, m.askLevels]).toEqual(['101', '102', 3, 2]);
+  });
+
+  it('a gap row (both sizes zero) is no level on either side', () => {
+    const m = plot(depthModel(BOOK, LEVELS));
+    expect([...m.bids, ...m.asks].map(([p]) => p)).not.toContain(101.5);
+  });
+
+  it('the `levels` range keeps the best N per side, and the axis ends at the outermost shown', () => {
+    const m = plot(depthModel(BOOK, { ...LEVELS, levels: 1 }));
+    expect(m.bids).toEqual([[101, 10]]);
+    expect(m.asks).toEqual([[102, 20]]);
+    expect([m.min, m.max]).toEqual([101, 102]);
+  });
+
+  it('a decimal size too small for a number is still a level: its step adds ~0', () => {
+    const tiny = `0.${'0'.repeat(400)}1`;
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: '2', bidSize: 0, askSize: tiny }),
+          row({ symbol: 'X', price: '1', bidSize: '3', askSize: 0 }),
+        ],
+        LEVELS
+      )
+    );
+    expect(m.asks).toEqual([[2, 0]]);
+    expect(m.askLevels).toBe(1);
+    expect(m.bids).toEqual([[1, 3]]);
+  });
+
+  it('float64 prices and sizes are read as numbers; the labels print them', () => {
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: 10.5, bidSize: 0, askSize: 1.5 }),
+          row({ symbol: 'X', price: 10.25, bidSize: 2.25, askSize: 0 }),
+        ],
+        LEVELS
+      )
+    );
+    expect(m.asks).toEqual([[10.5, 1.5]]);
+    expect(m.bids).toEqual([[10.25, 2.25]]);
+    expect([m.bestBid, m.bestAsk]).toEqual(['10.25', '10.5']);
+  });
+});
+
+describe('depthModel: the percent range', () => {
+  it('spans mid ± percent of the mid, keeps the levels inside, and extends each curve flat to its edge', () => {
+    // mid 101.5; 1% is 1.015 → axis 100.485 .. 102.515: bids 101 only, asks 102 only.
+    const m = plot(depthModel(BOOK, { range: 'percent', levels: 20, percent: 1 }));
+    expect(m.min).toBeCloseTo(100.485, 10);
+    expect(m.max).toBeCloseTo(102.515, 10);
+    expect(m.bids).toEqual([
+      [m.min, 10],
+      [101, 10],
+    ]);
+    expect(m.asks).toEqual([
+      [102, 20],
+      [m.max, 20],
+    ]);
+    expect([m.bidLevels, m.askLevels]).toEqual([1, 1]);
+  });
+
+  it('ignores the `levels` cap', () => {
+    const m = plot(depthModel(BOOK, { range: 'percent', levels: 1, percent: 50 }));
+    expect([m.bidLevels, m.askLevels]).toEqual([3, 2]);
+  });
+
+  it('a level exactly on the edge is inside, and gets no flat extension', () => {
+    // mid 2, 50% → 1 .. 3: the bid at 1 and the ask at 3 sit on the edges.
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: '3', bidSize: 0, askSize: 7 }),
+          row({ symbol: 'X', price: '1', bidSize: 4, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 50 }
+      )
+    );
+    expect(m.bids).toEqual([[1, 4]]);
+    expect(m.asks).toEqual([[3, 7]]);
+  });
+
+  it('a spread wider than the range leaves both sides without a curve, but still plots', () => {
+    // mid 101.5; 0.1% is 0.1015: no level within it.
+    const m = plot(depthModel(BOOK, { range: 'percent', levels: 20, percent: 0.1 }));
+    expect(m.bids).toEqual([]);
+    expect(m.asks).toEqual([]);
+    expect(m.mid).toBe(101.5);
+  });
+
+  it('a mid of 0 has no percentage width: the levels range is used', () => {
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: '1', bidSize: 0, askSize: 2 }),
+          row({ symbol: 'X', price: '-1', bidSize: 3, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 5 }
+      )
+    );
+    expect([m.min, m.max]).toEqual([-1, 1]);
+    expect(m.bids).toEqual([[-1, 3]]);
+  });
+
+  it('a negative mid still spans a positive width', () => {
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: '-9', bidSize: 0, askSize: 2 }),
+          row({ symbol: 'X', price: '-11', bidSize: 3, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 50 }
+      )
+    );
+    expect([m.min, m.max]).toEqual([-15, -5]);
+  });
+});
+
+describe('depthModel: unplottable, never a wrong scale', () => {
+  it('a size that overflows a number', () => {
+    const huge = '9'.repeat(400);
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: '2', bidSize: 0, askSize: huge }),
+        row({ symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('unplottable');
+  });
+
+  it('a cumulative sum that overflows, though each size is finite', () => {
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: '3', bidSize: 0, askSize: 1e308 }),
+        row({ symbol: 'X', price: '2', bidSize: 0, askSize: 1e308 }),
+        row({ symbol: 'X', price: '1', bidSize: 1, askSize: 0 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('unplottable');
+  });
+
+  it('a price that is not a plain decimal, even one outside the levels shown', () => {
+    for (const bad of ['1e3', '', 'abc', '0x10']) {
+      const m = depthModel(
+        [
+          row({ symbol: 'X', price: '3', bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: '2', bidSize: 2, askSize: 0 }),
+          row({ symbol: 'X', price: bad, bidSize: 2, askSize: 0 }),
+        ],
+        { ...LEVELS, levels: 1 }
+      );
+      expect(m.kind, bad).toBe('unplottable');
+    }
+  });
+
+  it('a non-finite float64 price', () => {
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: Number.POSITIVE_INFINITY, bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: 1, bidSize: 2, askSize: 0 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('unplottable');
+  });
+
+  it('a locked book (best bid = best ask): no spread, no valid axis', () => {
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: '2', bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: '1', bidSize: 3, askSize: 4 }),
+      ],
+      { ...LEVELS, levels: 1 }
+    );
+    // Levels 1: the best ask is 1 too (asks are best first: 1, then 2), so bid 1 = ask 1.
+    expect(m.kind).toBe('unplottable');
+  });
+
+  it('a crossed one-level book would reverse the axis', () => {
+    // Price descending: a bid at 2 above an ask at 1.
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: '2', bidSize: 3, askSize: 0 }),
+        row({ symbol: 'X', price: '1', bidSize: 0, askSize: 4 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('unplottable');
+  });
+
+  it('a crossed book whose axis would still be valid (several levels a side): refused by bid < ask', () => {
+    // Price descending: bids 3 and 1, asks 2 and 4. Levels: min 1 (lowest bid), max 4 (highest ask),
+    // a valid-looking axis, but the best bid 3 is above the best ask 2.
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: '4', bidSize: 0, askSize: 5 }),
+        row({ symbol: 'X', price: '3', bidSize: 7, askSize: 0 }),
+        row({ symbol: 'X', price: '2', bidSize: 0, askSize: 6 }),
+        row({ symbol: 'X', price: '1', bidSize: 8, askSize: 0 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('unplottable');
+    // The same in the percent range.
+    expect(
+      depthModel(
+        [
+          row({ symbol: 'X', price: '4', bidSize: 0, askSize: 5 }),
+          row({ symbol: 'X', price: '3', bidSize: 7, askSize: 0 }),
+          row({ symbol: 'X', price: '2', bidSize: 0, askSize: 6 }),
+          row({ symbol: 'X', price: '1', bidSize: 8, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 50 }
+      ).kind
+    ).toBe('unplottable');
+  });
+
+  it('a plain-decimal price that overflows a number', () => {
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: '9'.repeat(400), bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: '1', bidSize: 2, askSize: 0 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('unplottable');
+  });
+
+  it('two finite prices whose sum overflows still have a finite mid: plotted', () => {
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: 1.7e308, bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: 1.6e308, bidSize: 2, askSize: 0 }),
+        ],
+        LEVELS
+      )
+    );
+    expect(m.mid / 1.65e308).toBeCloseTo(1, 12);
+  });
+
+  it('a percent range whose edge overflows', () => {
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: 1.7e308, bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: 1e308, bidSize: 2, askSize: 0 }),
+      ],
+      { range: 'percent', levels: 20, percent: 100 }
+    );
+    // mid 1.35e308; mid + h overflows.
+    expect(m.kind).toBe('unplottable');
+  });
+
+  it('the same book in the levels range is plotted: the half-width alone never refuses it', () => {
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: 1.7e308, bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: 1e308, bidSize: 2, askSize: 0 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('plot');
+  });
+
+  it('a half-width whose product |mid| × percent would overflow, though h is finite, still plots', () => {
+    // mid 1e307 at 50%: 1e307 × 50 overflows, but h = 1e307 × 0.5 = 5e306.
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: 1.1e307, bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: 0.9e307, bidSize: 2, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 50 }
+      )
+    );
+    expect(m.min / 5e306).toBeCloseTo(1, 12);
+    expect(m.max / 1.5e307).toBeCloseTo(1, 12);
+  });
+
+  it('a percent half-width that underflows to 0 at a non-zero mid falls back to the levels range', () => {
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: 1e-323, bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: 5e-324, bidSize: 2, askSize: 0 }),
+        ],
+        { range: 'percent', levels: 20, percent: 0.01 }
+      )
+    );
+    expect([m.min, m.max]).toEqual([5e-324, 1e-323]);
+  });
+
+  it('a one-sided book (unreachable after the draw rule) is unplottable, not half a chart', () => {
+    expect(
+      depthModel([row({ symbol: 'X', price: '1', bidSize: 2, askSize: 0 })], LEVELS).kind
+    ).toBe('unplottable');
+    expect(depthModel([], LEVELS).kind).toBe('unplottable');
+  });
+});
