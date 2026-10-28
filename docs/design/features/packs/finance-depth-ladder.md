@@ -123,15 +123,15 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
    the new row's `true` is sent before the old row's `false`, `MarketFeed.diffBook`) or none (moving
    down); with several, the HIGHEST-priced marked row is the last row; with none, there is no last row
    and the focus falls back to the mid.
-4. **The rows shown.** `n` rows (`n` = `levels`, or fewer: "Layout"), with `h = floor(n / 2)`: from
-   `anchor + (n − 1 − h)` ticks at the top down to `anchor − h` at the bottom. An odd `n` is symmetric
-   (25: +12 … −12); an even `n` has one more row BELOW the anchor than above (6: +2 … −3). A grid row
+4. **The rows shown.** `n` rows, ALWAYS ODD ("Layout": an even `levels` shows `levels − 1`), with
+   `h = (n − 1) / 2`: from `anchor + h` ticks at the top down to `anchor − h` at the bottom, the anchor
+   in the middle row (25: +12 … −12). A grid row
    outside the book's rows shows no sizes; the price column still continues at the tick, which is
    what makes the ladder a fixed price column.
 5. **Centering.** The FOCUS is the last row, or, without one, the MID: the grid row of
    `(bestBid + bestAsk) / 2` (floored toward −∞, so below zero it stays on the bid side as above it).
    - The CENTRAL BAND is the anchor's row ± `b` ticks, with `b = floor((n − 1) / 4)` (25 → 6,
-     5 → 1, 6 → 1, 101 → 25). With auto-center on, the anchor holds while `|focus − anchor| ≤ b` ticks
+     5 → 1, 7 → 1, 101 → 25). With auto-center on, the anchor holds while `|focus − anchor| ≤ b` ticks
      and moves to the focus when it leaves (a jump that re-centers it exactly). Inside the band the
      prices do not move, so the eye can rest on a price while the quantities change through it.
    - On the FIRST book of a mount, and on a LINK CHANGE (the book's symbol differs from the last
@@ -166,9 +166,10 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
 ## Layout and rendering
 
 - **Layout.** Every row has a fixed height (`ROW_HEIGHT`, 20 px). The rows shown are
-  `n = min(levels, max(5, floor(height / ROW_HEIGHT)))` for the panel's height, kept odd by taking
-  one fewer when even (so the anchor is the middle row), and re-derived when a `ResizeObserver`
-  reports a new height. With no measurable height (a hidden or unlaid-out panel), `n = levels`. The
+  `n = min(levels, max(5, floor(height / ROW_HEIGHT)))` for the panel's height (the caption and
+  header excluded), then made ODD by taking one fewer when even (so the anchor is the middle row and
+  5 stays the least), and re-derived when a `ResizeObserver` reports a new height. With no measurable
+  height (a hidden or unlaid-out panel), `n` = `levels`, made odd. The
   root has `overflow: hidden`, so the rows shown are exactly the rows visible, the band is visible,
   and the panel never scrolls natively.
 - **Rendering.** Plain DOM: the root (`.sc-fin-dl`, `data-state` `book`, `select`, `empty` or
@@ -211,8 +212,8 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
     or a 65-character decimal, `—` for a non-finite numeric sum;
   - best bid and ask; the last row, with two marked rows (the higher) and none (the mid);
   - the focus, including a negative one-tick-spread mid;
-  - the rows shown for odd and even `n`; the band at `b` and `b + 1` on both sides for an odd and an
-    even `n`; first book, link change (resumes), resync through empty (keeps), tick change (resets);
+  - the rows shown (always odd; an even `levels` shows one fewer); the band at `b` and `b + 1` on both
+    sides for `n` = 5, 7 and 25; first book, link change (resumes), resync through empty (keeps), tick change (resets);
   - wheel normalisation (a pixel stream accumulates, a line-mode notch, `deltaY` 0 ignored), arrows
     and pages, suspension, Center;
   - unplottable books (an exponent-form price, 65 characters, a missing price on a gap row).
