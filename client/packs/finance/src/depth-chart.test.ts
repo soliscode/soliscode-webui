@@ -80,6 +80,8 @@ interface Harness {
   settings: Map<string, unknown>;
   tokens: Map<string, string>;
   failRows: { value: boolean };
+  /** The subscription's total; undefined means "the rows are the whole subscription". */
+  total: { value: number | undefined };
   change(): void;
   settingChanged(id: string): void;
   themeChanged(): void;
@@ -102,6 +104,7 @@ function harness(
   const problems: PanelProblem[] = [];
   const settings = new Map<string, unknown>();
   const failRows = { value: false };
+  const total: { value: number | undefined } = { value: undefined };
   const tokens = new Map<string, string>([
     ['--sc-chart-up', '#00aa00'],
     ['--sc-chart-down', '#aa0000'],
@@ -140,7 +143,7 @@ function harness(
               }
               return rows;
             },
-            total: () => rows.length,
+            total: () => total.value ?? rows.length,
             onChange: (cb) => add(dataCbs, cb),
           },
     bound: () => true,
@@ -165,6 +168,7 @@ function harness(
     settings,
     tokens,
     failRows,
+    total,
     change: () => {
       for (const cb of dataCbs) cb();
     },
@@ -255,6 +259,10 @@ describe('finance.depth-chart: a book', () => {
   it('the rendering contract: filled areas, a y axis from 0, an axis tooltip, an image role, read-only', () => {
     const h = harness();
     h.rows.push(...book('X'));
+    // Every ECharts instance's `on`, the only way a series click reaches code.
+    const sample = echarts.init(document.createElement('div'), undefined, { renderer: 'svg' });
+    const on = vi.spyOn(Object.getPrototypeOf(sample) as echarts.EChartsType, 'on');
+    sample.dispose();
     depthChartMount('svg')(h.element, h.ctx);
     runFrames();
     type Full = Opt & {
@@ -269,13 +277,17 @@ describe('finance.depth-chart: a book', () => {
     expect(option.yAxis?.[0]?.min).toBe(0);
     expect(option.tooltip?.[0]?.trigger).toBe('axis');
     expect(hostOf(h)?.getAttribute('role')).toBe('img');
-    // Read-only: a click anywhere on the chart reports no selection.
+    // Read-only: the panel registers no ECharts event handler, so a click on a plotted series cannot
+    // reach any code (zrender dispatches series clicks only to handlers registered with chart.on), and
+    // a click on the host reports no selection.
     const report = vi.spyOn(h.ctx.selection, 'report');
     hostOf(h)?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     h.element
       .querySelector('.sc-fin-dc__chart svg')
       ?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(report).not.toHaveBeenCalled();
+    expect(on).not.toHaveBeenCalled();
+    on.mockRestore();
   });
 
   it('midLine off draws no mid line', () => {
@@ -371,6 +383,19 @@ describe('finance.depth-chart: the states that draw no chart', () => {
       text: 'This book cannot be charted',
     },
   ];
+  it('a whole-looking book that is a fragment of a larger subscription: "Select an instrument"', () => {
+    // One symbol, both sides, but the subscription holds more rows than the window: the panel must
+    // pass the subscription's total to the draw rule, not the window's length.
+    const h = harness();
+    h.rows.push(...book('X'));
+    h.total.value = 9;
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(stateOf(h)).toBe('select');
+    expect(messageOf(h)?.textContent).toBe('Select an instrument');
+    expect(hostOf(h)?.style.visibility).toBe('hidden');
+  });
+
   for (const c of cases) {
     it(`${c.name}: "${c.text}", the chart hidden, no problem`, () => {
       const h = harness();
@@ -455,6 +480,13 @@ describe('finance.depth-chart: options and colours', () => {
     h.tokens.set('--sc-chart-up', 'var(--brand)');
     expect(depthColors(h.ctx).bid).toBe('#1ea672');
     h.tokens.set('--sc-chart-up', '#00aa00');
+    // An unpaintable primary token yields to a paintable secondary one, not to the fixed fallback.
+    h.settings.clear();
+    h.tokens.set('--sc-chart-up', 'var(--brand)');
+    h.tokens.set('--sc-chart-down', 'var(--brand)');
+    h.tokens.set('--sc-up', '#333333');
+    h.tokens.set('--sc-down', '#444444');
+    expect(depthColors(h.ctx)).toEqual({ bid: '#333333', ask: '#444444' });
     // The secondary tokens, when the chart tokens are absent.
     h.settings.clear();
     h.tokens.clear();

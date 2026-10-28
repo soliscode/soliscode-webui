@@ -119,7 +119,9 @@ export function depthModel(rows: readonly SlotRow[], options: DepthOptions): Dep
     max = asks.at(-1)?.price ?? bestAsk;
   }
 
-  const numbers = [mid, min, max, ...[...bids, ...asks].map((s) => s.cumulative)];
+  // The span too: two finite edges can be a non-finite distance apart (-1.7e308 .. 1.7e308), which
+  // ECharts cannot normalise into an axis (Codex review, !485).
+  const numbers = [mid, min, max, max - min, ...[...bids, ...asks].map((s) => s.cumulative)];
   if (!numbers.every(Number.isFinite)) {
     return { kind: 'unplottable' };
   }

@@ -128,8 +128,10 @@ curves or `unplottable`:
    - ANY level's price is not a finite number (not only a shown level's: a range would otherwise drop
      an unreadable price silently and draw the levels around it as if it were not there). A decimal
      price that is not a plain decimal gives `NaN` here, and one too large for a number `Infinity`;
-   - a shown cumulative sum, or an axis bound, is not finite (a size that overflows a number, a sum of
-     finite sizes that does, or `mid ± h` beyond the largest number);
+   - a shown cumulative sum, an axis bound, or the axis span `max − min` is not finite (a size that
+     overflows a number, a sum of finite sizes that does, `mid ± h` beyond the largest number, or two
+     finite edges an infinite distance apart, such as −1.7e308 and 1.7e308, which ECharts cannot
+     normalise into an axis: Codex's MR review);
    - the axis is not valid: the best bid must be below the best ask, and `min < max`. The draw rule
      does not order the sides, so a locked book (best bid = best ask) and a crossed one (best bid above
      best ask, which on one level each would reverse the axis) reach the model; they have no spread to
@@ -184,12 +186,15 @@ curves or `unplottable`:
   `percent` edge, a locked book, a crossed book. A sum of two finite prices that overflows still plots.
 - `depth-chart.test.ts` (SVG renderer, as the candlestick's; a fake 2D context parses colours the way a
   canvas does, for hex and `rgb()`): the series, steps, axis bounds and mid line handed to ECharts; the
-  rendering contract (filled areas, a y axis from 0, an axis tooltip, `role="img"`, and read-only: a
-  click reports no selection); the mid line off; the percent range; following the feed; the label
+  rendering contract (filled areas, a y axis from 0, an axis tooltip, `role="img"`, and read-only: the
+  panel registers no ECharts event handler, spied on every instance's `on`, which is the only way a
+  click on a plotted series reaches code, and a click on the host reports no selection); a
+  whole-looking one-symbol book whose subscription total is larger than the window (the panel passes
+  the subscription's total to the draw rule, not the window's length); the mid line off; the percent range; following the feed; the label
   written only on change; each message state (empty, one-sided both ways, several symbols,
   unplottable) with its exact text as a literal, the chart hidden and no problem; a book that goes
   one-sided and back; the option guards, one row per guard; the colours (setting, primary token,
-  secondary token, fallback, a non-colour setting, and a `var()` setting and token the canvas cannot
+  secondary token, an unpaintable primary token yielding to a paintable secondary one, fallback, a non-colour setting, and a `var()` setting and token the canvas cannot
   paint); a colour setting change; a theme change, visible and hidden, each asserting `setTheme` and
   the layout re-applied with `notMerge`; the panel shown again resizing the chart; the state
   returning to a book needing no resize; a series feed reported; a throwing paint reported once; and

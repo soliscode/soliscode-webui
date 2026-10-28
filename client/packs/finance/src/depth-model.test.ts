@@ -233,6 +233,17 @@ describe('depthModel: unplottable, never a wrong scale', () => {
     expect(m.kind).toBe('unplottable');
   });
 
+  it('an axis whose two finite edges are an infinite distance apart', () => {
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: 1.7e308, bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: -1.7e308, bidSize: 2, askSize: 0 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('unplottable');
+  });
+
   it('a locked book (best bid = best ask): no spread, no valid axis', () => {
     const m = depthModel(
       [
