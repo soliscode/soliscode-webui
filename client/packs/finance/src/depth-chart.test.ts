@@ -408,6 +408,19 @@ describe('finance.depth-chart: a book', () => {
     // Of the settings, read and watch only: no set or reset, which persist (design round 7).
     expect(Object.keys(narrowed.settings).sort()).toEqual(['get', 'watch']);
     expect(Object.getPrototypeOf(narrowed.settings)).toBe(Object.prototype);
+    // The values too: the shell's own members, and functions carrying nothing extra.
+    expect([narrowed.data, narrowed.options, narrowed.theme, narrowed.visibility]).toEqual([
+      h.ctx.data,
+      h.ctx.options,
+      h.ctx.theme,
+      h.ctx.visibility,
+    ]);
+    expect(narrowed.data).toBe(h.ctx.data);
+    expect(narrowed.theme).toBe(h.ctx.theme);
+    expect(narrowed.visibility).toBe(h.ctx.visibility);
+    for (const fn of [narrowed.reportProblem, narrowed.settings.get, narrowed.settings.watch]) {
+      expect(Object.keys(fn)).toEqual([]);
+    }
     expect(reads).toBe(0);
     // reportProblem still reaches the shell's.
     narrowed.reportProblem({ title: 't' });
@@ -487,6 +500,12 @@ describe('finance.depth-chart: a book', () => {
         `${name}: drawn at ${String(x)}, mid at ${String(want)}`
       ).toBeLessThan(1);
     }
+  });
+
+  it('the x axis labels its nice ticks but not its computed edges', () => {
+    expect(layoutOption().xAxis).toMatchObject({
+      axisLabel: { showMinLabel: false, showMaxLabel: false },
+    });
   });
 
   it('midLine off draws no mid line', () => {
