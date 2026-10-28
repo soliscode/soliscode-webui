@@ -1002,6 +1002,11 @@ and the `default` of a `soundRef` setting.
 ]
 ```
 
+A theme's token names and values are checked at publish: every value is one `var(--sc-…)` reference or
+a literal of the theme's kind (a colour in a color theme, a `px` length in a density theme), so no
+value can carry CSS or markup into the shell's styles or charts (#310; theme-engine.md, "Token
+values").
+
 Menu items are `builtin` (shell functions: notifications, settings; add-panel joins with the
 catalog dialog in ADR-0022 slice 3, and workspace save/load are declared future builtins —
 the mirrored sets hold only the implemented ones) or `separator`.

@@ -343,7 +343,66 @@ covered by the theme snapshot tests.
 - Unknown theme id in settings (theme removed from metadata): fall back to built-in default for
   that axis, notify once, keep the stored preference for if the theme returns.
 - Partial token set: base-set merge guarantees every consumed token is defined; missing-token is
-  impossible at runtime, malformed values are caught by publish-time validation.
+  impossible at runtime. A malformed value is refused at publish (app themes) and at registration,
+  save and preview (every theme): "Token values" below.
+
+## Token values (#310)
+
+A token value reaches places that are not CSS declarations, so its SYNTAX is a security boundary,
+not only a correctness one:
+
+- **AntD**: `deriveAntdTheme` hands token values to AntD's CSS-in-JS, which writes them verbatim into
+  a generated `<style>` element. Measured: `--sc-color-bg-surface: red;}body{display:none}.x{color:red`
+  produced `--ant-color-bg-container:red;}body{display:none}.x{…` in the page's CSS, a rule that hides
+  the whole page; any CSS rule could be injected the same way.
+- **ECharts**: `deriveEChartsTheme` hands them to ECharts as the series palette and tooltip colours,
+  which ECharts writes into HTML `style` attributes. Measured: `--sc-ref-series-1:
+  red;position:fixed;inset:0;z-index:2147483647` produced a tooltip marker carrying those declarations
+  (the core charts; the finance pack's panels canonicalise their colours since #309).
+- **Pack panels** read tokens through `ctx.theme.token` and `ctx.theme.echarts()`.
+
+An APP theme (doc 07 `themes[]`) is published once and registered by every client of the app, so
+before #310 a theme author could inject CSS into every user's page. A USER theme (the theme editor)
+reaches only its owner (stored per `(subject, appId)`), but is held to the same rule.
+
+**The rule.** Every token NAME matches `--sc-[a-z0-9-]+`. Every token VALUE, as written in the
+theme, is either exactly one reference `var(--sc-[a-z0-9-]+)` (the resolver's own pattern), or a
+literal of its theme's kind:
+
+- **color theme** (every value position: `ref.seeds`, `ref.ramps`, `ref.series`, `semantic`,
+  `component`; seeds must be literals, since they feed the ramp generator):
+  - `#` with 3, 4, 6 or 8 hex digits;
+  - a colour function `rgb`, `rgba`, `hsl`, `hsla`, `hwb`, `lab`, `lch`, `oklab`, `oklch` whose
+    arguments are only numbers, `%`, the angle units `deg`/`rad`/`grad`/`turn`, `none`, spaces,
+    commas and `/` (with no `*` there is no comment);
+  - `color(<space> …)` with one of the CSS predefined colour spaces and the same arguments;
+  - a keyword: letters only (`red`, `transparent`, `currentColor`).
+- **density theme**: a non-negative length in `px` (`28px`, `0`, `13.5px`), the only unit the
+  built-ins use and the grid's row-height parser reads.
+- An EMPTY value is allowed: it is how the resolver treats an unresolved reference.
+
+No accepted value contains `;`, `{`, `}`, `"`, `'`, `<`, `>`, `\`, `*`, `@`, `:` or `url(`, so
+none can leave a declaration, a rule or an attribute. Because a reference resolves to another value
+that obeys the same rule (or to `''`), every RESOLVED value obeys it too, by induction; neither side
+needs to resolve the theme to check it. Composite values (`1px solid var(--x)`, `color-mix(…)`) are
+not accepted; no built-in uses one. Named colours are not checked against the CSS list: a bare word
+cannot inject, and an unknown one is just a wrong colour.
+
+**Where it is enforced.** The same rule in both languages, pinned by one shared fixture,
+`metadata/vectors/theme/token-values.json`, which both run:
+
+- **Server, at publish** (`MetadataValidator.validateThemes`): an app theme with an invalid name or
+  value is rejected, naming the token, as a reference cycle already is (#88).
+- **Client, at registration** (`ThemeEngine.registerThemes`, through `colorThemeError` /
+  `densityThemeError`): an invalid theme is skipped and returned as skipped, like a cyclic one. This
+  covers app themes published before #310, and every user theme loaded from the store.
+- **Client, in the editor**: `validateDraft` reports an invalid value as an error (so `saveTheme`
+  refuses it), and `preview` ignores an invalid draft (the previous state stays on screen), since
+  preview applies the draft to `:root` and the bridges without saving it.
+
+User themes are not parsed on the server. The repository stores them opaque by design, and since
+only the owner ever loads one, the client's registration check is a sufficient gate.
+
 - A window missed a change event (worker hiccup): engines reconcile on settings-store sync; token
   writes are idempotent.
 
