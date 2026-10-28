@@ -446,6 +446,7 @@ describe('finance.time-and-sales: rows leave, cells rewrite, states switch (stan
 
   it('time is in the viewer LOCAL zone (pinned under a fixed non-UTC zone)', () => {
     const saved = process.env['TZ'];
+    // Takes effect only in a real process: vitest.config.ts pins the forks pool for this reason.
     process.env['TZ'] = 'Asia/Kolkata'; // UTC+5:30, no DST
     try {
       expect(formatTime(Date.UTC(2026, 9, 28, 12, 0, 0, 5) * 1000)).toBe('17:30:00.005');

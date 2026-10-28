@@ -138,7 +138,8 @@ highlighted (the same bound). Tested at 2^53 − 1 and with a size just below an
 - `tape-model.test.ts`: the tick across up, down and equal prices (the last direction kept, the issue's
   acceptance), per symbol on a mixed tape, the first trade neutral, exact decimal comparison (`100.10`
   vs `100.1` equal; digits beyond a double), a broken chain (including a 65-character price, with 64
-  still compared), a row with no symbol (neutral, in no chain), and large-trade detection for decimals
+  still compared), a chain starting afresh after a break (the last direction too), a row with no
+  symbol (neutral, in no chain), and large-trade detection for decimals
   and numbers at the threshold, at 2^53 − 1, and for decimal sizes of 64 characters (compared) and 65
   (never large).
 - `time-and-sales.test.ts`:
@@ -153,7 +154,13 @@ highlighted (the same bound). Tested at 2^53 − 1 and with a size just below an
   - each row carries `data-sequence`, so the browser spec can check the order;
   - the empty state; colours from settings, tokens and fallback; option guards; hidden and theme
     lifecycle; a throwing paint reported once and never painted again; dispose;
-  - read-only by construction: the narrowed context's keys and the sole mount call.
+  - read-only by construction: the narrowed context's keys and the sole mount call, plus the depth
+    chart's module-graph scan over the tape's whole local import graph (checked complete: no
+    `selection` in code, no handler registration, no computed/spread/cast access to `ctx`);
+  - rows leaving the window or the `rows` cap leave the DOM; tape to empty hides the table and back;
+    a ring overwrite rewrites the time and size cells; a down-colour setting change repaints;
+  - the viewer's local time zone, checked under a fixed zone (`Asia/Kolkata`; the pack's tests run in
+    the forks pool, where a runtime `TZ` change takes effect).
 - `pack.test.ts`: the kit's cases for `finance.time-and-sales`, and the COMPLETE parsed declaration
   as one exact literal (data, every slot's types and required flag, every option's type, default and
   bounds, every setting's id and scopes): the shell applies the data declaration and the kit derives
