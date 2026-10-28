@@ -129,7 +129,11 @@ function harness(
       set.delete(cb);
     };
   };
+  // The shell's accessor also writes (set, reset): the narrowed context must not carry those.
   const accessor = {
+    set: () => Promise.resolve(),
+    reset: () => Promise.resolve(),
+    validates: () => true,
     get: (id: string) => settings.get(id),
     watch: (id: string, cb: () => void) => {
       const set = watchCbs.get(id) ?? new Set();
@@ -399,6 +403,11 @@ describe('finance.depth-chart: a book', () => {
       ['data', 'options', 'reportProblem', 'settings', 'theme', 'visibility'].sort()
     );
     expect(Object.values(narrowed)).not.toContain(selection);
+    expect('selection' in narrowed).toBe(false);
+    expect(Object.getPrototypeOf(narrowed)).toBe(Object.prototype);
+    // Of the settings, read and watch only: no set or reset, which persist (design round 7).
+    expect(Object.keys(narrowed.settings).sort()).toEqual(['get', 'watch']);
+    expect(Object.getPrototypeOf(narrowed.settings)).toBe(Object.prototype);
     expect(reads).toBe(0);
     // reportProblem still reaches the shell's.
     narrowed.reportProblem({ title: 't' });

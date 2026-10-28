@@ -12,7 +12,8 @@ size against price, as two stepped, filled areas that meet the price axis at the
 the left, rising toward lower prices (the size resting at or above each price); asks are on the right,
 rising toward higher prices (the size resting at or below each price). An optional dashed vertical
 line marks the mid price. Hovering shows the price and the cumulative size under the pointer. It is a
-read-only chart: nothing is selected, and it sends nothing.
+read-only chart: nothing is selected, and it sends nothing, both by construction (the mount's context has
+no `selection`, and of the settings only `get` and `watch`, so no setting can be written: "Tests").
 
 The view type is named `depth-chart`, not `depthChart` as the issue first wrote it: the SDK accepts
 view-type names matching `[a-z][a-z0-9-]*` only (as `order-book` before it).
@@ -203,7 +204,9 @@ curves or `unplottable`:
   is placed at the mid at any magnitude; `20`, ECharts' maximum, still misplaced mids below about
   1e-20. A test checks the DRAWN position of the dashed path against `convertToPixel`, for 100.015 and
   0.000123 (red with the default precision); the sub-1e-20 case was measured by the fallback design
-  review (bid −3e-21, ask 5e-21: drawn at the mid), not tested.
+  review (bid −3e-21, ask 5e-21: drawn at the mid), not tested: the unit tests run ECharts'
+  development build, which asserts in its nice-tick check at that magnitude (tried: the paint
+  reports a problem).
 - The chart host carries `role="img"` and an `aria-label` such as "Depth chart for SIM00000: best bid
   100.01, best ask 100.03, 10 bid levels, 10 ask levels", written only when it changes, so a screen
   reader hears a summary rather than a canvas. The browser spec reads the same label.
@@ -232,8 +235,9 @@ curves or `unplottable`:
   canvas does, for hex and `rgb()`): the series, steps, axis bounds and mid line handed to ECharts; the
   rendering contract (filled areas, a y axis from 0, an axis tooltip, `role="img"`); read-only BY
   CONSTRUCTION (design round 6): the mount never receives the shell's context, only a new object of
-  the six members it uses (`data`, `options`, `settings`, `theme`, `visibility`, a bound
-  `reportProblem`; `narrowContext`), so no code after that point has a reference through which
+  the six members it uses (`data`, `options`, `theme`, `visibility`, a bound `reportProblem`, and
+  `settings` reduced to `get` and `watch`, so `set` and `reset`, which persist, are out of reach:
+  design round 7; `narrowContext`), on a plain prototype, so no code after that point has a reference through which
   `ctx.selection` could be reached by any route (a computed key, `Object.values`, a cast, an alias).
   A test pins the object's exact keys, that building it never reads `selection`, and the wiring (the
   only call of `mount` passes `narrowContext(ctx)`, and `mount` takes the narrow type); handing the

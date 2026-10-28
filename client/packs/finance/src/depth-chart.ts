@@ -52,7 +52,7 @@ function isCanvasColor(value: string): boolean {
 }
 
 /** The colours: a colour setting the canvas can paint, else the theme's chart up/down tokens. */
-export function depthColors(ctx: Pick<PanelContext, 'settings' | 'theme'>): SideColors {
+export function depthColors(ctx: Pick<DepthContext, 'settings' | 'theme'>): SideColors {
   return sideColors(ctx, BID_COLOR, ASK_COLOR, isCanvasColor);
 }
 
@@ -93,11 +93,14 @@ export function depthChartMount(renderer: 'canvas' | 'svg' = 'canvas'): MountPan
   return (element, ctx) => mount(element, narrowContext(ctx), renderer);
 }
 
-/** The part of the panel context a depth chart uses. It has no `selection`: the chart is read-only. */
+/**
+ * The part of the panel context a depth chart uses. It has no `selection`, and of the settings only
+ * `get` and `watch` (no `set` or `reset`, which persist): the chart selects nothing and sends nothing.
+ */
 export type DepthContext = Pick<
   PanelContext,
-  'data' | 'options' | 'settings' | 'theme' | 'visibility' | 'reportProblem'
->;
+  'data' | 'options' | 'theme' | 'visibility' | 'reportProblem'
+> & { readonly settings: Pick<PanelContext['settings'], 'get' | 'watch'> };
 
 /**
  * Read-only by construction (design round 6): the mount receives a NEW object holding only these
@@ -110,7 +113,10 @@ export function narrowContext(ctx: PanelContext): DepthContext {
   return {
     data: ctx.data,
     options: ctx.options,
-    settings: ctx.settings,
+    settings: {
+      get: ctx.settings.get.bind(ctx.settings),
+      watch: ctx.settings.watch.bind(ctx.settings),
+    },
     theme: ctx.theme,
     visibility: ctx.visibility,
     reportProblem: ctx.reportProblem.bind(ctx),
