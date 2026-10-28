@@ -1,6 +1,6 @@
 /**
  * The finance panel pack (ADR-0045 D9): `finance.candlestick`, `finance.order-book`,
- * `finance.depth-chart` and `finance.time-and-sales`.
+ * `finance.depth-chart`, `finance.time-and-sales` and `finance.depth-ladder`.
  *
  * Imports only `@soliscode/panel-sdk` and the shared modules (ECharts here). That restriction is the
  * point: the pack is the proof that the public contract is enough for a real panel, so a building block
@@ -14,6 +14,7 @@ import { definePack } from '@soliscode/panel-sdk';
 
 import { candlestickMount } from './candlestick.js';
 import { depthChartMount } from './depth-chart.js';
+import { depthLadderMount } from './depth-ladder.js';
 import { orderBookMount } from './order-book.js';
 import { timeAndSalesMount } from './time-and-sales.js';
 
@@ -26,5 +27,6 @@ export default definePack({
     'order-book': orderBookMount(),
     'depth-chart': depthChartMount(),
     'time-and-sales': timeAndSalesMount(),
+    'depth-ladder': depthLadderMount(),
   },
 });

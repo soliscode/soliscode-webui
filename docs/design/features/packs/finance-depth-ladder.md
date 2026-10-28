@@ -73,8 +73,10 @@ here).
 | `finance.depthLadder.askColor` | color | global, app, panel | the theme's `--sc-chart-down`, then `--sc-down`, then `#dc2626` |
 
 Colours resolve through the pack's shared `sideColors` with the CSS check: the ladder paints with the
-CSSOM (`style.backgroundColor` on a translucent shading layer behind the best bid and ask sizes, as the
-order book's bars), one property at a time. Options are read through guards (`levels` an integer
+CSSOM, one property at a time: each colour is a custom property on the root (`--sc-fin-dl-bid`,
+`--sc-fin-dl-ask`, through `style.setProperty`), which the panel's own static stylesheet mixes into a
+translucent shading of the best bid and ask cells (`color-mix`). The stylesheet interpolates no value
+(the page CSP's `style-src` allows inline styles, `tools/csp/csp.mjs`). Options are read through guards (`levels` an integer
 clamped to 5..101, else 25; `tickSize` a positive plain decimal of at most 64 characters, else
 derived; the booleans a boolean, else their default).
 
