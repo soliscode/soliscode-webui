@@ -197,6 +197,7 @@ interface SeriesOpt {
   data: unknown[];
   color?: string;
   areaStyle?: { color?: string; opacity?: number };
+  showSymbol?: boolean;
   markLine?: { data?: unknown[] };
 }
 type Opt = { series?: SeriesOpt[]; xAxis?: { min?: number; max?: number }[] };
@@ -240,15 +241,18 @@ describe('finance.depth-chart: a book', () => {
       'line',
       'end',
     ]);
+    // A spread (0.01) of margin past the outermost levels, each curve extended flat to its edge.
     expect(bids?.data).toEqual([
+      [99.99, 50],
       [100, 50],
       [100.01, 10],
     ]);
     expect(asks?.data).toEqual([
       [100.02, 20],
       [100.03, 50],
+      [100.04, 50],
     ]);
-    expect(optionOf(h).xAxis?.[0]).toEqual(expect.objectContaining({ min: 100, max: 100.03 }));
+    expect(optionOf(h).xAxis?.[0]).toEqual(expect.objectContaining({ min: 99.99, max: 100.04 }));
     expect(bids?.markLine?.data).toEqual([expect.objectContaining({ xAxis: 100.015 })]);
     expect(hostOf(h)?.getAttribute('aria-label')).toBe(
       'Depth chart for X: best bid 100.01, best ask 100.02, 2 bid levels, 2 ask levels'
@@ -256,13 +260,9 @@ describe('finance.depth-chart: a book', () => {
     expect(h.problems).toEqual([]);
   });
 
-  it('the rendering contract: filled areas, a y axis from 0, an axis tooltip, an image role, read-only', () => {
+  it('the rendering contract: filled areas, a y axis from 0, an axis tooltip, an image role', () => {
     const h = harness();
     h.rows.push(...book('X'));
-    // Every ECharts instance's `on`, the only way a series click reaches code.
-    const sample = echarts.init(document.createElement('div'), undefined, { renderer: 'svg' });
-    const on = vi.spyOn(Object.getPrototypeOf(sample) as echarts.EChartsType, 'on');
-    sample.dispose();
     depthChartMount('svg')(h.element, h.ctx);
     runFrames();
     type Full = Opt & {
@@ -277,17 +277,68 @@ describe('finance.depth-chart: a book', () => {
     expect(option.yAxis?.[0]?.min).toBe(0);
     expect(option.tooltip?.[0]?.trigger).toBe('axis');
     expect(hostOf(h)?.getAttribute('role')).toBe('img');
-    // Read-only: the panel registers no ECharts event handler, so a click on a plotted series cannot
-    // reach any code (zrender dispatches series clicks only to handlers registered with chart.on), and
-    // a click on the host reports no selection.
-    const report = vi.spyOn(h.ctx.selection, 'report');
+  });
+
+  it('read-only: pointer events on every drawn element never touch ctx.selection', () => {
+    const h = harness();
+    h.rows.push(...book('X'));
+    // Counted from before the mount: a panel that reports a selection must read ctx.selection.
+    let reads = 0;
+    const selection = h.ctx.selection;
+    Object.defineProperty(h.ctx, 'selection', {
+      get: () => {
+        reads += 1;
+        return selection;
+      },
+    });
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    // ZRender's own dispatch, at each drawn element (the areas, lines and mid line): it reaches handlers
+    // registered with chart.on (ECharts listens on ZRender) and with getZr().on alike.
+    type Dispatch = {
+      storage: { getDisplayList(update?: boolean): object[] };
+      handler: {
+        dispatchToElement(
+          target: { target: object; topTarget: object },
+          name: string,
+          e: object
+        ): void;
+      };
+    };
+    const zr = chartOf(h).getZr() as unknown as Dispatch;
+    const drawn = zr.storage.getDisplayList(true);
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const el of drawn) {
+      for (const name of ['mousedown', 'mouseup', 'click', 'dblclick']) {
+        zr.handler.dispatchToElement({ target: el, topTarget: el }, name, {
+          type: name,
+          zrX: 10,
+          zrY: 10,
+          stop: () => undefined,
+        });
+      }
+    }
     hostOf(h)?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-    h.element
-      .querySelector('.sc-fin-dc__chart svg')
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-    expect(report).not.toHaveBeenCalled();
-    expect(on).not.toHaveBeenCalled();
-    on.mockRestore();
+    expect(reads).toBe(0);
+  });
+
+  it('a side of one point (a level exactly on a percent edge) is drawn with a marker; others are not', () => {
+    // mid 2, 50% → 1 .. 3: the bid at 1 and the ask at 3 sit on the edges, one point each.
+    const h = harness({ options: { range: 'percent', percent: 50 } });
+    h.rows.push(
+      row({ symbol: 'X', price: '3', bidSize: 0, askSize: 7 }),
+      row({ symbol: 'X', price: '1', bidSize: 4, askSize: 0 })
+    );
+    depthChartMount('svg')(h.element, h.ctx);
+    runFrames();
+    expect(seriesById(h, BID_SERIES_ID)?.showSymbol).toBe(true);
+    expect(seriesById(h, ASK_SERIES_ID)?.showSymbol).toBe(true);
+    // A side with width (the levels range always has one) draws no markers.
+    const wide = harness();
+    wide.rows.push(...book('X'));
+    depthChartMount('svg')(wide.element, wide.ctx);
+    runFrames();
+    expect(seriesById(wide, BID_SERIES_ID)?.showSymbol).toBe(false);
   });
 
   it('midLine off draws no mid line', () => {
@@ -324,7 +375,10 @@ describe('finance.depth-chart: a book', () => {
     h.change();
     runFrames();
     expect(hostOf(h)?.getAttribute('aria-label')).toMatch(/^Depth chart for Y: /);
-    expect(seriesById(h, ASK_SERIES_ID)?.data).toEqual([[100.02, 20]]);
+    expect(seriesById(h, ASK_SERIES_ID)?.data).toEqual([
+      [100.02, 20],
+      [100.03, 20],
+    ]);
   });
 
   it('the label is written only when it changes', async () => {
@@ -533,7 +587,7 @@ describe('finance.depth-chart: lifecycle', () => {
     expect(setOption).toHaveBeenCalledWith(layoutOption(), { notMerge: true });
     // No frame run: the repaint is immediate, so there is no blank frame.
     expect(seriesById(h, BID_SERIES_ID)?.color).toBe('#0000ff');
-    expect(seriesById(h, ASK_SERIES_ID)?.data).toHaveLength(2);
+    expect(seriesById(h, ASK_SERIES_ID)?.data).toHaveLength(3);
   });
 
   it('a hidden panel does not paint, and catches up when shown', () => {

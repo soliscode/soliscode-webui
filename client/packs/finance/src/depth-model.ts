@@ -70,6 +70,15 @@ function cumulate(rows: readonly SlotRow[], slot: 'bidSize' | 'askSize'): Side[]
   });
 }
 
+/**
+ * An axis edge without binary noise: 15 significant digits, so `100 - 0.01` is 99.99, not
+ * 99.99000000000001. ECharts' development build asserts on some such edges (measured: 99.99000000000001
+ * .. 100.04 throws in its nice-tick check, 99.99 .. 100.04 does not); production does not check.
+ */
+function clean(edge: number): number {
+  return Number.isFinite(edge) ? Number(edge.toPrecision(15)) : edge;
+}
+
 function takeWhile<T>(items: readonly T[], keep: (item: T) => boolean): T[] {
   const end = items.findIndex((item) => !keep(item));
   return end === -1 ? [...items] : items.slice(0, end);
@@ -107,16 +116,20 @@ export function depthModel(rows: readonly SlotRow[], options: DepthOptions): Dep
   let min: number;
   let max: number;
   if (byPercent) {
-    min = mid - half;
-    max = mid + half;
+    min = clean(mid - half);
+    max = clean(mid + half);
     // The levels are best first, so the ones in range are a prefix of each side.
     bids = takeWhile(cumulate(bidRows, 'bidSize'), (s) => s.price >= min);
     asks = takeWhile(cumulate(askRows, 'askSize'), (s) => s.price <= max);
   } else {
     bids = cumulate(bidRows.slice(0, options.levels), 'bidSize');
     asks = cumulate(askRows.slice(0, options.levels), 'askSize');
-    min = bids.at(-1)?.price ?? bestBid;
-    max = asks.at(-1)?.price ?? bestAsk;
+    // A margin of one spread beyond the outermost shown levels, so every side has a width to draw
+    // (one level a side would otherwise be a single point, which ECharts draws as nothing: Codex
+    // re-review, !485).
+    const spread = bestAsk - bestBid;
+    min = clean((bids.at(-1)?.price ?? bestBid) - spread);
+    max = clean((asks.at(-1)?.price ?? bestAsk) + spread);
   }
 
   // The span too: two finite edges can be a non-finite distance apart (-1.7e308 .. 1.7e308), which
@@ -127,8 +140,8 @@ export function depthModel(rows: readonly SlotRow[], options: DepthOptions): Dep
   }
   // A valid axis: the best bid below the best ask (a locked or crossed book has no spread to draw the
   // sides apart at, and a one-level crossed book would reverse the axis), and a positive width.
-  // `min < max` is DEFENSIVE and unverified by any test: given bid < ask it cannot fail (levels: min ≤
-  // best bid < best ask ≤ max; percent: h ≥ 1e-4 × |mid| > 0, far above the spacing of numbers near the
+  // `min < max` is DEFENSIVE and unverified by any test: given bid < ask it cannot fail (levels: min <
+  // best bid < best ask < max, the margin being the positive spread; percent: h ≥ 1e-4 × |mid| > 0, far above the spacing of numbers near the
   // mid), so no input reaches it. It stays as the stated invariant ECharts depends on.
   if (!(bestBid < bestAsk) || !(min < max)) {
     return { kind: 'unplottable' };
@@ -138,14 +151,13 @@ export function depthModel(rows: readonly SlotRow[], options: DepthOptions): Dep
   const askPoints: DepthPoint[] = asks.map((s) => [s.price, s.cumulative] as const);
   const lastBid = bids.at(-1);
   const lastAsk = asks.at(-1);
-  if (byPercent) {
-    // Flat to the axis edge: the whole side's size holds beyond its outermost level in range.
-    if (lastBid !== undefined && lastBid.price > min) {
-      bidPoints.unshift([min, lastBid.cumulative]);
-    }
-    if (lastAsk !== undefined && lastAsk.price < max) {
-      askPoints.push([max, lastAsk.cumulative]);
-    }
+  // Flat to the axis edge, in either range: the side's size holds beyond its outermost level shown.
+  // A level exactly on a percent edge needs none (and is drawn as a marked point, depth-chart-option).
+  if (lastBid !== undefined && lastBid.price > min) {
+    bidPoints.unshift([min, lastBid.cumulative]);
+  }
+  if (lastAsk !== undefined && lastAsk.price < max) {
+    askPoints.push([max, lastAsk.cumulative]);
   }
   return {
     kind: 'plot',

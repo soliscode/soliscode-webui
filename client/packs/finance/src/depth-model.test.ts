@@ -34,19 +34,22 @@ function plot(m: DepthModel): Extract<DepthModel, { kind: 'plot' }> {
 describe('depthModel: the curves', () => {
   it('sums each side from its best level outward, in ascending price for the axis', () => {
     const m = plot(depthModel(BOOK, LEVELS));
-    // Bids: best 101 (10), then 100 (10+40), then 99 (55); listed lowest price first.
+    // Bids: best 101 (10), then 100 (10+40), then 99 (55); listed lowest price first, extended flat to
+    // the axis edge, one spread (1) past the outermost bid.
     expect(m.bids).toEqual([
+      [98, 55],
       [99, 55],
       [100, 50],
       [101, 10],
     ]);
-    // Asks: best 102 (20), then 103 (50).
+    // Asks: best 102 (20), then 103 (50), extended to 104.
     expect(m.asks).toEqual([
       [102, 20],
       [103, 50],
+      [104, 50],
     ]);
     expect(m.mid).toBe(101.5);
-    expect([m.min, m.max]).toEqual([99, 103]);
+    expect([m.min, m.max]).toEqual([98, 104]);
     expect([m.bestBid, m.bestAsk, m.bidLevels, m.askLevels]).toEqual(['101', '102', 3, 2]);
   });
 
@@ -55,11 +58,36 @@ describe('depthModel: the curves', () => {
     expect([...m.bids, ...m.asks].map(([p]) => p)).not.toContain(101.5);
   });
 
-  it('the `levels` range keeps the best N per side, and the axis ends at the outermost shown', () => {
+  it('the `levels` range keeps the best N per side; the axis is one spread past the outermost shown', () => {
+    // One level a side still has a width to draw: a single point would be drawn as nothing (Codex
+    // re-review, !485).
     const m = plot(depthModel(BOOK, { ...LEVELS, levels: 1 }));
-    expect(m.bids).toEqual([[101, 10]]);
-    expect(m.asks).toEqual([[102, 20]]);
-    expect([m.min, m.max]).toEqual([101, 102]);
+    expect(m.bids).toEqual([
+      [100, 10],
+      [101, 10],
+    ]);
+    expect(m.asks).toEqual([
+      [102, 20],
+      [103, 20],
+    ]);
+    expect([m.min, m.max]).toEqual([100, 103]);
+  });
+
+  it('axis edges are cleaned of binary noise (15 significant digits)', () => {
+    // 100.00 − (100.02 − 100.01) is 99.99000000000001 in binary; ECharts' development build asserts on
+    // that edge, so it is cleaned to 99.99.
+    const m = plot(
+      depthModel(
+        [
+          row({ symbol: 'X', price: '100.03', bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: '100.02', bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: '100.01', bidSize: 1, askSize: 0 }),
+          row({ symbol: 'X', price: '100.00', bidSize: 1, askSize: 0 }),
+        ],
+        LEVELS
+      )
+    );
+    expect([m.min, m.max]).toEqual([99.99, 100.04]);
   });
 
   it('a decimal size too small for a number is still a level: its step adds ~0', () => {
@@ -73,9 +101,15 @@ describe('depthModel: the curves', () => {
         LEVELS
       )
     );
-    expect(m.asks).toEqual([[2, 0]]);
+    expect(m.asks).toEqual([
+      [2, 0],
+      [3, 0],
+    ]);
     expect(m.askLevels).toBe(1);
-    expect(m.bids).toEqual([[1, 3]]);
+    expect(m.bids).toEqual([
+      [0, 3],
+      [1, 3],
+    ]);
   });
 
   it('float64 prices and sizes are read as numbers; the labels print them', () => {
@@ -88,8 +122,14 @@ describe('depthModel: the curves', () => {
         LEVELS
       )
     );
-    expect(m.asks).toEqual([[10.5, 1.5]]);
-    expect(m.bids).toEqual([[10.25, 2.25]]);
+    expect(m.asks).toEqual([
+      [10.5, 1.5],
+      [10.75, 1.5],
+    ]);
+    expect(m.bids).toEqual([
+      [10, 2.25],
+      [10.25, 2.25],
+    ]);
     expect([m.bestBid, m.bestAsk]).toEqual(['10.25', '10.5']);
   });
 });
@@ -139,9 +179,10 @@ describe('depthModel: the percent range', () => {
     expect(m.mid).toBe(101.5);
   });
 
-  it('only rounding can leave one side in range: the best levels are equidistant from the mid', () => {
-    // Bid 1, ask 5: mid 3, and h = 3 × 0.6666666666666666 = 1.9999999999999998, so min rounds above the
-    // bid while max still reaches the ask (Codex design round 2's case). One curve, no error.
+  it('the best levels are equidistant from the mid, and cleaned edges keep them so: both or neither', () => {
+    // Bid 1, ask 5: mid 3, and h = 3 × 0.6666666666666666 = 1.9999999999999998, so mid − h is
+    // 1.0000000000000002, which once rounded the bid out while the ask stayed in (Codex design round
+    // 2's case). Cleaned to 15 digits, the edges are 1 and 5: both best levels are in.
     const m = plot(
       depthModel(
         [
@@ -151,8 +192,9 @@ describe('depthModel: the percent range', () => {
         { range: 'percent', levels: 20, percent: 66.66666666666666 }
       )
     );
-    expect(m.bids).toEqual([]);
-    expect(m.asks.map(([p]) => p)).toContain(5);
+    expect([m.min, m.max]).toEqual([1, 5]);
+    expect(m.bids).toEqual([[1, 3]]);
+    expect(m.asks).toEqual([[5, 2]]);
   });
 
   it('a mid of 0 has no percentage width: the levels range is used', () => {
@@ -165,8 +207,12 @@ describe('depthModel: the percent range', () => {
         { range: 'percent', levels: 20, percent: 5 }
       )
     );
-    expect([m.min, m.max]).toEqual([-1, 1]);
-    expect(m.bids).toEqual([[-1, 3]]);
+    // The levels range: one spread (2) past the outermost levels.
+    expect([m.min, m.max]).toEqual([-3, 3]);
+    expect(m.bids).toEqual([
+      [-3, 3],
+      [-1, 3],
+    ]);
   });
 
   it('a negative mid still spans a positive width', () => {
@@ -307,31 +353,46 @@ describe('depthModel: unplottable, never a wrong scale', () => {
   });
 
   it('two finite prices whose sum overflows still have a finite mid: plotted', () => {
+    // 1e308 + 0.95e308 overflows; halved first, the mid is 0.975e308, and the margin (one spread,
+    // 0.05e308) keeps the edges finite.
     const m = plot(
       depthModel(
         [
-          row({ symbol: 'X', price: 1.7e308, bidSize: 0, askSize: 1 }),
-          row({ symbol: 'X', price: 1.6e308, bidSize: 2, askSize: 0 }),
+          row({ symbol: 'X', price: 1e308, bidSize: 0, askSize: 1 }),
+          row({ symbol: 'X', price: 0.95e308, bidSize: 2, askSize: 0 }),
         ],
         LEVELS
       )
     );
-    expect(m.mid / 1.65e308).toBeCloseTo(1, 12);
+    expect(m.mid / 0.975e308).toBeCloseTo(1, 12);
   });
 
   it('a percent range whose edge overflows', () => {
     const m = depthModel(
       [
-        row({ symbol: 'X', price: 1.7e308, bidSize: 0, askSize: 1 }),
-        row({ symbol: 'X', price: 1e308, bidSize: 2, askSize: 0 }),
+        row({ symbol: 'X', price: 1e308, bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: 0.9e308, bidSize: 2, askSize: 0 }),
       ],
       { range: 'percent', levels: 20, percent: 100 }
     );
-    // mid 1.35e308; mid + h overflows.
+    // mid 0.95e308; mid + h overflows.
     expect(m.kind).toBe('unplottable');
   });
 
   it('the same book in the levels range is plotted: the half-width alone never refuses it', () => {
+    // Its margin (one spread, 0.1e308) keeps the edges finite.
+    const m = depthModel(
+      [
+        row({ symbol: 'X', price: 1e308, bidSize: 0, askSize: 1 }),
+        row({ symbol: 'X', price: 0.9e308, bidSize: 2, askSize: 0 }),
+      ],
+      LEVELS
+    );
+    expect(m.kind).toBe('plot');
+  });
+
+  it('a levels-range margin that overflows', () => {
+    // A spread of 0.7e308 past an ask of 1.7e308 is beyond the largest number.
     const m = depthModel(
       [
         row({ symbol: 'X', price: 1.7e308, bidSize: 0, askSize: 1 }),
@@ -339,7 +400,7 @@ describe('depthModel: unplottable, never a wrong scale', () => {
       ],
       LEVELS
     );
-    expect(m.kind).toBe('plot');
+    expect(m.kind).toBe('unplottable');
   });
 
   it('a half-width whose product |mid| × percent would overflow, though h is finite, still plots', () => {
@@ -367,7 +428,8 @@ describe('depthModel: unplottable, never a wrong scale', () => {
         { range: 'percent', levels: 20, percent: 0.01 }
       )
     );
-    expect([m.min, m.max]).toEqual([5e-324, 1e-323]);
+    // The levels range: one spread (5e-324) past each outermost level.
+    expect([m.min, m.max]).toEqual([0, 1.5e-323]);
   });
 
   it('a one-sided book (unreachable after the draw rule) is unplottable, not half a chart', () => {

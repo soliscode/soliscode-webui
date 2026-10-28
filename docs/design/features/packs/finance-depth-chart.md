@@ -97,12 +97,22 @@ curves or `unplottable`:
    ~0), and the numbers only place the curve.
 3. **Mid.** `(bestBid + bestAsk) / 2`, or `bestBid / 2 + bestAsk / 2` when the sum overflows, so two
    finite prices always have a finite mid.
-4. **Range.** `levels`: the first `levels` bids and asks, and the axis spans the lowest shown bid to
-   the highest shown ask. `percent`: half-width `h = |mid| × (percent / 100)` (divided first, so the
-   product overflows only where `h` itself does); the bids with price ≥
-   `mid − h` and the asks with price ≤ `mid + h` (a prefix of each side, best first), and the axis spans `mid − h` to `mid + h`. A zero
-   `h` (a mid of 0, or a mid so small the product underflows, e.g. prices `5e-324` and `1e-323` at
-   0.01%) falls back to the `levels` range rather than draw a zero-width axis.
+4. **Range.** `levels`: the first `levels` bids and asks, and the axis spans one SPREAD (best ask −
+   best bid, positive by the axis rule below) past the lowest shown bid and past the highest shown
+   ask. The margin gives every side a width: with one level a side (`levels: 1`, or a thin book) a side
+   would otherwise be a single point, which ECharts draws as nothing (Codex MR re-review). `percent`:
+   half-width `h = |mid| × (percent / 100)` (divided first, so the product overflows only where `h`
+   itself does); the axis spans `mid − h` to `mid + h`, and the bids with price ≥ `mid − h` and the asks
+   with price ≤ `mid + h` are kept (a prefix of each side, best first). A zero `h` (a mid of 0, or a mid
+   so small the product underflows, e.g. prices `5e-324` and `1e-323` at 0.01%) falls back to the
+   `levels` range rather than draw a zero-width axis.
+
+   Each axis edge is **cleaned** to 15 significant digits before it is used, so `100 − 0.01` is 99.99,
+   not 99.99000000000001. ECharts' development build asserts in its nice-tick check on some such edges
+   (measured: 99.99000000000001 .. 100.04 throws, 99.99 .. 100.04 does not; the production build does
+   not check), and binary noise also decided range membership: unclean, bid 1 and ask 5 at
+   66.66666666666666% gave `mid − h` = 1.0000000000000002, which excluded the bid while the ask stayed
+   in (Codex design round 2's case). Cleaned, the edges are 1 and 5 and both are in.
 5. **Cumulative.** Bids sum from the best bid outward (down in price), asks from the best ask outward
    (up in price), in that order, so the step at each level includes it.
 6. **Curves**, each as `[price, cumulative]` points in ascending price, the order a value axis draws:
@@ -110,38 +120,39 @@ curves or `unplottable`:
      two prices the curve holds the cumulative of the higher one (the size at or above that price);
    - asks: from the best ask to the highest shown ask, drawn with `step: 'end'`, so between two prices
      it holds the cumulative of the lower one (the size at or below that price);
-   - in `percent` range, each curve is extended flat to its axis edge (a point at `mid − h` with the
-     cumulative of the outermost bid in range, one at `mid + h` with that of the outermost ask in
-     range: the size at or above `mid − h`, and at or below `mid + h`), as depth charts conventionally
-     do; a level exactly on the edge needs no extension. In `levels` range the axis edges ARE the
-     outermost levels, so there is nothing to extend.
+   - in either range, each curve is extended flat to its axis edge (a point at `min` with the
+     cumulative of the outermost bid shown, one at `max` with that of the outermost ask shown), as
+     depth charts conventionally do. A level exactly on a `percent` edge needs no extension, which
+     leaves that side a single point: it is drawn with a marker (`showSymbol` only for a one-point
+     side), since a line or area of one point is invisible.
    - The step directions are ECharts' (`turnPointsIntoStep` in `echarts/lib/chart/line/LineView.js`):
      `'start'` turns at the first point, so from `(x0, y0)` it rises to `y1` and runs at `y1`; `'end'`
      runs at `y0` to `x1`, then turns. The base axis of a value/value grid is x, so the steps run along
      price.
    A side with no level inside a `percent` range has no curve. The best bid and best ask are
-   equidistant from the mid, so a spread wider than the range leaves BOTH sides without a curve and
-   the chart shows the mid line alone; only floating-point rounding can keep one side (bid 1, ask 5,
-   66.66666666666666%: `mid − h` rounds above the bid), which draws that side alone. Both are tested.
+   equidistant from the mid and the edges are cleaned symmetrically, so a spread wider than the range
+   leaves BOTH sides without a curve and the chart shows the mid line alone (tested).
 7. **Unplottable.** The model returns `unplottable`, and the panel shows "This book cannot be
    charted" instead of the chart, when:
    - ANY level's price is not a finite number (not only a shown level's: a range would otherwise drop
      an unreadable price silently and draw the levels around it as if it were not there). A decimal
      price that is not a plain decimal gives `NaN` here, and one too large for a number `Infinity`;
-   - a shown cumulative sum, an axis bound, or the axis span `max − min` is not finite (a size that
-     overflows a number, a sum of finite sizes that does, `mid ± h` beyond the largest number, or two
-     finite edges an infinite distance apart, such as −1.7e308 and 1.7e308, which ECharts cannot
-     normalise into an axis: Codex's MR review);
+   - a shown cumulative sum, an axis edge, or the axis span `max − min` is not finite: a size that
+     overflows a number, a sum of finite sizes that does, `mid ± h` beyond the largest number, a
+     `levels` margin that is (an ask of 1.7e308 plus a spread of 0.7e308), or two finite edges an
+     infinite distance apart (−1.7e308 and 1.7e308), which ECharts cannot normalise into an axis
+     (Codex MR review);
    - the axis is not valid: the best bid must be below the best ask, and `min < max`. The draw rule
      does not order the sides, so a locked book (best bid = best ask) and a crossed one (best bid above
      best ask, which on one level each would reverse the axis) reach the model; they have no spread to
      draw the sides apart at, so they are unplottable.
-   A wrong scale or a zero-width or reversed axis is never drawn. Each bullet is a test, with one
+   A wrong scale or a zero-width or reversed axis is never drawn. Each case is a test, with one
    exception: the `min < max` half of the axis check is DEFENSIVE and no test reaches it. Given the
-   bid-below-ask rule it cannot fail (levels: min ≤ best bid < best ask ≤ max; percent: `h` ≥ 1e-4 ×
-   |mid|, far above the spacing of numbers near the mid), so it stays only as the stated invariant
-   ECharts depends on. A crossed book with several levels a side, whose axis looks valid, is what pins
-   the bid-below-ask rule alone.
+   bid-below-ask rule it cannot fail (levels: min ≤ lowest bid ≤ best bid < best ask ≤ highest ask ≤
+   max, cleaning included; percent: `h` ≥ 1e-4 × |mid|, far above both the spacing of numbers near the
+   mid and the 15-digit cleaning), so it stays only as the stated invariant ECharts depends on. A
+   crossed book with several levels a side, whose axis looks valid, is what pins the bid-below-ask rule
+   alone.
 
 ## Rendering
 
@@ -178,17 +189,23 @@ curves or `unplottable`:
 
 ## Tests
 
-- `depth-model.test.ts`: cumulative sums on both sides; the curves in ascending price; the `levels`
-  cap; the `percent` range including the flat extensions, a level on the edge, a side with no level in
-  range, a mid of 0 and an underflowing `h`; exact level membership with a tiny decimal size; and one
-  test per `unplottable` case: an overflowing size, an overflowing sum, a non-plain price (outside the
-  shown levels too), an overflowing plain-decimal price, a non-finite float64 price, an overflowing
-  `percent` edge, a locked book, a crossed book. A sum of two finite prices that overflows still plots.
+- `depth-model.test.ts`: cumulative sums on both sides; the curves in ascending price, extended to
+  the edges; the `levels` cap and its one-spread margin (one level a side has a width); cleaned axis
+  edges; the `percent` range including the flat extensions, a level on the edge, both sides out of
+  range, the cleaned-edge case that once kept one side, a mid of 0 and an underflowing `h`; exact level
+  membership with a tiny decimal size; an overflow-safe mid; and one test per `unplottable` case: an
+  overflowing size, an overflowing sum, a non-plain price (outside the shown levels too), an
+  overflowing plain-decimal price, a non-finite float64 price, an overflowing `percent` edge, an
+  overflowing `levels` margin, an infinite axis span, a locked book, a crossed book with one level and
+  with several.
 - `depth-chart.test.ts` (SVG renderer, as the candlestick's; a fake 2D context parses colours the way a
   canvas does, for hex and `rgb()`): the series, steps, axis bounds and mid line handed to ECharts; the
-  rendering contract (filled areas, a y axis from 0, an axis tooltip, `role="img"`, and read-only: the
-  panel registers no ECharts event handler, spied on every instance's `on`, which is the only way a
-  click on a plotted series reaches code, and a click on the host reports no selection); a
+  rendering contract (filled areas, a y axis from 0, an axis tooltip, `role="img"`); read-only, as an
+  enumeration rather than a click: `ctx.selection` is a getter counting reads from before the mount,
+  and mousedown, mouseup, click and dblclick are dispatched through ZRender at EVERY drawn element,
+  which reaches handlers registered with `chart.on` and with `getZr().on` alike; the panel never reads
+  `ctx.selection` (a handler on either path that reported a selection turns it red); a one-point side
+  drawn with a marker and a wider side without; a
   whole-looking one-symbol book whose subscription total is larger than the window (the panel passes
   the subscription's total to the draw rule, not the window's length); the mid line off; the percent range; following the feed; the label
   written only on change; each message state (empty, one-sided both ways, several symbols,

@@ -32,7 +32,6 @@ export function dataOption(
     name,
     type: 'line' as const,
     step,
-    showSymbol: false,
     color,
     lineStyle: { color, width: 1.5 },
     areaStyle: { color, opacity: 0.25 },
@@ -42,6 +41,8 @@ export function dataOption(
     series: [
       {
         ...side(BID_SERIES_ID, 'Bids', colors.bid, 'start'),
+        // A side of one point has no width to draw (a level exactly on a percent edge): mark it.
+        showSymbol: model.bids.length === 1,
         data: model.bids.map(([price, size]) => [price, size]),
         markLine: {
           silent: true,
@@ -53,6 +54,7 @@ export function dataOption(
       },
       {
         ...side(ASK_SERIES_ID, 'Asks', colors.ask, 'end'),
+        showSymbol: model.asks.length === 1,
         data: model.asks.map(([price, size]) => [price, size]),
       },
     ],
