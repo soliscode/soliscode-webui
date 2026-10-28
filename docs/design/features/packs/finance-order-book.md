@@ -165,7 +165,8 @@ TypeScript side only (`book-state.test.ts`), since the simulator's sizes are int
   the CSSOM's colour properties (`style.color`, `style.backgroundColor`, never the `background`
   shorthand, which would accept a `url()` or a gradient), never concatenated into a style string. A
   setting that is not a colour (`CSS.supports('color', …)`) falls back to the theme, rather than leave
-  the previous colour on the persistent cells: a colour
+  the previous colour on the persistent cells (since #296 the check is the shared `sideColors` helper's,
+  and a theme token that fails it is skipped too, down to the fixed fallback): a colour
   setting is any string, and an app-scope value reaches every user, so a value such as
   `red;position:fixed` must be dropped whole, not injected.
 - A shell that hands it a series feed is a contract defect, reported, not thrown.

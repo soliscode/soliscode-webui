@@ -121,6 +121,57 @@
           "scopes": ["global", "app", "panel"]
         }
       ]
+    },
+    {
+      "name": "depth-chart",
+      "title": "Depth chart",
+      "data": { "mode": "rows", "window": 105, "sort": { "slot": "price", "dir": "desc" } },
+      "slots": {
+        "symbol": { "types": ["string"], "required": true },
+        "price": { "types": ["decimal", "float64"], "required": true },
+        "bidSize": { "types": ["int64", "float64", "decimal"], "required": true },
+        "askSize": { "types": ["int64", "float64", "decimal"], "required": true }
+      },
+      "options": [
+        {
+          "id": "range",
+          "type": "enum",
+          "title": "Price range",
+          "values": ["levels", "percent"],
+          "default": "levels"
+        },
+        {
+          "id": "levels",
+          "type": "integer",
+          "title": "Levels per side",
+          "default": 20,
+          "minimum": 1,
+          "maximum": 50
+        },
+        {
+          "id": "percent",
+          "type": "number",
+          "title": "Range around the mid (%)",
+          "default": 2,
+          "minimum": 0.01,
+          "maximum": 100
+        },
+        { "id": "midLine", "type": "boolean", "title": "Mid-price line", "default": true }
+      ],
+      "settings": [
+        {
+          "id": "finance.depthChart.bidColor",
+          "type": "color",
+          "title": "Bid colour",
+          "scopes": ["global", "app", "panel"]
+        },
+        {
+          "id": "finance.depthChart.askColor",
+          "type": "color",
+          "title": "Ask colour",
+          "scopes": ["global", "app", "panel"]
+        }
+      ]
     }
   ]
 }

@@ -11,47 +11,16 @@
  */
 import type { MountPanel, PanelContext, PanelInstance, SlotRow } from '@soliscode/panel-sdk';
 
-import { bookState, hasSize } from './book-state.js';
+import { EMPTY_TEXT, SELECT_TEXT, bookState, hasSize } from './book-state.js';
 import { bookModel, type Level, type SizeBar } from './order-book-model.js';
+import { sideColors, type SideColors } from './side-colors.js';
 
 export const BID_COLOR = 'finance.orderBook.bidColor';
 export const ASK_COLOR = 'finance.orderBook.askColor';
-const FALLBACK_BID = '#1ea672';
-const FALLBACK_ASK = '#dc2626';
-
-export const SELECT_TEXT = 'Select an instrument';
-export const EMPTY_TEXT = 'No order book to show';
-
-/**
- * Whether a string is a CSS colour. A setting that is not one falls back to the theme, rather than leave
- * the previous colour on the persistent cells. Without `CSS.supports` (no CSSOM), it is accepted and the
- * CSSOM assignment drops it.
- */
-function isColor(value: string): boolean {
-  return typeof CSS === 'undefined' || typeof CSS.supports !== 'function'
-    ? true
-    : CSS.supports('color', value);
-}
 
 /** The bid and ask colours: a valid colour setting, else the theme's chart up/down tokens. */
-export function bookColors(ctx: PanelContext): { bid: string; ask: string } {
-  const pick = (setting: string, tokens: readonly string[], fallback: string): string => {
-    const set = ctx.settings.get<unknown>(setting);
-    if (typeof set === 'string' && set !== '' && isColor(set)) {
-      return set;
-    }
-    for (const name of tokens) {
-      const value = ctx.theme.token(name);
-      if (value !== undefined && value !== '') {
-        return value;
-      }
-    }
-    return fallback;
-  };
-  return {
-    bid: pick(BID_COLOR, ['--sc-chart-up', '--sc-up'], FALLBACK_BID),
-    ask: pick(ASK_COLOR, ['--sc-chart-down', '--sc-down'], FALLBACK_ASK),
-  };
+export function bookColors(ctx: PanelContext): SideColors {
+  return sideColors(ctx, BID_COLOR, ASK_COLOR);
 }
 
 /** Set an element's text only when it differs, so an unchanged value keeps a selection inside it. */

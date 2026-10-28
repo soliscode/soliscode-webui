@@ -41,6 +41,9 @@ describe('the panel pack kit (#276)', () => {
       'finance.order-book / every slot bound',
       'finance.order-book / only the required slots bound',
       'finance.order-book / every value absent',
+      // Every depth-chart slot is required, so the kit has no "only the required slots" case for it.
+      'finance.depth-chart / every slot bound',
+      'finance.depth-chart / every value absent',
     ]);
   });
 });
