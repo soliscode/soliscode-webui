@@ -1,5 +1,5 @@
 {
-  "description": "Cross-language drift fixture for app-theme token-graph validation (#88). Each case is a raw themes[] entry. Both sides normalize it the SAME way (alias.ts key/ref aliasing, interpreter.ts strRecord empty-drop + ref.series-only, resolve.ts merge onto the built-in base). The SERVER (MetadataValidator, Java) rejects a token-reference CYCLE and an UNRESOLVED reference at publish. The CLIENT (ThemeEngine.registerThemes over interpret()) fails CLOSED on a cycle (the theme is skipped) but TOLERATES an unresolved reference (it registers; the ref flattens to ''). That runtime-tolerates / publish-rejects split for unresolved refs is intentional (doc 07) and is exactly what this fixture pins. Run by ThemesVectorTest (Java) and theme-vectors.test.ts (TS, app-shell). Since #310 it also pins token NAME and VALUE syntax at both ends: a value that could carry CSS or markup (or a bad name) is rejected at publish (server.errorsContain) and skipped at registration (client.throws). Since #310 both sides read a top-level tokens.series (preferred over ref.series, the resolver's order); before, the client dropped it.",
+  "description": "Cross-language drift fixture for app-theme token-graph validation (#88). Each case is a raw themes[] entry. Both sides normalize it the SAME way (alias.ts key/ref aliasing, interpreter.ts strRecord empty-drop + top-level series else ref.series (#310; ref.series only before), resolve.ts merge onto the built-in base). The SERVER (MetadataValidator, Java) rejects a token-reference CYCLE and an UNRESOLVED reference at publish. The CLIENT (ThemeEngine.registerThemes over interpret()) fails CLOSED on a cycle (the theme is skipped) but TOLERATES an unresolved reference (it registers; the ref flattens to ''). That runtime-tolerates / publish-rejects split for unresolved refs is intentional (doc 07) and is exactly what this fixture pins. Run by ThemesVectorTest (Java) and theme-vectors.test.ts (TS, app-shell). Since #310 it also pins token NAME and VALUE syntax at both ends: a value that could carry CSS or markup (or a bad name) is rejected at publish (server.errorsContain) and skipped at registration (client.throws). Since #310 both sides read a top-level tokens.series (preferred over ref.series, the resolver's order); before, the client dropped it.",
   "cases": [
     {
       "name": "valid-partial-overlay",
@@ -411,6 +411,29 @@
           "--sc-row-height": "22px",
           "--sc-pad": "0",
           "--sc-font-size": "12.5px"
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "throws": false
+      }
+    },
+    {
+      "name": "non-string-series-and-seed-entries-dropped-310",
+      "theme": {
+        "id": "theme.ns310",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "series": [7, "#123456", null],
+          "ref": {
+            "seeds": {
+              "brand": 7
+            },
+            "series": [true]
+          }
         }
       },
       "server": {

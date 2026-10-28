@@ -1681,7 +1681,7 @@ public final class MetadataValidator {
          * client cannot render: a token-reference CYCLE (the client resolver throws — a boot crash) and an
          * UNRESOLVED reference (the client tolerates it as '' at runtime, but doc 07 requires references to
          * resolve). The theme is normalized and merged onto the built-in base EXACTLY as the client does
-         * (alias.ts key/ref aliasing, interpreter.ts empty-drop + ref.series, resolve.ts merge order), so
+         * (alias.ts key/ref aliasing, interpreter.ts empty-drop + series, resolve.ts merge order), so
          * the two languages agree on the actual token graph (#88). Tier-name matching, axis-sharing and the
          * WCAG AA contrast lint (doc 07) are a follow-up — this is the reference-graph check.
          */
@@ -1740,7 +1740,7 @@ public final class MetadataValidator {
 
         /**
          * The merged token map for a color theme, normalized like the client: base of the theme's mode, then
-         * ref.ramps, then ref.series → `--sc-ref-series-N`, then aliased semantic, then aliased component.
+         * ref.ramps, then the series → `--sc-ref-series-N`, then aliased semantic, then aliased component.
          * Empty/non-string values are dropped (interpreter.ts strRecord); series comes from a top-level
          * `tokens.series` array when present, else `ref.series` (the resolver's order; read by the client
          * since #310); and seeds are NOT expanded to ramps (oklch generation is save-time only).

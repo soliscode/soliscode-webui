@@ -78,6 +78,13 @@ export interface ThemeDraft {
   component: ComponentTokens;
 }
 
+/** A saved user theme the engine refused at load, by id, with its stored name and the reason. */
+export interface UnusableTheme {
+  id: string;
+  name?: string;
+  reason: string;
+}
+
 /** A theme dropped at registration because it could not be resolved (see {@link ThemeEngine.registerThemes}). */
 export interface SkippedTheme {
   id: string;
@@ -195,6 +202,9 @@ export class ThemeEngine {
   private readonly store?: ThemeStore;
   // A live preview overrides the active color theme in recompute/mode until cleared (a switch clears it).
   private previewColor: ColorThemeDefinition | null = null;
+  // Saved user themes the engine refused at load (a cycle, or a token the #310 rule refuses). They
+  // still exist in the store and count toward the user's cap, so the editor lists them for deletion.
+  private unusable = new Map<string, UnusableTheme>();
   // Set when recompute() had to fall back to the built-in base because the active pair cross-cycled, so
   // mode() reports the fallback's mode (light) rather than the selected theme's — keeping the degraded
   // state visually consistent (light tokens + light algorithm), not dark chrome over light tokens (#88).
@@ -234,7 +244,8 @@ export class ThemeEngine {
       // of skipping the one bad theme (design review m1).
       const syntax = shapeOrSyntaxError(theme);
       if (syntax !== undefined) {
-        skipped.push({ id: typeof theme.id === 'string' ? theme.id : '(no id)', reason: syntax });
+        const id: unknown = (theme as unknown as { id?: unknown } | null)?.id;
+        skipped.push({ id: typeof id === 'string' ? id : '(no id)', reason: syntax });
         continue;
       }
       if (theme.kind === 'color') {
@@ -406,12 +417,27 @@ export class ThemeEngine {
       return [];
     }
     const stored = await this.store.list();
+    const names = new Map(
+      stored.map((t) => [t.id, typeof t.name === 'string' ? t.name : undefined] as const)
+    );
     // The engine is the client authority on provenance — never trust a stored provenance/owner; every
     // theme from the user store is, by definition, an owned user theme.
     const userThemes = stored
       .filter((t): t is ColorThemeDefinition => t.kind === 'color')
       .map((t): ColorThemeDefinition => ({ ...t, provenance: 'user' }));
-    return this.registerThemes(userThemes);
+    const skipped = this.registerThemes(userThemes);
+    this.unusable = new Map(
+      skipped.map((s) => {
+        const name = names.get(s.id);
+        return [s.id, { id: s.id, reason: s.reason, ...(name !== undefined ? { name } : {}) }];
+      })
+    );
+    return skipped;
+  }
+
+  /** Saved user themes refused at load, still in the store: the editor offers to delete them. */
+  unusableThemes(): readonly UnusableTheme[] {
+    return [...this.unusable.values()];
   }
 
   /** Start a new owned draft, optionally seeded from a visible theme; defaults from the active theme. */
@@ -484,7 +510,7 @@ export class ThemeEngine {
     if (!this.store) {
       throw new Error('no theme store configured');
     }
-    if (this.colorThemes.get(id)?.provenance !== 'user') {
+    if (this.colorThemes.get(id)?.provenance !== 'user' && !this.unusable.has(id)) {
       throw new Error(`not an owned theme: ${id}`);
     }
     // Durable-first (NOT the optimistic-with-rollback shape saveTheme uses): a delete needs no live
@@ -494,6 +520,7 @@ export class ThemeEngine {
     // store, so neither has this phantom.)
     await this.store.delete(id);
     this.colorThemes.delete(id);
+    this.unusable.delete(id);
     if (this.colorId === id || this.previewColor?.id === id) {
       this.previewColor = null;
       this.setColorTheme(this.lightId);

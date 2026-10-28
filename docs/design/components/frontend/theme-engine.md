@@ -34,8 +34,9 @@ interface ThemeStore {                                // impl in @soliscode/sett
 
 interface ThemeEngine {
   constructor(store: ThemeStore);                      // persistence injected (no connection import)
-  registerThemes(themes: ThemeDefinition[]): void;     // built-in + Application Definition "themes"
-  loadUserThemes(): Promise<void>;                      // pulls owner's themes via the injected store
+  registerThemes(themes: ThemeDefinition[]): SkippedTheme[]; // built-in + app "themes"; returns the refused
+  loadUserThemes(): Promise<SkippedTheme[]>;            // owner's themes via the store; returns the refused
+  unusableThemes(): readonly UnusableTheme[];           // saved themes refused at load, deletable (#310)
   list(kind: 'color'|'density'): ThemeSummary[];        // built-in + app + user, with provenance
   setColorTheme(id: string): void;                      // built-in/app/user color theme id
   setDensity(id: string): void;                         // e.g. 'density.compact'
@@ -379,8 +380,9 @@ in the theme, is at most 200 characters (none built-in exceeds 30) and is:
 - exactly one reference `var(--sc-[a-z0-9-]+)` (the resolver's own pattern); or
 - a literal of its theme's KIND:
   - **color theme**: `#rgb`, `#rrggbb`, or a lowercase `rgb()`/`rgba()` of three or four plain
-    numbers (optional sign, digits, at most one point) separated by spaces, tabs, newlines, commas or
-    `/`. That is exactly what the theme package's own parser reads (oklch.ts: the contrast advisory and
+    numbers (optional sign, digits, at most one point with a digit after it) separated by spaces, tabs,
+    newlines, commas or `/`. The separators are lenient (`rgb(1,,2,3)` passes, which CSS would drop):
+    harmless, since no separator can carry anything. That is a strict subset of what the theme package's own parser reads (oklch.ts: the contrast advisory and
     the ramp generator) and what AntD and ECharts take as given, and it is everything in use today
     (the built-ins use `#rrggbb`, `rgba()` and `var()`; the editor emits `#rrggbb` or `rgba()`).
     Wider forms (`hsl()`, `oklch()`, named colours, `#rgba`) are refused for now: the design review
@@ -435,7 +437,13 @@ which both run through their real pipelines:
   generator, catch anything building it throws, and skip a contrast pair they cannot parse.
   `validateDraft` reports a broken value as an error, so `saveTheme` refuses it. `preview` returns
   `false` and applies nothing, since it writes the draft to `:root` and the bridges. The seed picker
-  has alpha disabled, since a seed is `#rrggbb`.
+  has alpha disabled, so it emits `#rrggbb` (the rule allows any colour literal as a seed; an
+  alpha-bearing 8-digit hex is not one). That and the shells' logging of skipped themes are
+  UNCOVERED by tests (UI wiring; the engine side of each is tested).
+- **Client, saved themes the rule now refuses**: `loadUserThemes` keeps them as `unusableThemes()`.
+  They still exist in the store and count toward the user's cap, but no picker can reach them, so the
+  editor lists them ("Saved themes that can no longer be used") with a Delete button, and
+  `deleteTheme` accepts their ids. Before #310 a cyclic saved theme (#88) was orphaned the same way.
 
 ## Performance notes
 

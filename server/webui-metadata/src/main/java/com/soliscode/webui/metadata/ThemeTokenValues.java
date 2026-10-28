@@ -68,11 +68,11 @@ public final class ThemeTokenValues {
     /**
      * The first token name or value in a raw {@code themes[]} entry that breaks the rule, as a message
      * naming the token (never echoing the value, which may be hostile), or {@code null}. Checks every
-     * position the client reads (interpreter.ts): a color theme's {@code ref.ramps}, {@code ref.series},
-     * {@code ref.seeds} (literal colours, names the seed-name rule), {@code semantic} and
-     * {@code component}, and a top-level {@code tokens.series} too (stricter than the client, which
-     * ignores it); a density theme's {@code tokens}. Non-string and empty values are skipped, as the
-     * client's {@code strRecord} drops them.
+     * position the client reads (interpreter.ts, resolve.ts): a color theme's top-level {@code series}
+     * (preferred, as the resolver reads it) and {@code ref.series}, {@code ref.seeds} (literal colours,
+     * names the seed-name rule), {@code ref.ramps}, {@code semantic} and {@code component}; a density
+     * theme's {@code tokens}. Non-string and empty values are skipped, as the client's {@code strRecord}
+     * drops them.
      */
     public static String themeTokenError(final JsonNode theme) {
         final JsonNode tokens = theme.path("tokens");
@@ -157,7 +157,7 @@ public final class ThemeTokenValues {
         return (parts.length == 3 || parts.length == 4) && Arrays.stream(parts).allMatch(ThemeTokenValues::isNumber);
     }
 
-    /** A plain decimal: an optional sign, digits, at most one point, at least one digit (a character scan). */
+    /** A plain decimal: an optional sign, digits, at most one point with a digit after it (a character scan). */
     private static boolean isNumber(final String part) {
         int digits = 0;
         int points = 0;
@@ -167,6 +167,10 @@ public final class ThemeTokenValues {
                 digits++;
             } else if (c == '.') {
                 points++;
+                // CSS needs a digit after the point ({@code 3.} is not a number there).
+                if (i + 1 >= part.length() || part.charAt(i + 1) < '0' || part.charAt(i + 1) > '9') {
+                    return false;
+                }
             } else if (!(i == 0 && (c == '+' || c == '-'))) {
                 return false;
             }

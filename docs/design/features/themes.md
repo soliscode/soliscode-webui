@@ -121,7 +121,9 @@ metadata: [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
 `semantic` map (the ~15 editable anchors, carrying values), a `component` map (overrides; each
 otherwise aliases an anchor), a top-level `series` array (the categorical chart ramp), and an
 **optional** `ref` (seeds) for the generated-ramp path. Values may be literal colors or references
-(`var(--sc-color-*)` / `var(--sc-ref-*)`). App may set default theme ids. Built-in themes ship with
+(`var(--sc-color-*)` / `var(--sc-ref-*)`): a reference is the whole value, and a literal colour is
+`#rgb`, `#rrggbb` or `rgb()`/`rgba()` (a density value is a `px` length). Anything else is refused,
+since token values reach CSS and ECharts' HTML unescaped (#310; theme-engine.md, "Token values"). App may set default theme ids. Built-in themes ship with
 `@soliscode/theme` in the same shape. **User themes use the
 identical schema but persist via the Theme service, not the Application Definition.** The theme
 pickers and OS-sync flag live in the global settings scope.

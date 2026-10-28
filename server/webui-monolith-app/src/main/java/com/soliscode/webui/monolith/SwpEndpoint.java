@@ -761,7 +761,7 @@ public final class SwpEndpoint {
             // ONE line for all three, so no resource can be the one left logging the id raw (#267). The
             // resource is one of the three constants here; the id is the client's.
             stored.ifPresentOrElse(reply::addEntries, () -> log.debug(
-                    "WS_PUT {} rejected (resource limit) for id \"{}\"", put.getResource(),
+                    "WS_PUT {} rejected (resource limit or content) for id \"{}\"", put.getResource(),
                     UntrustedText.forLog(put.getId(), UntrustedText.LOG_LIMIT)));
         }
         session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());

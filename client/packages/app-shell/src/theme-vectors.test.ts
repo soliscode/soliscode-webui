@@ -9,7 +9,7 @@ import { parseAppModel } from './interpreter.js';
 
 // The TS half of the app-theme token-graph cross-language contract (#88), run through the REAL client
 // pipeline the server mirrors: parseAppModel() normalizes the raw themes[] entry (interpretThemes: strRecord
-// empty-drop, ref.series) and ThemeEngine.registerThemes aliases (alias.ts) + trial-flattens it. A
+// empty-drop, top-level series else ref.series) and ThemeEngine.registerThemes aliases (alias.ts) + trial-flattens it. A
 // token-reference cycle (color OR density) is fail-closed — the theme is SKIPPED, never registered — while
 // an unresolved reference is TOLERATED (registered; the ref flattens to ''). The SAME cases are asserted
 // server-side by ThemesVectorTest; neither side may drift from this corpus.

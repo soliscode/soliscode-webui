@@ -52,8 +52,8 @@ function isLength(value: string): boolean {
 }
 
 /**
- * Whether `part` is a plain decimal number: an optional sign, digits, at most one point, at least one
- * digit. A character scan, not a regex: no backtracking on untrusted input.
+ * Whether `part` is a plain decimal number: an optional sign, digits, at most one point with a digit
+ * after it. A character scan, not a regex: no backtracking on untrusted input.
  */
 function isNumber(part: string): boolean {
   let digits = 0;
@@ -64,6 +64,11 @@ function isNumber(part: string): boolean {
       digits++;
     } else if (c === 46) {
       points++;
+      // CSS needs a digit after the point (`3.` is not a number there, though JS reads it).
+      const next = part.charCodeAt(i + 1);
+      if (!(next >= 48 && next <= 57)) {
+        return false;
+      }
     } else if (!(i === 0 && (c === 43 || c === 45))) {
       return false;
     }
