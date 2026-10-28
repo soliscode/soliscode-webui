@@ -8,7 +8,7 @@ description: >-
   design docs / ADRs and before writing the code for that change.
 tools: Read, Grep, Glob, Bash
 model: opus
-effort: xhigh
+effort: max
 color: purple
 ---
 

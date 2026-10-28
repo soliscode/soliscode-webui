@@ -8,7 +8,7 @@ description: >-
   severity and a verdict, or an all-clear. Use it before merging any MR.
 tools: Read, Grep, Glob, Bash
 model: opus
-effort: xhigh
+effort: max
 color: red
 ---
 
