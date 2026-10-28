@@ -47,6 +47,9 @@ describe('the panel pack kit (#276)', () => {
       'finance.time-and-sales / every slot bound',
       'finance.time-and-sales / only the required slots bound',
       'finance.time-and-sales / every value absent',
+      'finance.depth-ladder / every slot bound',
+      'finance.depth-ladder / only the required slots bound',
+      'finance.depth-ladder / every value absent',
     ]);
   });
 });
@@ -95,6 +98,60 @@ describe('finance.time-and-sales: the exact declaration (#297)', () => {
           id: 'finance.timeAndSales.downColor',
           type: 'color',
           title: 'Down-tick colour',
+          scopes: ['global', 'app', 'panel'],
+        },
+      ],
+    });
+  });
+});
+
+describe('finance.depth-ladder: the exact declaration (#298)', () => {
+  it('matches the published declaration exactly', () => {
+    const vt = [...(parsePackDeclaration(declaration).declaration?.viewTypes.values() ?? [])].find(
+      (v) => v.name === 'depth-ladder'
+    );
+    expect(vt).toEqual({
+      type: 'finance.depth-ladder',
+      name: 'depth-ladder',
+      title: 'Depth ladder',
+      data: { mode: 'rows', window: 105, sort: { slot: 'price', dir: 'desc' } },
+      slots: {
+        symbol: { types: ['string'], required: true },
+        price: { types: ['decimal', 'float64'], required: true },
+        bidSize: { types: ['int64', 'float64', 'decimal'], required: true },
+        askSize: { types: ['int64', 'float64', 'decimal'], required: true },
+        volume: { types: ['int64', 'float64', 'decimal'], required: false },
+        last: { types: ['bool'], required: false },
+      },
+      options: [
+        {
+          id: 'levels',
+          type: 'integer',
+          title: 'Most rows shown',
+          default: 25,
+          minimum: 5,
+          maximum: 101,
+        },
+        {
+          id: 'tickSize',
+          type: 'string',
+          title: 'Tick size (empty: derived from the prices)',
+          default: '',
+        },
+        { id: 'autoCenter', type: 'boolean', title: 'Auto-center', default: true },
+        { id: 'volumeColumn', type: 'boolean', title: 'Volume column', default: true },
+      ],
+      settings: [
+        {
+          id: 'finance.depthLadder.bidColor',
+          type: 'color',
+          title: 'Bid colour',
+          scopes: ['global', 'app', 'panel'],
+        },
+        {
+          id: 'finance.depthLadder.askColor',
+          type: 'color',
+          title: 'Ask colour',
           scopes: ['global', 'app', 'panel'],
         },
       ],

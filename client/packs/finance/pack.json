@@ -218,6 +218,51 @@
           "scopes": ["global", "app", "panel"]
         }
       ]
+    },
+    {
+      "name": "depth-ladder",
+      "title": "Depth ladder",
+      "data": { "mode": "rows", "window": 105, "sort": { "slot": "price", "dir": "desc" } },
+      "slots": {
+        "symbol": { "types": ["string"], "required": true },
+        "price": { "types": ["decimal", "float64"], "required": true },
+        "bidSize": { "types": ["int64", "float64", "decimal"], "required": true },
+        "askSize": { "types": ["int64", "float64", "decimal"], "required": true },
+        "volume": { "types": ["int64", "float64", "decimal"], "required": false },
+        "last": { "types": ["bool"], "required": false }
+      },
+      "options": [
+        {
+          "id": "levels",
+          "type": "integer",
+          "title": "Most rows shown",
+          "default": 25,
+          "minimum": 5,
+          "maximum": 101
+        },
+        {
+          "id": "tickSize",
+          "type": "string",
+          "title": "Tick size (empty: derived from the prices)",
+          "default": ""
+        },
+        { "id": "autoCenter", "type": "boolean", "title": "Auto-center", "default": true },
+        { "id": "volumeColumn", "type": "boolean", "title": "Volume column", "default": true }
+      ],
+      "settings": [
+        {
+          "id": "finance.depthLadder.bidColor",
+          "type": "color",
+          "title": "Bid colour",
+          "scopes": ["global", "app", "panel"]
+        },
+        {
+          "id": "finance.depthLadder.askColor",
+          "type": "color",
+          "title": "Ask colour",
+          "scopes": ["global", "app", "panel"]
+        }
+      ]
     }
   ]
 }

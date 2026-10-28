@@ -87,7 +87,7 @@ Status as of 2026-10-28, established from `app-shell.tsx` `mountViewContent` (th
 | Order book | **finance pack** | **done** (#295): `finance.order-book` | [features/packs/finance-order-book.md](../features/packs/finance-order-book.md); its draw rule is shared by the book panels |
 | Depth chart | **finance pack** | **done** (#296): `finance.depth-chart` | [features/packs/finance-depth-chart.md](../features/packs/finance-depth-chart.md); the order book's draw rule and colour helper |
 | Time and sales | **finance pack** | **done** (#297): `finance.time-and-sales` | [features/packs/finance-time-and-sales.md](../features/packs/finance-time-and-sales.md); the `trades` table (#294) |
-| Depth ladder | finance pack | gap | #298 (the data is #294's `book` table) |
+| Depth ladder | **finance pack** | **done** (#298): `finance.depth-ladder` | [features/packs/finance-depth-ladder.md](../features/packs/finance-depth-ladder.md); the `book` table (#294) |
 | Code or text editor (`editor`, Monaco) | — | not built | **out of scope** (Phase 2/3). Publish accepts `editor` today and no client renders it, so it is removed from the accepted set (ADR-0045 D2). |
 | Geographic, scientific and operations packs | future packs | — | out of scope for this release |
 
