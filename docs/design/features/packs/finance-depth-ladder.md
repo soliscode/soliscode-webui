@@ -22,7 +22,8 @@ Clicking a level to trade is the defining feature of a trading ladder. It needs 
 able to send a command, which contract 2 adds (ADR-0048, #299): the ladder declares `buy` and `sell`
 intents, and an application that maps them gets click-to-trade ("Click to trade", below). Without a
 mapping the ladder is read-only, as #298 shipped it. The other finance panels keep the pack's narrowed
-read-only context (`read-only-context.ts`, #296/#297); only the ladder's mount adds `commands`.
+read-only context (`read-only-context.ts`, #296/#297) or a context without `commands`; only the ladder's
+mount receives `commands` (ADR-0048 D4).
 
 The view type is named `depth-ladder`, not `depthLadder` as the issue wrote it: SDK view-type names
 match `[a-z][a-z0-9-]*`. Option ids use American spelling (`autoCenter`), as the SDK's `color` and the
@@ -429,5 +430,5 @@ only the wiring.
     ONE value, while the unpaused spec above sees at least two in the same time (its mutation, "never
     pause", turns this red);
   - after the pointer leaves, the anchor moves again within the unpaused spec's window.
-- The module scan also proves that `commands` is read only by `depth-ladder.ts`: no other finance
-  module names it.
+- `pack.test.ts` proves that only the ladder's mount receives `commands`: every other finance mount
+  gets a context without the key (ADR-0048 D4).

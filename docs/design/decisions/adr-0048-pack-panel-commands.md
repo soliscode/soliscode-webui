@@ -48,8 +48,11 @@ Each fact names the command that proves it.
    - Publish checks that each key is a param of the command and each value parses
      (`MetadataValidator.validateCommandBind`, `:1580-1606`).
    - The Java parser answers root and member questions at token level (`ExprParser.readsRoot`,
-     `readsMember`, `resolvesMembers`, `:139-205`), pinned against the TS AST answers
-     (`expr/src/roots.ts`) by the shared action vectors.
+     `readsMember`, `resolvesMembers`, `:139-205`); the TS side answers them from its AST
+     (`expr/src/roots.ts`). **Nothing shared pins the two today**: the shared runner
+     (`ExprVectorTest.java:28-32`, over `metadata/vectors/expr/expressions.json`) asserts parse
+     acceptance only, and each language tests its root helpers separately (`ExprParserTest`,
+     `roots.test.ts`). D2 adds the shared fixture.
    - The expression language has no conditional. Proof: `BINARY_LEVELS` and `primary()` in
      `ExprParser.java:49-56`, `:445-475`.
 5. **Forbidden commands are hidden per session, not removed.** `MetadataFilter.forbiddenCommands`
@@ -59,16 +62,30 @@ Each fact names the command that proves it.
 6. **The contract version is checked on both sides.**
    - Server: `PackDeclaration.SUPPORTED_CONTRACTS = Set.of(1)` (`PackDeclaration.java:33`), and
      `:94-99` refuses any other value.
-   - Shell: `packs.ts:298` refuses a module whose `contract` is not in `SUPPORTED_CONTRACTS`.
+   - Shell: `packs.ts:298` refuses a module whose `contract` is not in `SUPPORTED_CONTRACTS`. It
+     compares the module's id and version with the declaration's (`:304`) but **not its contract**, so
+     a module and its declaration can disagree on the contract today.
    - SDK: `definePack` types `contract: 1` (`contract.ts:127-137`).
-7. **A pack view's content change always reloads it.** A pack view's `readopt` returns `needs-reload`
-   (`pack-view.ts:117`, `:139`, `:358`). The change key is the view's JSON (`model-diff.ts:247`) plus,
-   for a form only, its bound command's JSON (`commandJson`, `:185-189`).
+7. **A changed pack view keeps RUNNING on its old definition until the user reloads it.**
+   - A pack view's `readopt` returns `needs-reload` (`pack-view.ts:117`, `:139`, `:358`). The change key
+     is the view's JSON (`model-diff.ts:247`) plus, for a form only, its bound command's JSON
+     (`commandJson`, `:185-189`).
+   - On a breaking or needs-reload change the shell BADGES the panel and keeps the mount running
+     (`app-shell.tsx:5918-5955`: "running on a STALE definition … until the user reloads it").
+   - So a reload badge does not stop a stale mount from acting. A send must check the live model
+     itself (D3).
+   - The live model is `modelRef.current` (`app-shell.tsx:1437-1439`), which the form's
+     `editing.getCommand` already reads at submit time (`:3440`).
 8. **`config.command` is read as a view command for every view type** (#290): `ViewCommand.read`
    reads `/config/command` then `/command` (`ViewCommand.java:22-39`), called for every view
    (`MetadataValidator.java:868-875`).
    - Unaffected here: this design uses a new view key, `commands` (plural), never `command` or
      `config.*`. #290 stays its own fix.
+
+9. **Not every finance panel is narrowed today.** The depth chart, time and sales and the ladder
+   mount through `narrowContext` (`read-only-context.ts`). The candlestick passes the full context
+   (`client/packs/finance/src/candlestick.ts:73-77`), and so does the order book
+   (`order-book.ts:76-108`), which needs `selection` (`:324`, `:402`).
 
 ## Decision
 
@@ -133,8 +150,20 @@ A pack view may declare `commands`, an object keyed by intent:
 - An intent the application leaves out is **unavailable**: the panel is told so (D3) and offers no
   way to send it. A pack view with no `commands` sends nothing.
 
-**Publish refuses**, naming the path (Java, `ViewBindings.checkPackView`, beside the slot and option
-checks):
+**Where publish checks it.** Not in `ViewBindings.checkPackView`: it receives the pack, the table and
+the settings (`ViewBindings.java:39-67`), but no command catalog. The checks run in
+`MetadataValidator.Context`, which already sees `commands[]`, at the view loop beside the
+`ViewBindings.checkView` call (`:877`), through a new class `ViewCommandMappings.check(view, viewType,
+commandShapes, err)`.
+- `commandShapes` is a map from command id to `CommandShape(params, required)`. It is built in the
+  first pass where `commandParams` is built today (`:229-233`, `:371-390`), which records only the
+  param ids; it gains the required ones. `commandParams` becomes a view of it.
+- The per-entry bind check (an object; each key a param; each value a parsing string) moves out of
+  the private `validateCommandBind` (`:1580-1606`) into a static `CommandBinds.check(bind, base,
+  commandId, params, err)`. The action target and the view mapping both call it, so the two cannot
+  drift. Its messages are unchanged, and the existing action vectors pin that.
+
+**Publish refuses**, naming the path:
 
 1. `commands` on a core view type, or below `metadataVersion` 1.23.
 2. `commands` that is not an object; an entry that is not an object, or whose keys are not exactly
@@ -149,8 +178,17 @@ checks):
    (`intent.qty`) is a publish error, not a click that silently fails.
    - The free-root question needs one new token-level helper beside `readsRoot`: `rootsOf(source)`,
      every IDENT that is not a property, not a keyword literal, not `in`, and not a builtin callee.
-   - Its TS twin is the existing AST walk (`roots.ts`), pinned by new cases in
-     `metadata/vectors/expr/`, which both languages run.
+   - Its TS twin is the existing AST walk (`roots.ts`), with a new `rootsOf(expr)` beside
+     `referencesRoot`.
+   - **The pin is a new shared fixture**, `metadata/vectors/expr/roots.json`. Each case is
+     `{ source, roots: [...], members: { "<root>": [...] | null } }`:
+     - `roots`: the free roots, sorted;
+     - `members`: per root, the static member names, or `null` when a use is not `root.<ident>`
+       (`resolvesMembers` false, `memberPathsOf` undefined).
+   - New runners on both sides assert the case exactly: `ExprRootsVectorTest` (Java) and
+     `roots.vectors.test.ts` (TS).
+   - The cases cover keyword literals, `in`, the `size`/`has` callees, string contents that look like
+     idents, `a.intent` (a property, not a root), `intent[x]`, a bare `intent`, and nesting.
 7. A REQUIRED command param that is not bound. A mapping has no form to supply it, so it would fail
    on every click.
 
@@ -163,9 +201,23 @@ send.
 malformed one, which makes that intent unavailable, never a broken panel. A dropped entry is logged
 once per view with the reason.
 
-**Reload.** The view's change key (Fact 7) gains the JSON of every command its mapping names, as a
-form's does. A republish that changes a mapped command's params badges the panel for reload rather
-than leaving it sending against the old definition.
+**A stale mount never sends.** A badged panel keeps running (Fact 7), so the badge alone would let a
+mount send through a mapping the application has since changed.
+- At mount, the shell records the MAPPING KEY: the JSON of the view's interpreted `commands`, plus
+  the JSON of each command it names.
+- `available` and `send` recompute that key from the live model (`modelRef.current`: the same panel
+  and view, by id) on every call.
+- If the key differs, or the view is gone, the mount is STALE:
+  - `available` answers false for every intent;
+  - `send` answers `not-sent`, "This panel's commands changed. Reload the panel.", and sends nothing.
+- That covers:
+  - a remap;
+  - a change to a mapped command's definition;
+  - a mapping the role filter now drops (Fact 5): the entry is gone from the live model, so the key
+    differs.
+- Each case has a test with the panel left mounted.
+- The view's change key (Fact 7) also gains the JSON of every command its mapping names, as a form's
+  does, so such a change badges the panel as well.
 
 ### D3. The contract: `ctx.commands`, contract 2
 
@@ -188,11 +240,27 @@ export interface PanelCommands {
   send(intent: string, params: Readonly<Record<string, IntentValue>>): Promise<CommandOutcome>;
 }
 
-export interface PanelContext {
-  // …contract 1's members, unchanged…
+/** Contract 1's context, unchanged. A contract-1 mount is typed against it and cannot name `commands`. */
+export interface PanelContext { /* …contract 1's members… */ }
+
+/** Contract 2's context: contract 1's plus `commands`. */
+export interface PanelContext2 extends PanelContext {
   readonly commands: PanelCommands;
 }
+export type MountPanel2 = (element: HTMLElement, ctx: PanelContext2) => PanelInstance;
+
+export function definePack(pack: { id; version; contract: 1; views: Record<string, MountPanel> }): PackModule;
+export function definePack(pack: { id; version; contract: 2; views: Record<string, MountPanel2> }): PackModule;
 ```
+
+**The contract is in the types and at runtime.**
+- A contract-1 pack's mounts receive a `PanelContext`, so naming `ctx.commands` does not type-check.
+- The shell builds a context with `commands` only for a module whose contract is 2. A contract-1
+  module's context object has no `commands` key at all; a test pins that.
+- `checkModule` (`packs.ts`) also refuses a module whose `contract` differs from its declaration's
+  (Fact 6), as it refuses a mismatched id or version. That is tested both ways.
+- A contract-2 pack may still type a mount as `MountPanel`, since `PanelContext2` is a
+  `PanelContext`. That is how a panel that must not send declares so (D4).
 
 **`send`**, in the shell (`app-shell/src/pack-commands.ts`, new):
 
@@ -222,12 +290,11 @@ param names (D1), so a per-field map would name fields the pack has never heard 
 **Versioning: contract 2 is contract 1 plus `commands`.**
 - The server and the shell accept contracts **1 and 2** (`SUPPORTED_CONTRACTS = {1, 2}` on both
   sides).
-- A contract-1 module gets the same context. It never reads `commands`, so nothing it relies on
-  changed.
+- A contract-1 module gets exactly contract 1's context (above).
 - Contract 2 exists so that an older server REFUSES a declaration with `commands` by its contract
   ("unsupported panel contract: 2"), instead of by an unknown key, and so an older shell refuses the
   module rather than mounting a pack that calls a member it lacks.
-- `definePack` takes `contract: 1 | 2`.
+- `definePack` is overloaded by contract (above).
 - The pack template moves to 2, so `tools/pack-template/verify.sh` runs.
 - The shared-module set is unchanged.
 
@@ -239,9 +306,17 @@ the page), and the server's checks are the enforcement.
 
 The ladder declares `buy` and `sell` (D1's example) and becomes contract 2 with the rest of the pack.
 
-The other finance panels keep the read-only narrowed context (`read-only-context.ts`). Only the
-ladder's mount adds `commands`, and the module scan keeps proving that the other panels cannot reach
-it.
+**Only the ladder can reach `commands`, by construction, not by a name scan.** The finance pack
+becomes contract 2, so the shell hands EVERY finance mount a `PanelContext2` (Fact 9).
+- The pack's registration (`index.ts`) wraps every other mount in a narrowing that drops `commands`:
+  - the depth chart and time and sales keep `narrowContext` (read-only), which never copied it;
+  - the candlestick and the order book get a new `withoutCommands(ctx)`, which keeps everything
+    else, including the order book's `selection`.
+- Each is typed `MountPanel` (contract 1's context), so its source cannot name `commands`.
+- The ladder's mount builds `narrowContext(ctx)` plus `commands`.
+- `pack.test.ts` mounts every view type through the registration with a context that HAS `commands`,
+  and asserts that the context each inner mount received has no `commands` key, except the ladder's.
+  Its mutation, unwrapping one mount, turns it red.
 
 The detail is in [finance-depth-ladder.md](../features/packs/finance-depth-ladder.md), "Click to
 trade". In short:
