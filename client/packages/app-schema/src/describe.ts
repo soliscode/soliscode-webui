@@ -265,6 +265,16 @@ const view: Described = obj(
       "Defaults for the settings this view's type consumes, for this panel (1.22, ADR-0045 D7).",
       leaf("The setting's default here.")
     ),
+    commands: map(
+      "A PACK view (1.23): each command intent its type declares, mapped onto one of the app's commands (ADR-0048 D2).",
+      obj('An intent mapping.', {
+        command: leaf('The `commands[]` id the intent sends.'),
+        bind: map(
+          "Each of the command's params, bound by an action expression over `intent` (`intent.price`, `'BUY'`).",
+          leaf('An action expression.')
+        ),
+      })
+    ),
     params: map(
       "The view's params (1.11, ADR-0033 §View parameters): each a filter on the table, with its control.",
       obj('A view param.', {

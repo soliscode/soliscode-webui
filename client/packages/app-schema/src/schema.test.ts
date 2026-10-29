@@ -202,6 +202,14 @@ const CLAIMED: Record<string, string> = {
   'a settingDefault of the wrong type': '/panels/0/view/settingDefaults/probe.upColor',
   'a core view default for a setting it does not consume': '/panels/0/view/settingDefaults',
   'bind on a core view is refused': '/panels/0/view',
+  '#299 a key that is not a declared intent': '/panels/0/view/commands',
+  '#299 a mapping that is not an object': '/panels/0/view/commands/buy',
+  '#299 a mapping with an unknown key': '/panels/0/view/commands/buy',
+  '#299 a mapping with no command': '/panels/0/view/commands/buy',
+  '#299 a mapping with no bind': '/panels/0/view/commands/buy',
+  '#299 a bind value that is not a string': '/panels/0/view/commands/buy/bind/qty',
+  '#299 commands on a core view type': '/panels/0/view',
+  '#299 commands not an object': '/panels/0/view/commands',
   'on a virtual table whose schema is not given, slot COLUMNS are not checked but slot NAMES still are':
     '/panels/0/view/bind',
 };
