@@ -323,7 +323,8 @@ event's target is the root, so typing in the field never scrolls the ladder.
    - On `pointerup` it records the RELEASE: the cell, its painted price, the symbol, and whether the
      ladder is armed. The gesture is judged as it stood at the release (round 6). A pointer that
      cannot hover (a touch) gets `pointerleave` AFTER `pointerup` and BEFORE `click` (Pointer Events),
-     and leaving re-arms; so a disarm during the hold survives the leave, and the leave does not
+     and the last pointer leaving re-arms; so a disarm during the hold survives the leave, and the
+     leave does not
      discard the gesture.
    - The `click` must land on the same cell as the press and the release, with the same painted price and
      symbol.
@@ -385,10 +386,13 @@ pointer that has not moved, and a click then lands on a price the user did not a
 
   Each one, while PAUSED, DISARMS trading: `data-disarmed` on the root, and a click says "Prices
   moved: move off the ladder and back to trade" and sends nothing.
-- `pointerleave` re-arms. The next `pointerenter` starts armed, on rows the user can now see.
-- So the owner's rule holds in the form that matters. Auto-center never moves the anchor under the
-  cursor. Anything else that re-lays the rows under it, which cannot be held back, leaves the ladder
-  unable to trade until the pointer has left. No cell changes under a still cursor and then trades.
+- The LAST pointer over the ladder leaving re-arms (the pause is per pointer, below). A pointer
+  entering while another holds the ladder disarmed does not re-arm it.
+- So the owner's rule holds in the form that matters, for a pointer the browser has reported
+  (`pointerenter`). Auto-center never moves the anchor under it. Anything else that re-lays the rows
+  under it, which cannot be held back, leaves the ladder unable to trade until the pointer has left.
+  No cell changes under such a pointer and then trades. The one case the browser does not report is
+  recorded below ("One known gap").
 - **Detection compares paints, not causes.** Paints are coalesced: wheel, Center, data, resize and
   theme changes share one frame (`schedule` in `depth-ladder.ts`), so a frame has no single cause.
   - Each paint records what it LAID OUT: the state, the symbol, the grid (tick and origin), the
@@ -410,9 +414,29 @@ pointer that has not moved, and a click then lands on a price the user did not a
 - PAUSED is per POINTER (round 7): the ladder keeps the ids of the pointers over it (added on
   `pointerenter`, removed on `pointerleave` and `pointercancel`, cleared when hidden), and is paused
   while any is. A finger tapping the quantity field and leaving does not unpause under a mouse that
-  still rests there. The LAST pointer leaving, the panel being hidden (`visibility` false), and
-  dispose clear PAUSED and re-arm.
+  still rests there. The LAST pointer leaving, and the panel being hidden (`visibility` false), clear
+  PAUSED and re-arm. Dispose removes the ladder.
 - Clearing PAUSED schedules a paint, which re-centers at once if the focus left the band meanwhile.
+  While hidden no paint runs, so a hidden ladder re-centers when it is shown again.
+
+**One known gap, recorded (design round 8): a panel shown again under a still mouse.**
+- The ladder knows a pointer is over it only when the browser reports one (`pointerenter`).
+- Hiding the panel clears that record. A dockview keep-alive panel is hidden with `visibility:hidden;
+  pointer-events:none`, and the browser delivers the leave.
+- If the panel is then shown again with the mouse unmoved, which only keyboard-driven panel switching
+  does, nothing re-reports the pointer until the ladder next lays out.
+- Until then the ladder is unpaused, so ONE market move can re-center it under the still cursor.
+  Measured in Chromium and WebKit: one re-center, then `pointerenter` arrives and later moves are held.
+- The bound:
+  - the backstop refuses a press within 500 ms of that re-center, and of the show itself;
+  - only a press after that, on the moved cell, without the mouse having moved, trades a cell that
+    moved under it;
+  - a mouse tab switch moves the pointer through the tab strip, which the browser reports normally.
+- **Accepted for now.** The alternative keeps the pointer record across a hide and ignores leaves
+  delivered while hidden. Its cost is a "Paused" that sticks after a pointer moved away while the
+  panel was hidden, until the pointer passes over the ladder again. That trade-off is the owner's to
+  revisit.
+
 - **The backstop (round 5).** The pause protects a pointer already over the ladder, and nothing before
   it got there.
   - A touch has no hover: `pointerenter` comes WITH the tap, so a re-center in the moment before the
@@ -497,8 +521,8 @@ only the wiring.
     first press over a quiet book that came out of `display:none` is armed (geometry read after
     layout); the backstop judges a press by its `timeStamp`; a panel shown again starts the backstop;
   - the pause, with trading on AND off: pointerenter sets `data-paused`, and a focus leaving the band does not move the anchor
-    (the same frame without the pause does); wheel, keys and Center still move it; pointerleave, hidden
-    and dispose clear it and re-center at once; a focus leaving the band while paused leaves the anchor;
+    (the same frame without the pause does); wheel, keys and Center still move it; pointerleave clears it and re-centers at
+    once; hidden clears it (it re-centers when shown); a focus leaving the band while paused leaves the anchor;
   - only the ladder gets `commands`: the narrowed context plus `commands` in its sole mount call, and
     the module-graph scan
     adapted to a panel with DOM handlers (it keeps the `selection` and indirect-`ctx` bans, allows
@@ -527,7 +551,8 @@ only the wiring.
     leave before click (round 6), with auto-center off so nothing re-lays before the tap;
 - round 7's gesture records: a press made while disarmed never trades across a mid-hold leave and
   return or a hide and show; a cancel voids the press; another pointer's release is not the gesture's;
-  a press outside the rows resets the records; `detail` 0 is silent; leaving the book state clears a
+  a press outside the rows resets the records, and a click elsewhere in the ladder consumes them;
+  another pointer's leave re-arming mid-hold does not let a disarmed press trade; `detail` 0 is silent; leaving the book state clears a
   pending gesture; a finger leaving does not unpause under a resting mouse;
 - `pack.test.ts` proves that only the ladder's mount receives `commands`: every other finance mount
   gets a context without the key (ADR-0048 D4).

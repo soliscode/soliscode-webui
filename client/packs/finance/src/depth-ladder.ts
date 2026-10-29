@@ -706,8 +706,9 @@ function mount(
     if (cell === undefined || (side !== 'buy' && side !== 'sell') || state !== 'book') {
       return;
     }
-    // `press.armed` is a second line, UNVERIFIED by any test: today the only way to re-arm mid-hold is
-    // the holding pointer leaving, and that leave already voids its press (onLeave).
+    // Armed at BOTH ends (round 7). The press's half is needed: ANOTHER pointer's leave that empties
+    // `over` re-arms mid-hold without voiding this press (a finger leaves while an untracked mouse holds;
+    // design round 8, B), and only this check refuses it.
     if ((press !== undefined && !press.armed) || (release !== undefined && !release.armed)) {
       say(DISARMED_TEXT);
       return;

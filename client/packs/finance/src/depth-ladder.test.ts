@@ -1666,9 +1666,15 @@ describe('finance.depth-ladder: review round 7 (#299)', () => {
     expect(h.sent).toEqual([]);
   });
 
-  it('a press outside the rows resets the records, so a later click cannot reuse a stale press', () => {
+  it('a gesture whose click lands elsewhere in the ladder is consumed there, and a press outside the rows resets the records', () => {
     const h = ready();
     const bid = bidAt(h, '100.00');
+    const caption = rootOf(h).querySelector('.sc-fin-dl__caption') ?? rootOf(h);
+    pe(bid, 'pointerdown');
+    pe(caption, 'pointerdown'); // a new press outside the rows: the old press is gone
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
     pe(bid, 'pointerdown');
     pe(bid, 'pointerup');
     // The gesture's click landed elsewhere in the ladder (the bar): consumed there.
@@ -1720,6 +1726,23 @@ describe('finance.depth-ladder: review round 7 (#299)', () => {
     runFrames();
     expect(rootOf(h).hasAttribute('data-paused')).toBe(false);
     expect(middle(h)).toBe('100.04');
+  });
+
+  it('another pointer leaving mid-hold re-arms, but a press made while disarmed still does not trade', () => {
+    const h = ready();
+    enter(h, 9); // a finger is over the ladder: paused
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change();
+    runFrames(); // a link change: disarmed
+    clock += RELAY_GUARD_MS + 1;
+    const bid = bidAt(h, '100.01');
+    pe(bid, 'pointerdown', { pointerId: 1 }); // a mouse whose enter was never recorded presses
+    leave(h, 9); // the finger leaves: the set empties and re-arms
+    expect(rootOf(h).hasAttribute('data-disarmed')).toBe(false);
+    pe(bid, 'pointerup', { pointerId: 1 });
+    click(bid);
+    expect(h.sent).toEqual([]);
+    expect(h.element.querySelector('.sc-fin-dl__status')?.textContent).toBe(DISARMED_TEXT);
   });
 
   it('a whole gesture by one pointer still trades', () => {

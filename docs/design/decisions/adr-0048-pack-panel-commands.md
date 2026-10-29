@@ -243,7 +243,7 @@ mount send through a mapping the application has since changed.
   - The bound TABLE is deliberately not in the key (round 5). An ADDED column badges nothing
     (additive by doc 07), so a key that included the table would refuse every click with no badge.
   - A column RETYPE is breaking, so it is fenced by the pending set below, in the same synchronous
-    turn that swaps the model (`app-shell.tsx:6013` → `:6039` on the branch, with no `await` between them).
+    turn that swaps the model (`app-shell.tsx:6014` → `:6040` on the branch, with no `await` between them).
   - Each key component has a test for the fence and for the badge.
 - **The badge itself is also consulted.** The shell's pending-reload set (`app-shell.tsx:5918-5955 on main, :5947-6001 on the branch`,
   the set the badge shows from) is exposed to the pack view as `pendingReload(viewKey)`. A mount whose
@@ -419,8 +419,11 @@ trade". In short:
   in its ASK cell sends `sell`, with the symbol and the bar's quantity. Only the primary button
   trades, only in the book state, and only when that intent is available.
 - **Re-centering pauses while the pointer is over the ladder,** with or without trading mapped (the
-  owner's requirement). Auto-center never moves the anchor under the pointer. Re-lays the user did not
-  cause, which cannot be held back, disarm trading (below).
+  owner's requirement). Auto-center never moves the anchor under a pointer the browser has reported
+  (`pointerenter`). Re-lays the user did not cause, which cannot be held back, disarm trading (below).
+  One unreported case is recorded in the ladder doc ("One known gap", round 8): a panel shown again
+  under an unmoved mouse can re-center once before the browser reports the pointer. The backstop
+  bounds it, and it is accepted for now.
 - **A click trades only what was PAINTED.** It reads the symbol and the price from the last paint,
   never from `data.rows()`. The feed notifies a frame or more before the ladder paints, and a link
   change delivered but not yet drawn must not send the new symbol at a price of the old one (round 5).
