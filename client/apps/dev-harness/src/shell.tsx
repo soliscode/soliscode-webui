@@ -128,11 +128,8 @@ async function bootShell(): Promise<void> {
       return;
     }
     root = createRoot(rootEl);
-    // The framework's panel-event log (ADR-0032 §5). On in this repo's own apps — here and in the
-    // demo — and off by default everywhere else: the flag exists so a builtin panel does not land in
-    // an APPLICATION AUTHOR's catalog with no docs, no role gating and no publish validation, and
-    // these are the apps with no third party to surprise.
-    root.render(<AppShell model={model} connection={client} builtinEventLog />);
+    // The panel-event log is on because dev-harness.json asks for it (`chrome.eventLog`, ADR-0049).
+    root.render(<AppShell model={model} connection={client} />);
     rootEl.dataset['ready'] = 'true';
   } catch (error) {
     rootEl.textContent = `Failed to load application definition: ${String(error)}`;

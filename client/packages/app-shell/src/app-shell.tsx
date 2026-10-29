@@ -373,32 +373,9 @@ export interface AppShellProps {
   connection: ConnectionClient;
   /** Test seam: override the toast/sound backends. Production uses AntD + Web Audio. */
   notificationBackends?: { notifier: ToastNotifier; player: SoundPlayer };
-  /**
-   * Panel ids to open on a FRESH session (no saved workspace) — a first-run/default layout. Opened with
-   * autosave suppressed, so a fresh session always starts here until the user changes the layout (which
-   * then persists and restores). A saved workspace (even an intentionally empty one) takes precedence.
-   * Pass a stable array reference. Demo/showcase apps use this; the dev-harness leaves it unset.
-   */
-  defaultPanels?: string[];
-  /**
-   * First-run links (ADR-0031) — `{ sinkPanelId: [sourcePanelId, …] }` for {@link defaultPanels} that
-   * should already follow each other on a FRESH session, so a showcase app lands wired rather than
-   * making the user discover the link control (#92, whose colour-channel form this replaces).
-   *
-   * Declared in PANEL ids and resolved to instance ids at seed time; a source that is not among the
-   * opened defaults is skipped. Seeded alongside the default opens (same autosave suppression), so it
-   * persists with the layout on the first user change, and a saved workspace's edges take precedence.
-   * Pass a stable ref.
-   */
-  defaultLinks?: Record<string, string[]>;
-  /**
-   * Add the framework's panel-event log to the catalog (ADR-0032 §5, #176). Default **off**.
-   *
-   * Flag-gated because a builtin panel is otherwise injected into every app's catalog — including a
-   * customer's — with no docs, no role gating and no publish validation. It is a testing surface for
-   * the framework's own linking, so the dev-harness turns it on and nothing else does.
-   */
-  builtinEventLog?: boolean;
+  // The first-run panels and links and the event log were props here (defaultPanels, defaultLinks,
+  // builtinEventLog). Since 1.24 they are the APPLICATION's metadata (`defaultWorkspace`,
+  // `chrome.eventLog`; ADR-0049, #282): a served app needs no client code for them.
   /**
    * Where this window reads the installed panel packs (ADR-0045 D10, #275): `/packs/index.json` on the
    * page's own origin by default. `false` for an embedding with no `/packs` route: pack panels then say
@@ -1252,8 +1229,8 @@ function mountViewContent(
     // Gated on the PANEL, not just the view type. `sc-event-log` is a framework type the shell
     // injects and never parses, but nothing physically stops a document from naming it, and the
     // client has no publish step to refuse one (the same gap the `chrome.` context reservation
-    // exists for). Without this an app could mount the log inside its own panel with
-    // `builtinEventLog` off — reaching a flag-gated framework surface by writing a string. An app
+    // exists for). Without this an app could mount the log inside its own panel without asking for it
+    // (`chrome.eventLog`, ADR-0049) — reaching a gated framework surface by writing a string. An app
     // that names it gets `mountViewContent`'s "not yet supported" placeholder, which is the truth.
     //
     // No `makeHost`: the log has no subscription, no selection to report and no filter overlay to
@@ -1442,9 +1419,6 @@ function MainShell({
   model: initialModel,
   connection,
   notificationBackends,
-  defaultPanels,
-  defaultLinks,
-  builtinEventLog,
 }: AppShellProps): ReactElement {
   // The interpreted model is state, not just a prop: the shell adopts metadata changes live (doc 05)
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
@@ -1454,8 +1428,11 @@ function MainShell({
   // definition here and to every live refresh below — the log is an ORDINARY model panel, so the
   // catalog entry, the header's link controls, the instance-id mint, keep-alive and panel settings
   // all follow from that and none of them is a special case.
-  const eventLogOn = builtinEventLog === true;
-  const [model, setModel] = useState<AppModel>(() => withEventLog(initialModel, eventLogOn));
+  // Whether the log is on is the APPLICATION's choice (`chrome.eventLog`, ADR-0049), read from each
+  // model as it is adopted: a refresh can turn it on or off.
+  const [model, setModel] = useState<AppModel>(() =>
+    withEventLog(initialModel, initialModel.eventLog)
+  );
   // Latest model behind a ref so an already-open editable grid's command lookup stays current after a
   // live metadata update (the editing services read this, not a captured model snapshot). Set eagerly in
   // the refresh below (before the render effect) so re-adoption resolves against the new catalog.
@@ -5187,6 +5164,10 @@ function MainShell({
                 // panel anchors the layout; the rest TILE into TWO columns — each 'below' references the
                 // panel two slots earlier, so splits distribute across both columns instead of repeatedly
                 // halving the anchor (a 5th default left the anchor at 1/8 height — #124 review).
+                // The application's first run (ADR-0049), from the model as it stands now.
+                const firstRun = modelRef.current.defaultWorkspace;
+                const defaultPanels = firstRun?.panels;
+                const defaultLinks = firstRun?.links;
                 if (defaultPanels && defaultPanels.length > 0) {
                   restoringRef.current = true;
                   try {
@@ -5315,8 +5296,6 @@ function MainShell({
       openWith,
       connection,
       scheduleSave,
-      defaultPanels,
-      defaultLinks,
       panelLinks,
       adoption,
       initialModel.app.id,
@@ -6010,7 +5989,7 @@ function MainShell({
             const prev = modelRef.current;
             // Set the ref eagerly (the [model] effect lags a render) so re-adoption's fresh accessors —
             // editing.getCommand, the form readopt — resolve against the new catalog.
-            const adopted = withEventLog(next, eventLogOn);
+            const adopted = withEventLog(next, next.eventLog);
             modelRef.current = adopted;
             setModel(adopted);
             // Close any open row menu / command modal / intent picker (ADR-0019 B4b/B5a, #69): a breaking

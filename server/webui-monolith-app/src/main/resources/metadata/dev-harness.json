@@ -1,11 +1,12 @@
 {
-  "metadataVersion": "1.23",
+  "metadataVersion": "1.24",
   "app": {
     "id": "dev-harness",
     "version": "0.1.0",
     "title": "Dev Harness"
   },
   "chrome": {
+    "eventLog": {},
     "topbar": {
       "labelStyle": "icon"
     },

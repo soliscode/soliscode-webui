@@ -978,6 +978,19 @@ export interface AppModel {
   defaultThemes: { light?: string; dark?: string; density?: string };
   /** App-declared custom context types for panel linking (`org.soliscode.*`; ADR-0016, doc 07). */
   contextTypes: ContextTypeDecl[];
+  /**
+   * 1.24 (ADR-0049): what a user's FIRST RUN opens, and the direct links it seeds. Undefined when the
+   * app declares none (a first run then opens nothing, as before).
+   */
+  defaultWorkspace?: DefaultWorkspace;
+  /** 1.24 (ADR-0049): the app asked for the framework's panel-event log (`chrome.eventLog`). */
+  eventLog: boolean;
+}
+
+/** A first run's panels (in order) and its direct links, `{ sink: [source, …] }` (ADR-0049 D1). */
+export interface DefaultWorkspace {
+  readonly panels: readonly string[];
+  readonly links: Readonly<Record<string, readonly string[]>>;
 }
 
 interface Json {
@@ -1952,6 +1965,8 @@ interface SchemaGates {
   v122: boolean;
   /** 1.23+: a pack view's `commands` (ADR-0048, #299). */
   v123: boolean;
+  /** 1.24+: `defaultWorkspace` and `chrome.eventLog` (ADR-0049, #282). */
+  v124: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -2096,6 +2111,7 @@ export function parseAppModel(json: string): AppModel {
     v120: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 20,
     v122: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 22,
     v123: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 23,
+    v124: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 24,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -2333,7 +2349,35 @@ export function parseAppModel(json: string): AppModel {
     themes,
     defaultThemes,
     contextTypes,
+    ...(gates.v124 ? interpretFirstRun(root) : { eventLog: false }),
   };
+}
+
+/**
+ * 1.24 (ADR-0049): `defaultWorkspace` and `chrome.eventLog`. Lenient (ADR-0015): publish refuses a
+ * malformed one; should it reach the client anyway, the strings it finds are kept and anything else is
+ * dropped. An id naming no panel is skipped at open time, as it always was.
+ */
+function interpretFirstRun(root: Json): Pick<AppModel, 'defaultWorkspace' | 'eventLog'> {
+  const chrome = obj(root['chrome']);
+  const log = chrome['eventLog'];
+  const eventLog = typeof log === 'object' && log !== null && !Array.isArray(log);
+  const raw = root['defaultWorkspace'];
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { eventLog };
+  }
+  const node = raw as Json;
+  const panels = arr(node['panels']).filter((p): p is string => typeof p === 'string');
+  const links: Record<string, string[]> = {};
+  const rawLinks = node['links'];
+  if (typeof rawLinks === 'object' && rawLinks !== null && !Array.isArray(rawLinks)) {
+    for (const [sink, sources] of Object.entries(rawLinks as Json)) {
+      if (Array.isArray(sources)) {
+        links[sink] = sources.filter((x): x is string => typeof x === 'string');
+      }
+    }
+  }
+  return { eventLog, defaultWorkspace: { panels, links } };
 }
 
 /** Reserved id namespace for actions the framework lowers from `menus[]`; a metadata `name` may not use it. */
