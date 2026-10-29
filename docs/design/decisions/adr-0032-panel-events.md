@@ -1,6 +1,10 @@
 # ADR-0032 — Panel events: a non-retained delivery class on the link bus
 
 **Status**: Accepted
+**Amended by** [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) (#282): §5's
+`builtinEventLog` prop is removed. The application enables the log in its metadata (`chrome.eventLog`, with
+`requiredRoles`), which answers the gate's three concerns: the author asks for it, it is role-gated, and it
+is validated at publish.
 **Amends**: [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) (retention/de-dupe are no longer
 universal), [ADR-0031](adr-0031-direct-panel-links.md) (its "Unchanged" list), and
 [ADR-0028](adr-0028-panel-settings-menu.md) (framework panels may go through `mountPanel`)

@@ -1,6 +1,9 @@
 # ADR-0031 — Direct Panel-to-Panel Links (Replacing User-Facing Color Channels)
 
 **Status**: Accepted
+**Amended by** [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) (#282): the first-run
+links ("First-run seeded links") come from the application's `defaultWorkspace.links`; the `defaultLinks`
+prop is removed.
 **Date**: 2026-09-06
 **Amends**: [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) — the **user-facing** linking model
 only. Its context model, bus placement and emit/consume metadata stand unchanged; its FDC3 alignment

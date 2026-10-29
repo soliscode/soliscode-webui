@@ -51,7 +51,7 @@
   app needs are app code, and both move into metadata as release work:
   - the first-run layout (`DEFAULT_PANELS_BY_APP`, `apps/demo/src/shell.tsx:35`; doc 07 already
     names `defaultWorkspace`);
-  - enabling the event log (the `builtinEventLog` prop, `apps/demo/src/shell.tsx:185`). ADR-0032 §5
+  - enabling the event log (the `builtinEventLog` prop, `apps/demo/src/shell.tsx:187`). ADR-0032 §5
     made this an app-code gate on purpose, so moving it is an amendment of ADR-0032, designed with
     that work.
 - **G6. Public distribution.** All of the following:

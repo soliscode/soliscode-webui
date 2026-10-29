@@ -1,0 +1,220 @@
+# ADR-0049: the first-run layout and the event log come from metadata
+
+**Status**: Proposed (#282)
+**Issue**: #282 (doc 16 G5: an application from metadata alone; a prerequisite of the market app, #300)
+
+**Amends**
+- [ADR-0032](adr-0032-panel-events.md) §5: the event log is enabled by the application's metadata,
+  not by an app-code prop.
+- [ADR-0031](adr-0031-direct-panel-links.md), "First-run seeded links": the first-run links are
+  declared by the application's metadata, not by an app-code prop.
+
+## Context
+
+Doc 16 G5 requires an application served by the stock shell with no application-specific client code.
+Today three things a served app needs are app code, all in the demo client's entry, all keyed by app id
+(`client/apps/demo/src/shell.tsx`):
+
+1. `DEFAULT_PANELS_BY_APP` (`:35-44`): the panels opened on a user's first run, passed as
+   `AppShellProps.defaultPanels` (`:185`).
+2. `DEFAULT_LINKS_BY_APP` (`:65-70`): the direct links seeded on first run, passed as
+   `AppShellProps.defaultLinks` (`:186`, ADR-0031).
+3. `EVENT_LOG_APPS` (`:63`): the apps given the framework's panel-event log, passed as
+   `AppShellProps.builtinEventLog` (`:187`, ADR-0032 §5).
+
+A new application, such as the market app (#300), can only get any of them by editing that file.
+
+### Facts the design rests on
+
+Each fact names its source; the commands that prove them are in #282's notes.
+
+1. **When the defaults apply today** (`app-shell.tsx`, `handleLayoutReady`, `:5120-5240`). All of
+   these must hold:
+   - the window won the main-window claim;
+   - the user's workspace document (`${app.id}:default`, server-side, per user) loaded with no entry
+     or an empty document;
+   - the layout is still empty.
+
+   The panels open in order (the first is the anchor, the second goes right, the rest go below), with
+   autosave suppressed and no audit.
+   - Links are seeded through the audit-free `panelLinks.seed`, only between panels that opened.
+   - A saved workspace, even an empty one, is never re-seeded.
+   - A default naming a panel the model lacks is skipped silently (`openWith` returns at `:3490-3493`).
+2. **Role-forbidden panels never reach the client.** `MetadataFilter` prunes panels by `requiredRoles`
+   (`MetadataFilter.java:82-107`), and the actions and menus that open them. Every other top-level key
+   passes through unfiltered. An app-gated session gets a skeleton document with no panels (`:333-345`).
+3. **The event log is one model panel.** `withEventLog` adds `chrome.event-log` (view type
+   `sc-event-log`, `requiredRoles: []`) to `model.panels` when the flag is on and the app does not
+   declare that id (`event-log-view.ts:68-87`, `:392-398`).
+   - That gives one catalog entry and nothing else: no menus, no actions.
+   - It is applied again on every live metadata refresh (`app-shell.tsx:6013`).
+   - An app that names `sc-event-log` in its own panel gets a placeholder (`mountsEventLog`,
+     `:1251`), so the view type cannot be reached by writing a string.
+4. **ADR-0032 §5's reason for the gate.** "A builtin panel is otherwise injected into every app's
+   catalog — including an application author's — with no docs, no role gating and no publish
+   validation" (`adr-0032-panel-events.md:226-231`). The concern is an author being SURPRISED by a
+   panel they did not ask for. It is not about who may debug.
+5. **doc 07 names `defaultWorkspace`** (`07-metadata-schema.md:47`) as a placeholder with no shape.
+   Nothing parses it, and no validator rule exists.
+6. **Link usefulness** is decided by `inertReasonFor(emits, sinkConsumes)` (`link-candidates.ts`): a
+   link is useful when the source emits some context type the sink consumes. The link picker shows a
+   useless pair disabled, with the reason.
+7. **The bundled documents.**
+   - `demo.json` is at 1.9: its defaults are four panels and two links, and it has the event log.
+   - `demo-system.json` is at 1.20: five panels, no links, and the event log.
+   - `dev-harness.json` is at 1.23: no defaults, and the event log on through its own shell's prop
+     (`dev-harness/src/shell.tsx:135`).
+   - The demo and demo-system e2e suites assert the default panels and links (`market.spec.ts:64-91`,
+     `:141-158`; the e2e-system specs). The dev-harness `event-log.spec.ts` opens the log from the
+     catalog.
+
+## Decision
+
+### D1. `defaultWorkspace`: the first run, declared (metadataVersion 1.24)
+
+```json
+"defaultWorkspace": {
+  "panels": ["panel.watchlist", "panel.price-chart", "panel.blotter", "panel.order"],
+  "links": {
+    "panel.price-chart": ["panel.watchlist"],
+    "panel.blotter": ["panel.watchlist"]
+  }
+}
+```
+
+- **`panels`**: the panels a user's FIRST RUN of the app opens, in order, placed exactly as today's
+  defaults are (the first is the anchor, the second right of it, the rest below the panel two before).
+  Declaring geometry is not in this release: a split layout, sizes and several windows are a later
+  minor (`features/layout-and-windowing.md:151`).
+- **`links`**: `{ sinkPanelId: [sourcePanelId, …] }`, ADR-0031's shape, seeded on that first run
+  between panels that opened.
+- **When it applies** is exactly Fact 1, unchanged. Only the source of the list moves, from a prop to
+  the model.
+
+**Publish refuses** (1.24; below 1.24 the key is refused):
+1. `defaultWorkspace` that is not an object, or with a key other than `panels` and `links`.
+2. `panels` that is not an array of strings; an id that is not a declared panel; a duplicate; more
+   than 16 entries.
+3. `links` that is not an object of arrays of strings, or with any of:
+   - a sink or source that is not in `panels`;
+   - a panel linked to itself;
+   - a duplicate source;
+   - a pair that could carry nothing: the source's declared `linking.emits` types and the sink's
+     declared `linking.consumes` types do not intersect. This is the verdict `inertReasonFor` gives the
+     link picker, applied to the declared linking (Fact 6). A default that would sit there doing
+     nothing is a publish error, not a silent dead edge.
+
+**Roles.** `MetadataFilter` prunes `defaultWorkspace` for the session (Fact 2):
+- it drops each `panels` entry whose panel was pruned;
+- it drops each `links` entry whose sink was pruned;
+- it drops each pruned source.
+
+The client would skip them anyway (Fact 1). Pruning keeps the delivered document consistent and keeps
+a forbidden panel's id out of the session. The app-gated skeleton has no `defaultWorkspace`.
+
+**The client stays lenient** (ADR-0015). The interpreter (gate `v124`) reads `panels` as the strings
+it finds, and `links` as the string arrays it finds; anything else is dropped. Ids that name no panel
+are skipped at open time, as today.
+
+### D2. `chrome.eventLog`: the application turns the event log on
+
+```json
+"chrome": { "eventLog": { "requiredRoles": ["support"] } }
+```
+
+- **Presence enables it.** `"eventLog": {}` enables it for every session. The object's only key is
+  `requiredRoles` (an array of role strings, optional, empty or absent meaning everyone), the same
+  rule as a panel's.
+- **Roles.** `MetadataFilter` removes `chrome.eventLog` for a session whose roles do not intersect a
+  non-empty `requiredRoles`. A support role can have the log and traders not.
+- **Publish refuses** a non-object, an unknown key, or `requiredRoles` that is not an array of
+  non-empty strings (1.24; below 1.24 the key is refused).
+- **The client** adds the panel exactly as `withEventLog` does today when `model.chrome.eventLog` is
+  set (Fact 3), on boot and on every refresh. A refresh that turns it off removes the panel from the
+  model, so an open log is badged for reload like any removed panel.
+
+**Why this answers ADR-0032 §5's concern.** The gate protected an application author from a builtin
+panel they did not ask for, with no docs, no role gating and no publish validation (Fact 4):
+- with this design the author asks for it, by name, in their own document;
+- it has role gating (`requiredRoles`, pruned per session);
+- it has publish validation (D2's refusals);
+- it has docs (doc 07 and ADR-0032).
+
+The default is unchanged: an application that says nothing gets no event log.
+
+### D3. The props are removed, so there is one switch
+
+`AppShellProps.defaultPanels`, `defaultLinks` and `builtinEventLog` are REMOVED, not kept beside the
+metadata.
+- Two spellings of one default is how they drift, as the stale `builtinEventLog` doc (Fact 3's code)
+  already shows.
+- `@soliscode/app-shell` IS published: `release.sh` packs every `client/packages/*` and
+  `client/packs/*` (`tools/release/release.sh:247`), so far to the local registries only (ADR-0047). So
+  removing the props is a breaking change of a 0.x package.
+  - Its known consumers, the `market` and `simulator` projects, reference neither `@soliscode/app-shell`
+    nor these props (`grep -rln "defaultPanels\|defaultLinks\|builtinEventLog\|@soliscode/app-shell"
+    ~/aidev/market ~/aidev/simulator --include='*.ts' --include='*.tsx' --include='package.json'`
+    finds nothing).
+  - The next release's notes record the removal, and what replaces it.
+
+The demo client's three maps are deleted. The dev-harness shell drops its `builtinEventLog` prop.
+
+The bundled documents carry what the maps did:
+- `demo.json` moves to 1.24, with D1's four panels and two links, and `chrome.eventLog: {}`.
+- `demo-system.json` moves to 1.24, with its five panels and `chrome.eventLog: {}`.
+- `dev-harness.json` moves to 1.24, with `chrome.eventLog: {}` and no `defaultWorkspace` (its
+  fixtures reset the workspace around every test and expect an empty first run).
+
+Moving `demo.json` from 1.9 and `demo-system.json` from 1.20 applies every later minor's rules to
+them. `BundledDocumentsTest` and `BundledMetadataValidityTest` validate both at 1.24, and anything
+they refuse is fixed in the document.
+
+### D4. Tests
+
+- **Shared vectors** in `metadata/vectors/panels/` (or a new `metadata/vectors/default-workspace/`):
+  each refusal in D1 and D2 with its accepting neighbour. Java validates; the TS interpreter pins what
+  the client keeps (the lenient reads).
+- **`MetadataFilterTest`**:
+  - a forbidden panel dropped from `panels` and from `links`, as a sink and as a source;
+  - `chrome.eventLog` removed for a session without its role, and kept for one with it;
+  - the app-gated skeleton.
+- **app-shell unit tests**, which today drive the props, are ported to metadata:
+  - a first run opens `defaultWorkspace.panels` in order and seeds its links;
+  - a saved workspace (even empty) wins;
+  - an unknown id is skipped;
+  - `chrome.eventLog` adds the catalog entry, and its absence does not;
+  - a refresh turning it off removes the panel.
+- **e2e**:
+  - the demo's `market.spec.ts` (four default panels and their links) and the e2e-system specs (five
+    default panels) pass unchanged, now driven by metadata: that is the proof;
+  - the dev-harness `event-log.spec.ts` passes with the log enabled by `dev-harness.json`.
+- **Mutations:**
+  - the interpreter ignoring `defaultWorkspace` turns the demo e2e red;
+  - the filter not pruning turns `MetadataFilterTest` red;
+  - each publish rule turns its vector red.
+
+## Alternatives considered
+
+- **Keep the props as overrides beside the metadata.** Rejected (D3): two sources of one default, and
+  the prop would let app code contradict the document.
+- **`chrome.eventLog: true` (a boolean).** Rejected: role gating was one of ADR-0032's three missing
+  safeguards, and a boolean cannot carry it. The object leaves room for it now.
+- **The event log as an ordinary panel the app declares (`view.type: "sc-event-log"`).** Rejected:
+  `mountsEventLog` deliberately refuses that (Fact 3). A framework surface reached by writing a view
+  type string is the injection ADR-0032 guards against, and the log's id and placement are the
+  framework's.
+- **Declaring layout geometry now.** Deferred (D1): today's defaults have none, the market app needs
+  none, and a split or multi-window first-run layout needs its own design.
+- **Not validating link usefulness at publish.** Rejected: a default edge that can carry nothing
+  looks linked in the header and does nothing. That is a misleading first impression the author would
+  only find by watching.
+
+## Consequences
+
+- A served application needs no client code for its first run or for the event log, so the market
+  app (#300) can be a document file alone.
+- The demo client becomes a stock shell entry: no app-id maps remain in it.
+- `metadataVersion` 1.24 is new (doc 07, `KNOWN_METADATA_VERSIONS`, the interpreter's `v124`, the app
+  schema).
+- `features/workspaces.md` T6's "Reset to default" is still unbuilt. When it is built, it uses
+  `defaultWorkspace`.
