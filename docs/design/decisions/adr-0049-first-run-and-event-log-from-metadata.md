@@ -49,7 +49,11 @@ Each fact names its source; the commands that prove them are in #282's notes.
    - That gives one catalog entry and nothing else: no menus, no actions.
    - It is applied again on every live metadata refresh (`app-shell.tsx:6013`).
    - An app that names `sc-event-log` in its own panel gets a placeholder (`mountsEventLog`,
-     `:1251`), so the view type cannot be reached by writing a string.
+     `:1251`), unless that panel's id is exactly `chrome.event-log`: `mountsEventLog` accepts the
+     framework's id and type as a pair (`event-log-view.ts:89-103`).
+   - If the app declares a panel with the id `chrome.event-log` itself, `withEventLog` keeps the APP's
+     panel (`:392-398`, pinned by `event-log-view.test.ts:226`). Nothing reserves the id at publish:
+     panel ids take `MetadataIds.problem` only (`MetadataValidator.java:642`).
 4. **ADR-0032 §5's reason for the gate.** "A builtin panel is otherwise injected into every app's
    catalog — including an application author's — with no docs, no role gating and no publish
    validation" (`adr-0032-panel-events.md:226-231`). The concern is an author being SURPRISED by a
@@ -82,6 +86,10 @@ Each fact names its source; the commands that prove them are in #282's notes.
 }
 ```
 
+- **What a first run is, exactly** (Fact 1, unchanged): the user's saved workspace document for the
+  app is MISSING, or present with no document body (`!entry || !entry.document`). A saved document
+  holding a valid but EMPTY layout is a user's choice and is never re-seeded. A document that does
+  not parse is not a first run either: today it opens nothing and seeds nothing.
 - **`panels`**: the panels a user's FIRST RUN of the app opens, in order, placed exactly as today's
   defaults are (the first is the anchor, the second right of it, the rest below the panel two before).
   Declaring geometry is not in this release: a split layout, sizes and several windows are a later
@@ -123,12 +131,18 @@ are skipped at open time, as today.
 ```
 
 - **Presence enables it.** `"eventLog": {}` enables it for every session. The object's only key is
-  `requiredRoles` (an array of role strings, optional, empty or absent meaning everyone), the same
-  rule as a panel's.
+  `requiredRoles` (optional; empty or absent means everyone). It is checked by the SAME
+  `requireRoles` rule a panel's is (`MetadataValidator.requireRoles`), not a stricter copy: one rule
+  in one place.
+- **The id is reserved.** From 1.24, publish refuses an application panel whose id starts with
+  `chrome.` (the framework's namespace, as it already is for context types, action ids and settings).
+  So `chrome.event-log` can never be an app panel that silently shadows the log (Fact 3). Below 1.24 a
+  document keeps today's behaviour: the app's panel wins, as `withEventLog` pins. A vector holds the
+  1.24 refusal and the 1.23 acceptance.
 - **Roles.** `MetadataFilter` removes `chrome.eventLog` for a session whose roles do not intersect a
   non-empty `requiredRoles`. A support role can have the log and traders not.
-- **Publish refuses** a non-object, an unknown key, or `requiredRoles` that is not an array of
-  non-empty strings (1.24; below 1.24 the key is refused).
+- **Publish refuses** a non-object, an unknown key, or a `requiredRoles` the panel rule refuses
+  (1.24; below 1.24 the key is refused).
 - **The client** adds the panel exactly as `withEventLog` does today when `model.chrome.eventLog` is
   set (Fact 3), on boot and on every refresh. A refresh that turns it off removes the panel from the
   model, so an open log is badged for reload like any removed panel.
@@ -183,7 +197,9 @@ they refuse is fixed in the document.
   - a saved workspace (even empty) wins;
   - an unknown id is skipped;
   - `chrome.eventLog` adds the catalog entry, and its absence does not;
-  - a refresh turning it off removes the panel.
+  - a refresh turning it OFF removes the panel, and a refresh turning it ON adds it. The mutation
+    "inject at boot only" turns the second red;
+  - an app panel `chrome.event-log` at 1.23 still wins (today's behaviour, kept below 1.24).
 - **e2e**:
   - the demo's `market.spec.ts` (four default panels and their links) and the e2e-system specs (five
     default panels) pass unchanged, now driven by metadata: that is the proof;
@@ -192,6 +208,26 @@ they refuse is fixed in the document.
   - the interpreter ignoring `defaultWorkspace` turns the demo e2e red;
   - the filter not pruning turns `MetadataFilterTest` red;
   - each publish rule turns its vector red.
+
+### D5. The 1.24 scope, against what the other specs promised
+
+Three specs described a richer `defaultWorkspace` than anything built. This ADR builds today's
+behaviour from metadata, and those specs are brought to this scope, with the rest left as stated
+future work:
+- **`features/workspaces.md` T6** said the default "becomes the user's first autosaved workspace" and
+  that "Reset to default" exists. In 1.24 the seed runs with autosave suppressed (Fact 1), so it is
+  saved on the user's first change. "Reset to default" is unbuilt and stays future work.
+- **`features/layout-and-windowing.md`** said it provides "the initial multi-window layout". In 1.24
+  it is one window, in the fixed placement (D1); geometry and windows are future work.
+- **`components/frontend/app-shell.md`** said a workspace restore failure falls back to
+  `defaultWorkspace`. Today a document that does not parse opens nothing. That stays so in 1.24, and
+  the fallback is future work: it needs the "keep the broken one under a recovery name" half
+  designed with it.
+- **`features/panel-linking.md`** prescribed the `builtinEventLog` and `defaultLinks` props, and said
+  links are "not the Application Definition". It now names `chrome.eventLog` and
+  `defaultWorkspace.links`, the one place an application declares links, and only for a first run.
+
+Each of these specs is edited in this change to say so.
 
 ## Alternatives considered
 

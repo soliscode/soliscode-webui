@@ -437,7 +437,9 @@ wins.
 ### `defaultWorkspace` and `chrome.eventLog` (1.24, ADR-0049)
 
 **`defaultWorkspace`** is what a user's FIRST RUN of the app opens: when their saved workspace for the
-app (`<appId>:default`) does not exist or is empty, in the window that won the main-window claim.
+app (`<appId>:default`) is missing, or present with no document body, in the window that won the
+main-window claim. A saved document with an empty layout, and one that does not parse, are not a
+first run.
 
 ```json
 "defaultWorkspace": {
@@ -450,7 +452,9 @@ app (`<appId>:default`) does not exist or is empty, in the window that won the m
   below the panel two before.
 - **`links`**: ADR-0031 direct links, `{ sink: [source, …] }`, seeded between panels that opened. Seeding
   is not audited.
-- A saved workspace, even an empty one, always wins.
+- A saved workspace document, even one holding an empty layout, always wins. The seed is not saved
+  until the user's first change. One window, fixed placement; "Reset to default", geometry and several
+  windows are future work (ADR-0049 D5).
 
 **Publish refuses:**
 - the key below 1.24;
@@ -465,6 +469,8 @@ app (`<appId>:default`) does not exist or is empty, in the window that won the m
 **`chrome.eventLog`** gives the app the framework's panel-event log, as a catalog entry (ADR-0032 §5):
 `"chrome": { "eventLog": {} }`, optionally `{ "requiredRoles": ["support"] }`.
 - Absent means no event log.
+- From 1.24 an app panel id may not start with `chrome.` (the framework's namespace), so no app panel
+  can shadow the log.
 - `MetadataFilter` removes it for a session whose roles miss a non-empty `requiredRoles`.
 - Publish refuses a non-object, an unknown key, or a `requiredRoles` that is not an array of non-empty
   strings (1.24+).

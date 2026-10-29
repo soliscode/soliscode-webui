@@ -112,7 +112,8 @@ interface AppShellContext {                  // provided to all components via R
    emit/consume bindings, panel-linking.md), register themes — built-in + app + the user's saved
    themes loaded via the Theme service ([theme-engine](theme-engine.md)) — settings declarations,
    sound map.
-5. **Workspace restore** — `WS_GET` last workspace (else `defaultWorkspace` from metadata);
+5. **Workspace restore** — `WS_GET` last workspace (else, on a first run, `defaultWorkspace` from
+   metadata, ADR-0049);
    [layout-manager](layout-manager.md) restores the dock tree and prompts for secondary windows;
    panels mount without awaiting data (L7), subscriptions hydrate async (L8).
 
@@ -215,8 +216,9 @@ priority lane, ≤ 1 batch/s, bounded local ring with loss-on-crash accepted —
   meaningfully without a definition); cached ETag copy used if the server allows.
 - Invalid/incompatible `metadataVersion`: hard error screen with version detail (publish-time
   validation makes this an ops error, not a user state).
-- Workspace restore failure: fall back to `defaultWorkspace`, notify, keep the broken workspace
-  saved under a recovery name.
+- Workspace restore failure: *future work* is to fall back to `defaultWorkspace`, notify, and keep the
+  broken workspace saved under a recovery name. Today (and in 1.24, ADR-0049 D5) a document that does
+  not parse opens nothing and seeds nothing.
 - Auth expiry mid-session: worker drives silent refresh; on failure the shell swaps to the login
   UI without tearing down the workspace (panels stale-overlay, resume after re-auth, L9).
 - Telemetry/audit backpressure: ring buffer bounds memory; drops are counted and reported

@@ -66,7 +66,8 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   they are ordered, they are retained by nothing and replayed to nobody. They ride a reserved
   `chrome.` context type an app may not declare, so no app reaction can bind to one.
 - T2b. **The panel-event log** (ADR-0032 §5) — a framework panel, **off by default** and enabled per
-  application (`AppShellProps.builtinEventLog`; this repo's dev-harness and demo apps turn it on). It follows other panels
+  application in its metadata (`chrome.eventLog`, optionally role-gated, 1.24, ADR-0049; this repo's
+  dev-harness and demo apps turn it on). It follows other panels
   like any sink and lists what arrives, newest first: time, source panel, context type, view, table
   and payload. It lists **both** delivery classes, which is the point — seeing a declared
   `fdc3.instrument` land beside the framework event is what separates "the source never emitted" from
@@ -184,9 +185,9 @@ with `emits[]` (trigger, context `type`, `fields` map context-path ← column) a
 (context `type`, `reaction`, `fields` map column ← context-path) — one canonical shape shared by
 the TS bindings; plus a top-level `contextTypes[]` declaring any app-defined custom types. **Links**
 are framework-owned panel state in the Workspace (`panels[p].framework.linkSources`, naming source
-panel INSTANCES), not view `viewState` and not the Application Definition — a user draws them, an app
-does not declare them. An app may seed first-run links (`defaultLinks`) so a showcase layout lands
-already wired. Validated at publish time: emitted/consumed fields
+panel INSTANCES), not view `viewState` — a user draws them. The one exception is a first run: an app
+may declare `defaultWorkspace.links` (1.24, ADR-0049) so its first-run layout lands already wired;
+they are seeded once and are the user's from then on. Validated at publish time: emitted/consumed fields
 exist on the bound table schema, and context types are FDC3-standard or declared in `contextTypes[]`.
 
 ## Out of scope
