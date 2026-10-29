@@ -191,7 +191,7 @@ commandShapes, err)`.
      the intent's params.
    - Its TS twins are the existing AST walks (`roots.ts`): `memberPathsOf`, which already returns the
      member set or `undefined`, and a new `rootsOf(expr)` beside `referencesRoot`.
-   - **The pin is a new shared fixture**, `metadata/vectors/expr/roots.json`. Each case is
+   - **The pin is a new shared fixture**, `metadata/vectors/expr-roots/roots.json` (its own directory: the TS grammar runner reads every file in `metadata/vectors/expr/` as grammar cases). Each case is
      `{ source, roots: [...], members: { "<root>": [...] | null } }`:
      - `roots`: the free roots, sorted;
      - `members`: per root, the static member names, or `null` when a use is not `root.<ident>`
@@ -453,7 +453,7 @@ The e2e ladder panel maps `buy` and `sell` to it. The spec then asserts:
     neighbour, including an accepted mapping that leaves an OPTIONAL command param unbound. Its Java
     runner already validates whole documents (`ViewBindingsVectorTest` calls `MetadataValidator`),
     so the checks' new home is covered;
-  - `metadata/vectors/expr/` gains root cases.
+  - `metadata/vectors/expr-roots/roots.json` is new.
 - Cancel-by-click (cancelling a working order at a price) needs the ladder to SHOW the user's working
   orders, which is a second table. A pack view binds one. That is a follow-up issue, not this one.
 - Keyboard trading on the ladder is not offered: a key that places an order needs its own design

@@ -2,7 +2,9 @@ package com.soliscode.webui.expr;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * The action-expression parser (ADR-0019 Phase B, B5b-2): a Java port of the {@code @soliscode/expr}
@@ -34,6 +36,9 @@ public final class ExprParser {
 
     /** The built-in functions the grammar recognizes; anything else is a parse error (a metadata typo). */
     private static final Set<String> FUNCTIONS = Set.of("size", "has");
+
+    /** IDENT tokens that are never a context reference: the keyword literals and the {@code in} operator. */
+    private static final Set<String> KEYWORD_IDENTS = Set.of("true", "false", "null", "in");
 
     // Bounds on metadata-authored source, so a pathological expression can't exhaust the stack/CPU: a
     // guard is a short predicate, never a program. Both must match the TS parser's bounds.
@@ -201,6 +206,57 @@ public final class ExprParser {
             }
         }
         return true;
+    }
+
+    /**
+     * Every free root the expression reads, sorted: each IDENT that is not a property (after a DOT), not
+     * a keyword literal ({@code true}/{@code false}/{@code null}), not the {@code in} operator, and not a
+     * builtin callee (an IDENT followed by {@code (}). The TS twin is {@code rootsOf} in
+     * {@code expr/src/roots.ts}; the pair is pinned by {@code metadata/vectors/expr-roots/roots.json}
+     * (#299). A source that will not tokenize answers the empty set, as {@link #readsRoot} does.
+     */
+    public static Set<String> rootsOf(final String source) {
+        final List<Token> toks = tokensOrEmpty(source);
+        final Set<String> roots = new TreeSet<>();
+        for (int i = 0; i < toks.size(); i++) {
+            final Token token = toks.get(i);
+            if (token.type() != TokenType.IDENT || KEYWORD_IDENTS.contains(token.value())) {
+                continue;
+            }
+            if (i > 0 && toks.get(i - 1).type() == TokenType.OP && ".".equals(toks.get(i - 1).value())) {
+                continue; // a property
+            }
+            if (i + 1 < toks.size() && toks.get(i + 1).type() == TokenType.OP
+                    && "(".equals(toks.get(i + 1).value())) {
+                continue; // a callee
+            }
+            roots.add(token.value());
+        }
+        return roots;
+    }
+
+    /**
+     * The COMPLETE set of static member names read off {@code root} (each {@code root.<ident>}), or empty
+     * when any use of {@code root} is not {@code root.<ident>}: a bare {@code root}, or {@code root[expr]}.
+     * Unlike {@link #readsMember}, it finds a member nobody named, which is how a publish check catches
+     * {@code intent.typo} (#299). The TS twin is {@code memberPathsOf}, pinned by the same fixture.
+     */
+    public static Optional<Set<String>> membersOf(final String source, final String root) {
+        final List<Token> toks = tokensOrEmpty(source);
+        final Set<String> members = new TreeSet<>();
+        for (int i = 0; i < toks.size(); i++) {
+            if (!isRootIdent(toks, i, root)) {
+                continue;
+            }
+            if (i + 2 < toks.size()
+                    && toks.get(i + 1).type() == TokenType.OP && ".".equals(toks.get(i + 1).value())
+                    && toks.get(i + 2).type() == TokenType.IDENT) {
+                members.add(toks.get(i + 2).value());
+            } else {
+                return Optional.empty();
+            }
+        }
+        return Optional.of(members);
     }
 
     /** An IDENT equal to {@code root} that is NOT a property (i.e. not preceded by a DOT). */

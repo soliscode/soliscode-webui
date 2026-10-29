@@ -1,0 +1,25 @@
+{
+  "description": "Free roots and static members of an action expression (#299, ADR-0048 D2). Each case: `roots` is every free root, sorted; `members` maps a root to its static member names, sorted, or null when some use of that root is not `root.<ident>` (a bare root, or root[expr]). Run by Java ExprRootsVectorTest (ExprParser.rootsOf / membersOf) and TS roots.vectors.test.ts (rootsOf / memberPathsOf). Every source parses.",
+  "cases": [
+    { "name": "one member", "expr": "intent.price", "roots": ["intent"], "members": { "intent": ["price"] } },
+    { "name": "two members", "expr": "intent.symbol + intent.price", "roots": ["intent"], "members": { "intent": ["price", "symbol"] } },
+    { "name": "a typo beside a good member", "expr": "intent.symbol + intent.typo", "roots": ["intent"], "members": { "intent": ["symbol", "typo"] } },
+    { "name": "a literal reads nothing", "expr": "'BUY'", "roots": [], "members": { "intent": [] } },
+    { "name": "keyword literals are not roots", "expr": "true && false || null == null", "roots": [], "members": { "intent": [] } },
+    { "name": "the in operator is not a root", "expr": "intent.side in ['BUY', 'SELL']", "roots": ["intent"], "members": { "intent": ["side"] } },
+    { "name": "a builtin callee is not a root", "expr": "size(intent.symbol) > 0", "roots": ["intent"], "members": { "intent": ["symbol"] } },
+    { "name": "has() reads its member", "expr": "has(intent.price)", "roots": ["intent"], "members": { "intent": ["price"] } },
+    { "name": "string contents are not idents", "expr": "'intent.price' + \"row.k\"", "roots": [], "members": { "intent": [] } },
+    { "name": "a property named like the root is not a root", "expr": "a.intent", "roots": ["a"], "members": { "intent": [], "a": ["intent"] } },
+    { "name": "a computed index is unresolved", "expr": "intent[x]", "roots": ["intent", "x"], "members": { "intent": null } },
+    { "name": "a bare root is unresolved", "expr": "intent", "roots": ["intent"], "members": { "intent": null } },
+    { "name": "a bare root beside a member is unresolved", "expr": "size(intent) + intent.price", "roots": ["intent"], "members": { "intent": null } },
+    { "name": "a nested member records its first step", "expr": "intent.a.b", "roots": ["intent"], "members": { "intent": ["a"] } },
+    { "name": "another root", "expr": "row.qty + intent.quantity", "roots": ["intent", "row"], "members": { "intent": ["quantity"], "row": ["qty"] } },
+    { "name": "grouped and negated", "expr": "!(intent.flag)", "roots": ["intent"], "members": { "intent": ["flag"] } },
+    { "name": "in a list", "expr": "[intent.a, intent.b]", "roots": ["intent"], "members": { "intent": ["a", "b"] } },
+    { "name": "a keyword as a member", "expr": "intent.true", "roots": ["intent"], "members": { "intent": ["true"] } },
+    { "name": "whitespace around the dot", "expr": "intent . price", "roots": ["intent"], "members": { "intent": ["price"] } },
+    { "name": "an index on a member is the member", "expr": "intent.list[0]", "roots": ["intent"], "members": { "intent": ["list"] } }
+  ]
+}

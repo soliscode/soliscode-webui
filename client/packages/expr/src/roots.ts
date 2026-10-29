@@ -25,6 +25,22 @@ export function referencesRoot(expr: CompiledExpr, root: string): boolean {
   }
 }
 
+/**
+ * Every free root the expression reads, sorted (#299, ADR-0048 D2): a member chain contributes its base
+ * identifier, and a builtin callee or a keyword literal is not an identifier. The Java twin is
+ * `ExprParser.rootsOf`; `metadata/vectors/expr-roots/roots.json` pins the pair. A source that fails to
+ * re-parse answers the empty list.
+ */
+export function rootsOf(expr: CompiledExpr): string[] {
+  try {
+    const roots = new Set<string>();
+    collect(parse(expr.source), roots);
+    return [...roots].sort();
+  } catch {
+    return [];
+  }
+}
+
 function collect(node: Node, roots: Set<string>): void {
   switch (node.kind) {
     case 'ident':
