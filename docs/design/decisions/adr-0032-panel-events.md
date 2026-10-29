@@ -227,6 +227,11 @@ view's 1 Hz hidden throttle are both built on that belief**: filed as #178. It d
 the multi-listener change above, which is a `@soliscode/connection` contract change this ADR
 declines to make for a testing surface.
 
+> **Amended by [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) (#282).** ~~The
+> `AppShellProps.builtinEventLog` flag~~ is REMOVED. The application enables the log in its metadata
+> (`chrome.eventLog`, 1.24), role-gated and validated at publish, which answers each concern the
+> paragraph below gives for the gate. The default is still off.
+
 **Flag-gated** (`AppShellProps.builtinEventLog`, default off, on in this repo's own apps — the
 dev-harness and the demo), because a builtin panel is otherwise injected into every app's catalog —
 including an application author's — with no docs, no role gating and no publish validation. The

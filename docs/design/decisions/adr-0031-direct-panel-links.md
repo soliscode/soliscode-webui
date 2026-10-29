@@ -450,6 +450,11 @@ Two things the list must get right that the window picker did not have to:
 ADR they would simply stop working and a showcase app would boot unlinked — a shipped behaviour
 disappearing without a decision.
 
+> **Amended by [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) (#282).** The
+> `defaultLinks` prop below is REMOVED. The same shape is declared by the application's metadata as
+> `defaultWorkspace.links` (1.24), seeded the same way. The paragraph below still describes the
+> mechanism; read its `defaultLinks` prop as `defaultWorkspace.links`.
+
 It is **replaced**: `defaultLinks?: Record<sinkPanelId, sourcePanelId[]>`, seeded on first run in the
 window that opens the default views, resolved to instance ids at seed time (eager minting is what
 makes this expressible — the ids exist the moment the panels open) and applied through the same

@@ -458,8 +458,10 @@ first run.
 
 **Publish refuses:**
 - the key below 1.24;
-- a key other than `panels` and `links`;
-- a `panels` entry that is not a declared panel, a duplicate, or more than 16 entries;
+- `defaultWorkspace` that is not an object, or a key other than `panels` and `links`;
+- `panels` that is not an array of strings; an entry that is not a declared panel; a duplicate; more
+  than 16 entries;
+- `links` that is not an object whose values are arrays of strings;
 - a link whose sink or source is not in `panels`, a self link, or a duplicate source;
 - a pair whose declared `linking` could carry nothing: the source's `emits` types and the sink's
   `consumes` types do not intersect.
@@ -472,8 +474,8 @@ first run.
 - From 1.24 an app panel id may not start with `chrome.` (the framework's namespace), so no app panel
   can shadow the log.
 - `MetadataFilter` removes it for a session whose roles miss a non-empty `requiredRoles`.
-- Publish refuses a non-object, an unknown key, or a `requiredRoles` that is not an array of non-empty
-  strings (1.24+).
+- Publish refuses a non-object, an unknown key, or a `requiredRoles` the panel rule refuses (the
+  same check as a panel's `requiredRoles`: an array of role strings) (1.24+).
 
 ### Pack view types, `bind`, `settingDefaults` (1.22, ADR-0045)
 
@@ -653,7 +655,8 @@ lenient parse DROPS a reserved rule (never the whole `linking` block), which is 
 document written before this gate existed. The two are pinned together by
 `metadata/vectors/link-events/`. Channel **membership** is
 framework-owned panel state in the Workspace (`panels[p].framework.linkSources`), not view
-`viewState` and not Application Definition content.
+`viewState`. An application declares none of it, with one exception: the FIRST-RUN seed,
+`defaultWorkspace.links` (1.24, ADR-0049), applied once and the user's from then on.
 
 ## Commands
 

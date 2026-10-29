@@ -195,6 +195,9 @@ they refuse is fixed in the document.
 - **app-shell unit tests**, which today drive the props, are ported to metadata:
   - a first run opens `defaultWorkspace.panels` in order and seeds its links;
   - a saved workspace (even empty) wins;
+  - a saved document that does NOT parse opens nothing and seeds nothing (today's
+    `app-shell.tsx:5234-5237`, pinned now): the mutation "seed after a parse failure" turns it red.
+    Seeding there would let the user's next change overwrite the unrecovered document;
   - an unknown id is skipped;
   - `chrome.eventLog` adds the catalog entry, and its absence does not;
   - a refresh turning it OFF removes the panel, and a refresh turning it ON adds it. The mutation
