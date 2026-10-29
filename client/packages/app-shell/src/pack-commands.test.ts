@@ -329,6 +329,32 @@ describe('mountKeyOf: what a mount depends on', () => {
   });
 });
 
+describe('code review of !490', () => {
+  it('a params object whose getter throws: one not-sent outcome, never a throw, nothing sent', async () => {
+    const { mounted, submit } = setup();
+    const hostile = Object.defineProperty({ symbol: 'S', price: '1' }, 'quantity', {
+      enumerable: true,
+      get: () => {
+        throw new Error('trap');
+      },
+    }) as unknown as typeof PARAMS;
+    await expect(mounted.commands.send('buy', hostile)).resolves.toEqual({
+      status: 'not-sent',
+      message: 'trap',
+    });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('the role filter drops the MAPPING (the command stays in commands[]): the key changes', () => {
+    const tables = new Map<string, unknown>();
+    const commands = new Map([[ORDER.id, ORDER]]);
+    const filtered = { ...VIEW, commands: {} } as ViewModel;
+    expect(mountKeyOf(filtered, { commands, tables } as never)).not.toBe(
+      mountKeyOf(VIEW, { commands, tables } as never)
+    );
+  });
+});
+
 describe('a send outside a user gesture (round 5, N8)', () => {
   it('is refused where the browser reports activation, and allowed while it is active', async () => {
     const activation = { isActive: false };

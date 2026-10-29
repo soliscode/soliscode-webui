@@ -7,8 +7,9 @@
  * pack panel from metadata alone. It is API discipline, not a security boundary: a pack is code in the page
  * (ADR-0045 D1).
  *
- * The shared-module set (React, react-dom, antd, ECharts, this package) and their majors are part of
- * contract 1: a major bump of any of them in the shell is a contract major (D4).
+ * The contract number is a FEATURE LEVEL within one shared-module generation (ADR-0048, "Versioning"):
+ * contract 2 is contract 1 plus `commands`. The shared-module set (React, react-dom, antd, ECharts, this
+ * package) and their majors define the generation; a major bump of any of them starts a new one.
  */
 import type { ReactNode } from 'react';
 

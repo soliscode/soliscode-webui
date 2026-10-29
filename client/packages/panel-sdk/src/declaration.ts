@@ -13,7 +13,7 @@ import { valueMatchesDeclaration, type SettingDeclaration } from '@soliscode/set
 
 import { own } from './slots.js';
 
-/** The panel contract majors this shell implements. */
+/** The panel contract levels this shell implements (ADR-0048: feature levels of one generation). */
 export const SUPPORTED_CONTRACTS: readonly number[] = [1, 2];
 
 /** The first contract whose view types may declare command intents (ADR-0048). */

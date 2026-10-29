@@ -21,8 +21,7 @@
  * The server's per-command role and param checks apply to every send, as for a form; these fences are
  * the client's API discipline (a pack is code in the page), not the security boundary.
  */
-import type { ClientNotification } from '@soliscode/components';
-import type { CommandDefinition } from '@soliscode/components';
+import type { ClientNotification, CommandDefinition } from '@soliscode/components';
 import type { CommandTracker } from '@soliscode/data';
 import {
   intentParamsProblem,
@@ -85,7 +84,17 @@ export function mountCommands(
     intent: string,
     params: Readonly<Record<string, unknown>>
   ): Promise<CommandOutcome> => {
-    const outcome = attempt(intent, params);
+    let outcome: CommandOutcome | Promise<CommandOutcome>;
+    try {
+      outcome = attempt(intent, params);
+    } catch (error) {
+      // A throwing getter or Proxy trap on the pack's params: still exactly one outcome, never a throw
+      // (the contract: the promise never rejects). Nothing was sent: the submit is the last step.
+      outcome = {
+        status: 'not-sent',
+        message: error instanceof Error ? error.message : 'the params could not be read',
+      };
+    }
     if (outcome instanceof Promise) {
       return outcome.then((settled) => report(intent, settled));
     }

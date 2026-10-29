@@ -29,7 +29,7 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 public record PackDeclaration(String id, String version, int contract, Map<String, ViewType> viewTypes) {
 
-    /** The contract majors this server can validate for. */
+    /** The panel contract levels this server can validate for (ADR-0048: feature levels of one generation). */
     public static final Set<Integer> SUPPORTED_CONTRACTS = Set.of(1, 2);
     /** The first contract whose view types may declare command intents (ADR-0048, #299). */
     public static final int COMMANDS_CONTRACT = 2;

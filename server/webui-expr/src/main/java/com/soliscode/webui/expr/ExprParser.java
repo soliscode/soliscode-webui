@@ -248,15 +248,30 @@ public final class ExprParser {
             if (!isRootIdent(toks, i, root)) {
                 continue;
             }
-            if (i + 2 < toks.size()
-                    && toks.get(i + 1).type() == TokenType.OP && ".".equals(toks.get(i + 1).value())
-                    && toks.get(i + 2).type() == TokenType.IDENT) {
-                members.add(toks.get(i + 2).value());
+            // A GROUP around the lone root is the root (the TS parser returns a group's inner node, so
+            // `(intent).price` reads `price` there too): step out through balanced `( … )`, but never
+            // through a call's parentheses (`has(intent)` passes the root whole). Code review of !490.
+            int open = i;
+            int close = i;
+            while (open > 0 && close + 1 < toks.size() && isOp(toks.get(open - 1), "(")
+                    && isOp(toks.get(close + 1), ")")
+                    && (open < 2 || toks.get(open - 2).type() != TokenType.IDENT
+                            || KEYWORD_IDENTS.contains(toks.get(open - 2).value()))) {
+                open -= 1;
+                close += 1;
+            }
+            if (close + 2 < toks.size() && isOp(toks.get(close + 1), ".")
+                    && toks.get(close + 2).type() == TokenType.IDENT) {
+                members.add(toks.get(close + 2).value());
             } else {
                 return Optional.empty();
             }
         }
         return Optional.of(members);
+    }
+
+    private static boolean isOp(final Token token, final String op) {
+        return token.type() == TokenType.OP && op.equals(token.value());
     }
 
     /** An IDENT equal to {@code root} that is NOT a property (i.e. not preceded by a DOT). */

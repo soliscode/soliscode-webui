@@ -263,7 +263,6 @@ class MetadataFilterTest {
                 "the operator's SQL does not appear anywhere in the delivered document");
     }
 
-
     private static List<String> intents(final JsonNode view) {
         final List<String> out = new ArrayList<>();
         view.path("commands").fieldNames().forEachRemaining(out::add);

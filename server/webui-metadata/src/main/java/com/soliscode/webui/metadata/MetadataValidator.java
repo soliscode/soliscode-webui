@@ -383,7 +383,8 @@ public final class MetadataValidator {
                     final String paramId = param.path("id").asText("");
                     if (!paramId.isEmpty()) {
                         params.add(paramId);
-                        if (param.path("required").asBoolean(false)) {
+                        // Strict, as the client (`=== true`) and the catalog read it: "true" is not true.
+                        if (param.path("required").isBoolean() && param.path("required").booleanValue()) {
                             required.add(paramId);
                         }
                         if ("list".equals(param.path("type").asText(""))) {

@@ -1755,3 +1755,148 @@ describe('finance.depth-ladder: review round 7 (#299)', () => {
     expect(h.sent).toHaveLength(1);
   });
 });
+
+describe('finance.depth-ladder: code review of !490 (each guard alone)', () => {
+  let clock = 0;
+  beforeEach(() => {
+    clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const cellAt2 = (h: Harness, price: string, name: 'bid' | 'ask'): HTMLElement => {
+    const c = rowsOf(h)
+      .find((r) => r.getAttribute('data-price') === price)
+      ?.querySelector<HTMLElement>(`.sc-fin-dl__${name}`);
+    if (c === undefined || c === null) throw new Error(`no ${name} at ${price}`);
+    return c;
+  };
+  const pe = (target: Element, type: string, init: PointerEventInit = {}): void => {
+    target.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true, pointerId: 1, ...init })
+    );
+  };
+  const click = (target: Element): void => {
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail: 1 }));
+  };
+  const ready = (mapped: readonly ('buy' | 'sell')[] = ['buy', 'sell']): Harness => {
+    const h = harness({ mapped, options: { quantity: '1', levels: 5 } });
+    h.rows.push(...book());
+    mounted(h);
+    resized(h, 1000);
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    return h;
+  };
+  const enter = (h: Harness, pointerId = 1, pointerType = 'mouse'): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerenter', { pointerId, pointerType }));
+  };
+  const leave = (h: Harness, pointerId = 1, pointerType = 'mouse'): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerleave', { pointerId, pointerType }));
+  };
+  /** The rows' box as the next read reports it (jsdom lays nothing out: the paint recorded 0,0). */
+  const rowsAt = (h: Harness, left: number, top: number): void => {
+    const tbody = h.element.querySelector('tbody');
+    if (tbody === null) throw new Error('no tbody');
+    vi.spyOn(tbody, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, top, 300, 100));
+  };
+
+  it('the symbol check alone: a link change painted between a touch release and its click', () => {
+    const h = ready();
+    const bid = cellAt2(h, '100.00', 'bid');
+    enter(h, 5, 'touch');
+    pe(bid, 'pointerdown', { pointerId: 5, pointerType: 'touch' });
+    pe(bid, 'pointerup', { pointerId: 5, pointerType: 'touch' });
+    leave(h, 5, 'touch'); // unpaused: the re-lay below does not disarm
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change();
+    runFrames();
+    expect(bid.parentElement?.getAttribute('data-price')).toBe('100.00'); // the same price, now Y's
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('the cell check alone: the click lands on the same row’s OTHER side', () => {
+    const h = ready();
+    const bid = cellAt2(h, '100.00', 'bid');
+    enter(h, 5, 'touch');
+    pe(bid, 'pointerdown', { pointerId: 5, pointerType: 'touch' });
+    pe(bid, 'pointerup', { pointerId: 5, pointerType: 'touch' });
+    leave(h, 5, 'touch');
+    click(cellAt2(h, '100.00', 'ask'));
+    expect(h.sent).toEqual([]);
+  });
+
+  it('Center alone under the pointer does not disarm (the user moved the prices)', () => {
+    const h = ready();
+    enter(h);
+    key(h, 'ArrowUp'); // suspends auto-center: Center shows
+    runFrames();
+    centerButton(h).click();
+    runFrames();
+    expect(rootOf(h).hasAttribute('data-disarmed')).toBe(false);
+  });
+
+  it('the position check at the PRESS alone: rows moved at the press and back by the release', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    rowsAt(h, 0, 30);
+    pe(bid, 'pointerdown');
+    rowsAt(h, 0, 0);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+    expect(rootOf(h).hasAttribute('data-disarmed')).toBe(true);
+  });
+
+  it('the position check at the RELEASE alone: rows moved during the hold', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    pe(bid, 'pointerdown');
+    rowsAt(h, 0, 30);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('the position check compares left as well as top', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    rowsAt(h, 40, 0);
+    pe(bid, 'pointerdown');
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('the mid-hold void alone: an ARMED press, then a leave and return, does not trade', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    pe(bid, 'pointerdown');
+    leave(h);
+    enter(h);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('hiding clears an ARMED press: held across a hide and show, it does not trade', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    pe(bid, 'pointerdown');
+    h.setVisible(false);
+    h.setVisible(true);
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    enter(h);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+});

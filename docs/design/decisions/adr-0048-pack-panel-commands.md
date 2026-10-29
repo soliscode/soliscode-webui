@@ -1,6 +1,7 @@
 # ADR-0048: a pack panel sends commands the application maps for its view (contract 2)
 
-**Status**: Proposed (#299)
+**Status**: Accepted (design gate: 8 rounds: 1 to 4 Codex, 5 to 8 stand-in reviewer at Opus max; Codex
+review owed, #308)
 **Issue**: #299 (click-to-trade on the finance depth ladder, #298)
 
 **Amends** [ADR-0045](adr-0045-panel-packs-and-metadata-only-panels.md): D3 (the declaration gains
@@ -335,7 +336,7 @@ export function definePack(pack: { id; version; contract: 2; views: Record<strin
 - Tests:
   - an ordinary dispose, then a send;
   - a send from inside the pack's `dispose`;
-  - a teardown after a binding failure;
+  - a mount that throws (the registry tears it down through the same `unmountPack`);
   - a remount, where the OLD context's send is refused and the new one's works.
 
 **`send`**, in the shell (`app-shell/src/pack-commands.ts`, new):

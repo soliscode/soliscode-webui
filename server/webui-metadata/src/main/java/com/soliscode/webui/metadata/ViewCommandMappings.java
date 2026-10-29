@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.expr.ExprParseException;
 import com.soliscode.webui.expr.ExprParser;
 
 /**
@@ -96,7 +97,9 @@ final class ViewCommandMappings {
             return;
         }
         bind.properties().forEach(e -> {
-            if (e.getValue().isTextual()) {
+            // Only a source that parses: one that does not was already refused by CommandBinds, and a
+            // second complaint about a string nobody can read would mislead (code review of !490).
+            if (e.getValue().isTextual() && parses(e.getValue().asText())) {
                 reads(e.getValue().asText(), path + "/bind/" + e.getKey(), intent, err);
             }
         });
@@ -105,6 +108,15 @@ final class ViewCommandMappings {
                 err.accept(path + "/bind", "required param '" + required + "' of command " + commandId
                         + " is not bound: a mapping has no form to supply it");
             }
+        }
+    }
+
+    private static boolean parses(final String source) {
+        try {
+            ExprParser.check(source);
+            return true;
+        } catch (final ExprParseException e) {
+            return false;
         }
     }
 
