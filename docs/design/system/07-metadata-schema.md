@@ -483,9 +483,11 @@ with an action expression over the one root
 
 **Publish refuses:**
 - `commands` on a core view, or below 1.23;
+- `commands` that is not an object, or an entry that is not exactly `{ command, bind }`;
 - a key that is not a declared intent;
 - an unknown command;
-- a bind key that is not a param of the command, or a bind value that does not parse;
+- a `bind` that is not an object, a bind key that is not a param of the command, or a bind value that
+  is not a string that parses;
 - a bind that reads anything but `intent.<declared param>`;
 - a REQUIRED command param left unbound (an optional one may be bound or left out).
 

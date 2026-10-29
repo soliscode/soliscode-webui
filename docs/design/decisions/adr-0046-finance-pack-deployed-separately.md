@@ -1,5 +1,9 @@
 # ADR-0046: the finance pack is deployed separately, like any operator pack
 
+**Amended by** [ADR-0048](adr-0048-pack-panel-commands.md) (#299): a contract-2 pack is refused as a
+whole by a server that only knows contract 1, so the finance pack from 1.1.0 installs on that release and
+later only (D4's N±1 does not hold across that boundary).
+
 **Status**: Accepted (design gate: 2 rounds, stand-in reviewer; round 1: 4 Majors, round 2: all clear,
 its Minors folded in; Codex review owed)
 **Issue**: [#291](https://gitlab.com/soliscode/soliscode-webui/-/issues/291)

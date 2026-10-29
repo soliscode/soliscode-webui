@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parseAppModel, type AppModel, type PanelModel } from './interpreter.js';
 import { changedViewIds, classifyPanelChange } from './model-diff.js';
+import { mountKeyOf } from './pack-commands.js';
 
 /** A minimal Application Definition with one source table `t` and one table panel `p` over it. */
 function def(opts: {
@@ -417,5 +418,101 @@ describe('classifyPanelChange', () => {
     expect(
       classifyPanelChange(panel(hiPrecBase), panel(hiPrecTight), hiPrecBase, hiPrecTight)
     ).toBe('breaking');
+  });
+});
+
+/**
+ * ADR-0048 D2's invariant (#299, design round 5): a pack view's mount key changes ONLY on a change that
+ * also badges the panel, so a stale send always has a badge to reload from.
+ */
+describe('a pack view’s mount key and the badge have the same causes', () => {
+  const CMD = {
+    id: 'cmd.x',
+    title: 'X',
+    source: 's',
+    timeoutMs: 1000,
+    unknownOutcomeGuidance: 'g',
+    params: [{ id: 'symbol', type: 'string', required: true }],
+  };
+  const model = (o: {
+    columns?: { id: string; type: string }[];
+    command?: unknown;
+    bind?: Record<string, string>;
+  }): AppModel =>
+    parseAppModel(
+      JSON.stringify({
+        metadataVersion: '1.23',
+        app: { id: 'a', version: '1.0.0', title: 'A' },
+        tables: [
+          {
+            id: 't',
+            type: 'source',
+            key: ['symbol'],
+            columns: o.columns ?? [
+              { id: 'symbol', type: 'string' },
+              { id: 'price', type: 'decimal' },
+            ],
+          },
+        ],
+        commands: [o.command ?? CMD],
+        panels: [
+          {
+            id: 'p',
+            title: 'P',
+            view: {
+              id: 'v',
+              type: 'probe.ladder',
+              table: 't',
+              bind: o.bind ?? { symbol: 'symbol', price: 'price' },
+              commands: { buy: { command: 'cmd.x', bind: { symbol: 'intent.symbol' } } },
+            },
+          },
+        ],
+      })
+    );
+  const leaf = (m: AppModel) => {
+    const v = panel(m)?.layout;
+    if (v?.kind !== 'view') throw new Error('no leaf');
+    return v.view;
+  };
+  const badged = (a: AppModel, b: AppModel): boolean => {
+    const change = classifyPanelChange(panel(a), panel(b), a, b);
+    // A pack view answers every readopt with needs-reload, so any changed view is a badge.
+    return (
+      change === 'breaking' ||
+      (change === 'additive' && changedViewIds(mustPanel(a), mustPanel(b), a, b).size > 0)
+    );
+  };
+  const base = model({});
+
+  it.each<[string, AppModel]>([
+    ['a mapped command’s definition', model({ command: { ...CMD, timeoutMs: 2000 } })],
+    ['the view’s bind', model({ bind: { symbol: 'symbol', price: 'symbol' } })],
+  ])('%s: the key changes AND the panel is badged', (_what, next) => {
+    expect(mountKeyOf(leaf(next), next)).not.toBe(mountKeyOf(leaf(base), base));
+    expect(badged(base, next)).toBe(true);
+  });
+
+  it('an added column: neither the key nor the badge', () => {
+    const wider = model({
+      columns: [
+        { id: 'symbol', type: 'string' },
+        { id: 'price', type: 'decimal' },
+        { id: 'extra', type: 'string' },
+      ],
+    });
+    expect(mountKeyOf(leaf(wider), wider)).toBe(mountKeyOf(leaf(base), base));
+    expect(badged(base, wider)).toBe(false);
+  });
+
+  it('a column retype: the key holds, and the badge (the pending set) fences it', () => {
+    const retyped = model({
+      columns: [
+        { id: 'symbol', type: 'string' },
+        { id: 'price', type: 'float64' },
+      ],
+    });
+    expect(mountKeyOf(leaf(retyped), retyped)).toBe(mountKeyOf(leaf(base), base));
+    expect(classifyPanelChange(panel(base), panel(retyped), base, retyped)).toBe('breaking');
   });
 });

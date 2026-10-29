@@ -211,9 +211,15 @@ one nested in a layout, each with a permitted and a forbidden mapping. That inte
 the role never sees a trade affordance. The server's role check (Fact 2) still refuses a crafted
 send.
 
-**The client stays lenient** (ADR-0015). `interpretPackKeys` keeps a well-formed entry and drops a
-malformed one, which makes that intent unavailable, never a broken panel. A dropped entry is logged
-once per view with the reason.
+**The client stays lenient** (ADR-0015). The interpreter keeps a WELL-FORMED entry and drops any
+other, which makes that intent unavailable, never a broken panel.
+- Well-formed means exactly two keys:
+  - `command`, a non-empty string;
+  - `bind`, an object whose every value is a string that compiles.
+- An entry with any other key is dropped (round 5). A key a later minor adds may RESTRICT a send (a
+  confirmation, say), so an older client that ignored it would fail open.
+- `views.json`'s `client.commands` pins it.
+- A dropped entry is logged with the reason.
 
 **A stale mount never sends.** A badged panel keeps running (Fact 7), so the badge alone would let a
 mount send through a mapping the application has since changed.
@@ -221,24 +227,34 @@ mount send through a mapping the application has since changed.
   - the JSON of the view's whole interpreted definition, as the change key compares it
     (`viewContentJson`, `model-diff.ts:247`: everything but the title, so its table, `bind`, options
     and `commands`);
-  - plus the JSON of each command its mapping names;
-  - plus the JSON of its bound table's definition (its columns and types). A column retype badges the
-    panel too (`model-diff.ts:135`), with the view and mapping unchanged.
-- **The badge itself is also consulted.** The shell's pending-reload set (`app-shell.tsx:5918-5955`,
-  the set the badge shows from) is exposed to the pack view as `pendingReload(panelId)`. A mount whose
-  panel is in it is stale whatever the key says, so a cause the key does not model still fences.
-  The key covers the window before that pass runs.
+  - plus the JSON of each command its mapping names.
 
-  A mapping-only key is not enough. A table or `bind` change is breaking too (`model-diff.ts:132`),
-  and it leaves the mount running on its old subscription with the mapping unchanged. The ladder would
-  then send a symbol and a price from data the application no longer binds.
+  A mapping-only key is not enough. A table or `bind` change leaves the mount running on its old
+  subscription with the mapping unchanged: a table change is breaking (`model-diff.ts:132`), and a
+  `bind` change reaches the view's `readopt`, which answers `needs-reload`. Either way the panel is
+  badged and keeps running, and the ladder would send a symbol and a price from data the application
+  no longer binds.
+- **INVARIANT: the key changes only on a change that also badges the panel**, so a stale send always
+  has a badge to reload from.
+  - A view change reaches a pack view's `readopt`, which answers `needs-reload`.
+  - A mapped command's change is breaking (`model-diff.ts`, this change).
+  - The bound TABLE is deliberately not in the key (round 5). An ADDED column badges nothing
+    (additive by doc 07), so a key that included the table would refuse every click with no badge.
+  - A column RETYPE is breaking, so it is fenced by the pending set below, in the same synchronous
+    turn that swaps the model (`app-shell.tsx:5984` → `:6010`, with no `await` between them).
+  - Each key component has a test for the fence and for the badge.
+- **The badge itself is also consulted.** The shell's pending-reload set (`app-shell.tsx:5918-5955`,
+  the set the badge shows from) is exposed to the pack view as `pendingReload(viewKey)`. A mount whose
+  panel is in it is stale whatever the key says.
 - `available` and `send` recompute that key from the live model (`modelRef.current`: the same panel
   and view, by id) on every call.
 - If the key differs, the view is gone, or the panel is pending reload, the mount is STALE:
   - `available` answers false for every intent;
-  - `send` answers `not-sent`, "This panel's commands changed. Reload the panel.", and sends nothing.
+  - `send` answers `not-sent`, "This panel's definition changed. Reload the panel.", and sends
+    nothing.
 - That covers:
-  - any change to the view's table, `bind`, options or mapping;
+  - any change to the view's table, `bind`, options or mapping (the key);
+  - a retype of the bound table's columns (the pending set);
   - a remap;
   - a change to a mapped command's definition;
   - a mapping the role filter now drops (Fact 5): the entry is gone from the live model, so the key
@@ -321,7 +337,11 @@ export function definePack(pack: { id; version; contract: 2; views: Record<strin
 
 **`send`**, in the shell (`app-shell/src/pack-commands.ts`, new):
 
-1. **Latch and staleness.** If the latch is off, or the mount is stale (D2): `not-sent`, as above.
+1. **Latch, staleness and the gesture.**
+   - If the latch is off, or the mount is stale (D2): `not-sent`, as above.
+   - Where the browser reports transient user activation (`navigator.userActivation`), a send outside
+     it is `not-sent`: "Commands are sent only in response to the user." That is a partial check of
+     the gesture rule below.
    Then, if the intent is unmapped (or undeclared): `not-sent`, "not available".
 2. **Params.** Unless the params match the intent's declaration exactly (the same keys, each value
    of its declared type, a `decimal` plain): `not-sent`, naming the param. A pack bug never reaches
@@ -335,6 +355,9 @@ export function definePack(pack: { id; version; contract: 2; views: Record<strin
    - a result gives `done`;
    - a reject gives `refused` with `rejectionText`;
    - a timeout or a disconnect gives `unknown`, with the command's `unknownOutcomeGuidance`.
+   Steps 1 to 4 run SYNCHRONOUSLY, with no `await` before the submit, so no model swap can fall
+   between a fence and the send. A missing tracker (disconnected) and a `submit` that throws are both
+   `not-sent`.
 5. **Failure notification.** Every outcome other than `done` is ALSO raised by the shell as a
    warning notification, "<intent title>: not applied", with the message.
    - A pack cannot swallow a refused order: the user is told whatever the panel draws.
@@ -357,8 +380,11 @@ param names (D1), so a per-field map would name fields the pack has never heard 
 - The shared-module set is unchanged.
 
 **What a pack may do with it.** Sending is a user's act. The SDK documents that a pack sends only in
-response to a user gesture on the panel. That is a contract rule the shell cannot enforce (D1: code in
-the page), and the server's checks are the enforcement.
+response to a user gesture on the panel.
+- The shell checks it only partly: transient activation (step 1) proves that SOME gesture happened
+  recently, not that it was on this panel.
+- The kit fails a pack that sends during its lifecycle steps, where no gesture happens.
+- The server's checks remain the enforcement (D1: a pack is code in the page).
 
 ### D4. The finance depth ladder trades on a click
 
@@ -368,13 +394,17 @@ The ladder declares `buy` and `sell` (D1's example) and becomes contract 2 with 
 becomes contract 2, so the shell hands EVERY finance mount a `PanelContext2` (Fact 9).
 - The pack's registration (`index.ts`) wraps every other mount in a narrowing that drops `commands`:
   - the depth chart and time and sales keep `narrowContext` (read-only), which never copied it;
-  - the candlestick and the order book get a new `withoutCommands(ctx)`, which keeps everything
-    else, including the order book's `selection`.
+  - the candlestick and the order book get a new `withoutCommands(ctx)`. It COPIES exactly contract
+    1's members, listed one by one, as `narrowContext` does, including the order book's `selection`.
+    A member a later contract adds cannot pass through it unnoticed. It lives in its own module
+    (`commandless-context.ts`), apart from `read-only-context.ts`, whose importers' scans ban the word
+    `selection`.
 - Each is typed `MountPanel` (contract 1's context), so its source cannot name `commands`.
 - The ladder's mount builds `narrowContext(ctx)` plus `commands`.
-- `pack.test.ts` mounts every view type through the registration with a context that HAS `commands`,
-  and asserts that the context each inner mount received has no `commands` key, except the ladder's.
-  Its mutation, unwrapping one mount, turns it red.
+- `pack.test.ts` mounts every view type through the registration (`financeViews`, exported for it)
+  with a context that HAS `commands`. It asserts the EXACT key set each inner mount received: contract
+  1's for every one but the ladder, and contract 1's plus `commands` for the ladder. Its mutation,
+  unwrapping one mount, turns it red.
 
 The detail is in [finance-depth-ladder.md](../features/packs/finance-depth-ladder.md), "Click to
 trade". In short:
@@ -385,6 +415,9 @@ trade". In short:
 - **Re-centering pauses while the pointer is over the ladder,** with or without trading mapped (the
   owner's requirement). Auto-center never moves the anchor under the pointer. Re-lays the user did not
   cause, which cannot be held back, disarm trading (below).
+- **A click trades only what was PAINTED.** It reads the symbol and the price from the last paint,
+  never from `data.rows()`. The feed notifies a frame or more before the ladder paints, and a link
+  change delivered but not yet drawn must not send the new symbol at a price of the old one (round 5).
 - **Rows the user did not move disarm clicking until the pointer leaves.** While the pointer is over
   the ladder, the anchor never moves except by the user's own scroll or Center. But some changes
   re-lay the rows anyway:
@@ -393,12 +426,24 @@ trade". In short:
   - a first book;
   - a resize, width change or density change (it moves the cells under a still pointer even when no
     price changes);
+  - the rows moving on screen with no resize (chrome appearing above the ladder: a toolbar strip, a
+    header). This is checked at the press too, since a move with no resize paints nothing;
   - a derived tick refining;
   - a span book returning to a ladder.
 
   Any of these under the pointer DISARMS trading until the pointer leaves, so no click lands on a
   price the user did not aim at. The press and the release must also be on the same cell, at the same
   price.
+- **A backstop covers the moment before the pointer arrives.** A press within 500 ms of a re-lay the
+  user did not cause is refused, paused or not.
+  - The pause and the disarm protect a pointer already over the ladder.
+  - A touch has no hover: the pointer enters with the tap itself, so the re-centering just before it
+    is exactly what a tap is exposed to. A fast entry, and an overlay lifting off a resting pointer,
+    are the mouse's versions.
+  - The 500 ms window is a deliberate trade-off: longer than the time it takes a person to see a price
+    and press, short enough not to block deliberate trading.
+  - The design records the choice (round 5, option (a)). The alternatives were to refuse pointers
+    with no hover, or to accept the risk.
 - **Feedback.** The bar reports the last send and its outcome.
 
 ### D5. The dev harness proves it end to end
@@ -442,7 +487,26 @@ The e2e ladder panel maps `buy` and `sell` to it. The spec then asserts:
   cursor is over the ladder. A read-only ladder pauses too, so the two modes behave alike, and a
   ladder that later gains a mapping does not change how it moves.
 
+## Versioning: what the contract number is now (amends ADR-0045 D4, "Version")
+
+ADR-0045 said: "`contract` is a major. A pack built for another major is not mounted", and it made a
+major bump of a shared module a contract major. This ADR replaces that with:
+- **The number is a FEATURE LEVEL within one shared-module generation.** Contract 2 is contract 1
+  plus `commands`. A shell lists the levels it mounts (`SUPPORTED_CONTRACTS`, today 1 and 2), and a
+  pack names the one it is built for.
+- **A shared-module major starts a new generation.** That covers React, react-dom, antd, ECharts and
+  the SDK itself. The ADR making that change numbers the generation's first level, and says which
+  earlier levels the shell stops mounting. Levels of one generation never mean two different
+  shared-module sets.
+
 ## Consequences
+
+- **Installing across releases (amends ADR-0046 D4).**
+  - A contract-2 pack installed on a server whose release only knows contract 1 is refused as a
+    whole: "unsupported panel contract: 2". Every panel of that pack is off, not just its commands.
+  - So the finance pack, from 1.1.0 (contract 2, two intents, the `quantity` option), installs on
+    this release and later only. N±1 holds from here on, but not across this boundary.
+  - The pack's version moves from 1.0.0 to 1.1.0, so the boundary is visible in the version.
 
 - Any pack panel can act on data through the application's own commands, with no server or protocol
   change. The role and param checks are the same as for a form.
