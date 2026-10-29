@@ -3,4 +3,10 @@
  * shared module, so the build preset refuses it in a pack bundle, and the shell never imports it.
  */
 export { assertPack, checkPack, type PackReport } from './check-pack.js';
-export { fakePanel, viewTypeOf, type FakePanel, type FakePanelOptions } from './fake-panel.js';
+export {
+  fakePanel,
+  viewTypeOf,
+  type FakePanel,
+  type FakePanelOptions,
+  type SentCommand,
+} from './fake-panel.js';

@@ -532,7 +532,7 @@ export interface ViewModel {
 }
 
 /** One intent's mapping onto an application command (ADR-0048 D2). */
-export interface PackCommandMapping {
+interface PackCommandMapping {
   readonly command: string;
   /** Command param → expression over `intent`. */
   readonly bind: Readonly<Record<string, CompiledExpr>>;

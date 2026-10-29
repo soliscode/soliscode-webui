@@ -8,6 +8,7 @@ import type { ViewTypeDeclaration } from '@soliscode/panel-sdk';
 import type { ViewModel } from './interpreter.js';
 import {
   CLOSED_TEXT,
+  GESTURE_TEXT,
   STALE_TEXT,
   mountCommands,
   mountKeyOf,
@@ -332,7 +333,10 @@ describe('a send outside a user gesture (round 5, N8)', () => {
     vi.stubGlobal('navigator', { userActivation: activation });
     try {
       const { mounted, submit } = setup();
-      expect((await mounted.commands.send('buy', PARAMS)).status).toBe('not-sent');
+      expect(await mounted.commands.send('buy', PARAMS)).toEqual({
+        status: 'not-sent',
+        message: GESTURE_TEXT,
+      });
       expect(submit).not.toHaveBeenCalled();
       activation.isActive = true;
       expect(await mounted.commands.send('buy', PARAMS)).toEqual({ status: 'done' });

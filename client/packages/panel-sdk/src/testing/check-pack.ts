@@ -185,7 +185,7 @@ function mounter(pack: PackModule, name: string): Mounter | undefined {
 }
 
 /** Contract 1's context: the key itself is absent, not undefined. */
-export function contractOne(ctx: PanelContext2): PanelContext {
+function contractOne(ctx: PanelContext2): PanelContext {
   // Listed, not spread-and-dropped: a new contract-1 member that is not copied here fails to compile.
   return {
     data: ctx.data,

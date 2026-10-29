@@ -56,7 +56,7 @@ export function submitAndReport(
 }
 
 /** How a sent command ended: its result, a rejection (one line), or an unknown outcome (the guidance). */
-export type SubmitTerminal =
+type SubmitTerminal =
   | { readonly kind: 'done' }
   | { readonly kind: 'refused'; readonly message: string }
   | { readonly kind: 'unknown'; readonly message: string };

@@ -83,7 +83,7 @@ export interface LadderOptions {
 }
 
 /** A quantity the ladder will send: a positive plain decimal of at most 64 characters. */
-export function validQuantity(text: string): boolean {
+function validQuantity(text: string): boolean {
   return text.length <= MAX_QUANTITY_LENGTH && isPositiveDecimal(text);
 }
 

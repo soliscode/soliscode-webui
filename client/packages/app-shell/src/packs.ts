@@ -30,7 +30,7 @@ import { BUNDLE_URL, PACK_INDEX_URL, fetchPackIndex, type IndexResult } from './
  * A loaded view's mount, with the contract `checkModule` accepted for its pack (ADR-0048 D3): the pack
  * view builds contract 2's context (with `commands`) only for a contract-2 mount, without a cast.
  */
-export type LoadedView =
+type LoadedView =
   | { readonly contract: 1; readonly mount: MountPanel }
   | { readonly contract: 2; readonly mount: MountPanel2 }
   | { readonly problem: PanelProblem };

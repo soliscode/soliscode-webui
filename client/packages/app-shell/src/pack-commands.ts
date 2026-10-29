@@ -175,8 +175,9 @@ export function mountCommands(
 
 /** The browser's transient user activation, where it reports one; true where it does not. */
 function userActive(): boolean {
-  const activation = (globalThis.navigator as { userActivation?: { isActive: boolean } } | undefined)
-    ?.userActivation;
+  const activation = (
+    globalThis.navigator as { userActivation?: { isActive: boolean } } | undefined
+  )?.userActivation;
   return activation === undefined || activation.isActive;
 }
 

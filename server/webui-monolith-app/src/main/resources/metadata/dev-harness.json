@@ -252,7 +252,13 @@
       "unknownOutcomeGuidance": "Check your working orders before resubmitting.",
       "params": [
         { "id": "symbol", "type": "string", "required": true, "title": "Symbol" },
-        { "id": "side", "type": "enum", "required": true, "title": "Side", "values": ["BUY", "SELL"] },
+        {
+          "id": "side",
+          "type": "enum",
+          "required": true,
+          "title": "Side",
+          "values": ["BUY", "SELL"]
+        },
         { "id": "price", "type": "decimal", "required": true, "title": "Price" },
         { "id": "qty", "type": "int64", "required": true, "minimum": 1, "title": "Quantity" }
       ]
