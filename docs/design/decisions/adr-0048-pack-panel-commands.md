@@ -105,7 +105,10 @@ A view type may declare `commands`, each a named INTENT with a fixed signature:
 
 - **`id`**: the option-id pattern `[a-zA-Z][a-zA-Z0-9]*`, unique within the view type.
 - **`title`**: required, non-blank. The shell names the intent with it in a failure notification.
-- **`params`**: at most 16, ids unique, with the same pattern. Every param is REQUIRED: an intent is
+- **`params`**: at most 16, ids unique, with the same pattern. The evaluator never reads `constructor`
+  or `prototype` (`expr/src/evaluate.ts:40-44`: `FORBIDDEN_KEYS`, own properties only), so
+  `intent.constructor` is always `undefined`. Those two ids are therefore REFUSED as param ids
+  (`__proto__` cannot match the pattern), pinned by declaration vectors on both sides. Every param is REQUIRED: an intent is
   a fixed signature, so the application's mapping can rely on every one being present.
 - **Param `type`**: one of
   - `string`: any string;
@@ -295,9 +298,23 @@ export function definePack(pack: { id; version; contract: 2; views: Record<strin
 - A contract-2 pack may still type a mount as `MountPanel`, since `PanelContext2` is a
   `PanelContext`. That is how a panel that must not send declares so (D4).
 
+**A disposed mount never sends.** The mount key alone does not end with the mount: a pack may keep
+`ctx.commands` after unmount, while its view still exists unchanged.
+- `PanelCommands` has an ACTIVE latch. `available` answers false and `send` answers `not-sent`
+  ("This panel is closed.") once it is off.
+- `unmountPack` (`pack-view.ts:245-255`), through which every teardown path runs, turns the latch off
+  BEFORE it calls the pack's `dispose`. Today it calls `dispose` before `live = false`, so a send from
+  inside `dispose` would otherwise go out.
+- Tests:
+  - an ordinary dispose, then a send;
+  - a send from inside the pack's `dispose`;
+  - a teardown after a binding failure;
+  - a remount, where the OLD context's send is refused and the new one's works.
+
 **`send`**, in the shell (`app-shell/src/pack-commands.ts`, new):
 
-1. **Unmapped.** If the intent is unmapped (or undeclared): `not-sent`, "not available".
+1. **Latch and staleness.** If the latch is off, or the mount is stale (D2): `not-sent`, as above.
+   Then, if the intent is unmapped (or undeclared): `not-sent`, "not available".
 2. **Params.** Unless the params match the intent's declaration exactly (the same keys, each value
    of its declared type, a `decimal` plain): `not-sent`, naming the param. A pack bug never reaches
    the bind.
@@ -359,9 +376,18 @@ trade". In short:
   trades, only in the book state, and only when that intent is available.
 - **Re-centering pauses while the pointer is over the ladder,** with or without trading mapped (the
   owner's requirement). A price never moves under a still pointer.
-- **A click is refused if its row changed under it.** The price under the cursor must be the same at
-  the press and at the release, and must have been stable for 300 ms before the press. That covers
-  what the pause cannot: a link change, a resize or density change, and a derived tick refining.
+- **Rows the user did not move disarm clicking until the pointer leaves.** While the pointer is over
+  the ladder, the anchor never moves except by the user's own scroll or Center. But some changes
+  re-lay the rows anyway:
+  - a link change (a new instrument: its prices are not the old one's, so keeping the old anchor
+    would show prices it does not trade near);
+  - a first book;
+  - a resize or density change that alters `n`;
+  - a derived tick refining.
+
+  Any of these under the pointer DISARMS trading until the pointer leaves, so no click lands on a
+  price the user did not aim at. The press and the release must also be on the same cell, at the same
+  price.
 - **Feedback.** The bar reports the last send and its outcome.
 
 ### D5. The dev harness proves it end to end

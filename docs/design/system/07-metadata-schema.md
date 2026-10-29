@@ -469,7 +469,8 @@ both languages.
 
 A pack view type may declare command INTENTS (for example the depth ladder's `buy` and `sell`, each
 with `symbol`, `price` and `quantity`). A pack view maps each intent it wants to one of the
-application's `commands[]`, binding every command param with an action expression over the one root
+application's `commands[]`, binding every REQUIRED command param (an optional one may be omitted)
+with an action expression over the one root
 `intent`:
 
 ```json

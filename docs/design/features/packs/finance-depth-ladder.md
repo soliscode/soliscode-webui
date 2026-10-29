@@ -305,16 +305,15 @@ event's target is the root, so typing in the field never scrolls the ladder.
 1. The `click` is the primary button, with no modifier key (Ctrl-click is the context menu on macOS),
    and it is the first click of its sequence (`detail` 1). A double click sends one order, not two.
 2. The ladder is in the book state, and the clicked cell is a trading cell of an available side.
-3. **Its row did not change under the pointer.**
+3. **The ladder is ARMED** (below), and the row did not change between press and release.
    - On `pointerdown` (primary, `isPrimary`) on a trading cell, the ladder records the cell, its
-     row's price key, the symbol and the time.
+     row's price key and the symbol.
    - The `click` must land on the same cell, with the same price key and symbol.
-   - The row's price must have been written at least **300 ms before the press**. Each row keeps the
-     time its `data-price` was last written; the clock is injectable for tests.
 4. The quantity field holds a positive plain decimal of at most 64 characters.
 
 A refused click sends nothing and says why in the status line:
-- "Prices moved, click again" (condition 3);
+- "Prices moved: move off the ladder and back to trade" (disarmed, condition 3);
+- "Prices moved, click again" (press and release differ, condition 3);
 - "Enter a positive quantity" (condition 4).
 
 Conditions 1 and 2 are silent: they are not a trading gesture.
@@ -342,8 +341,23 @@ pointer that has not moved, and a click then lands on a price the user did not a
   put.
 - The user's own scrolling (wheel, keys) and "Center" still work: those move the prices because the
   user asked.
-- A first book, and a link change, still anchor: there was no ladder under the pointer to aim at.
-  Condition 3 refuses a click on the rows they rewrote.
+- Some changes re-lay the rows without the user, and they are not held back by the pause:
+  - a first book (there was no ladder to keep);
+  - a link change (a new instrument: the old anchor's prices are not near where it trades, so keeping
+    them would show an empty ladder at meaningless prices);
+  - a resize or density change that alters `n`;
+  - a derived tick refining (it re-lays every price);
+  - a span book returning to a ladder.
+
+  Each one, while PAUSED, DISARMS trading: `data-disarmed` on the root, and a click says "Prices
+  moved: move off the ladder and back to trade" and sends nothing.
+- `pointerleave` re-arms. The next `pointerenter` starts armed, on rows the user can now see.
+- So the rule the owner asked for holds in the form that matters: no price the user did not move
+  ever changes under the cursor and then trades on a click. The anchor itself moves under a resting
+  pointer only for a new instrument or a new grid, and then the ladder will not trade until the
+  pointer has left.
+- **Detection is exact, not timed.** A paint knows its cause. A user scroll or Center is the user's;
+  anything else that changes any shown row's price while PAUSED disarms. The test drives each cause.
 - `pointerleave`, the panel being hidden (`visibility` false), and dispose clear PAUSED.
 - Clearing PAUSED schedules a paint, which re-centers at once if the focus left the band meanwhile.
 - A touch has no hover: `pointerenter` comes with the touch and `pointerleave` after it, so a tap is
@@ -352,11 +366,6 @@ pointer that has not moved, and a click then lands on a price the user did not a
 The pause is a model input (`recenter(…, paused)`), so its cases are pure tests. The DOM tests prove
 only the wiring.
 
-**What the pause cannot cover, condition 3 does:**
-- a link change;
-- a resize or density change that alters `n`;
-- a derived tick refining, which re-lays every price;
-- a span book returning to a ladder.
 
 ## Tests
 
@@ -405,14 +414,16 @@ only the wiring.
   - click to trade (#299): a bid click sends `buy` and an ask click `sell` with the row's exact price,
     the symbol and the trimmed quantity; nothing is sent for the volume or price cell, a secondary
     button, a modifier, a second click of a double click, an unavailable side, a non-book state, an
-    invalid quantity (the status says so), a press and release on different cells, or a row whose
-    price changed under the press or less than 300 ms before it ("Prices moved, click again"); the
+    invalid quantity (the status says so), a press and release on different cells or prices ("Prices
+    moved, click again"), or a disarmed ladder: each of a link change, a first book, a resize that
+    alters `n`, a density change and a derived tick refining, while paused, disarms, and pointerleave
+    re-arms, while a user scroll or Center under the pointer does not disarm; the
     status line through every outcome, as text, a late older outcome not overwriting a newer one; no
     quantity field, status line or `data-trade` with trading off; a stale mount's click reports the
     reload message;
   - the pause, with trading on AND off: pointerenter sets `data-paused`, and a focus leaving the band does not move the anchor
     (the same frame without the pause does); wheel, keys and Center still move it; pointerleave, hidden
-    and dispose clear it and re-center at once; a link change while paused re-anchors;
+    and dispose clear it and re-center at once; a focus leaving the band while paused leaves the anchor;
   - only the ladder gets `commands`: the narrowed context plus `commands` in its sole mount call, and
     the module-graph scan
     adapted to a panel with DOM handlers (it keeps the `selection` and indirect-`ctx` bans, allows
@@ -432,8 +443,7 @@ only the wiring.
   now applies to every ladder and opening the panel can leave the pointer over it.
 - `e2e/depth-ladder-trade.spec.ts` (#299), on a panel mapping `buy` and `sell` to the harness's
   `cmd.limitOrder`:
-  - a click on a bid cell (the pointer resting on it past 300 ms) reports "done" with that row's
-    price;
+  - a click on a bid cell reports "done" with that row's price;
   - with the pointer resting over the rows for 8 s, the anchor (the middle row's `data-price`) takes
     ONE value, while the unpaused spec above sees at least two in the same time (its mutation, "never
     pause", turns this red);
