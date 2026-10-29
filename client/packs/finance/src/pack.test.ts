@@ -1,11 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { CONTRACT, parsePackDeclaration } from '@soliscode/panel-sdk';
+import {
+  CONTRACT,
+  parsePackDeclaration,
+  type MountPanel,
+  type PanelContext2,
+} from '@soliscode/panel-sdk';
 import { checkPack } from '@soliscode/panel-sdk/testing';
 import { describe, expect, it } from 'vitest';
 
-import pack from './index.js';
+import pack, { financeViews } from './index.js';
 
 const declaration: unknown = JSON.parse(
   readFileSync(join(import.meta.dirname, '..', 'pack.json'), 'utf8')
@@ -22,6 +27,7 @@ describe('the finance pack module agrees with its declaration', () => {
     expect(pack.id).toBe(parsed.declaration?.id);
     expect(pack.version).toBe(parsed.declaration?.version);
     expect(pack.contract).toBe(CONTRACT);
+    expect(pack.contract).toBe(parsed.declaration?.contract);
   });
 
   it('every declared view type has a mount, and nothing else does', () => {
@@ -101,6 +107,7 @@ describe('finance.time-and-sales: the exact declaration (#297)', () => {
           scopes: ['global', 'app', 'panel'],
         },
       ],
+      commands: [],
     });
   });
 });
@@ -140,6 +147,12 @@ describe('finance.depth-ladder: the exact declaration (#298)', () => {
         },
         { id: 'autoCenter', type: 'boolean', title: 'Auto-center', default: true },
         { id: 'volumeColumn', type: 'boolean', title: 'Volume column', default: true },
+        {
+          id: 'quantity',
+          type: 'string',
+          title: "Order quantity (the click-to-trade field's starting value)",
+          default: '1',
+        },
       ],
       settings: [
         {
@@ -155,6 +168,71 @@ describe('finance.depth-ladder: the exact declaration (#298)', () => {
           scopes: ['global', 'app', 'panel'],
         },
       ],
+      // #299 (ADR-0048 D1): the intents an application may map for click-to-trade.
+      commands: ['buy', 'sell'].map((id) => ({
+        id,
+        title: id === 'buy' ? 'Buy at a price' : 'Sell at a price',
+        params: [
+          { id: 'symbol', type: 'string' },
+          { id: 'price', type: 'decimal' },
+          { id: 'quantity', type: 'decimal' },
+        ],
+      })),
     });
+  });
+});
+
+describe('only the depth ladder receives commands (#299, ADR-0048 D4)', () => {
+  it('every other mount receives exactly contract 1’s members, by construction', () => {
+    const seen = new Map<string, string[]>();
+    const probe =
+      (name: string): MountPanel =>
+      (_element, ctx) => {
+        seen.set(name, Object.keys(ctx).sort());
+        return { dispose: () => undefined };
+      };
+    const views = financeViews({
+      candlestick: probe('candlestick'),
+      orderBook: probe('order-book'),
+      depthChart: probe('depth-chart'),
+      timeAndSales: probe('time-and-sales'),
+      depthLadder: (_element, ctx) => {
+        seen.set('depth-ladder', Object.keys(ctx).sort());
+        return { dispose: () => undefined };
+      },
+    });
+    const ctx = {
+      data: {},
+      bound: () => true,
+      options: {},
+      settings: {},
+      theme: {},
+      visibility: {},
+      regionLabel: {},
+      selection: {},
+      render: () => undefined,
+      reportProblem: () => undefined,
+      commands: { available: () => true, send: () => Promise.resolve({ status: 'done' }) },
+    } as unknown as PanelContext2;
+    const element = document.createElement('div');
+    for (const mount of Object.values(views)) {
+      mount(element, ctx);
+    }
+    const contractOne = [
+      'bound',
+      'data',
+      'options',
+      'regionLabel',
+      'render',
+      'reportProblem',
+      'selection',
+      'settings',
+      'theme',
+      'visibility',
+    ];
+    for (const name of ['candlestick', 'order-book', 'depth-chart', 'time-and-sales']) {
+      expect(seen.get(name), name).toEqual(contractOne);
+    }
+    expect(seen.get('depth-ladder')).toEqual([...contractOne, 'commands'].sort());
   });
 });

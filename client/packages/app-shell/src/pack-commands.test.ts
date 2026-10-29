@@ -316,14 +316,28 @@ describe('mountKeyOf: what a mount depends on', () => {
     expect(mountKeyOf(VIEW, model({ commands: new Map([[ORDER.id, tighter]]) }))).not.toBe(key);
   });
 
-  it('changes with the bound table’s definition (a column retype)', () => {
-    const retyped = new Map<string, unknown>([
-      ['book', { id: 'book', columns: ['price:float64'] }],
-    ]);
-    expect(mountKeyOf(VIEW, model({ tables: retyped }))).not.toBe(key);
+  it('ignores the bound table: an added column badges nothing, so it must fence nothing (round 5)', () => {
+    const wider = new Map<string, unknown>([['book', { id: 'book', columns: ['price', 'extra'] }]]);
+    expect(mountKeyOf(VIEW, model({ tables: wider }))).toBe(key);
   });
 
   it('changes when a mapped command is gone (the role filter dropped it)', () => {
     expect(mountKeyOf(VIEW, model({ commands: new Map() }))).not.toBe(key);
+  });
+});
+
+describe('a send outside a user gesture (round 5, N8)', () => {
+  it('is refused where the browser reports activation, and allowed while it is active', async () => {
+    const activation = { isActive: false };
+    vi.stubGlobal('navigator', { userActivation: activation });
+    try {
+      const { mounted, submit } = setup();
+      expect((await mounted.commands.send('buy', PARAMS)).status).toBe('not-sent');
+      expect(submit).not.toHaveBeenCalled();
+      activation.isActive = true;
+      expect(await mounted.commands.send('buy', PARAMS)).toEqual({ status: 'done' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -5,10 +5,18 @@
  * Three fences, each checked on EVERY call (`available` and `send`):
  * - the ACTIVE latch, turned off by the pack view before it calls the pack's `dispose`, so a pack that
  *   keeps `ctx.commands` after unmount, or sends from inside `dispose`, sends nothing;
- * - the MOUNT KEY: the view's interpreted definition, each command its mapping names and its bound
- *   table, as of mount, compared with the live model. A badged panel keeps running on its old definition
- *   (app-shell's reload badge), so without this it could send through a mapping the application changed;
- * - the PENDING-RELOAD set the badge shows from, so a cause the key does not model still fences.
+ * - the MOUNT KEY: the view's interpreted definition and each command its mapping names, as of mount,
+ *   compared with the live model. A badged panel keeps running on its old definition (app-shell's
+ *   reload badge), so without this it could send through a mapping the application changed. INVARIANT:
+ *   the key changes only on a change that also badges the panel (a view change reloads a pack view; a
+ *   mapped command's change is breaking, `model-diff.ts`), so a stale send always has a badge to reload
+ *   from. The bound table is deliberately NOT in it: an added column badges nothing (review round 5);
+ * - the PENDING-RELOAD set the badge shows from, which covers what the key does not (a column retype is
+ *   breaking, so it is pending in the same synchronous turn that swaps the model).
+ *
+ * Steps up to the submit run synchronously, so no model swap can fall between a fence and the send. Where
+ * the browser reports it (`navigator.userActivation`), a send outside a user's transient activation is
+ * refused too: the contract says a pack sends only in response to the user.
  *
  * The server's per-command role and param checks apply to every send, as for a form; these fences are
  * the client's API discipline (a pack is code in the page), not the security boundary.
@@ -28,7 +36,8 @@ import type { ViewModel } from './interpreter.js';
 import { submitCommand } from './submit-invoke.js';
 
 export const CLOSED_TEXT = 'This panel is closed.';
-export const STALE_TEXT = "This panel's commands changed. Reload the panel.";
+export const STALE_TEXT = "This panel's definition changed. Reload the panel.";
+export const GESTURE_TEXT = 'Commands are sent only in response to the user.';
 
 export interface PackCommandServices {
   /** A command definition from the LIVE catalog. */
@@ -91,6 +100,9 @@ export function mountCommands(
     }
     if (stale()) {
       return { status: 'not-sent', message: STALE_TEXT };
+    }
+    if (!userActive()) {
+      return { status: 'not-sent', message: GESTURE_TEXT };
     }
     const declaration = declared.get(intent);
     const mapping = Object.hasOwn(mappings, intent) ? mappings[intent] : undefined;
@@ -161,25 +173,24 @@ export function mountCommands(
   };
 }
 
+/** The browser's transient user activation, where it reports one; true where it does not. */
+function userActive(): boolean {
+  const activation = (globalThis.navigator as { userActivation?: { isActive: boolean } } | undefined)
+    ?.userActivation;
+  return activation === undefined || activation.isActive;
+}
+
 /**
- * A view's mount key (ADR-0048 D2): its interpreted definition except the title, each command its
- * mapping names, and its bound table's definition, as one string. Two models give the same key exactly
- * when a mount made from one would send the same commands from the same data under the other.
+ * A view's mount key (ADR-0048 D2): its interpreted definition except the title, and each command its
+ * mapping names, as one string. Exactly the changes that badge a pack view (see the module comment).
  */
 export function mountKeyOf(
   view: ViewModel,
-  model: {
-    readonly commands: ReadonlyMap<string, CommandDefinition>;
-    readonly tables: ReadonlyMap<string, unknown>;
-  }
+  model: { readonly commands: ReadonlyMap<string, CommandDefinition> }
 ): string {
   const commands = Object.values(view.commands ?? {}).map((m) => [
     m.command,
     model.commands.get(m.command) ?? null,
   ]);
-  return JSON.stringify({
-    view: { ...view, title: undefined },
-    commands,
-    table: view.table === undefined ? null : (model.tables.get(view.table) ?? null),
-  });
+  return JSON.stringify({ view: { ...view, title: undefined }, commands });
 }

@@ -6120,17 +6120,7 @@
           "price": "price"
         },
         "options": {},
-        "commands": {
-          "buy": {
-            "command": "cmd.limitOrder",
-            "bind": {
-              "symbol": "intent.symbol",
-              "price": "intent.price",
-              "qty": "intent.quantity",
-              "side": "'BUY'"
-            }
-          }
-        }
+        "commands": {}
       }
     },
     {

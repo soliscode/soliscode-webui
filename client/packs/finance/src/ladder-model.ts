@@ -386,13 +386,18 @@ export function priorGrid(state: CenterState, symbol: string): Grid | undefined 
  * The anchor for a new book: centered on the first book and on a link change; otherwise kept, snapped
  * onto the grid (a no-op when on it; it repairs an anchor scrolled on a placeholder tick), and moved
  * to the focus when the focus leaves the central band. The caller passes {@link priorGrid}.
+ *
+ * `paused` (#299: the pointer is over the ladder) holds the anchor where it is: auto-center never moves
+ * a price under the pointer. A first book and a link change still anchor (there was no ladder to aim
+ * at); the panel disarms trading for those ({@link disarms}).
  */
 export function recenter(
   state: CenterState,
   symbol: string,
   book: Extract<LadderBook, { kind: 'plot' }>,
   n: number,
-  autoCenter: boolean
+  autoCenter: boolean,
+  paused = false
 ): CenterState {
   const focus = book.focus;
   if (state.anchor === undefined || state.symbol !== symbol) {
@@ -404,6 +409,7 @@ export function recenter(
   const kept: CenterState = { ...state, anchor, grid: book.grid };
   if (
     autoCenter &&
+    !paused &&
     !state.suspended &&
     focus !== undefined &&
     Math.abs(ticksBetween(focus, anchor, book.tick)) > band(n)
@@ -461,6 +467,68 @@ export function shownPrices(anchor: Exact, tick: Exact, n: number): Exact[] {
     out.push(step(anchor, i, tick));
   }
   return out;
+}
+
+/**
+ * What one paint LAID OUT (#299): everything that decides which price is under a still pointer. The
+ * book state, the symbol, the grid, the anchor, the rows shown, the row height, the root's width and the
+ * column set.
+ */
+export interface Layout {
+  readonly state: string;
+  readonly symbol: string | undefined;
+  readonly tick: Exact | undefined;
+  readonly origin: Exact | undefined;
+  readonly anchor: Exact | undefined;
+  readonly n: number;
+  readonly rowHeight: number;
+  readonly width: number;
+  readonly columns: string;
+  /**
+   * Where the rows sit in the viewport (round 5): chrome appearing above the ladder (a toolbar strip, a
+   * header) moves every cell under a still pointer with no other field changing.
+   */
+  readonly top: number;
+  readonly left: number;
+}
+
+const sameExact = (a: Exact | undefined, b: Exact | undefined): boolean =>
+  a === undefined || b === undefined ? a === b : key(a) === key(b);
+
+/**
+ * Whether a paint, while the pointer rests on the ladder, re-laid the rows WITHOUT the user (#299): any
+ * laid-out field but the anchor differs from the previous paint's, or the anchor differs from where the
+ * user's own input in this frame put it (`userAnchor`: the anchor after the last scroll or Center since
+ * the previous paint; undefined when the user did nothing, so the anchor must not have moved at all).
+ *
+ * Paints coalesce wheel, Center, data, resize and theme changes into one frame, so a frame has no single
+ * cause: this compares what was LAID OUT, so a user scroll and a link change in one frame disarm in
+ * either order (the symbol differs), and a user scroll alone does not. The first paint has nothing to
+ * compare with: no ladder was under the pointer.
+ */
+export function disarms(
+  previous: Layout | undefined,
+  next: Layout,
+  userAnchor: Exact | undefined
+): boolean {
+  if (previous === undefined) {
+    return false;
+  }
+  if (
+    previous.state !== next.state ||
+    previous.symbol !== next.symbol ||
+    !sameExact(previous.tick, next.tick) ||
+    !sameExact(previous.origin, next.origin) ||
+    previous.n !== next.n ||
+    previous.rowHeight !== next.rowHeight ||
+    previous.width !== next.width ||
+    previous.columns !== next.columns ||
+    previous.top !== next.top ||
+    previous.left !== next.left
+  ) {
+    return true;
+  }
+  return !sameExact(next.anchor, userAnchor ?? previous.anchor);
 }
 
 export { key, type Exact };

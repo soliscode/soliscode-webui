@@ -3611,6 +3611,13 @@ function interpretPackCommands(v: Json, viewId: string): Pick<ViewModel, 'comman
       continue;
     }
     const e = entry as Json;
+    // Exactly `command` and `bind` (round 5): a key a later minor adds may RESTRICT a send (a
+    // confirmation, say), so an entry this client does not fully understand is dropped, never half-run.
+    const unknown = Object.keys(e).find((k) => k !== 'command' && k !== 'bind');
+    if (unknown !== undefined) {
+      drop(intent, `unknown key '${unknown}'`);
+      continue;
+    }
     const command = e['command'];
     const bindNode = e['bind'];
     if (typeof command !== 'string' || command === '') {
