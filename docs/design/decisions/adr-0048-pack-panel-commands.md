@@ -205,7 +205,9 @@ commandShapes, err)`.
    on every click.
 
 **Roles.** `MetadataFilter` drops a mapping entry whose command the session may not use (Fact 5),
-as it drops a command-target action. That intent is then unavailable to the panel, so a user without
+as it drops a command-target action. Today it prunes actions only (`MetadataFilter.java:209`), so this
+is new filter code. `MetadataFilterTest` gains cases for a pack view placed directly in a panel and
+one nested in a layout, each with a permitted and a forbidden mapping. That intent is then unavailable to the panel, so a user without
 the role never sees a trade affordance. The server's role check (Fact 2) still refuses a crafted
 send.
 
@@ -219,14 +221,20 @@ mount send through a mapping the application has since changed.
   - the JSON of the view's whole interpreted definition, as the change key compares it
     (`viewContentJson`, `model-diff.ts:247`: everything but the title, so its table, `bind`, options
     and `commands`);
-  - plus the JSON of each command its mapping names.
+  - plus the JSON of each command its mapping names;
+  - plus the JSON of its bound table's definition (its columns and types). A column retype badges the
+    panel too (`model-diff.ts:135`), with the view and mapping unchanged.
+- **The badge itself is also consulted.** The shell's pending-reload set (`app-shell.tsx:5918-5955`,
+  the set the badge shows from) is exposed to the pack view as `pendingReload(panelId)`. A mount whose
+  panel is in it is stale whatever the key says, so a cause the key does not model still fences.
+  The key covers the window before that pass runs.
 
   A mapping-only key is not enough. A table or `bind` change is breaking too (`model-diff.ts:132`),
   and it leaves the mount running on its old subscription with the mapping unchanged. The ladder would
   then send a symbol and a price from data the application no longer binds.
 - `available` and `send` recompute that key from the live model (`modelRef.current`: the same panel
   and view, by id) on every call.
-- If the key differs, or the view is gone, the mount is STALE:
+- If the key differs, the view is gone, or the panel is pending reload, the mount is STALE:
   - `available` answers false for every intent;
   - `send` answers `not-sent`, "This panel's commands changed. Reload the panel.", and sends nothing.
 - That covers:
@@ -235,8 +243,8 @@ mount send through a mapping the application has since changed.
   - a change to a mapped command's definition;
   - a mapping the role filter now drops (Fact 5): the entry is gone from the live model, so the key
     differs.
-- Each case has a test with the panel left mounted, including a table change and a `bind` change
-  with the mapping unchanged.
+- Each case has a test with the panel left mounted, including a table change, a column retype and a
+  `bind` change, each with the mapping unchanged, and a panel in the pending set with an unchanged key.
 - The key is computed per call, and calls follow user gestures, so its cost (one `JSON.stringify` of
   a view) is not on a paint path.
 - The view's change key (Fact 7) also gains the JSON of every command its mapping names, as a form's
@@ -375,15 +383,18 @@ trade". In short:
   in its ASK cell sends `sell`, with the symbol and the bar's quantity. Only the primary button
   trades, only in the book state, and only when that intent is available.
 - **Re-centering pauses while the pointer is over the ladder,** with or without trading mapped (the
-  owner's requirement). A price never moves under a still pointer.
+  owner's requirement). Auto-center never moves the anchor under the pointer. Re-lays the user did not
+  cause, which cannot be held back, disarm trading (below).
 - **Rows the user did not move disarm clicking until the pointer leaves.** While the pointer is over
   the ladder, the anchor never moves except by the user's own scroll or Center. But some changes
   re-lay the rows anyway:
   - a link change (a new instrument: its prices are not the old one's, so keeping the old anchor
     would show prices it does not trade near);
   - a first book;
-  - a resize or density change that alters `n`;
-  - a derived tick refining.
+  - a resize, width change or density change (it moves the cells under a still pointer even when no
+    price changes);
+  - a derived tick refining;
+  - a span book returning to a ladder.
 
   Any of these under the pointer DISARMS trading until the pointer leaves, so no click lands on a
   price the user did not aim at. The press and the release must also be on the same cell, at the same
@@ -425,6 +436,8 @@ The e2e ladder panel maps `buy` and `sell` to it. The spec then asserts:
   the new declaration key with a confusing unknown-key error, and an older shell would mount the pack
   and hand it `undefined`. A contract number makes both refusals explicit, at no cost to contract-1
   packs.
+- **A timed guard (a row's price stable for 300 ms before the press).** Rejected in round 3: timing
+  is not proof, and it missed geometry changes that alter no price.
 - **Pause re-centering only with trading on.** Rejected: the owner asked for the pause whenever the
   cursor is over the ladder. A read-only ladder pauses too, so the two modes behave alike, and a
   ladder that later gains a mapping does not change how it moves.

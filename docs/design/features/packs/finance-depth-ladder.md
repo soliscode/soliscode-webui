@@ -345,19 +345,33 @@ pointer that has not moved, and a click then lands on a price the user did not a
   - a first book (there was no ladder to keep);
   - a link change (a new instrument: the old anchor's prices are not near where it trades, so keeping
     them would show an empty ladder at meaningless prices);
-  - a resize or density change that alters `n`;
+  - a resize or density change, even one that keeps `n` and every price: a new row height or column
+    width moves the cells under a still pointer;
   - a derived tick refining (it re-lays every price);
-  - a span book returning to a ladder.
+  - a span book returning to a ladder;
+  - the volume column appearing or going (a setting or a binding change), which shifts the columns.
 
   Each one, while PAUSED, DISARMS trading: `data-disarmed` on the root, and a click says "Prices
   moved: move off the ladder and back to trade" and sends nothing.
 - `pointerleave` re-arms. The next `pointerenter` starts armed, on rows the user can now see.
-- So the rule the owner asked for holds in the form that matters: no price the user did not move
-  ever changes under the cursor and then trades on a click. The anchor itself moves under a resting
-  pointer only for a new instrument or a new grid, and then the ladder will not trade until the
-  pointer has left.
-- **Detection is exact, not timed.** A paint knows its cause. A user scroll or Center is the user's;
-  anything else that changes any shown row's price while PAUSED disarms. The test drives each cause.
+- So the owner's rule holds in the form that matters. Auto-center never moves the anchor under the
+  cursor. Anything else that re-lays the rows under it, which cannot be held back, leaves the ladder
+  unable to trade until the pointer has left. No cell changes under a still cursor and then trades.
+- **Detection compares paints, not causes.** Paints are coalesced: wheel, Center, data, resize and
+  theme changes share one frame (`depth-ladder.ts:361`), so a frame has no single cause.
+  - Each paint records what it LAID OUT: the state, the symbol, the grid (tick and origin), the
+    anchor, `n`, the row height, the root's width and the column set.
+  - User input (wheel, keys, Center) does not move the anchor directly. It adds to a USER-TICKS
+    accumulator, which the paint applies and resets. Center records a user re-anchor.
+  - While PAUSED, a paint DISARMS unless every laid-out field equals the previous paint's, except the
+    anchor. The anchor must equal the previous anchor moved by exactly the user ticks this paint
+    applied, or be the user's Center target.
+  - This is order-independent. A user scroll and a link change in one frame disarm, whichever came
+    first, because the symbol differs. A user scroll alone does not.
+  - Data changes that move no row (sizes, the last mark, best bid and ask) are not layout, and
+    they never disarm.
+- The test drives each cause alone, and a user scroll combined with each system cause in both
+  orders within one frame.
 - `pointerleave`, the panel being hidden (`visibility` false), and dispose clear PAUSED.
 - Clearing PAUSED schedules a paint, which re-centers at once if the focus left the band meanwhile.
 - A touch has no hover: `pointerenter` comes with the touch and `pointerleave` after it, so a tap is
@@ -416,8 +430,10 @@ only the wiring.
     button, a modifier, a second click of a double click, an unavailable side, a non-book state, an
     invalid quantity (the status says so), a press and release on different cells or prices ("Prices
     moved, click again"), or a disarmed ladder: each of a link change, a first book, a resize that
-    alters `n`, a density change and a derived tick refining, while paused, disarms, and pointerleave
-    re-arms, while a user scroll or Center under the pointer does not disarm; the
+    alters `n`, a same-`n` density change, a width-only resize, a derived tick refining, a span book
+    returning and the volume column toggling, while paused, disarms; each combined with a user scroll
+    in one frame, in both orders, disarms; pointerleave re-arms; a user scroll or Center alone under
+    the pointer does not disarm, nor does a size change; the
     status line through every outcome, as text, a late older outcome not overwriting a newer one; no
     quantity field, status line or `data-trade` with trading off; a stale mount's click reports the
     reload message;
