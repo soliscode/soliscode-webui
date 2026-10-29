@@ -5115,6 +5115,8 @@ function MainShell({
                 // Only ids this model has: the rest are placed RELATIVE to the first, so an unknown
                 // first id (a client reading an unvalidated document) used to open nothing at all.
                 const defaultPanels = firstRun?.panels.filter(
+                  // The notifications panel is the shell's, not the model's; a published document cannot
+                  // name it (publish refuses an unknown first-run panel), so this is leniency only.
                   (id) => id === NOTIFICATIONS_PANEL_ID || modelRef.current.panels.has(id)
                 );
                 const defaultLinks = firstRun?.links;

@@ -80,7 +80,7 @@ Status as of 2026-10-28, established from `app-shell.tsx` `mountViewContent` (th
 | Scatter chart | core | **gap** | new chart type |
 | Histogram | core | **gap** | new chart type |
 | Text or Markdown panel | core | **gap** | new view type, on the public contract (G4). The Markdown is rendered without raw HTML, images follow the asset-ref rule (ADR-0026), and links are limited to `https:` and same-origin paths. |
-| Event log (`sc-event-log`) | core | **have** | enable from metadata, not an app-code prop (G5) |
+| Event log (`sc-event-log`) | core | **have** | **done** (#282): enabled from metadata, `chrome.eventLog` (ADR-0049) |
 | Notification centre | core | **have** | none |
 | Candlestick with volume | **finance pack** | **done** (#274): `finance.candlestick` | moved to the pack (ADR-0045 D9) |
 | Order book | **finance pack** | **done** (#295): `finance.order-book` | [features/packs/finance-order-book.md](../features/packs/finance-order-book.md); its draw rule is shared by the book panels |

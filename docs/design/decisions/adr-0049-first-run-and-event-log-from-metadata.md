@@ -1,6 +1,7 @@
 # ADR-0049 — the first-run layout and the event log come from metadata
 
-**Status**: Proposed (#282), 2026-10-29
+**Status**: Accepted (#282), 2026-10-29. Design gate: 6 rounds (1 to 4 Codex; 5 and 6 the stand-in
+reviewer at Opus max while Codex was at its limit; a retroactive Codex design check is owed, #308)
 **Issue**: #282 (doc 16 G5: an application from metadata alone; a prerequisite of the market app, #300)
 
 **Amends**
@@ -26,7 +27,8 @@ A new application, such as the market app (#300), can only get any of them by ed
 
 ### Facts the design rests on
 
-Each fact names its source; the commands that prove them are in #282's notes.
+Each fact names its source. The commands that prove them are posted to #282 ("Facts: the commands"),
+re-derived against `main` by the round-6 reviewer.
 
 1. **When the defaults apply today** (`app-shell.tsx`, `handleLayoutReady`, `:5120-5240`). All of
    these must hold:
@@ -96,16 +98,19 @@ Each fact names its source; the commands that prove them are in #282's notes.
   - a document that does not parse;
   - a document whose layout fails to restore;
   - a workspace LOAD that fails (a timeout, say): the user's first change then saves a document, so
-    that user never gets the first run. Seeding there is unsafe: the save would write with no parsed
-    document to merge (`lastParsedRef` null), over whatever the server holds.
+    that user never gets the first run. Not seeding there is deliberate: a failed load is no evidence
+    that there IS no document, and a seeded layout would hide the failure behind a normal-looking one.
+    (The first change's save overwrites the server's document whether or not anything was seeded;
+    that gap is filed at `app-shell.tsx`, the load-failure branch, and is the recovery-copy work's.)
 - **`panels`**: the panels a user's FIRST RUN of the app opens, in order, placed exactly as today's
   defaults are (the first is the anchor, the second right of it, the rest below the panel two before).
   Declaring geometry is not in this release: a split layout, sizes and several windows are a later
   minor (`features/layout-and-windowing.md:151`).
 - **`links`**: `{ sinkPanelId: [sourcePanelId, …] }`, ADR-0031's shape, seeded on that first run
   between panels that opened.
-- **When it applies** is exactly Fact 1, unchanged. Only the source of the list moves, from a prop to
-  the model.
+- **When it applies** is Fact 1, unchanged: the source of the list moves, from a prop to the model.
+  One change: ids that name no panel are DROPPED before the opens (design round 5), because the rest
+  are placed relative to the first, and an unknown first id used to open nothing at all.
 
 **Compatibility.** Below 1.24 the key is IGNORED, as it is today (Fact 5), by both the validator and
 the client. An unchanged older document that carries it still publishes and boots, and gets no first
@@ -134,7 +139,7 @@ a forbidden panel's id out of the session. The app-gated skeleton has no `defaul
 
 **The client stays lenient** (ADR-0015). The interpreter (gate `v124`) reads `panels` as the strings
 it finds, and `links` as the string arrays it finds; anything else is dropped. Ids that name no panel
-are skipped at open time, as today.
+are dropped before the opens (above).
 
 ### D2. `chrome.eventLog`: the application turns the event log on
 
@@ -202,9 +207,18 @@ they refuse is fixed in the document.
   lenient reads, including a well-formed `chrome.eventLog: {}` below 1.24, which stays off).
   - Each case also lists its `inertLinks`: the first-run links that carry nothing. The Java runner
     asserts publish refuses exactly those, and the TS runner computes the same set with the link
-    picker's own `panelEmitTypes`/`panelConsumeTypes` and `inertReasonFor`, so the two halves of the
-    usefulness rule cannot drift (design round 5 found them disagreeing on a split node's stray
-    `view`, which the validator and the client never read).
+    picker's own `panelEmitTypes`/`panelConsumeTypes` and `inertReasonFor`. The two agree on every
+    vector case.
+    - Round 5 found them disagreeing on a split node's stray `view`, which the validator and the client
+      never read.
+    - Round 6 found a second divergence: a link rule whose `fields` value is not a string (`1`,
+      `true`) passes publish (`LinkRules` reads it with Jackson's coercing `asText`), but the client
+      drops the rule.
+    - `FirstRun` therefore counts only the rules the client KEEPS: a textual `type` outside `chrome.`,
+      and `fields` with at least one non-empty string value. That is a rule on the new key, so 1.24
+      stays additive; tightening `LinkRules` itself would refuse existing documents. A vector for each
+      shape.
+    - This is agreement on the cases written, not a proof that they cannot drift.
 - **The app schema** describes `defaultWorkspace` and `chrome.eventLog`, and its corpus test (every
   key in every valid vector and bundled document is described) covers them.
 - **`MetadataFilterTest`**:
@@ -212,7 +226,11 @@ they refuse is fixed in the document.
   - `chrome.eventLog` removed for a session without its role, and kept for one with it;
   - the app-gated skeleton.
 - **app-shell unit tests**, which today drive the props, are ported to metadata:
-  - a first run opens `defaultWorkspace.panels` in order and seeds its links;
+  - a first run opens `defaultWorkspace.panels` and seeds its links (the ORDER of placement is today's
+    code, not newly asserted);
+  - a metadata refresh landing during boot, before the workspace load answers, that adds a first-run
+    panel: every first-run panel still opens (`openWith` resolves from the newest model; the
+    mutation "resolve from the boot model" turns it red);
   - a saved workspace (even empty) wins;
   - a first-run id that names no panel is skipped and the rest still open (design round 5 found that
     an unknown FIRST id opened nothing, since the rest are placed relative to it; it is now dropped
@@ -225,7 +243,6 @@ they refuse is fixed in the document.
   - a saved document whose layout fails to RESTORE seeds nothing either;
   - below 1.24, a document carrying `defaultWorkspace` or `chrome.eventLog` publishes and the client
     ignores both (a vector each);
-  - an unknown id is skipped;
   - `chrome.eventLog` adds the catalog entry, and its absence does not;
   - a refresh turning it OFF removes the panel, and a refresh turning it ON adds it. The mutation
     "inject at boot only" turns the second red;
@@ -246,7 +263,7 @@ behaviour from metadata, and those specs are brought to this scope, with the res
 future work:
 - **`features/workspaces.md` T6** said the default "becomes the user's first autosaved workspace" and
   that "Reset to default" exists. In 1.24 the seed runs with autosave suppressed (Fact 1), so it is
-  saved on the user's first change. "Reset to default" is unbuilt and stays future work.
+  meant to be saved on the user's first change (intent; not pinned by a test). "Reset to default" is unbuilt and stays future work.
 - **`features/layout-and-windowing.md`** said it provides "the initial multi-window layout". In 1.24
   it is one window, in the fixed placement (D1); geometry and windows are future work.
 - **`components/frontend/app-shell.md`** and **`layout-manager.md`** ("Corrupt/incompatible

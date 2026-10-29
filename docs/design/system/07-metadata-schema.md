@@ -438,7 +438,7 @@ wins.
 
 **`defaultWorkspace`** is what a user's FIRST RUN of the app opens: when their saved workspace for the
 app (`<appId>:default`) is missing, or present with no document body, in the window that won the
-main-window claim. A saved document with an empty layout, one that does not parse, one whose layout
+main-window claim, while its layout is still empty. A saved document with an empty layout, one that does not parse, one whose layout
 fails to restore, and a workspace load that fails (a timeout) are not a first run: none of them seeds
 anything.
 

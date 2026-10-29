@@ -43,8 +43,9 @@ windowing model); persistence via `WS_*` messages in
   blocks the rest.
 - T6. **Default workspace**: if the user has no saved workspace for the application (none, or one with
   no document body), the `defaultWorkspace` block from the Application Definition (1.24, ADR-0049) is
-  instantiated: its panels open in one window and its first-run links are seeded. It is saved on the
-  user's first change. *Future work:* "Reset to default" in the workspace menu (unbuilt).
+  instantiated: its panels open in one window and its first-run links are seeded. It runs with
+  autosave suppressed, so it is meant to be saved on the user's first change (intent; not pinned by a
+  test). *Future work:* "Reset to default" in the workspace menu (unbuilt).
 - T7. **Multi-device / multi-session (MVP)**: workspaces are server-stored, so any device gets
   the latest state. Concurrent sessions write last-write-wins on the whole workspace document
   (each `WS_PUT` replaces it); the server returns the new revision and other live sessions are

@@ -22,6 +22,10 @@ final class FirstRun {
     static final int MAX_PANELS = 16;
     /** The framework's event-log panel id (client `event-log-view.ts` EVENT_LOG_PANEL_ID). */
     static final String EVENT_LOG_PANEL_ID = "chrome.event-log";
+    /** The framework's context-type namespace; the client drops a rule of a reserved type. */
+    static final String RESERVED_CONTEXT_PREFIX = "chrome.";
+    /** The consume reactions the client keeps (interpreter.ts LINK_REACTIONS). */
+    static final Set<String> CLIENT_REACTIONS = Set.of("filter", "resubscribe", "highlight");
     private static final int MAX_DEPTH = 64;
 
     private FirstRun() { }
@@ -158,11 +162,35 @@ final class FirstRun {
     private static Set<String> types(final JsonNode panel, final String kind) {
         final Set<String> out = new HashSet<>();
         views(panel, view -> view.path("linking").path(kind).forEach(rule -> {
-            if (rule.path("type").isTextual()) {
+            if (clientKeeps(rule, "consumes".equals(kind))) {
                 out.add(rule.path("type").asText());
             }
         }));
         return out;
+    }
+
+    /**
+     * Whether the CLIENT keeps this link rule (interpreter.ts {@code interpretLinking}), so the usefulness
+     * verdict here is the link picker's on the rules it actually has (design round 6). Publish accepts more
+     * than the client keeps: {@code LinkRules} reads a {@code fields} value with Jackson's coercing
+     * {@code asText}, so {@code "sym": 1} publishes while the client drops the rule. Counting such a rule
+     * would accept a first-run link that carries nothing. Tightening {@code LinkRules} itself would refuse
+     * documents that publish today; this is a rule on the new key only.
+     */
+    private static boolean clientKeeps(final JsonNode rule, final boolean consume) {
+        final String type = rule.path("type").isTextual() ? rule.path("type").asText() : "";
+        if (type.isEmpty() || type.startsWith(RESERVED_CONTEXT_PREFIX)) {
+            return false;
+        }
+        if (consume && !CLIENT_REACTIONS.contains(rule.path("reaction").asText(""))) {
+            return false;
+        }
+        for (final JsonNode value : rule.path("fields")) {
+            if (value.isTextual() && !value.asText().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Every view of a panel: its single `view`, or each leaf of its `layout` tree. */

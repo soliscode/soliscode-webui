@@ -847,6 +847,46 @@ describe('AppShell', () => {
     );
   });
 
+  it('a metadata refresh during boot that adds the first-run panel: it still opens (ADR-0049, round 6)', async () => {
+    // The boot model lacks panel.prices; a refresh landing before the workspace load answers adds it
+    // AND names it as the first run. openWith must resolve from the NEWEST model, not the closure
+    // dockview captured at ready, or the first run names a panel it cannot open.
+    const doc = JSON.parse(METADATA) as { panels: { id: string }[] } & Record<string, unknown>;
+    const boot = JSON.stringify({
+      ...doc,
+      metadataVersion: '1.24',
+      panels: doc.panels.filter((p) => p.id !== 'panel.prices'),
+    });
+    const live = JSON.stringify({
+      ...doc,
+      metadataVersion: '1.24',
+      defaultWorkspace: { panels: ['panel.prices'], links: {} },
+    });
+    const conn = makeConnection();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const workspaces = conn.client.workspaces;
+    const load = workspaces.load.bind(workspaces);
+    Object.assign(workspaces, { load: (id: string) => gate.then(() => load(id)) });
+    conn.setDefinition(live);
+    render(<AppShell model={parseAppModel(boot)} connection={conn.client} />);
+    await new Promise((r) => setTimeout(r, 50));
+    conn.emitMetadataUpdate();
+    // The refresh is ADOPTED while the load is still held: the catalog now offers Prices.
+    fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
+    const list = await screen.findByRole('list', { name: 'Panel catalog' });
+    await waitFor(() => {
+      expect(within(list).queryByText('Prices')).not.toBeNull();
+    });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    release();
+    await waitFor(() => {
+      expect(conn.subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(true);
+    });
+  });
+
   it('a first-run panel id that names no panel is skipped; the rest still open (ADR-0049 D1)', async () => {
     const { client, subscribeSpecs } = makeConnection();
     render(
