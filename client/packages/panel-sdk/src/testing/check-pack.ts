@@ -16,7 +16,7 @@
  * It takes the pack's ENTRY MODULE, not the pack: the shell imports the bundle and reads its DEFAULT
  * export, so a pack exported under any other name passes nothing and loads as a problem.
  */
-import type { MountPanel, PackModule, PanelInstance } from '../contract.js';
+import type { PackModule, PanelContext, PanelContext2, PanelInstance } from '../contract.js';
 import {
   SUPPORTED_CONTRACTS,
   parsePackDeclaration,
@@ -125,6 +125,10 @@ async function checkModule(
     failures.push(
       `the module is built for contract ${String(pack.contract)}; shells implement ${SUPPORTED_CONTRACTS.join(', ')}`
     );
+  } else if (pack.contract !== decl.contract) {
+    failures.push(
+      `the module is built for contract ${String(pack.contract)} but pack.json declares contract ${String(decl.contract)}`
+    );
   }
   if (pack.id !== decl.id || pack.version !== decl.version) {
     failures.push(
@@ -140,8 +144,8 @@ async function checkModule(
     }
   }
   for (const vt of decl.viewTypes.values()) {
-    const mount = Object.hasOwn(pack.views, vt.name) ? pack.views[vt.name] : undefined;
-    if (typeof mount !== 'function') {
+    const mount = mounter(pack, vt.name);
+    if (mount === undefined) {
       failures.push(`${vt.type}: the module has no mount for '${vt.name}'`);
       continue;
     }
@@ -163,9 +167,47 @@ export async function assertPack(entry: unknown, declaration: unknown): Promise<
   return report;
 }
 
+/** A view's mount, handed the context its contract defines: contract 1's has no `commands` (as in the shell). */
+type Mounter = (element: HTMLElement, ctx: PanelContext2) => PanelInstance;
+
+function mounter(pack: PackModule, name: string): Mounter | undefined {
+  if (!Object.hasOwn(pack.views, name)) {
+    return undefined;
+  }
+  if (pack.contract === 2) {
+    const mount = pack.views[name];
+    return typeof mount === 'function' ? (element, ctx) => mount(element, ctx) : undefined;
+  }
+  const mount = pack.views[name];
+  return typeof mount === 'function'
+    ? (element, ctx) => mount(element, contractOne(ctx))
+    : undefined;
+}
+
+/** Contract 1's context: the key itself is absent, not undefined. */
+function contractOne(ctx: PanelContext2): PanelContext {
+  // Listed, not spread-and-dropped: a new contract-1 member that is not copied here fails to compile.
+  return {
+    data: ctx.data,
+    bound: (slot) => ctx.bound(slot),
+    options: ctx.options,
+    settings: ctx.settings,
+    theme: ctx.theme,
+    visibility: ctx.visibility,
+    regionLabel: ctx.regionLabel,
+    selection: ctx.selection,
+    render: (node) => {
+      ctx.render(node);
+    },
+    reportProblem: (problem) => {
+      ctx.reportProblem(problem);
+    },
+  };
+}
+
 async function runCase(
   vt: ViewTypeDeclaration,
-  mount: MountPanel,
+  mount: Mounter,
   c: Case,
   failures: string[],
   notes: string[],
@@ -260,6 +302,11 @@ async function runCase(
     // Two frames: a frame the pack's last step scheduled may schedule one more before it is done.
     await panel.flush(2);
     reportNew();
+    // Every step above is the shell's or the data's doing, never the user's: a command is a user's act
+    // (ADR-0048 D3), so a send here is one no user asked for.
+    for (const s of panel.sent) {
+      fail(`sent '${s.intent}' with no user gesture`);
+    }
     const held = Object.entries(panel.subscriptions());
     if (held.length > 0) {
       // The shell drops every subscription a pack holds when it disposes it, so this is not a problem a

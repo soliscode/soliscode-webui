@@ -1,5 +1,5 @@
 {
-  "description": "Panel-pack declaration vectors (ADR-0045 D3/D6, #273). Each `declaration` is a pack.json; `valid` is whether it is a valid declaration for a host implementing panel contract 1. Run by BOTH PackDeclarationVectorTest (Java, the server's catalog) and the panel-sdk's declaration parser (TS). The rule is strict: an unknown key at any level is invalid. Option and setting defaults use the setting-value rule (metadata/vectors/setting-values). Error wording is not pinned.",
+  "description": "Panel-pack declaration vectors (ADR-0045 D3/D6, #273). Each `declaration` is a pack.json; `valid` is whether it is a valid declaration for a host implementing panel contracts 1 and 2 (contract 2 adds view-type `commands`, the command intents of ADR-0048, #299). Run by BOTH PackDeclarationVectorTest (Java, the server's catalog) and the panel-sdk's declaration parser (TS). The rule is strict: an unknown key at any level is invalid. Option and setting defaults use the setting-value rule (metadata/vectors/setting-values). Error wording is not pinned.",
   "cases": [
     {
       "name": "a complete series declaration",
@@ -602,11 +602,11 @@
       "valid": false
     },
     {
-      "name": "unsupported contract",
+      "name": "unsupported contract (99)",
       "declaration": {
         "id": "probe",
         "version": "1.0.0",
-        "contract": 2,
+        "contract": 99,
         "viewTypes": [
           {
             "name": "bars",
@@ -3172,6 +3172,1629 @@
                 "required": true
               }
             }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 contract 2 with command intents",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "#299 contract 2 with no commands",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            }
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "#299 an intent with no params",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              },
+              {
+                "id": "ping",
+                "title": "Ping",
+                "params": []
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "#299 commands under contract 1",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 contract 3",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 3,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 commands not an array",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": {
+              "buy": {}
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 an intent not an object",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              },
+              "buy"
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 a duplicate intent id",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              },
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 an intent id not matching the pattern",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "place-order",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 an intent with a blank title",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": " ",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 an intent with no title",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 an intent with an unknown key",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ],
+                "command": "cmd.order"
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 an intent without params",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price"
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 params not an array",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": {
+                  "price": "decimal"
+                }
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 a param with an unknown type",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "int64"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 a param with an option type",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "number"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 a param with an unknown key",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string",
+                    "required": true
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 a duplicate param id",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "price",
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 a param id not matching the pattern",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "the_symbol",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 a param named constructor (unreadable by the evaluator)",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "constructor",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 a param named prototype (unreadable by the evaluator)",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "prototype",
+                    "type": "string"
+                  },
+                  {
+                    "id": "price",
+                    "type": "decimal"
+                  },
+                  {
+                    "id": "quantity",
+                    "type": "decimal"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 sixteen intents",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "i0",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i1",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i2",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i3",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i4",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i5",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i6",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i7",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i8",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i9",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i10",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i11",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i12",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i13",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i14",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i15",
+                "title": "I",
+                "params": []
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "#299 seventeen intents",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "i0",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i1",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i2",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i3",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i4",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i5",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i6",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i7",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i8",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i9",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i10",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i11",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i12",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i13",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i14",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i15",
+                "title": "I",
+                "params": []
+              },
+              {
+                "id": "i16",
+                "title": "I",
+                "params": []
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "#299 sixteen params",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "p0",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p1",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p2",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p3",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p4",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p5",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p6",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p7",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p8",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p9",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p10",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p11",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p12",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p13",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p14",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p15",
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "#299 seventeen params",
+      "declaration": {
+        "id": "probe",
+        "version": "1.0.0",
+        "contract": 2,
+        "viewTypes": [
+          {
+            "name": "ladder",
+            "title": "Ladder",
+            "data": {
+              "mode": "rows",
+              "window": 10
+            },
+            "slots": {
+              "price": {
+                "types": ["decimal"],
+                "required": true
+              }
+            },
+            "commands": [
+              {
+                "id": "buy",
+                "title": "Buy at a price",
+                "params": [
+                  {
+                    "id": "p0",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p1",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p2",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p3",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p4",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p5",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p6",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p7",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p8",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p9",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p10",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p11",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p12",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p13",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p14",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p15",
+                    "type": "string"
+                  },
+                  {
+                    "id": "p16",
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "id": "flag",
+                "title": "Flag",
+                "params": [
+                  {
+                    "id": "on",
+                    "type": "boolean"
+                  },
+                  {
+                    "id": "count",
+                    "type": "integer"
+                  }
+                ]
+              }
+            ]
           }
         ]
       },

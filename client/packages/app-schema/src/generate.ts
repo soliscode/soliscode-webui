@@ -4,7 +4,8 @@
  *
  *   - a pack view's `bind` (its slots; non-empty column ids; required slots present), `config` (its
  *     options, values by their rule) and `settingDefaults` (its settings, values by their declaration);
- *   - a core view's `settingDefaults` keys (the settings its type consumes) and no `bind`;
+ *   - a pack view's `commands` (1.23, ADR-0048): only its declared intents, each `{ command, bind }`;
+ *   - a core view's `settingDefaults` keys (the settings its type consumes), and no `bind` or `commands`;
  *   - a form view's command, named in `config.command` or at the top level (#287);
  *   - a `settings[]` entry's `default`, by type only, for the types publish checks.
  *
@@ -68,10 +69,22 @@ function packViewRule(vt: ViewTypeDeclaration): Schema {
   const settingDefaults = closed(
     Object.fromEntries(vt.settings.map((s) => [s.id, describe(valueSchema(s), s.title)]))
   );
+  // ADR-0048 D2: only the intents the type declares, each exactly { command, bind } of strings. Below
+  // 1.23 publish refuses `commands` outright, so this is never stricter than publish.
+  const mapping = closed(
+    {
+      command: { type: 'string', minLength: 1 },
+      bind: { type: 'object', additionalProperties: { type: 'string' } },
+    },
+    ['command', 'bind']
+  );
+  const commands = closed(
+    Object.fromEntries(vt.commands.map((i) => [i.id, describe(mapping, i.title)]))
+  );
   return {
     if: when('type', vt.type),
     then: {
-      properties: { bind, config, settingDefaults },
+      properties: { bind, config, settingDefaults, commands },
       ...(required.length > 0 ? { required: ['bind'] } : {}),
     },
   };
@@ -98,7 +111,8 @@ function coreViewRule(type: string, consumed: readonly string[]): Schema {
       properties: {
         settingDefaults: closed(Object.fromEntries(consumed.map((id) => [id, true]))),
       },
-      not: { required: ['bind'] },
+      // Publish refuses `bind` on a core view, and `commands` too (ADR-0048 D2).
+      not: { anyOf: [{ required: ['bind'] }, { required: ['commands'] }] },
       ...(type === 'form' ? FORM_COMMAND : {}),
     },
   };

@@ -1,5 +1,9 @@
 # ADR-0046: the finance pack is deployed separately, like any operator pack
 
+**Amended by** [ADR-0048](adr-0048-pack-panel-commands.md) (#299): a contract-2 pack is refused as a
+whole by a server that only knows contract 1, so the finance pack from 1.1.0 installs on that release and
+later only (D4's N±1 does not hold across that boundary).
+
 **Status**: Accepted (design gate: 2 rounds, stand-in reviewer; round 1: 4 Majors, round 2: all clear,
 its Minors folded in; Codex review owed)
 **Issue**: [#291](https://gitlab.com/soliscode/soliscode-webui/-/issues/291)
@@ -274,10 +278,11 @@ The kit test (#276) stays as it is.
 ### D4. Versions
 
 - **The artifact version (0.1.N)** says which release built the pack.
-- **The declaration version** (`pack.json` `version`, currently `1.0.0`) is the pack's own. It is what
+- **The declaration version** (`pack.json` `version`, `1.0.0` when this was written, `1.1.0` since ADR-0048) is the pack's own. It is what
   `pack-index.json` and `definePack` must equal, which the server and `checkModule` already check.
 - **The policy:** install the finance artifact from the **same release** as the monolith, or within
-  ADR-0015's N±1. Mismatches beyond the declaration are caught by the contract major (`checkModule`)
+  ADR-0015's N±1. Mismatches beyond the declaration are caught by the contract level (`checkModule`; ADR-0048 redefines the
+  number as a feature level within a shared-module generation)
   and by the shims' warning when the shell's copy of a shared module lacks names the pack was built
   against (#275).
 

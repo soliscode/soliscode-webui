@@ -29,8 +29,10 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 public record PackDeclaration(String id, String version, int contract, Map<String, ViewType> viewTypes) {
 
-    /** The contract majors this server can validate for. */
-    public static final Set<Integer> SUPPORTED_CONTRACTS = Set.of(1);
+    /** The panel contract levels this server can validate for (ADR-0048: feature levels of one generation). */
+    public static final Set<Integer> SUPPORTED_CONTRACTS = Set.of(1, 2);
+    /** The first contract whose view types may declare command intents (ADR-0048, #299). */
+    public static final int COMMANDS_CONTRACT = 2;
 
     /** Pack ids and view-type names. */
     static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
@@ -43,8 +45,14 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
             Set.of("string", "integer", "number", "decimal", "boolean", "enum", "color", "duration");
     static final Set<String> SETTING_SCOPES = Set.of("global", "app", "panel", "view");
     static final Set<String> X_TYPES = Set.of("timestamp", "int64", "float64", "decimal");
+    /** Intent param types (ADR-0048 D1). */
+    static final Set<String> INTENT_PARAM_TYPES = Set.of("string", "decimal", "integer", "boolean");
+    /** The client evaluator never reads these members (expr FORBIDDEN_KEYS), so no intent param may be one. */
+    static final Set<String> UNREADABLE_PARAM_IDS = Set.of("constructor", "prototype");
     private static final Pattern VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+");
     private static final int MAX_WINDOW = 10_000;
+    private static final int MAX_INTENTS = 16;
+    private static final int MAX_INTENT_PARAMS = 16;
 
     /**
      * One view type.
@@ -55,9 +63,19 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
      * @param slots    slot name → what it accepts
      * @param options  option id → declaration (the raw node; {@link SettingValues} checks values)
      * @param settings setting id → declaration (the raw node)
+     * @param commands intent id → its declaration (contract 2, ADR-0048); empty when it declares none
      */
     public record ViewType(String name, String title, Data data, Map<String, Slot> slots,
-            Map<String, JsonNode> options, Map<String, JsonNode> settings) { }
+            Map<String, JsonNode> options, Map<String, JsonNode> settings, Map<String, Intent> commands) { }
+
+    /**
+     * A command intent a view type can send (ADR-0048 D1); the application maps it to one of its commands.
+     *
+     * @param id     the intent id
+     * @param title  its display title (the shell's failure notification names it)
+     * @param params param id → type, in declaration order; every param is required
+     */
+    public record Intent(String id, String title, Map<String, String> params) { }
 
     /** A slot: the column types it accepts and whether a view must bind it. */
     public record Slot(Set<String> types, boolean required) { }
@@ -103,7 +121,7 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
             err.accept("/viewTypes", "a pack declares at least one view type");
         } else {
             for (int i = 0; i < types.size(); i++) {
-                final ViewType vt = viewType(types.get(i), "/viewTypes/" + i, id, err);
+                final ViewType vt = viewType(types.get(i), "/viewTypes/" + i, id, contract, err);
                 if (vt != null && viewTypes.putIfAbsent(id + "." + vt.name(), vt) != null) {
                     err.accept("/viewTypes/" + i + "/name", "duplicate view type: " + vt.name());
                 }
@@ -115,12 +133,12 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
     }
 
     private static ViewType viewType(final JsonNode node, final String base, final String packId,
-            final BiConsumer<String, String> err) {
+            final int contract, final BiConsumer<String, String> err) {
         if (!node.isObject()) {
             err.accept(base, "a view type must be an object");
             return null;
         }
-        onlyKeys(node, base, Set.of("name", "title", "data", "slots", "options", "settings"), err);
+        onlyKeys(node, base, Set.of("name", "title", "data", "slots", "options", "settings", "commands"), err);
         final String name = text(node, "name");
         if (!NAME.matcher(name).matches()) {
             err.accept(base + "/name", "view type name must match [a-z][a-z0-9-]*: '" + name + "'");
@@ -135,7 +153,81 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
                 (decl, path) -> option(decl, path, err));
         final Map<String, JsonNode> settings = declarations(node.path("settings"), base + "/settings", err,
                 (decl, path) -> setting(decl, path, packId, err));
-        return new ViewType(name, title, data, slots, options, settings);
+        final Map<String, Intent> commands = intents(node.path("commands"), base + "/commands", contract, err);
+        return new ViewType(name, title, data, slots, options, settings, commands);
+    }
+
+    private static Map<String, Intent> intents(final JsonNode node, final String base, final int contract,
+            final BiConsumer<String, String> err) {
+        final Map<String, Intent> out = new LinkedHashMap<>();
+        if (node.isMissingNode()) {
+            return out;
+        }
+        if (contract < COMMANDS_CONTRACT) {
+            err.accept(base, "command intents need panel contract " + COMMANDS_CONTRACT);
+        }
+        if (!node.isArray()) {
+            err.accept(base, "must be an array");
+            return out;
+        }
+        if (node.size() > MAX_INTENTS) {
+            err.accept(base, "at most " + MAX_INTENTS + " intents");
+        }
+        for (int i = 0; i < node.size(); i++) {
+            final String path = base + "/" + i;
+            final JsonNode raw = node.get(i);
+            if (!raw.isObject()) {
+                err.accept(path, "an intent must be an object");
+                continue;
+            }
+            onlyKeys(raw, path, Set.of("id", "title", "params"), err);
+            final String id = text(raw, "id");
+            final String title = text(raw, "title");
+            if (title.isBlank()) {
+                err.accept(path + "/title", "an intent needs a non-blank title");
+            }
+            final Map<String, String> params = intentParams(raw.path("params"), path + "/params", err);
+            if (!SLOT.matcher(id).matches()) {
+                err.accept(path + "/id", "intent id must match [a-zA-Z][a-zA-Z0-9]*: '" + id + "'");
+            } else if (out.putIfAbsent(id, new Intent(id, title, params)) != null) {
+                err.accept(path + "/id", "duplicate intent: " + id);
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, String> intentParams(final JsonNode node, final String base,
+            final BiConsumer<String, String> err) {
+        final Map<String, String> out = new LinkedHashMap<>();
+        if (!node.isArray()) {
+            err.accept(base, "an intent declares its 'params' (an array)");
+            return out;
+        }
+        if (node.size() > MAX_INTENT_PARAMS) {
+            err.accept(base, "at most " + MAX_INTENT_PARAMS + " params");
+        }
+        for (int i = 0; i < node.size(); i++) {
+            final String path = base + "/" + i;
+            final JsonNode raw = node.get(i);
+            if (!raw.isObject()) {
+                err.accept(path, "a param must be an object");
+                continue;
+            }
+            onlyKeys(raw, path, Set.of("id", "type"), err);
+            final String id = text(raw, "id");
+            final String type = text(raw, "type");
+            if (!INTENT_PARAM_TYPES.contains(type)) {
+                err.accept(path + "/type", "intent param type must be one of " + INTENT_PARAM_TYPES);
+            }
+            if (!SLOT.matcher(id).matches()) {
+                err.accept(path + "/id", "param id must match [a-zA-Z][a-zA-Z0-9]*: '" + id + "'");
+            } else if (UNREADABLE_PARAM_IDS.contains(id)) {
+                err.accept(path + "/id", "param id '" + id + "' is reserved: an expression can never read it");
+            } else if (out.putIfAbsent(id, type) != null) {
+                err.accept(path + "/id", "duplicate param: " + id);
+            }
+        }
+        return out;
     }
 
     private static Map<String, Slot> slots(final JsonNode node, final String base,

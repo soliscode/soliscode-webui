@@ -214,6 +214,25 @@ public final class MetadataFilter {
             pruneActionArray(config, "rowActions", roles, forbiddenCommands, survivingPanels,
                     survivingIntents);
         }
+        pruneCommandMappings(view, forbiddenCommands);
+    }
+
+    /**
+     * A pack view's command mappings (ADR-0048 D2, #299): drop each intent whose command the session may not
+     * use, as a command-target action is dropped, so the panel is told that intent is unavailable and a user
+     * without the role never sees a trade affordance. The server's role check still refuses a crafted send.
+     */
+    private static void pruneCommandMappings(final ObjectNode view, final Set<String> forbiddenCommands) {
+        if (!(view.get("commands") instanceof final ObjectNode mappings)) {
+            return;
+        }
+        final List<String> drop = new ArrayList<>();
+        mappings.properties().forEach(e -> {
+            if (forbiddenCommands.contains(e.getValue().path("command").asText(""))) {
+                drop.add(e.getKey());
+            }
+        });
+        mappings.remove(drop);
     }
 
     /** Replace {@code parent[field]} with the actions that survive the role/target checks. */

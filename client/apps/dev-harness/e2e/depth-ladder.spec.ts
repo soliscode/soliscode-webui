@@ -55,9 +55,13 @@ async function openLadder(page: Page): Promise<void> {
   await expect(page.getByTestId('state')).toHaveText('connected');
   await openPanels(page, 'panel.depth-ladder');
 
+  // #299: every ladder pauses re-centering under the pointer, and opening the panel can leave the
+  // pointer over it, so this spec (which watches it re-center) moves the pointer to the corner first.
+  await page.mouse.move(0, 0);
   const view = page.locator('.sc-pack-view:visible');
   const ladder = view.locator('.sc-fin-dl');
   await expect(ladder).toHaveAttribute('data-state', 'book', { timeout: 20_000 });
+  await expect(ladder).not.toHaveAttribute('data-paused', '');
   await expect(page.locator('.sc-panel-problem')).toHaveCount(0);
   await expect(ladder.locator('.sc-fin-dl__message')).toBeHidden();
   await expect(ladder.locator('.sc-fin-dl__caption')).toHaveText(

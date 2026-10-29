@@ -35,6 +35,7 @@ import {
 import { deriveEChartsTheme } from '@soliscode/theme';
 
 import type { ViewModel } from './interpreter.js';
+import { mountCommands, type PackCommandServices } from './pack-commands.js';
 import type { PackRegistry } from './packs.js';
 import type { MountedView, PanelHost } from './panel-host.js';
 import type { MountPortal } from './portal-mount.js';
@@ -71,7 +72,21 @@ export interface PackViewDeps {
     onChange(cb: (v: boolean) => void): () => void;
   };
   readonly regionLabel?: { get(): string | undefined; onChange(cb: () => void): () => void };
+  /**
+   * What a contract-2 pack's `ctx.commands` sends through (ADR-0048), with the view's mount key as of
+   * the model it was mounted from. Absent: every intent is unavailable.
+   */
+  readonly commands?: { readonly services: PackCommandServices; readonly mountKey: string };
 }
+
+/** No services: nothing is mapped and nothing sends (a host without a command pipeline). */
+const NO_COMMAND_SERVICES: PackCommandServices = {
+  getCommand: () => undefined,
+  getTracker: () => null,
+  raiseNotification: () => undefined,
+  liveMountKey: () => undefined,
+  pendingReload: () => true,
+};
 
 /** Render a panel problem: a title and an optional detail, announced, never a blank region. */
 export function renderProblem(container: HTMLElement, problem: PanelProblem): HTMLElement {
@@ -219,6 +234,8 @@ export function mountPackView(
         held: HeldListeners;
         live: boolean;
         columns: ReadonlyMap<string, ColumnType>;
+        /** The `ctx.commands` latch (contract 2); a no-op for a contract-1 mount. */
+        closeCommands: () => void;
       }
     | undefined;
   /** Whether the latest SUBSCRIBED passed the column check, and what it said the columns are. */
@@ -248,6 +265,8 @@ export function mountPackView(
     if (current === undefined) {
       return;
     }
+    // Commands close BEFORE the pack's dispose (ADR-0048 D3): a send from inside dispose sends nothing.
+    current.closeCommands();
     // The pack first (it may render null into its portal), THEN its ctx goes dead and its feed stops.
     guard('stopping', () => current.instance?.dispose());
     current.live = false;
@@ -288,6 +307,7 @@ export function mountPackView(
       held: heldListeners(guard),
       live: true,
       columns: latest.columns,
+      closeCommands: (): void => undefined,
     };
     mounted = slot;
     const ctx = context(viewType, view, deps, feed.data, store, slot.held, {
@@ -303,7 +323,20 @@ export function mountPackView(
       },
     });
     try {
-      slot.instance = loaded.mount(element, ctx);
+      if (loaded.contract === 2) {
+        const commands = mountCommands(
+          viewType,
+          view,
+          deps.commands?.mountKey ?? '',
+          deps.commands?.services ?? NO_COMMAND_SERVICES
+        );
+        slot.closeCommands = () => {
+          commands.close();
+        };
+        slot.instance = loaded.mount(element, { ...ctx, commands: commands.commands });
+      } else {
+        slot.instance = loaded.mount(element, ctx);
+      }
     } catch (error) {
       unmountPack();
       showProblem({

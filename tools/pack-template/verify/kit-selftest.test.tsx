@@ -30,7 +30,7 @@ import { listMount } from './list.js';
 
 const entry = (pack: Partial<PackModule> & { views?: Record<string, MountPanel> }) => ({
   default: {
-    ...definePack({ id: 'example', version: '1.0.0', contract: 1, views: { list: listMount } }),
+    ...definePack({ id: 'example', version: '1.0.0', contract: 2, views: { list: listMount } }),
     ...pack,
   },
 });
@@ -58,7 +58,9 @@ describe('kit selftest (installed kit)', () => {
   });
 
   it('another contract', async () => {
-    expect(await failures(entry({ contract: 2 }))).toContain('built for contract 2');
+    expect(await failures(entry({ contract: 1 }))).toContain(
+      'built for contract 1 but pack.json declares contract 2'
+    );
   });
 
   it('a declared type with no mount', async () => {

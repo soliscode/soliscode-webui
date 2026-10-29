@@ -1,5 +1,5 @@
 {
-  "description": "Pack-view and settingDefaults vectors (ADR-0045 D5-D7, #273). Each case lists the pack declarations INSTALLED for it (`packs`, possibly none) and a document. `server` is the publish expectation (Java ViewBindingsVectorTest, with a catalog of exactly those packs); `client` is what the client interpreter makes of the view (TS). The declarations are the ones in declarations.json.",
+  "description": "Pack-view and settingDefaults vectors (ADR-0045 D5-D7, #273). Each case lists the pack declarations INSTALLED for it (`packs`, possibly none) and a document. `server` is the publish expectation (Java ViewBindingsVectorTest, with a catalog of exactly those packs); `client` is what the client interpreter makes of the view (TS). The declarations are the ones in declarations.json. Since #299 (ADR-0048 D2, metadataVersion 1.23) a case may map command intents in the view's `commands`; `client.commands` is what the interpreter keeps, each bind as its source (a malformed entry is dropped, so its intent is unavailable; whether a key is a declared intent is the pack view's to decide).",
   "cases": [
     {
       "name": "a pack view with every slot, option and default it may declare",
@@ -4323,6 +4323,3606 @@
         },
         "panelDefaults": {
           "probe.upColor": "#1a9850"
+        }
+      }
+    },
+    {
+      "name": "#299 a mapping that binds every required param from the intent and a literal",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 an optional command param may be bound",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'",
+                    "note": "'from the ladder'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'",
+              "note": "'from the ladder'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 both intents mapped onto one command",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                },
+                "sell": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'SELL'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'"
+            }
+          },
+          "sell": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'SELL'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 a bind expression over intent members",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol + ''",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol + ''",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 commands below metadataVersion 1.23",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'commands' requires metadataVersion 1.23+"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "#299 commands on a core view type",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "table",
+              "table": "book",
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'commands' is for pack view types"]
+      },
+      "client": {
+        "type": "table",
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "#299 commands not an object",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": [
+                {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'commands' must be an object"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "#299 a key that is not a declared intent",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "cancel": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'cancel' is not a command intent of this view type"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "cancel": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 a mapping that is not an object",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": "cmd.limitOrder"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a mapping must be an object"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {}
+      }
+    },
+    {
+      "name": "#299 a mapping with an unknown key",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  },
+                  "confirm": "Sure?"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown key 'confirm'"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {}
+      }
+    },
+    {
+      "name": "#299 a mapping with no command",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a mapping names a 'command'"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {}
+      }
+    },
+    {
+      "name": "#299 a mapping to an unknown command",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.nope",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown command: cmd.nope"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.nope",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 a mapping with no bind",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a mapping binds its command's params"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {}
+      }
+    },
+    {
+      "name": "#299 a bind key that is not a param of the command",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'",
+                    "account": "'A1'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bind param 'account' is not a param of command cmd.limitOrder"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'",
+              "account": "'A1'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 a bind value that is not a string",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": 1,
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bind param 'qty' must be an action-expression string"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {}
+      }
+    },
+    {
+      "name": "#299 a bind value that does not parse",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bind param 'qty' is not a valid action expression"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {}
+      }
+    },
+    {
+      "name": "#299 a bind that reads another root",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "row.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["may read only 'intent', not 'row'"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "row.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 a bind that reads intent whole",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "size(intent) > 0",
+                    "price": "intent.price",
+                    "qty": "intent.quantity",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["reads 'intent' only as 'intent.<param>'"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "size(intent) > 0",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 a bind that reads an undeclared intent param (a typo)",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "qty": "intent.qty",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'intent.qty' is not a param of intent 'buy'"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.qty",
+              "side": "'BUY'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "#299 a required command param left unbound",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 2,
+          "viewTypes": [
+            {
+              "name": "ladder",
+              "title": "Ladder",
+              "data": {
+                "mode": "rows",
+                "window": 10
+              },
+              "slots": {
+                "symbol": {
+                  "types": ["string"],
+                  "required": true
+                },
+                "price": {
+                  "types": ["decimal"],
+                  "required": true
+                }
+              },
+              "commands": [
+                {
+                  "id": "buy",
+                  "title": "Buy at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                },
+                {
+                  "id": "sell",
+                  "title": "Sell at a price",
+                  "params": [
+                    {
+                      "id": "symbol",
+                      "type": "string"
+                    },
+                    {
+                      "id": "price",
+                      "type": "decimal"
+                    },
+                    {
+                      "id": "quantity",
+                      "type": "decimal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "book",
+            "type": "source",
+            "source": "s1",
+            "key": ["price"],
+            "columns": [
+              {
+                "id": "symbol",
+                "type": "string"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.limitOrder",
+            "title": "Limit order",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "required": true
+              },
+              {
+                "id": "price",
+                "type": "decimal",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "note",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.ladder",
+              "table": "book",
+              "bind": {
+                "symbol": "symbol",
+                "price": "price"
+              },
+              "commands": {
+                "buy": {
+                  "command": "cmd.limitOrder",
+                  "bind": {
+                    "symbol": "intent.symbol",
+                    "price": "intent.price",
+                    "side": "'BUY'"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["required param 'qty' of command cmd.limitOrder is not bound"]
+      },
+      "client": {
+        "type": "probe.ladder",
+        "panelDefaults": {},
+        "bind": {
+          "symbol": "symbol",
+          "price": "price"
+        },
+        "options": {},
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "side": "'BUY'"
+            }
+          }
         }
       }
     }

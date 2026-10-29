@@ -1,7 +1,7 @@
 {
   "id": "finance",
-  "version": "1.0.0",
-  "contract": 1,
+  "version": "1.1.0",
+  "contract": 2,
   "viewTypes": [
     {
       "name": "candlestick",
@@ -247,7 +247,33 @@
           "default": ""
         },
         { "id": "autoCenter", "type": "boolean", "title": "Auto-center", "default": true },
-        { "id": "volumeColumn", "type": "boolean", "title": "Volume column", "default": true }
+        { "id": "volumeColumn", "type": "boolean", "title": "Volume column", "default": true },
+        {
+          "id": "quantity",
+          "type": "string",
+          "title": "Order quantity (the click-to-trade field's starting value)",
+          "default": "1"
+        }
+      ],
+      "commands": [
+        {
+          "id": "buy",
+          "title": "Buy at a price",
+          "params": [
+            { "id": "symbol", "type": "string" },
+            { "id": "price", "type": "decimal" },
+            { "id": "quantity", "type": "decimal" }
+          ]
+        },
+        {
+          "id": "sell",
+          "title": "Sell at a price",
+          "params": [
+            { "id": "symbol", "type": "string" },
+            { "id": "price", "type": "decimal" },
+            { "id": "quantity", "type": "decimal" }
+          ]
+        }
       ],
       "settings": [
         {

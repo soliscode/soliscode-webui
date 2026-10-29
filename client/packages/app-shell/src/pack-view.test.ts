@@ -13,13 +13,17 @@ import type {
 import {
   definePack,
   resolveOptions,
+  type CommandOutcome,
   type MountPanel,
+  type MountPanel2,
   type PackModule,
   type PanelContext,
+  type PanelContext2,
 } from '@soliscode/panel-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ViewModel } from './interpreter.js';
+import type { PackCommandServices } from './pack-commands.js';
 import { mountPackView } from './pack-view.js';
 import { createPackRegistry, type PackRegistry } from './packs.js';
 
@@ -183,7 +187,7 @@ function portal(): PortalSpy {
 
 function registry(
   views: Record<string, MountPanel>,
-  overrides: Partial<PackModule> = {}
+  overrides: Partial<Record<keyof PackModule, unknown>> = {}
 ): PackEntry[] {
   return [
     {
@@ -192,7 +196,7 @@ function registry(
         Promise.resolve({
           ...definePack({ id: 'probe', version: '1.0.0', contract: 1, views }),
           ...overrides,
-        }),
+        } as PackModule),
     },
   ];
 }
@@ -391,9 +395,35 @@ describe('pack view: failures of the pack itself are problems, not a broken pane
     expect(problem()).toContain('does not match its declaration');
   });
 
-  it('a module built for another contract', async () => {
+  it('a module built for a contract this shell does not implement', async () => {
+    await ready(registry({ list: () => ({ dispose: () => undefined }) }, { contract: 99 }));
+    expect(problem()).toContain('built for contract 99');
+  });
+
+  it('a contract-1 module for a contract-2 declaration (the reverse mismatch, round 6)', async () => {
+    const decl2 = { ...DECLARATION, contract: 2 };
+    await ready([
+      {
+        declaration: decl2,
+        load: () =>
+          Promise.resolve(
+            definePack({
+              id: 'probe',
+              version: '1.0.0',
+              contract: 1,
+              views: { list: () => ({ dispose: () => undefined }) },
+            })
+          ),
+      },
+    ]);
+    expect(problem()).toContain('does not match its declaration');
+    expect(container.textContent).toContain('Declared contract 2, loaded contract 1.');
+  });
+
+  it('a module whose contract is not its declaration’s (ADR-0048 D3)', async () => {
     await ready(registry({ list: () => ({ dispose: () => undefined }) }, { contract: 2 }));
-    expect(problem()).toContain('built for contract 2');
+    expect(problem()).toContain('does not match its declaration');
+    expect(container.textContent).toContain('Declared contract 1, loaded contract 2.');
   });
 
   it('a module with no mount for the type', async () => {
@@ -937,4 +967,163 @@ describe('pack view: callbacks handed to objects the shell does not own (#276)',
       expect(late).not.toHaveBeenCalled();
     });
   }
+});
+
+describe('pack view: contract 2 commands (ADR-0048, #299)', () => {
+  const LIST = DECLARATION.viewTypes[0];
+  const DECL2 = {
+    ...DECLARATION,
+    contract: 2,
+    viewTypes: [
+      {
+        ...LIST,
+        commands: [{ id: 'buy', title: 'Buy', params: [{ id: 'symbol', type: 'string' }] }],
+      },
+    ],
+  };
+  const ORDER = { id: 'cmd.order', params: [], timeoutMs: 1_000 };
+  const mapped = view({
+    commands: { buy: { command: 'cmd.order', bind: {} } },
+  });
+  const services = (): {
+    services: PackCommandServices;
+    submit: ReturnType<typeof vi.fn>;
+  } => {
+    const submit = vi.fn().mockReturnValue({
+      correlation: 1,
+      state: () => ({ phase: 'sent' }),
+      onChange: () => () => undefined,
+      settled: Promise.resolve({ phase: 'result', payload: {} }),
+    });
+    return {
+      submit,
+      services: {
+        getCommand: (id) => (id === ORDER.id ? ORDER : undefined),
+        getTracker: () => ({ submit }),
+        raiseNotification: () => undefined,
+        liveMountKey: () => 'K',
+        pendingReload: () => false,
+      },
+    };
+  };
+  const mount2 = async (
+    entries: PackEntry[],
+    s: PackCommandServices | undefined
+  ): Promise<{ dispose: () => void }> => {
+    const h = harness();
+    const mounted = mountPackView(container, mapped, {
+      registry: settledRegistry(entries),
+      connection: h.connection,
+      frames,
+      theme: { tokens: () => ({}), onChange: () => () => undefined },
+      host: host(),
+      mountPortal: portal().mount,
+      viewKey: 'p/v',
+      ...(s !== undefined ? { commands: { services: s, mountKey: 'K' } } : {}),
+    });
+    h.subscribed([
+      { id: 'name', type: STRING },
+      { id: 'qty', type: INT64 },
+    ]);
+    await settle();
+    return mounted;
+  };
+  const entry2 = (list: MountPanel2): PackEntry[] => [
+    {
+      declaration: DECL2,
+      load: () =>
+        Promise.resolve(
+          definePack({ id: 'probe', version: '1.0.0', contract: 2, views: { list } })
+        ),
+    },
+  ];
+
+  it('a contract-2 mount receives commands; a contract-1 mount has no commands key at all', async () => {
+    let seen2: PanelContext2 | undefined;
+    await mount2(
+      entry2((_el, ctx) => {
+        seen2 = ctx;
+        return { dispose: () => undefined };
+      }),
+      services().services
+    );
+    expect(seen2?.commands.available('buy')).toBe(true);
+
+    container.replaceChildren();
+    let has1: boolean | undefined;
+    await mount2(
+      registry({
+        list: (_el, ctx) => {
+          has1 = 'commands' in ctx;
+          return { dispose: () => undefined };
+        },
+      }),
+      services().services
+    );
+    expect(has1).toBe(false);
+  });
+
+  it('the latch closes BEFORE the pack disposes: a send from dispose sends nothing', async () => {
+    const s = services();
+    let fromDispose: CommandOutcome | undefined;
+    const mounted = await mount2(
+      entry2((_el, ctx) => ({
+        dispose: () => {
+          void ctx.commands.send('buy', { symbol: 'S' }).then((o) => {
+            fromDispose = o;
+          });
+        },
+      })),
+      s.services
+    );
+    mounted.dispose();
+    await settle();
+    expect(fromDispose).toEqual({ status: 'not-sent', message: 'This panel is closed.' });
+    expect(s.submit).not.toHaveBeenCalled();
+  });
+
+  it('a context kept after unmount stays closed; a remount gets a working one', async () => {
+    const s = services();
+    const contexts: PanelContext2[] = [];
+    const list: MountPanel2 = (_el, ctx) => {
+      contexts.push(ctx);
+      return { dispose: () => undefined };
+    };
+    const first = await mount2(entry2(list), s.services);
+    first.dispose();
+    container.replaceChildren();
+    await mount2(entry2(list), s.services);
+    expect(contexts).toHaveLength(2);
+    expect((await contexts[0]?.commands.send('buy', { symbol: 'S' }))?.status).toBe('not-sent');
+    expect(await contexts[1]?.commands.send('buy', { symbol: 'S' })).toEqual({ status: 'done' });
+    expect(s.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a mount that throws is torn down with its commands closed', async () => {
+    const s = services();
+    let kept: PanelContext2 | undefined;
+    await mount2(
+      entry2((_el, ctx) => {
+        kept = ctx;
+        throw new Error('boom');
+      }),
+      s.services
+    );
+    expect(problem()).toBe('List failed to start.');
+    expect((await kept?.commands.send('buy', { symbol: 'S' }))?.status).toBe('not-sent');
+    expect(s.submit).not.toHaveBeenCalled();
+  });
+
+  it('with no command services, nothing is available and nothing sends', async () => {
+    let seen: PanelContext2 | undefined;
+    await mount2(
+      entry2((_el, ctx) => {
+        seen = ctx;
+        return { dispose: () => undefined };
+      }),
+      undefined
+    );
+    expect(seen?.commands.available('buy')).toBe(false);
+    expect((await seen?.commands.send('buy', { symbol: 'S' }))?.status).toBe('not-sent');
+  });
 });

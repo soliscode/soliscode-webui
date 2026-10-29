@@ -18,8 +18,6 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.soliscode.webui.expr.ExprParseException;
-import com.soliscode.webui.expr.ExprParser;
 import com.soliscode.webui.metadata.ActionControls.Scope;
 
 /**
@@ -104,7 +102,7 @@ public final class MetadataValidator {
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
                     "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20",
-                    "1.21", "1.22");
+                    "1.21", "1.22", "1.23");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -228,6 +226,9 @@ public final class MetadataValidator {
         private final Set<String> commandIds = new HashSet<>();
         // Command param ids (commandId → params) for typing an action's `command`-target `bind` (ADR-0019 B5b).
         private final Map<String, Set<String>> commandParams = new HashMap<>();
+        // Each command's params and which are required (ADR-0048 D2: a pack view's mapping binds every
+        // required one). Built in the same first pass as commandParams.
+        private final Map<String, CommandShape> commandShapes = new HashMap<>();
         // The `list`-typed param ids per command (commandId → list params), so `bulk: "array"` can require
         // the action to bind at least one list param to collect the selection into (#67 slice 3).
         private final Map<String, Set<String>> commandListParams = new HashMap<>();
@@ -377,10 +378,15 @@ public final class MetadataValidator {
                 }
                 final Set<String> params = new HashSet<>();
                 final Set<String> listParams = new HashSet<>();
+                final Set<String> required = new HashSet<>();
                 for (final JsonNode param : command.path("params")) {
                     final String paramId = param.path("id").asText("");
                     if (!paramId.isEmpty()) {
                         params.add(paramId);
+                        // Strict, as the client (`=== true`) and the catalog read it: "true" is not true.
+                        if (param.path("required").isBoolean() && param.path("required").booleanValue()) {
+                            required.add(paramId);
+                        }
                         if ("list".equals(param.path("type").asText(""))) {
                             listParams.add(paramId);
                         }
@@ -388,6 +394,7 @@ public final class MetadataValidator {
                 }
                 commandParams.put(id, params);
                 commandListParams.put(id, listParams);
+                commandShapes.put(id, new CommandShape(params, required));
             }
         }
 
@@ -876,6 +883,8 @@ public final class MetadataValidator {
             validateLinking(view, base);
             ViewBindings.checkView(view, base, root.path("metadataVersion").asText(""), given.viewTypes(), tableIds,
                     this::chartColumns, root.path("settings"), this::err);
+            ViewCommandMappings.check(view, base, root.path("metadataVersion").asText(""),
+                    given.viewTypes().packType(type), type.indexOf('.') > 0, commandShapes, this::err);
         }
 
         /**
@@ -1578,29 +1587,7 @@ public final class MetadataValidator {
          * source is also parse-checked as an action expression (B5b-2).
          */
         private void validateCommandBind(final JsonNode bind, final String base, final String command) {
-            if (!bind.isObject()) {
-                err(base, "bind must be an object mapping a command param to an action-expression string");
-                return;
-            }
-            final Set<String> params = commandParams.getOrDefault(command, Set.of());
-            bind.fields().forEachRemaining(entry -> {
-                final String param = entry.getKey();
-                if (!params.contains(param)) {
-                    err(base + "/" + param, "bind param '" + param + "' is not a param of command " + command);
-                } else if (!entry.getValue().isTextual()) {
-                    err(base + "/" + param, "bind param '" + param + "' must be an action-expression string");
-                } else {
-                    // Parse-check the bind source (B5b-2). NB no trim/blank exemption here, unlike a guard:
-                    // the client compiles a bind source as-is, so a blank one is a parse error that drops
-                    // the whole action — publish-time accept must track that.
-                    try {
-                        ExprParser.check(entry.getValue().asText());
-                    } catch (final ExprParseException e) {
-                        err(base + "/" + param, "bind param '" + param
-                                + "' is not a valid action expression: " + e.getMessage());
-                    }
-                }
-            });
+            CommandBinds.check(bind, base, command, commandParams.getOrDefault(command, Set.of()), this::err);
         }
 
         /**

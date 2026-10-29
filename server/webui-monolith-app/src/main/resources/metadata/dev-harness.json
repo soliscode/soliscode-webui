@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.22",
+  "metadataVersion": "1.23",
   "app": {
     "id": "dev-harness",
     "version": "0.1.0",
@@ -244,6 +244,25 @@
     }
   ],
   "commands": [
+    {
+      "id": "cmd.limitOrder",
+      "title": "Limit order",
+      "source": "book-sim",
+      "timeoutMs": 5000,
+      "unknownOutcomeGuidance": "Check your working orders before resubmitting.",
+      "params": [
+        { "id": "symbol", "type": "string", "required": true, "title": "Symbol" },
+        {
+          "id": "side",
+          "type": "enum",
+          "required": true,
+          "title": "Side",
+          "values": ["BUY", "SELL"]
+        },
+        { "id": "price", "type": "decimal", "required": true, "title": "Price" },
+        { "id": "qty", "type": "int64", "required": true, "minimum": 1, "title": "Quantity" }
+      ]
+    },
     {
       "id": "cmd.order",
       "title": "Submit Order",

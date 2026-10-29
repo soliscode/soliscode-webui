@@ -18,13 +18,12 @@ Trader, Trading Technologies' MD Trader):
 - AUTO-CENTER on the last price, with manual scrolling (wheel, arrows, Page Up/Down) and a
   "Center" control.
 
-It is READ-ONLY in this issue. Clicking a level to place or cancel an order is the defining feature of
-a trading ladder, but a pack panel cannot send a command (`PanelContext` offers only
-`selection.report`); that contract change is #299. The ladder mounts with the pack's narrowed
-context (`read-only-context.ts`, #296/#297), which has no `selection` and only `get`/`watch` of the
-settings, so it selects nothing and sends nothing by construction. Note for #299: re-centering moves
-prices under a pointer that has not moved, so click-to-trade will need re-centering paused while the
-pointer is over the ladder.
+Clicking a level to trade is the defining feature of a trading ladder. It needs a pack panel to be
+able to send a command, which contract 2 adds (ADR-0048, #299): the ladder declares `buy` and `sell`
+intents, and an application that maps them gets click-to-trade ("Click to trade", below). Without a
+mapping the ladder is read-only, as #298 shipped it. The other finance panels keep the pack's narrowed
+read-only context (`read-only-context.ts`, #296/#297) or a context without `commands`; only the ladder's
+mount receives `commands` (ADR-0048 D4).
 
 The view type is named `depth-ladder`, not `depthLadder` as the issue wrote it: SDK view-type names
 match `[a-z][a-z0-9-]*`. Option ids use American spelling (`autoCenter`), as the SDK's `color` and the
@@ -255,6 +254,210 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
   (50 ticks/s × 10 events) is above the dev harness's (20 × 5); the shell's 100 ms conflation caps
   the paints at 10/s either way.
 
+## Click to trade (#299, ADR-0048)
+
+**Declared intents** (`pack.json`, contract 2), each with params `symbol` (string), `price` (decimal)
+and `quantity` (decimal):
+- `buy`, "Buy at a price";
+- `sell`, "Sell at a price".
+
+The application maps either or both to its own command in the view's `commands` (ADR-0048 D2):
+
+```json
+"commands": {
+  "buy":  { "command": "cmd.limitOrder", "bind": { "symbol": "intent.symbol", "price": "intent.price",
+                                                   "qty": "intent.quantity", "side": "'BUY'" } },
+  "sell": { "command": "cmd.limitOrder", "bind": { "symbol": "intent.symbol", "price": "intent.price",
+                                                   "qty": "intent.quantity", "side": "'SELL'" } }
+}
+```
+
+**Trading is on** when at least one of the two is available at mount (`ctx.commands.available`). With
+trading off there is no quantity field, no status line, no `data-trade` cells and no click handling.
+The hover PAUSE (below) applies either way: the owner asked for it whenever the cursor is over the
+ladder.
+
+A mount that later goes stale (the application changed the view, ADR-0048 D2) keeps its trading UI.
+Its sends come back `not-sent`, "This panel's definition changed. Reload the panel.", in the status
+line and as a notification. The panel's reload badge is already showing: the stale key and the badge
+have the same causes (ADR-0048 D2's invariant).
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `quantity` | string | `"1"` | the quantity field's starting value: a positive plain decimal of at most 64 characters; anything else starts the field empty |
+
+**The bar** holds, after the caption (which is ellipsised first):
+- a "Paused" label, shown only while paused (below), with or without trading;
+- with trading on:
+  - a STATUS line (`.sc-fin-dl__status`);
+  - a quantity field (`<input type="text" inputmode="decimal">`, `aria-label` "Order quantity",
+    about 7 characters wide).
+
+A disarmed ladder also shows it on the cells: trading cells dim and take a not-allowed cursor, so the
+state is visible in a ladder too narrow for its status line.
+
+The bar stays one line at its fixed 24 px height. The keyboard handler already acts only when the
+event's target is the root, so typing in the field never scrolls the ladder.
+
+**Where a click trades.**
+- A row's BID cell sends `buy` at the row's price; its ASK cell sends `sell`. That holds at any price
+  shown, with or without size there. A buy above the best ask is the application's to accept or
+  refuse, as on any ladder.
+- A cell of an available side carries `data-trade="buy"` or `"sell"`; the stylesheet gives it a
+  pointer cursor and a hover outline. The volume and price cells never trade.
+
+**A click sends only when all of these hold:**
+1. The `click` is the primary button, with no modifier key (Ctrl-click is the context menu on macOS),
+   and it is the first click of its sequence (`detail` exactly 1). A double click sends one order, not
+   two. A click with no pointer behind it (`detail` 0: keyboard or assistive-technology activation,
+   `el.click()`) is not a trading gesture and is ignored silently: there is no keyboard trading
+   (ADR-0048, Consequences). An assistive-technology user reads the ladder; trading by it is the
+   keyboard-trading follow-up.
+2. The ladder is in the book state, and the clicked cell is a trading cell of an available side.
+3. **The ladder was ARMED at the press AND at the release** (below), and the row did not change
+   between them.
+   - On `pointerdown` (primary, `isPrimary`) on a trading cell, the ladder records the cell, its
+     row's painted price, the symbol, and whether the press fell inside the backstop's window (judged at
+     the event's `timeStamp`, when the press HAPPENED, not when its handler ran: a stalled main thread
+     must not let a press made just after a re-lay through, round 6).
+   - On `pointerup` it records the RELEASE: the cell, its painted price, the symbol, and whether the
+     ladder is armed. The gesture is judged as it stood at the release (round 6). A pointer that
+     cannot hover (a touch) gets `pointerleave` AFTER `pointerup` and BEFORE `click` (Pointer Events),
+     and the last pointer leaving re-arms; so a disarm during the hold survives the leave, and the
+     leave does not
+     discard the gesture.
+   - The `click` must land on the same cell as the press and the release, with the same painted price and
+     symbol.
+   - The position check (below) runs at the press and at the release.
+   - **The records belong to ONE gesture (round 7).** The ladder listens for `pointerdown`,
+     `pointerup` and `click` on its ROOT, so any gesture anywhere in it starts, ends or consumes them.
+     A release by another pointer (`pointerId`) is not this gesture's. A leave or `pointercancel` of
+     the holding pointer before its release voids the press: a mouse that slips out mid-hold and back,
+     re-arming the ladder, cannot complete a press made while disarmed. A touch's leave comes after its
+     release, so it does not. Leaving the book state and hiding the panel clear both records.
+4. The quantity field holds a positive plain decimal of at most 64 characters.
+
+A refused click sends nothing and says why in the status line:
+- "Prices moved: move off the ladder and back to trade" (disarmed, condition 3);
+- "Prices moved, click again" (press and release differ, condition 3);
+- "Enter a positive quantity" (condition 4).
+
+Conditions 1 and 2 are silent: they are not a trading gesture.
+
+**Sending.** `ctx.commands.send(side, { symbol, price, quantity })`:
+- `price` is the row's painted `data-price` (the grid price at the book's scale, `priceLabel`), never a
+  number;
+- `quantity` is the field's text, trimmed;
+- `symbol` is the book's symbol.
+
+**The status line** shows the LATEST send, as text (never markup):
+- "Buy 1 @ 101.25: sending";
+- then one of "…: done", "…: refused: <message>", "…: outcome unknown: <message>" or
+  "…: not sent: <message>".
+
+The root's `data-outcome` attribute is `sending`, `done`, `refused`, `unknown` or `not-sent`.
+- An older send that settles after a newer one does not overwrite the line.
+- Every outcome but `done` is also a shell notification (ADR-0048 D3), so a refusal is never only in
+  a status line the user may not be looking at.
+
+**Re-centering pauses while the pointer is over the ladder.** Re-centering moves prices under a
+pointer that has not moved, and a click then lands on a price the user did not aim at.
+- `pointerenter` on the root sets PAUSED, with or without trading: the root's `data-paused` attribute, and the
+  "Paused" label shows.
+- While paused, AUTO-center never moves the anchor. The focus may leave the band, and the rows stay
+  put.
+- The user's own scrolling (wheel, keys) and "Center" still work: those move the prices because the
+  user asked.
+- Some changes re-lay the rows without the user, and they are not held back by the pause:
+  - a first book (there was no ladder to keep);
+  - a link change (a new instrument: the old anchor's prices are not near where it trades, so keeping
+    them would show an empty ladder at meaningless prices);
+  - a resize or density change, even one that keeps `n` and every price: a new row height or column
+    width moves the cells under a still pointer;
+  - a derived tick refining (it re-lays every price);
+  - a span book returning to a ladder;
+  - the rows moving on screen with no resize (chrome appearing above the ladder: a view toolbar strip,
+    the panel header, a caption band). A move with no resize paints nothing, so the press re-checks
+    the rows' position against the last paint's.
+
+  The column set cannot change within a mount: `volumeColumn` is an option, and an option or `bind`
+  change makes a pack view answer `needs-reload` and badges the panel; the mounted ladder keeps the
+  options it read at mount (round 5).
+
+  Each one, while PAUSED, DISARMS trading: `data-disarmed` on the root, and a click says "Prices
+  moved: move off the ladder and back to trade" and sends nothing.
+- The LAST pointer over the ladder leaving re-arms (the pause is per pointer, below). A pointer
+  entering while another holds the ladder disarmed does not re-arm it.
+- So the owner's rule holds in the form that matters, for a pointer the browser has reported
+  (`pointerenter`). Auto-center never moves the anchor under it. Anything else that re-lays the rows
+  under it, which cannot be held back, leaves the ladder unable to trade until the pointer has left.
+  No cell changes under such a pointer and then trades. The one case the browser does not report is
+  recorded below ("One known gap").
+- **Detection compares paints, not causes.** Paints are coalesced: wheel, Center, data, resize and
+  theme changes share one frame (`schedule` in `depth-ladder.ts`), so a frame has no single cause.
+  - Each paint records what it LAID OUT: the state, the symbol, the grid (tick and origin), the
+    anchor, `n`, the row height, the root's width, the column set, and the rows' position on screen
+    (the top and left of their box). The width and the position are read at the END of the paint,
+    after the rows are shown and drawn (round 6): read before, a table coming out of `display:none`
+    records a zero box, and the next paint or press sees a move that never happened.
+  - User input (wheel, keys, Center) records the USER ANCHOR: the anchor the user's last action since
+    the previous paint put in place. The paint compares against it and then clears it.
+  - While PAUSED, a paint DISARMS unless every laid-out field equals the previous paint's, except the
+    anchor. The anchor must equal the user anchor, or the previous anchor when the user did
+    nothing.
+  - This is order-independent. A user scroll and a link change in one frame disarm, whichever came
+    first, because the symbol differs. A user scroll alone does not.
+  - Data changes that move no row (sizes, the last mark, best bid and ask) are not layout, and
+    they never disarm.
+- The test drives each cause alone, and a user scroll combined with each system cause in both
+  orders within one frame.
+- PAUSED is per POINTER (round 7): the ladder keeps the ids of the pointers over it (added on
+  `pointerenter`, removed on `pointerleave` and `pointercancel`, cleared when hidden), and is paused
+  while any is. A finger tapping the quantity field and leaving does not unpause under a mouse that
+  still rests there. The LAST pointer leaving, and the panel being hidden (`visibility` false), clear
+  PAUSED and re-arm. Dispose removes the ladder.
+- Clearing PAUSED schedules a paint, which re-centers at once if the focus left the band meanwhile.
+  While hidden no paint runs, so a hidden ladder re-centers when it is shown again.
+
+**One known gap, recorded (design round 8): a panel shown again under a still mouse.**
+- The ladder knows a pointer is over it only when the browser reports one (`pointerenter`).
+- Hiding the panel clears that record. A dockview keep-alive panel is hidden with `visibility:hidden;
+  pointer-events:none`, and the browser delivers the leave.
+- If the panel is then shown again with the mouse unmoved, which only keyboard-driven panel switching
+  does, nothing re-reports the pointer until the ladder next lays out.
+- Until then the ladder is unpaused, so ONE market move can re-center it under the still cursor.
+  Measured in Chromium and WebKit: one re-center, then `pointerenter` arrives and later moves are held.
+- The bound:
+  - the backstop refuses a press within 500 ms of that re-center, and of the show itself;
+  - only a press after that, on the moved cell, without the mouse having moved, trades a cell that
+    moved under it;
+  - a mouse tab switch moves the pointer through the tab strip, which the browser reports normally.
+- **Accepted for now.** The alternative keeps the pointer record across a hide and ignores leaves
+  delivered while hidden. Its cost is a "Paused" that sticks after a pointer moved away while the
+  panel was hidden, until the pointer passes over the ladder again. That trade-off is the owner's to
+  revisit.
+
+- **The backstop (round 5).** The pause protects a pointer already over the ladder, and nothing before
+  it got there.
+  - A touch has no hover: `pointerenter` comes WITH the tap, so a re-center in the moment before the
+    tap is not held back.
+  - A fast entry, and an overlay lifting off a resting pointer, are the mouse's versions.
+  - So every paint that re-laid the rows without the user starts a clock, paused or not. The first
+    paint counts too, and so does the panel being shown again: the rows just appeared.
+  - A press within `RELAY_GUARD_MS` (500 ms) of it is refused with "Prices moved, click again".
+  - The window is a deliberate trade-off: longer than the time it takes a person to see a price and
+    press, short enough not to block deliberate trading.
+  - The pause and the disarm remain the exact rule after entry; the backstop covers only the window
+    before it.
+- **A click trades only what was painted.** The symbol and the price come from the last paint (the
+  ladder's own record and the row's `data-price`), never from `data.rows()`. The feed notifies a frame
+  or more before the ladder paints, so a link change delivered but not yet drawn sends nothing new: the
+  click sends the painted symbol at the painted price, which is what the user aimed at.
+
+The pause is a model input (`recenter(…, paused)`), so its cases are pure tests. The DOM tests prove
+only the wiring.
+
+
 ## Tests
 
 - `exact.test.ts`: reading (plain decimals, float64s, exponent forms refused, 64 and 65 characters),
@@ -299,7 +502,29 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
   - colours (including a hostile colour setting falling back), option guards (`tickSize` at 64 and 65
     characters, invalid → derived with the caption note), hidden and theme lifecycle, a throwing paint
     reported once, dispose (frame, listeners, observer);
-  - read-only by construction: the narrowed context in the sole mount call, and the module-graph scan
+  - click to trade (#299): a bid click sends `buy` and an ask click `sell` with the row's exact price,
+    the symbol and the trimmed quantity; nothing is sent for the volume or price cell, a secondary
+    button, a modifier, a second click of a double click, an unavailable side, a non-book state, an
+    invalid quantity (the status says so), a press and release on different cells or prices ("Prices
+    moved, click again"), or a disarmed ladder: each of a link change, a first book, a resize that
+    alters `n`, a same-`n` density change, a width-only resize, a span book returning and the rows
+    moving on screen (checked at the press), while paused, disarms; each combined with a user scroll
+    in one frame, in both orders, disarms; pointerleave re-arms; a user scroll or Center alone under
+    the pointer does not disarm, nor does a size change; the backstop refuses a press within its
+    window of the first paint and of a link change, unpaused; a link change delivered but not painted
+    sends the PAINTED symbol and price; the
+    status line through every outcome, as text, a late older outcome not overwriting a newer one; no
+    quantity field, status line or `data-trade` with trading off; a stale mount's click reports the
+    reload message;
+  - a touch tap in the real event order (enter, down, up, LEAVE, click) trades; one within the
+    backstop's window is refused; a re-lay during the hold is refused though the leave re-arms; the
+    first press over a quiet book that came out of `display:none` is armed (geometry read after
+    layout); the backstop judges a press by its `timeStamp`; a panel shown again starts the backstop;
+  - the pause, with trading on AND off: pointerenter sets `data-paused`, and a focus leaving the band does not move the anchor
+    (the same frame without the pause does); wheel, keys and Center still move it; pointerleave clears it and re-centers at
+    once; hidden clears it (it re-centers when shown); a focus leaving the band while paused leaves the anchor;
+  - only the ladder gets `commands`: the narrowed context plus `commands` in its sole mount call, and
+    the module-graph scan
     adapted to a panel with DOM handlers (it keeps the `selection` and indirect-`ctx` bans, allows
     `addEventListener` on the panel's own nodes, and bans `window`, `document` and `globalThis` as a
     listener's receiver);
@@ -313,3 +538,21 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
   have a marked row (none can be observed between an event's callbacks); and the anchor (the middle
   row's `data-price`) takes at least two values. The mutation "the anchor never moves" turns it red.
   Opt-in (`PERF=1`): the frame-sampling run above.
+- The existing spec first moves the mouse to the page's corner, away from the ladder, since the pause
+  now applies to every ladder and opening the panel can leave the pointer over it.
+- `e2e/depth-ladder-trade.spec.ts` (#299), on a panel mapping `buy` and `sell` to the harness's
+  `cmd.limitOrder`:
+  - a click on a bid cell reports "done" with that row's price;
+  - with the pointer resting over the rows for 8 s, the anchor (the middle row's `data-price`) takes
+    ONE value, while the unpaused spec above sees at least two in the same time (its mutation, "never
+    pause", turns this red);
+  - after the pointer leaves, the anchor moves again within the unpaused spec's window.
+  - on a touch screen (`hasTouch`), a `tap()` on a bid cell trades: Chromium's real touch order,
+    leave before click (round 6), with auto-center off so nothing re-lays before the tap;
+- round 7's gesture records: a press made while disarmed never trades across a mid-hold leave and
+  return or a hide and show; a cancel voids the press; another pointer's release is not the gesture's;
+  a press outside the rows resets the records, and a click elsewhere in the ladder consumes them;
+  another pointer's leave re-arming mid-hold does not let a disarmed press trade; `detail` 0 is silent; leaving the book state clears a
+  pending gesture; a finger leaving does not unpause under a resting mouse;
+- `pack.test.ts` proves that only the ladder's mount receives `commands`: every other finance mount
+  gets a context without the key (ADR-0048 D4).

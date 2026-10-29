@@ -19,6 +19,27 @@ class MetadataFilterTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** #299 (ADR-0048 D2): a pack view's mapping to a forbidden command is dropped; a permitted one kept. */
+    private static final String MAPPINGS = """
+            { "metadataVersion": "1.23", "app": { "id": "a", "version": "1" },
+              "commands": [
+                { "id": "cmd.trade", "title": "Trade", "source": "s", "timeoutMs": 1000,
+                  "unknownOutcomeGuidance": "g", "requiredRoles": ["trader"] },
+                { "id": "cmd.note", "title": "Note", "source": "s", "timeoutMs": 1000,
+                  "unknownOutcomeGuidance": "g" } ],
+              "panels": [
+                { "id": "direct", "title": "Direct",
+                  "view": { "type": "probe.ladder", "table": "t", "commands": {
+                    "buy": { "command": "cmd.trade", "bind": {} },
+                    "note": { "command": "cmd.note", "bind": {} } } } },
+                { "id": "nested", "title": "Nested",
+                  "layout": { "direction": "row", "children": [
+                    { "size": 1, "view": { "type": "probe.ladder", "table": "t" } },
+                    { "size": 1, "view": { "type": "probe.ladder", "table": "t", "commands": {
+                      "buy": { "command": "cmd.trade", "bind": {} },
+                      "note": { "command": "cmd.note", "bind": {} } } } } ] } } ] }
+            """;
+
     private static JsonNode filter(final String json, final Set<String> roles) {
         try {
             return MAPPER.readTree(MetadataFilter.filter(json, roles));
@@ -240,5 +261,27 @@ class MetadataFilterTest {
                 "sourceOptions is stripped for every session: " + table);
         assertFalse(MetadataFilter.filter(json, Set.of("trader")).contains("positions"),
                 "the operator's SQL does not appear anywhere in the delivered document");
+    }
+
+    private static List<String> intents(final JsonNode view) {
+        final List<String> out = new ArrayList<>();
+        view.path("commands").fieldNames().forEachRemaining(out::add);
+        return out;
+    }
+
+    @Test
+    void dropsAPackViewMappingToAForbiddenCommandOnADirectView() {
+        assertEquals(List.of("note"), intents(filter(MAPPINGS, Set.of()).path("panels").get(0).path("view")));
+        assertEquals(List.of("buy", "note"),
+                intents(filter(MAPPINGS, Set.of("trader")).path("panels").get(0).path("view")));
+    }
+
+    @Test
+    void dropsAPackViewMappingToAForbiddenCommandOnAViewInALayout() {
+        final JsonNode noRole = filter(MAPPINGS, Set.of()).path("panels").get(1).path("layout").path("children");
+        assertEquals(List.of("note"), intents(noRole.get(1).path("view")));
+        final JsonNode trader =
+                filter(MAPPINGS, Set.of("trader")).path("panels").get(1).path("layout").path("children");
+        assertEquals(List.of("buy", "note"), intents(trader.get(1).path("view")));
     }
 }

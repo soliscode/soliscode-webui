@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { PanelContext, PanelProblem, SlotRow, SlotValue } from '@soliscode/panel-sdk';
+import type {
+  CommandOutcome,
+  IntentValue,
+  PanelContext2,
+  PanelProblem,
+  SlotRow,
+  SlotValue,
+} from '@soliscode/panel-sdk';
 import type { SettingsAccessor } from '@soliscode/settings';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +17,11 @@ import {
   ASK_COLOR,
   BAR_HEIGHT,
   BID_COLOR,
+  DISARMED_TEXT,
+  MOVED_TEXT,
+  PAUSED_TEXT,
+  QUANTITY_TEXT,
+  RELAY_GUARD_MS,
   SPAN_TEXT,
   UNPLOTTABLE_TEXT,
   depthLadderMount,
@@ -104,8 +116,17 @@ function book(
   return out;
 }
 
+interface Sent {
+  readonly intent: string;
+  readonly params: Readonly<Record<string, IntentValue>>;
+}
+
 interface Harness {
-  ctx: PanelContext;
+  ctx: PanelContext2;
+  /** Every `ctx.commands.send`, in order. */
+  sent: Sent[];
+  /** Settles the oldest pending send with `outcome`. */
+  settle(outcome: CommandOutcome): Promise<void>;
   element: HTMLElement;
   rows: SlotRow[];
   problems: PanelProblem[];
@@ -126,8 +147,13 @@ function harness(
     bound?: readonly string[];
     visible?: boolean;
     mode?: 'rows' | 'series';
+    /** The intents the application maps (default none: a read-only ladder). */
+    mapped?: readonly ('buy' | 'sell')[];
   } = {}
 ): Harness {
+  const sent: Sent[] = [];
+  const pending: ((o: CommandOutcome) => void)[] = [];
+  const mapped = new Set(opts.mapped ?? []);
   const element = document.createElement('div');
   document.body.appendChild(element);
   const rows: SlotRow[] = [];
@@ -165,7 +191,14 @@ function harness(
     visible: opts.visible ?? true,
     onChange: (cb: (v: boolean) => void) => add(visCbs, cb),
   };
-  const ctx: PanelContext = {
+  const ctx: PanelContext2 = {
+    commands: {
+      available: (intent) => mapped.has(intent as 'buy' | 'sell'),
+      send: (intent, params) => {
+        sent.push({ intent, params: { ...params } });
+        return new Promise<CommandOutcome>((resolve) => pending.push(resolve));
+      },
+    },
     data:
       opts.mode === 'series'
         ? { mode: 'series', series: () => new Map(), onChange: (cb) => add(dataCbs, cb) }
@@ -196,6 +229,12 @@ function harness(
   };
   return {
     ctx,
+    sent,
+    settle: async (outcome) => {
+      pending.shift()?.(outcome);
+      await Promise.resolve();
+      await Promise.resolve();
+    },
     element,
     rows,
     problems,
@@ -651,8 +690,14 @@ describe('finance.depth-ladder: options, colours, lifecycle', () => {
       invalidTick: false,
       autoCenter: true,
       volumeColumn: true,
+      quantity: '',
     });
     expect(ladderOptions({ levels: 3 }).levels).toBe(5);
+    // #299: the quantity field's start, a positive plain decimal of at most 64 characters, else empty.
+    expect(ladderOptions({ quantity: '2.5' }).quantity).toBe('2.5');
+    for (const bad of ['0', '-1', '1e3', ' 1', 2, `1${'0'.repeat(64)}`]) {
+      expect(ladderOptions({ quantity: bad }).quantity, String(bad)).toBe('');
+    }
     expect(ladderOptions({ levels: 500 }).levels).toBe(101);
     expect(ladderOptions({ levels: 7.5 }).levels).toBe(25);
     expect(ladderOptions({ levels: '7' }).levels).toBe(25);
@@ -754,7 +799,8 @@ describe('finance.depth-ladder: options, colours, lifecycle', () => {
     try {
       const h = harness();
       depthLadderMount()(h.element, h.ctx).dispose();
-      expect(added).toHaveLength(3);
+      // wheel, keydown, pointerenter, pointerleave, pointercancel on the root; click on Center.
+      expect(added).toHaveLength(6);
       expect(removed).toEqual(added);
     } finally {
       add.mockRestore();
@@ -775,7 +821,7 @@ describe('finance.depth-ladder: read-only by construction', () => {
       h.rows.push(...book());
       depthLadderMount()(h.element, h.ctx);
       runFrames();
-      expect(receivers).toHaveLength(3);
+      expect(receivers).toHaveLength(6);
       for (const r of receivers) {
         expect([rootOf(h), centerButton(h)]).toContain(r);
       }
@@ -787,7 +833,10 @@ describe('finance.depth-ladder: read-only by construction', () => {
   it('the only mount call passes the narrowed context', () => {
     const source = readFileSync(join(import.meta.dirname, 'depth-ladder.ts'), 'utf8');
     expect(source.match(/\bmount\(element, /g)).toEqual(['mount(element, ']);
-    expect(source).toContain('return (element, ctx) => mount(element, narrowContext(ctx));');
+    // The narrowed context, plus contract 2's commands: nothing else of the shell's context (#299).
+    expect(source).toContain(
+      'return (element, ctx) => mount(element, narrowContext(ctx), ctx.commands);'
+    );
     expect(source).toMatch(/function mount\(\s*element: HTMLElement,\s*ctx: ReadOnlyContext/);
   });
 
@@ -822,12 +871,12 @@ describe('finance.depth-ladder: read-only by construction', () => {
       ]) {
         expect(banned.test(source), `${file} matches ${String(banned)}`).toBe(false);
       }
-      // Every listener is on the panel's own nodes: EVERY occurrence is `root.` or `center.` (a bare
-      // call registers on window; `root.getRootNode().` or `ownerDocument.` reach the document), and
-      // no `on<event> =` property handler (review of !489).
+      // Every listener is on the panel's own nodes: EVERY occurrence is `root.`, `center.` or `body.`
+      // (the rows; a bare call registers on window; `root.getRootNode().` or `ownerDocument.` reach
+      // the document), and no `on<event> =` property handler (review of !489).
       const occurrences = source.match(/(?:add|remove)EventListener/g)?.length ?? 0;
-      const own = source.match(/\b(?:root|center)\.(?:add|remove)EventListener/g)?.length ?? 0;
-      expect(own, `${file}: listeners not on root or center`).toBe(occurrences);
+      const own = source.match(/\b(?:root|center|body)\.(?:add|remove)EventListener/g)?.length ?? 0;
+      expect(own, `${file}: listeners not on root, center or body`).toBe(occurrences);
       expect(/\.on[a-z]+\s*=[^=]/.test(source), `${file}: an on<event> handler`).toBe(false);
     }
   });
@@ -1003,5 +1052,851 @@ describe('finance.depth-ladder: review of !489', () => {
     centerButton(h).focus();
     centerButton(h).click();
     expect(document.activeElement).toBe(centerButton(h));
+  });
+});
+
+describe('finance.depth-ladder: click to trade (#299)', () => {
+  let clock = 0;
+  beforeEach(() => {
+    clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Mounted, painted, and past the backstop's window after the first paint. */
+  const trading = (
+    mapped: readonly ('buy' | 'sell')[] = ['buy', 'sell'],
+    options: Record<string, unknown> = { quantity: '1' }
+  ): Harness => {
+    const h = harness({ mapped, options });
+    h.rows.push(...book());
+    mounted(h);
+    clock += RELAY_GUARD_MS + 1;
+    return h;
+  };
+  const cell = (h: Harness, price: string, name: string): HTMLElement => {
+    const c = rowsOf(h)
+      .find((r) => r.getAttribute('data-price') === price)
+      ?.querySelector<HTMLElement>(`.sc-fin-dl__${name}`);
+    if (c === undefined || c === null) throw new Error(`no ${name} at ${price}`);
+    return c;
+  };
+  const press = (target: Element, init: PointerEventInit = {}): void => {
+    target.dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, button: 0, isPrimary: true, ...init })
+    );
+  };
+  const click = (target: Element, init: MouseEventInit = {}): void => {
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail: 1, ...init }));
+  };
+  const release = (target: Element, init: PointerEventInit = {}): void => {
+    target.dispatchEvent(
+      new PointerEvent('pointerup', { bubbles: true, button: 0, isPrimary: true, ...init })
+    );
+  };
+  /** A mouse's sequence: press, release, click (the pointer stays over the ladder). */
+  const tap = (target: Element): void => {
+    press(target);
+    release(target);
+    click(target);
+  };
+  const statusOf = (h: Harness): string | null | undefined =>
+    h.element.querySelector('.sc-fin-dl__status')?.textContent;
+  const enter = (h: Harness): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerenter'));
+  };
+  const leave = (h: Harness): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerleave'));
+    runFrames();
+  };
+  const qty = (h: Harness): HTMLInputElement => {
+    const q = h.element.querySelector<HTMLInputElement>('.sc-fin-dl__qty');
+    if (q === null) throw new Error('no quantity field');
+    return q;
+  };
+
+  it('a bid click sends buy and an ask click sell, with the painted price, symbol and quantity', () => {
+    const h = trading();
+    tap(cell(h, '100.00', 'bid'));
+    tap(cell(h, '100.03', 'ask'));
+    expect(h.sent).toEqual([
+      { intent: 'buy', params: { symbol: 'X', price: '100.00', quantity: '1' } },
+      { intent: 'sell', params: { symbol: 'X', price: '100.03', quantity: '1' } },
+    ]);
+    expect(statusOf(h)).toBe('Sell 1 @ 100.03: sending');
+    expect(rootOf(h).getAttribute('data-outcome')).toBe('sending');
+  });
+
+  it('any price shown trades, with or without size there, and the field is trimmed', () => {
+    const h = trading();
+    qty(h).value = ' 2.5 ';
+    tap(cell(h, '100.05', 'bid')); // a buy above the best ask is the application's to judge
+    expect(h.sent[0]).toEqual({
+      intent: 'buy',
+      params: { symbol: 'X', price: '100.05', quantity: '2.5' },
+    });
+  });
+
+  it('the status line follows the outcome, as text; a late older outcome does not overwrite it', async () => {
+    const h = trading();
+    tap(cell(h, '100.00', 'bid'));
+    await h.settle({ status: 'done' });
+    expect(statusOf(h)).toBe('Buy 1 @ 100.00: done');
+    expect(rootOf(h).getAttribute('data-outcome')).toBe('done');
+    tap(cell(h, '100.00', 'bid'));
+    await h.settle({ status: 'refused', message: '<b>order rejected</b>' });
+    expect(statusOf(h)).toBe('Buy 1 @ 100.00: refused: <b>order rejected</b>');
+    expect(h.element.querySelector('.sc-fin-dl__status b')).toBeNull();
+    tap(cell(h, '100.00', 'bid')); // older
+    tap(cell(h, '100.01', 'bid')); // newer
+    await h.settle({ status: 'unknown', message: 'Check the blotter.' }); // the older settles first
+    expect(statusOf(h)).toBe('Buy 1 @ 100.01: sending');
+    await h.settle({ status: 'not-sent', message: 'stale' });
+    expect(statusOf(h)).toBe('Buy 1 @ 100.01: not sent: stale');
+  });
+
+  it('nothing is sent for a non-trading gesture or cell', () => {
+    const h = trading();
+    for (const name of ['price', 'volume']) tap(cell(h, '100.00', name));
+    const bid = cell(h, '100.00', 'bid');
+    press(bid, { button: 2 });
+    release(bid, { button: 2 });
+    click(bid, { button: 2 });
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey'] as const) {
+      press(bid);
+      release(bid);
+      click(bid, { [mod]: true });
+    }
+    press(bid);
+    release(bid);
+    click(bid, { detail: 2 }); // the second click of a double click
+    expect(h.sent).toEqual([]);
+  });
+
+  it('an invalid quantity sends nothing and says so', () => {
+    const h = trading();
+    for (const bad of ['', '0', '-1', '1e3', 'abc']) {
+      qty(h).value = bad;
+      tap(cell(h, '100.00', 'bid'));
+      expect(statusOf(h), bad).toBe(QUANTITY_TEXT);
+    }
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a press and a release on different cells, or with no press, send nothing', () => {
+    const h = trading();
+    press(cell(h, '100.00', 'bid'));
+    release(cell(h, '99.99', 'bid'));
+    click(cell(h, '99.99', 'bid'));
+    expect(statusOf(h)).toBe(MOVED_TEXT);
+    click(cell(h, '100.00', 'bid')); // no press of its own
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a row whose price changed between press and release sends nothing', () => {
+    const h = trading();
+    const bid = cell(h, '100.00', 'bid');
+    press(bid);
+    key(h, 'ArrowUp'); // the user scrolled between the two: the cell now shows another price
+    runFrames();
+    release(bid);
+    click(bid);
+    expect(statusOf(h)).toBe(MOVED_TEXT);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('the backstop: a press within its window of a re-lay the user did not cause sends nothing', () => {
+    const h = harness({ mapped: ['buy'], options: { quantity: '1' } });
+    h.rows.push(...book());
+    mounted(h); // the first paint is a re-lay: the rows just appeared
+    clock += RELAY_GUARD_MS - 1;
+    tap(cell(h, '100.00', 'bid'));
+    expect(statusOf(h)).toBe(MOVED_TEXT);
+    clock += 2;
+    tap(cell(h, '100.00', 'bid'));
+    expect(h.sent).toHaveLength(1);
+    // A link change, unpaused (a touch has no hover): the window starts again.
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change();
+    runFrames();
+    tap(cell(h, '100.00', 'bid'));
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('the click reads the PAINTED symbol and price, never data the ladder has not drawn yet', () => {
+    const h = trading();
+    const bid = cell(h, '100.00', 'bid');
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change(); // delivered, not yet painted
+    tap(bid);
+    expect(h.sent[0]?.params['symbol']).toBe('X');
+    expect(h.sent[0]?.params['price']).toBe('100.00');
+  });
+
+  it('only the mapped side trades; with no mapping there is no trading UI at all', () => {
+    const buyOnly = trading(['buy']);
+    expect(cell(buyOnly, '100.00', 'bid').dataset['trade']).toBe('buy');
+    expect(cell(buyOnly, '100.00', 'ask').dataset['trade']).toBeUndefined();
+    tap(cell(buyOnly, '100.00', 'ask'));
+    expect(buyOnly.sent).toEqual([]);
+
+    const readOnly = trading([]);
+    expect(readOnly.element.querySelector('[data-trade]')).toBeNull();
+    expect(readOnly.element.querySelector('.sc-fin-dl__qty')).toBeNull();
+    expect(readOnly.element.querySelector('.sc-fin-dl__status')).toBeNull();
+    tap(cell(readOnly, '100.00', 'bid'));
+    expect(readOnly.sent).toEqual([]);
+  });
+
+  it('the quantity field starts from the option', () => {
+    expect(qty(trading(['buy'], { quantity: '3' })).value).toBe('3');
+    expect(qty(trading(['buy'], { quantity: 'x' })).value).toBe('');
+  });
+
+  it('dispose removes the trading listeners too', () => {
+    const added: unknown[] = [];
+    const removed: unknown[] = [];
+    vi.spyOn(HTMLElement.prototype, 'addEventListener').mockImplementation(function (
+      this: HTMLElement,
+      type: string,
+      fn: unknown
+    ) {
+      added.push([this.className, type, fn]);
+    });
+    vi.spyOn(HTMLElement.prototype, 'removeEventListener').mockImplementation(function (
+      this: HTMLElement,
+      type: string,
+      fn: unknown
+    ) {
+      removed.push([this.className, type, fn]);
+    });
+    const h = harness({ mapped: ['buy'] });
+    depthLadderMount()(h.element, h.ctx).dispose();
+    expect(added).toHaveLength(9); // + pointerdown, pointerup and click on the root (round 7)
+    expect(removed).toEqual(added);
+  });
+
+  describe('the hover pause (the owner: no re-centering while the cursor is over the ladder)', () => {
+    /** levels 5 at a measured height: n = 5, a band of ±1 tick. */
+    const small = (mapped: readonly ('buy' | 'sell')[]): Harness => {
+      const h = harness({ mapped, options: { levels: 5, quantity: '1' } });
+      h.rows.push(...book({ last: '100.01' }));
+      mounted(h);
+      resized(h, 1000);
+      runFrames();
+      clock += RELAY_GUARD_MS + 1;
+      return h;
+    };
+    const lastAt = (h: Harness, last: string, symbol = 'X'): void => {
+      h.rows.splice(0, h.rows.length, ...book({ last, symbol }));
+      h.change();
+      runFrames();
+    };
+
+    it.each([[['buy', 'sell'] as const], [[] as const]])(
+      'with mapping %j: a focus leaving the band does not move the anchor while paused; leaving re-centers',
+      (mapped) => {
+        const h = small(mapped);
+        expect(middle(h)).toBe('100.01');
+        enter(h);
+        expect(rootOf(h).hasAttribute('data-paused')).toBe(true);
+        const label = h.element.querySelector<HTMLElement>('.sc-fin-dl__paused');
+        expect(label?.textContent).toBe(PAUSED_TEXT);
+        expect(label?.style.display).toBe('');
+        lastAt(h, '100.04');
+        expect(middle(h)).toBe('100.01'); // held
+        leave(h);
+        expect(rootOf(h).hasAttribute('data-paused')).toBe(false);
+        expect(label?.style.display).toBe('none');
+        expect(middle(h)).toBe('100.04'); // re-centered at once
+      }
+    );
+
+    it('unpaused, the same move re-centers (the pause is what holds it)', () => {
+      const h = small([]);
+      lastAt(h, '100.04');
+      expect(middle(h)).toBe('100.04');
+    });
+
+    it('the user still scrolls and centers while paused, and that does not disarm', () => {
+      const h = small(['buy']);
+      enter(h);
+      key(h, 'ArrowUp');
+      runFrames();
+      expect(middle(h)).toBe('100.02');
+      wheel(h, { deltaY: 100 });
+      runFrames();
+      expect(rootOf(h).hasAttribute('data-disarmed')).toBe(false);
+      tap(cell(h, middle(h) ?? '', 'bid'));
+      expect(h.sent).toHaveLength(1);
+    });
+
+    it('hidden clears the pause', () => {
+      const h = small([]);
+      enter(h);
+      h.setVisible(false);
+      expect(rootOf(h).hasAttribute('data-paused')).toBe(false);
+    });
+
+    const disarmedBy: [string, (h: Harness) => void][] = [
+      [
+        'a link change',
+        (h) => {
+          lastAt(h, '100.01', 'Y');
+        },
+      ],
+      [
+        'a resize that alters n',
+        (h) => {
+          resized(h, 24 + 20 + 3 * 20);
+        },
+      ],
+      [
+        'a density change that keeps n',
+        (h) => {
+          h.tokens.set('--sc-row-height', '22px');
+          h.themeChanged();
+        },
+      ],
+      [
+        'a width-only resize',
+        (h) => {
+          Object.defineProperty(rootOf(h), 'clientWidth', { configurable: true, get: () => 777 });
+          for (const o of observers) o.cb();
+        },
+      ],
+      [
+        'the book becoming unplottable and returning',
+        (h) => {
+          h.rows.push(row({ symbol: 'X', price: '1e5', bidSize: 0 }));
+          h.change();
+          runFrames();
+          h.rows.pop();
+          h.change();
+        },
+      ],
+    ];
+    it.each(disarmedBy)('%s while paused disarms until the pointer leaves', (_what, act) => {
+      const h = small(['buy']);
+      enter(h);
+      act(h);
+      runFrames();
+      expect(rootOf(h).hasAttribute('data-disarmed')).toBe(true);
+      tap(cell(h, middle(h) ?? '', 'bid'));
+      expect(statusOf(h)).toBe(DISARMED_TEXT);
+      expect(h.sent).toEqual([]);
+      leave(h);
+      expect(rootOf(h).hasAttribute('data-disarmed')).toBe(false);
+    });
+
+    it('a link change in the same frame as a user scroll disarms, in either order', () => {
+      for (const userFirst of [true, false]) {
+        const h = small(['buy']);
+        enter(h);
+        const link = (): void => {
+          h.rows.splice(0, h.rows.length, ...book({ last: '100.01', symbol: 'Y' }));
+          h.change();
+        };
+        if (userFirst) {
+          key(h, 'ArrowUp');
+          link();
+        } else {
+          link();
+          key(h, 'ArrowUp');
+        }
+        runFrames();
+        expect(rootOf(h).hasAttribute('data-disarmed'), String(userFirst)).toBe(true);
+      }
+    });
+
+    it('rows moved on screen with no resize (chrome appeared above) disarm at the press', () => {
+      const h = small(['buy']);
+      enter(h);
+      const rows = h.element.querySelector('tbody');
+      if (rows === null) throw new Error('no rows');
+      vi.spyOn(rows, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 30, 300, 100));
+      tap(cell(h, middle(h) ?? '', 'bid'));
+      expect(rootOf(h).hasAttribute('data-disarmed')).toBe(true);
+      expect(statusOf(h)).toBe(DISARMED_TEXT);
+      expect(h.sent).toEqual([]);
+    });
+
+    it('a size change under the pointer moves no row and does not disarm', () => {
+      const h = small(['buy']);
+      enter(h);
+      h.rows.splice(0, h.rows.length, ...book({ last: '100.01', size: 999 }));
+      h.change();
+      runFrames();
+      expect(rootOf(h).hasAttribute('data-disarmed')).toBe(false);
+    });
+  });
+});
+
+describe('finance.depth-ladder: review round 6 (#299)', () => {
+  let clock = 0;
+  beforeEach(() => {
+    clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const bidAt = (h: Harness, price: string): HTMLElement => {
+    const c = rowsOf(h)
+      .find((r) => r.getAttribute('data-price') === price)
+      ?.querySelector<HTMLElement>('.sc-fin-dl__bid');
+    if (c === undefined || c === null) throw new Error(`no bid at ${price}`);
+    return c;
+  };
+  const ev = (target: Element, type: string, init: PointerEventInit = {}): void => {
+    target.dispatchEvent(
+      type === 'click'
+        ? new MouseEvent('click', { bubbles: true, button: 0, detail: 1 })
+        : new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true, ...init })
+    );
+  };
+  const touchTap = (h: Harness, target: Element, during?: () => void): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'touch' }));
+    ev(target, 'pointerdown', { pointerType: 'touch' });
+    during?.();
+    ev(target, 'pointerup', { pointerType: 'touch' });
+    rootOf(h).dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'touch' }));
+    runFrames();
+    ev(target, 'click');
+  };
+  const statusOf = (h: Harness): string | null | undefined =>
+    h.element.querySelector('.sc-fin-dl__status')?.textContent;
+  const ready = (): Harness => {
+    const h = harness({ mapped: ['buy'], options: { quantity: '1' } });
+    h.rows.push(...book());
+    mounted(h);
+    clock += RELAY_GUARD_MS + 1;
+    return h;
+  };
+
+  it('M1: a touch tap (enter, down, up, LEAVE, click) trades', () => {
+    const h = ready();
+    touchTap(h, bidAt(h, '100.00'));
+    expect(h.sent).toEqual([
+      { intent: 'buy', params: { symbol: 'X', price: '100.00', quantity: '1' } },
+    ]);
+  });
+
+  it('M1: a touch tap within the backstop window of a re-lay is refused', () => {
+    const h = harness({ mapped: ['buy'], options: { quantity: '1' } });
+    h.rows.push(...book());
+    mounted(h);
+    clock += RELAY_GUARD_MS - 1;
+    touchTap(h, bidAt(h, '100.00'));
+    expect(statusOf(h)).toBe(MOVED_TEXT);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('M1: a re-lay during the hold is refused, though the leave re-arms before the click', () => {
+    const h = ready();
+    const bid = bidAt(h, '100.00');
+    touchTap(h, bid, () => {
+      Object.defineProperty(rootOf(h), 'clientWidth', { configurable: true, get: () => 555 });
+      for (const o of observers) o.cb();
+      runFrames(); // a width change painted while the finger is down: disarms
+    });
+    expect(statusOf(h)).toBe(DISARMED_TEXT);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('m1: geometry is read after layout, so the first press over a quiet book is armed', () => {
+    const h = harness({ mapped: ['buy'], options: { quantity: '1' } });
+    const tbody = (): HTMLElement => {
+      const b = h.element.querySelector<HTMLElement>('tbody');
+      if (b === null) throw new Error('no tbody');
+      return b;
+    };
+    h.rows.push(...book());
+    // As a browser reports it: a zero box while the table is display:none, its place once shown.
+    const table = (): HTMLElement | null => h.element.querySelector('.sc-fin-dl__table');
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this === tbody() && table()?.style.display !== 'none'
+        ? new DOMRect(10, 60, 300, 500)
+        : new DOMRect(0, 0, 0, 0);
+    });
+    // Empty first (the table hidden), then the book: the paint that brings the table out of
+    // display:none is the one that must record where the rows ended up.
+    const rows = h.rows.splice(0);
+    mounted(h);
+    h.rows.push(...rows);
+    h.change();
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    rootOf(h).dispatchEvent(new PointerEvent('pointerenter'));
+    const bid = bidAt(h, '100.00');
+    ev(bid, 'pointerdown');
+    ev(bid, 'pointerup');
+    ev(bid, 'click');
+    expect(rootOf(h).hasAttribute('data-disarmed')).toBe(false);
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('m2: the backstop judges when the press happened (its timeStamp), not when its handler ran', () => {
+    const h = harness({ mapped: ['buy'], options: { quantity: '1' } });
+    h.rows.push(...book());
+    mounted(h); // re-laid at clock 0
+    clock = 2000; // the handler runs late...
+    const bid = bidAt(h, '100.00');
+    // ...for a press made 100 ms after the re-lay.
+    bid.dispatchEvent(
+      Object.defineProperty(
+        new PointerEvent('pointerdown', { bubbles: true, button: 0, isPrimary: true }),
+        'timeStamp',
+        { value: 100 }
+      )
+    );
+    ev(bid, 'pointerup');
+    ev(bid, 'click');
+    expect(statusOf(h)).toBe(MOVED_TEXT);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('N11: a panel shown again starts the backstop: the rows just appeared', () => {
+    const h = ready();
+    h.setVisible(false);
+    clock += 10_000;
+    h.setVisible(true);
+    runFrames();
+    clock += RELAY_GUARD_MS - 1;
+    const bid = bidAt(h, '100.00');
+    ev(bid, 'pointerdown');
+    ev(bid, 'pointerup');
+    ev(bid, 'click');
+    expect(statusOf(h)).toBe(MOVED_TEXT);
+  });
+});
+
+describe('finance.depth-ladder: review round 7 (#299)', () => {
+  let clock = 0;
+  beforeEach(() => {
+    clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const bidAt = (h: Harness, price: string): HTMLElement => {
+    const c = rowsOf(h)
+      .find((r) => r.getAttribute('data-price') === price)
+      ?.querySelector<HTMLElement>('.sc-fin-dl__bid');
+    if (c === undefined || c === null) throw new Error(`no bid at ${price}`);
+    return c;
+  };
+  const pe = (target: Element, type: string, init: PointerEventInit = {}): void => {
+    target.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true, pointerId: 1, ...init })
+    );
+  };
+  const click = (target: Element, detail = 1): void => {
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail }));
+  };
+  const ready = (): Harness => {
+    const h = harness({ mapped: ['buy'], options: { quantity: '1', levels: 5 } });
+    h.rows.push(...book());
+    mounted(h);
+    resized(h, 1000);
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    return h;
+  };
+  const enter = (h: Harness, pointerId = 1): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerenter', { pointerId }));
+  };
+  const leave = (h: Harness, pointerId = 1): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerleave', { pointerId }));
+  };
+
+  it('a press made on a DISARMED ladder never trades, though a mid-hold leave and return re-arm it', () => {
+    const h = ready();
+    enter(h);
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change();
+    runFrames(); // a link change under the resting mouse: disarmed
+    expect(rootOf(h).hasAttribute('data-disarmed')).toBe(true);
+    clock += RELAY_GUARD_MS + 1;
+    const bid = bidAt(h, '100.01');
+    pe(bid, 'pointerdown');
+    leave(h); // the held mouse slips out...
+    runFrames();
+    enter(h); // ...and back: re-armed
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a press held across a hide and show never trades', () => {
+    const h = ready();
+    enter(h);
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change();
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    const bid = bidAt(h, '100.01');
+    pe(bid, 'pointerdown');
+    h.setVisible(false);
+    h.setVisible(true);
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    enter(h);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a pointercancel voids the gesture; a release by ANOTHER pointer is not this gesture’s', () => {
+    const h = ready();
+    const bid = bidAt(h, '100.00');
+    pe(bid, 'pointerdown', { pointerType: 'touch', pointerId: 7 });
+    pe(bid, 'pointercancel', { pointerType: 'touch', pointerId: 7 });
+    pe(bid, 'pointerup', { pointerId: 1 }); // a mouse's release cannot adopt the cancelled press
+    click(bid);
+    expect(h.sent).toEqual([]);
+    pe(bid, 'pointerdown', { pointerId: 2 });
+    pe(bid, 'pointerup', { pointerId: 3 });
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a gesture whose click lands elsewhere in the ladder is consumed there, and a press outside the rows resets the records', () => {
+    const h = ready();
+    const bid = bidAt(h, '100.00');
+    const caption = rootOf(h).querySelector('.sc-fin-dl__caption') ?? rootOf(h);
+    pe(bid, 'pointerdown');
+    pe(caption, 'pointerdown'); // a new press outside the rows: the old press is gone
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+    pe(bid, 'pointerdown');
+    pe(bid, 'pointerup');
+    // The gesture's click landed elsewhere in the ladder (the bar): consumed there.
+    click(rootOf(h).querySelector('.sc-fin-dl__caption') ?? rootOf(h));
+    click(bid); // a later click with no pointer gesture of its own
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a click with no pointer behind it (detail 0: keyboard, assistive tech, el.click()) is silent', () => {
+    const h = ready();
+    const bid = bidAt(h, '100.00');
+    pe(bid, 'pointerdown');
+    pe(bid, 'pointerup');
+    click(bid, 0);
+    bid.click();
+    expect(h.sent).toEqual([]);
+    expect(h.element.querySelector('.sc-fin-dl__status')?.textContent).toBe('');
+  });
+
+  it('leaving the book state clears a pending gesture', () => {
+    const h = ready();
+    const bid = bidAt(h, '100.00');
+    pe(bid, 'pointerdown');
+    h.rows.splice(0, h.rows.length);
+    h.change();
+    runFrames(); // empty
+    h.rows.push(...book());
+    h.change();
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    const again = bidAt(h, '100.00');
+    pe(again, 'pointerup');
+    click(again);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('the pause is per pointer: a finger leaving does not unpause under a resting mouse', () => {
+    const h = ready();
+    expect(middle(h)).toBe('100.01');
+    enter(h, 1); // the mouse rests over the ladder
+    enter(h, 9); // a finger taps the quantity field...
+    leave(h, 9); // ...and leaves
+    expect(rootOf(h).hasAttribute('data-paused')).toBe(true);
+    h.rows.splice(0, h.rows.length, ...book({ last: '100.04' }));
+    h.change();
+    runFrames();
+    expect(middle(h)).toBe('100.01'); // still held
+    leave(h, 1);
+    runFrames();
+    expect(rootOf(h).hasAttribute('data-paused')).toBe(false);
+    expect(middle(h)).toBe('100.04');
+  });
+
+  it('another pointer leaving mid-hold re-arms, but a press made while disarmed still does not trade', () => {
+    const h = ready();
+    enter(h, 9); // a finger is over the ladder: paused
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change();
+    runFrames(); // a link change: disarmed
+    clock += RELAY_GUARD_MS + 1;
+    const bid = bidAt(h, '100.01');
+    pe(bid, 'pointerdown', { pointerId: 1 }); // a mouse whose enter was never recorded presses
+    leave(h, 9); // the finger leaves: the set empties and re-arms
+    expect(rootOf(h).hasAttribute('data-disarmed')).toBe(false);
+    pe(bid, 'pointerup', { pointerId: 1 });
+    click(bid);
+    expect(h.sent).toEqual([]);
+    expect(h.element.querySelector('.sc-fin-dl__status')?.textContent).toBe(DISARMED_TEXT);
+  });
+
+  it('a whole gesture by one pointer still trades', () => {
+    const h = ready();
+    enter(h);
+    const bid = bidAt(h, '100.00');
+    pe(bid, 'pointerdown');
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toHaveLength(1);
+  });
+});
+
+describe('finance.depth-ladder: code review of !490 (each guard alone)', () => {
+  let clock = 0;
+  beforeEach(() => {
+    clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const cellAt2 = (h: Harness, price: string, name: 'bid' | 'ask'): HTMLElement => {
+    const c = rowsOf(h)
+      .find((r) => r.getAttribute('data-price') === price)
+      ?.querySelector<HTMLElement>(`.sc-fin-dl__${name}`);
+    if (c === undefined || c === null) throw new Error(`no ${name} at ${price}`);
+    return c;
+  };
+  const pe = (target: Element, type: string, init: PointerEventInit = {}): void => {
+    target.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true, pointerId: 1, ...init })
+    );
+  };
+  const click = (target: Element): void => {
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail: 1 }));
+  };
+  const ready = (mapped: readonly ('buy' | 'sell')[] = ['buy', 'sell']): Harness => {
+    const h = harness({ mapped, options: { quantity: '1', levels: 5 } });
+    h.rows.push(...book());
+    mounted(h);
+    resized(h, 1000);
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    return h;
+  };
+  const enter = (h: Harness, pointerId = 1, pointerType = 'mouse'): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerenter', { pointerId, pointerType }));
+  };
+  const leave = (h: Harness, pointerId = 1, pointerType = 'mouse'): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerleave', { pointerId, pointerType }));
+  };
+  /** The rows' box as the next read reports it (jsdom lays nothing out: the paint recorded 0,0). */
+  const rowsAt = (h: Harness, left: number, top: number): void => {
+    const tbody = h.element.querySelector('tbody');
+    if (tbody === null) throw new Error('no tbody');
+    vi.spyOn(tbody, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, top, 300, 100));
+  };
+
+  it('the symbol check alone: a link change painted between a touch release and its click', () => {
+    const h = ready();
+    const bid = cellAt2(h, '100.00', 'bid');
+    enter(h, 5, 'touch');
+    pe(bid, 'pointerdown', { pointerId: 5, pointerType: 'touch' });
+    pe(bid, 'pointerup', { pointerId: 5, pointerType: 'touch' });
+    leave(h, 5, 'touch'); // unpaused: the re-lay below does not disarm
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change();
+    runFrames();
+    expect(bid.parentElement?.getAttribute('data-price')).toBe('100.00'); // the same price, now Y's
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('the cell check alone: the click lands on the same row’s OTHER side', () => {
+    const h = ready();
+    const bid = cellAt2(h, '100.00', 'bid');
+    enter(h, 5, 'touch');
+    pe(bid, 'pointerdown', { pointerId: 5, pointerType: 'touch' });
+    pe(bid, 'pointerup', { pointerId: 5, pointerType: 'touch' });
+    leave(h, 5, 'touch');
+    click(cellAt2(h, '100.00', 'ask'));
+    expect(h.sent).toEqual([]);
+  });
+
+  it('Center alone under the pointer does not disarm (the user moved the prices)', () => {
+    const h = ready();
+    enter(h);
+    key(h, 'ArrowUp'); // suspends auto-center: Center shows
+    runFrames();
+    centerButton(h).click();
+    runFrames();
+    expect(rootOf(h).hasAttribute('data-disarmed')).toBe(false);
+  });
+
+  it('the position check at the PRESS alone: rows moved at the press and back by the release', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    rowsAt(h, 0, 30);
+    pe(bid, 'pointerdown');
+    rowsAt(h, 0, 0);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+    expect(rootOf(h).hasAttribute('data-disarmed')).toBe(true);
+  });
+
+  it('the position check at the RELEASE alone: rows moved during the hold', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    pe(bid, 'pointerdown');
+    rowsAt(h, 0, 30);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('the position check compares left as well as top', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    rowsAt(h, 40, 0);
+    pe(bid, 'pointerdown');
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('the mid-hold void alone: an ARMED press, then a leave and return, does not trade', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    pe(bid, 'pointerdown');
+    leave(h);
+    enter(h);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('hiding clears an ARMED press: held across a hide and show, it does not trade', () => {
+    const h = ready();
+    enter(h);
+    const bid = cellAt2(h, '100.00', 'bid');
+    pe(bid, 'pointerdown');
+    h.setVisible(false);
+    h.setVisible(true);
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    enter(h);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
   });
 });

@@ -30,7 +30,27 @@ interface ViewCase {
     options?: Record<string, unknown>;
     settingDefaults?: Record<string, unknown>;
     panelDefaults: Record<string, unknown>;
+    /** 1.23 (#299): the mappings kept, each bind as its source. */
+    commands?: Record<string, { command: string; bind: Record<string, string> }>;
   };
+}
+
+/** A view's mappings with each compiled bind back as its source, as the fixture states them. */
+function commandsOf(
+  view: ReturnType<typeof panelViews>[number] | undefined
+): ViewCase['client']['commands'] {
+  if (view?.commands === undefined) {
+    return undefined;
+  }
+  return Object.fromEntries(
+    Object.entries(view.commands).map(([intent, m]) => [
+      intent,
+      {
+        command: m.command,
+        bind: Object.fromEntries(Object.entries(m.bind).map(([k, e]) => [k, e.source])),
+      },
+    ])
+  );
 }
 
 const cases = (JSON.parse(readFileSync(FIXTURE, 'utf8')) as { cases: ViewCase[] }).cases;
@@ -52,6 +72,7 @@ describe('pack-view vectors (shared with Java)', () => {
       expect(view?.bind).toEqual(c.client.bind);
       expect(view?.options).toEqual(c.client.options);
       expect(view?.settingDefaults).toEqual(c.client.settingDefaults);
+      expect(commandsOf(view)).toEqual(c.client.commands);
       const defaults = panelSettingDefaults(model.panels).get(panelId);
       expect(Object.fromEntries(defaults ?? [])).toEqual(c.client.panelDefaults);
     });

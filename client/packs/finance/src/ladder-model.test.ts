@@ -8,6 +8,7 @@ import {
   cellText,
   centered,
   deriveTick,
+  disarms,
   ladderBook,
   pageTicks,
   priceLabel,
@@ -18,6 +19,7 @@ import {
   shownPrices,
   tickOption,
   wheelTicks,
+  type Layout,
 } from './ladder-model.js';
 
 const e = (v: string): Exact => {
@@ -556,5 +558,88 @@ describe('ladder model: review of !489', () => {
     );
     expect(cellText(must(at(b, '100.01')).volume)).toBe('');
     expect(cellText(must(at(b, '100.00')).volume)).toBe('—');
+  });
+});
+
+describe('ladder model: the hover pause and disarming (#299)', () => {
+  const book = (last: string, symbol = 'X') =>
+    plot(
+      ladderBook(
+        [
+          row({ symbol, price: '100.10', bidSize: 0, askSize: 1 }),
+          row({ symbol, price: last, bidSize: 0, askSize: 0, last: true }),
+          row({ symbol, price: '99.90', bidSize: 1, askSize: 0 }),
+        ],
+        e('0.01')
+      )
+    );
+
+  it('paused, a focus leaving the band does not move the anchor; the same book unpaused does', () => {
+    const s = recenter(INITIAL_CENTER, 'X', book('100.00'), 7, true);
+    expect(txt(recenter(s, 'X', book('100.05'), 7, true, true).anchor)).toBe('100.00');
+    expect(txt(recenter(s, 'X', book('100.05'), 7, true, false).anchor)).toBe('100.05');
+  });
+
+  it('paused, a first book and a link change still anchor', () => {
+    const first = recenter(INITIAL_CENTER, 'X', book('100.00'), 7, true, true);
+    expect(txt(first.anchor)).toBe('100.00');
+    const linked = recenter(first, 'Y', book('100.04', 'Y'), 7, true, true);
+    expect(txt(linked.anchor)).toBe('100.04');
+  });
+
+  it('paused, the user still scrolls and centers (those are the user moving the prices)', () => {
+    const s = recenter(INITIAL_CENTER, 'X', book('100.00'), 7, true, true);
+    const up = scrolled(s, 2, e('0.01'));
+    expect(txt(recenter(up, 'X', book('100.00'), 7, true, true).anchor)).toBe('100.02');
+    const back = centered(up, e('100.00'));
+    expect(txt(recenter(back, 'X', book('100.00'), 7, true, true).anchor)).toBe('100.00');
+  });
+
+  const LAYOUT: Layout = {
+    state: 'book',
+    symbol: 'X',
+    tick: e('0.01'),
+    origin: e('100.00'),
+    anchor: e('100.00'),
+    n: 7,
+    rowHeight: 28,
+    width: 300,
+    columns: 'bid,price,ask',
+    top: 100,
+    left: 20,
+  };
+
+  it('nothing changed, or only data that moves no row: armed', () => {
+    expect(disarms(LAYOUT, { ...LAYOUT }, undefined)).toBe(false);
+  });
+
+  it('the first paint has nothing to compare with: armed', () => {
+    expect(disarms(undefined, LAYOUT, undefined)).toBe(false);
+  });
+
+  it('a user scroll alone, or the user’s Center, does not disarm', () => {
+    expect(disarms(LAYOUT, { ...LAYOUT, anchor: e('100.02') }, e('100.02'))).toBe(false);
+  });
+
+  it('the anchor moved without the user: disarmed', () => {
+    expect(disarms(LAYOUT, { ...LAYOUT, anchor: e('100.02') }, undefined)).toBe(true);
+    // ...or further than the user moved it.
+    expect(disarms(LAYOUT, { ...LAYOUT, anchor: e('100.03') }, e('100.02'))).toBe(true);
+  });
+
+  it.each<[string, Partial<Layout>]>([
+    ['a link change', { symbol: 'Y' }],
+    ['a state change (a span book returning, a first book)', { state: 'unplottable' }],
+    ['a derived tick refining', { tick: e('0.005') }],
+    ['a new grid origin', { origin: e('100.001') }],
+    ['a resize that alters n', { n: 5 }],
+    ['a density change that keeps n', { rowHeight: 34 }],
+    ['a width-only resize', { width: 301 }],
+    ['a column set change', { columns: 'volume,bid,price,ask' }],
+    ['chrome appearing above the ladder (the rows move down)', { top: 130 }],
+    ['the ladder moving sideways', { left: 0 }],
+  ])('%s disarms, alone and with a user scroll in the same frame', (_what, change) => {
+    expect(disarms(LAYOUT, { ...LAYOUT, ...change }, undefined)).toBe(true);
+    expect(disarms(LAYOUT, { ...LAYOUT, ...change, anchor: e('100.02') }, e('100.02'))).toBe(true);
   });
 });
